@@ -31,7 +31,7 @@ import Foundation
 // unresponsive) main thread, reads its PC and link register
 // with thread_get_state, and resolves both addresses to
 // image+offset with dladdr. (The frame-pointer walk was
-// dropped: the vm_read_overwritten it needed is not importable
+// dropped: the vm_read_overwrite it needed is not importable
 // in Swift, and PC + LR already name the stuck call and its
 // caller.) The suspend window is a single state read, always
 // paired with a resume (defer), and every Mach call
@@ -44,12 +44,36 @@ import Foundation
 // 169's stack had two frames, both in libswiftCore, and the LR
 // was an unstripped arm64e PAC pointer (0xe3e1d0192f373a8) that
 // dladdr resolved to garbage — it could not name the stuck
-// call. The frame-pointer walk needs vm_read_overwritten and
+// call. The frame-pointer walk needs vm_read_overwrite and
 // the strip needs ptrauth_strip, neither of which Swift can
 // call, so both live in a small C helper
 // (Models/MainThreadStackWalk.c, via the bridging header).
 // The walk returns up to 8 PAC-stripped return addresses;
 // the first is the current frame's LR (= __lr, stripped).
+// (171: 170's strip never actually worked — see below.)
+//
+// v0.2.171: the strip is manual masking, not ptrauth_strip.
+// 170's strip was a no-op in the shipped binary: the app
+// builds for arm64, not arm64e, and on an arm64 target the
+// builtin compiles to an identity function, so the 170 log's
+// #1 LR (0x423489819d6994c8) still carried its full PAC
+// signature and the frame-pointer walk died after one frame.
+// Building the app as arm64e instead is not an option: the
+// Rust staticlibs are built for aarch64-apple-ios (arm64)
+// and the linker refuses arm64 objects in an arm64e binary,
+// and Rust has no stable aarch64e-apple-ios target. So the C
+// helper now masks the pointer to the 39-bit iOS user-space
+// address (0x0000007FFFFFFFFF) — the PAC lives above it —
+// which is a no-op on pointers that were never signed. The
+// two observed LRs verify on the host: 0xe3e1d0192f373a8 ->
+// 0x192f373a8 and 0x423489819d6994c8 -> 0x19d6994c8, both in
+// the dyld shared cache (0x180000000+). Also new in 171: the
+// stall sample now includes the other threads' stacks — the
+// main thread is usually the one WAITING on a lock, and the
+// thread HOLDING it is another thread entirely. Each other
+// thread is suspended only while its own state is read (PC +
+// up to 3 walked LRs), capped at 16 threads, and the export
+// labels each thread's stack separately.
 // Also new in 170: a ~250 ms "jank line" tier — the 0.27–1.45 s
 // freezes in the 169 video are all below the 2 s stall
 // threshold, so the stall lines never see the bulk of the
@@ -288,7 +312,68 @@ enum MainThreadWatchdog {
         for (index, address) in addresses.enumerated() {
             lines.append("  #\(index) \(symbolicated(address))")
         }
+        // v0.2.171: also sample the other threads — the main
+        // thread is usually the one WAITING on a lock; the
+        // thread HOLDING it is another thread entirely. The
+        // main thread is still suspended here, so all stacks
+        // are from the same frozen moment.
+        if let other = sampleOtherThreadStacks(excluding: thread) {
+            lines.append(contentsOf: other)
+        }
         return lines.joined(separator: "\n")
+    }
+
+    /// Samples the other threads' stacks at a stall (v0.2.171).
+    /// The main thread is usually the one WAITING on a lock;
+    /// the thread HOLDING it is another thread entirely, and
+    /// the main-thread stack alone can never show it. Called
+    /// from sampleMainThreadStack while the main thread is
+    /// still suspended, so all stacks are from the same frozen
+    /// moment. The C helper suspends each other thread only
+    /// while its own state is read, caps the work at 16
+    /// threads x 4 frames (PC + up to 3 walked LRs), and marks
+    /// truncation with a trailing 0 record. Returns the
+    /// formatted lines, or nil when nothing was sampled.
+    private static func sampleOtherThreadStacks(excluding mainThread: thread_t) -> [String]? {
+        let maxThreads = 16
+        let maxFrames = 4
+        // Per thread the C helper writes [count, pc, lr...]:
+        // at most 1 + 1 + 4 values; +1 for the truncation
+        // sentinel.
+        let capacity = maxThreads * (1 + 1 + maxFrames) + 1
+        var buffer = [UInt64](repeating: 0, count: capacity)
+        let written = buffer.withUnsafeMutableBufferPointer { ptr -> Int32 in
+            guard let base = ptr.baseAddress else { return 0 }
+            return concord_sample_other_threads(mach_task_self_, mainThread, base, Int32(capacity), Int32(maxThreads), Int32(maxFrames))
+        }
+        guard written > 0 else { return nil }
+        let values = Array(buffer.prefix(Int(written)))
+        var lines: [String] = ["  other threads at stall:"]
+        var index = 0
+        var threadNumber = 0
+        while index < values.count {
+            let rawCount = values[index]
+            // A real record starts with a count in 1...5
+            // (PC + up to 4 LRs); 0 is the truncation
+            // sentinel; anything else is not a record.
+            guard rawCount <= UInt64(maxFrames + 1) else { break }
+            let count = Int(rawCount)
+            if count == 0 {
+                lines.append("  (more threads not sampled)")
+                break
+            }
+            // The record occupies values[index ... index+count]
+            // (the count itself plus that many addresses).
+            guard index + count < values.count else { break }
+            threadNumber += 1
+            lines.append("  -- thread #\(threadNumber):")
+            for frame in 0..<count {
+                lines.append("    #\(frame) \(symbolicated(values[index + 1 + frame]))")
+            }
+            index += 1 + count
+        }
+        guard threadNumber > 0 else { return nil }
+        return lines
     }
 
     /// The main thread's PC and link register, straight out of
@@ -311,9 +396,10 @@ enum MainThreadWatchdog {
         guard result == KERN_SUCCESS else { return nil }
         var addresses: [UInt64] = [tstate.__pc]
         // v0.2.170: the C helper walks the frame-pointer chain
-        // (Swift cannot call vm_read_overwritten) and strips
-        // the PAC from every LR (Swift cannot call
-        // ptrauth_strip). The walk's first address is the
+        // (Swift cannot call vm_read_overwrite) and strips
+        // the PAC from every LR (v0.2.171: by manual masking,
+        // not ptrauth_strip — the builtin is a no-op on the
+        // arm64 target). The walk's first address is the
         // current frame's LR — the same value as __lr, already
         // stripped. When the walk finds nothing (no frame
         // pointer, unreadable stack), fall back to the 169
@@ -350,7 +436,7 @@ enum MainThreadWatchdog {
     /// addresses, current frame first, up to maxFrames; nil when
     /// the walk finds nothing. The task port is mach_task_self_()
     /// (same process, so the C helper can read the stack with
-    /// vm_read_overwritten); one send right per stall is the
+    /// vm_read_overwrite); one send right per stall is the
     /// same pattern PacketTunnelProvider already uses per
     /// diagnostics write.
     private static func walkFramePointers(fp: UInt64, maxFrames: Int) -> [UInt64]? {

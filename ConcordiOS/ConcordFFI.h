@@ -85,13 +85,16 @@ int32_t concord_ios_packet_read(uint64_t handle, uint8_t *buf, size_t cap);
  * unaffected. */
 void concord_ios_packet_channel_close(uint64_t handle);
 
-/* Frame-pointer backtrace for the main-thread watchdog (v0.2.170).
+/* Frame-pointer backtrace for the main-thread watchdog (v0.2.170;
+ * PAC strip fixed to manual masking in v0.2.171).
  * Implemented in Models/MainThreadStackWalk.c (app target only).
  * The watchdog suspends the main thread on a stall and reads its
  * PC + LR with thread_get_state; Swift cannot strip the PAC from
- * the LR (ptrauth_strip is not importable in Swift) nor read the
- * thread's stack (vm_read_overwritten is not importable in Swift),
- * so both live here. See MainThreadStackWalk.c for the contract:
+ * the LR (ptrauth_strip is not importable in Swift, and is a
+ * no-op on the arm64 target anyway — the strip is manual
+ * masking in the C file) nor read the thread's stack
+ * (vm_read_overwrite is not importable in Swift), so both live
+ * here. See MainThreadStackWalk.c for the contract:
  * concord_ptrauth_strip_lr strips the PAC from one return
  * address; concord_stack_walk_fp walks the frame-pointer chain
  * starting at fp (the suspended thread's __fp on arm64, __rbp on
@@ -103,6 +106,18 @@ void concord_ios_packet_channel_close(uint64_t handle);
 uint64_t concord_ptrauth_strip_lr(uint64_t address);
 int32_t concord_stack_walk_fp(task_t task, uint64_t fp, uint64_t *out,
                               int32_t max_frames);
+
+/* Samples the stacks of the task's other threads at a stall
+ * (v0.2.171). Writes one record per sampled thread into `out`
+ * as a flat sequence: [frame_count, pc, lr1, ...], repeated;
+ * a trailing 0 marks "more threads exist than the cap".
+ * `exclude` is the main thread (already sampled); the calling
+ * thread is skipped internally. Returns the number of
+ * uint64_t values written, 0 when nothing was sampled. */
+int32_t concord_sample_other_threads(task_t task, thread_t exclude,
+                                     uint64_t *out, int32_t out_capacity,
+                                     int32_t max_threads,
+                                     int32_t max_frames);
 
 #ifdef __cplusplus
 }

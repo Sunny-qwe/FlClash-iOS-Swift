@@ -1,5 +1,5 @@
 /* MainThreadStackWalk.c — frame-pointer backtrace for the
- * main-thread watchdog (v0.2.170).
+ * main-thread watchdog (v0.2.170; PAC strip fixed v0.2.171).
  *
  * The watchdog (MainThreadWatchdog.swift) suspends the main thread
  * on a stall and reads its PC + LR with thread_get_state. That is
@@ -7,11 +7,34 @@
  * dladdr on the signed value resolves to garbage (169: the LR
  * 0xe3e1d0192f373a8 dladdr'd to libswiftCore+0xe3e1d00003c33a8, a
  * meaningless offset). Two things Swift cannot do are needed here:
- * stripping the PAC (ptrauth_strip is not importable in Swift)
- * and reading the target thread's stack (vm_read_overwrite is
- * not importable in Swift at all). Both live in this tiny C file,
- * which the app target compiles (ConcordiOS/Models) and Swift
- * calls through the bridging header (ConcordFFI.h).
+ * stripping the PAC and reading the target thread's stack
+ * (vm_read_overwrite is not importable in Swift at all). Both
+ * live in this tiny C file, which the app target compiles
+ * (ConcordiOS/Models) and Swift calls through the bridging
+ * header (ConcordFFI.h).
+ *
+ * v0.2.171 — the strip is MANUAL MASKING, not ptrauth_strip.
+ * 170 used ptrauth_strip, but the shipped binary is arm64, not
+ * arm64e, and on an arm64 target that builtin compiles to an
+ * identity function: the 170 log's #1 LR (0x423489819d6994c8)
+ * still carried its full PAC signature, and the frame-pointer
+ * walk died after one frame because the next hop's FP was
+ * likewise signed and unreadable. Building the app as arm64e
+ * instead is not an option: the Rust staticlibs are built for
+ * aarch64-apple-ios (arm64) and the linker refuses arm64
+ * objects in an arm64e binary, and Rust has no stable
+ * aarch64e-apple-ios target. So the strip clears the signature
+ * bits by hand: iOS user space is a 39-bit virtual address
+ * space (VM_MAX_ADDRESS = 0x8000000000; the dyld shared cache
+ * sits at 0x180000000, the app binary at 0x100000000), and the
+ * PAC lives in the bits above it. Masking to 39 bits restores
+ * the canonical address. On a pointer that was never signed the
+ * high bits are already zero and the mask is a no-op, so it is
+ * safe for app-code frames too. Verified on the host against
+ * the two observed LRs: 0xe3e1d0192f373a8 -> 0x192f373a8 and
+ * 0x423489819d6994c8 -> 0x19d6994c8, both inside the shared
+ * cache; an unsigned PC and an app-code address pass through
+ * unchanged.
  *
  * The walk follows the frame-pointer chain: on arm64 the frame
  * record at [FP] is [previous FP, saved LR]; on x86_64 the record
@@ -28,6 +51,12 @@
  * (they already work there since 169); this file only walks.
  * Called only from the watchdog's background ping thread, after
  * a stall is detected, with the main thread suspended.
+ *
+ * v0.2.171 — other threads' stacks: the main thread is usually
+ * the one WAITING on a lock, while the thread HOLDING the lock
+ * is another thread entirely. concord_sample_other_threads
+ * (below) samples every other thread the same way, so the next
+ * stall's export shows the lock holder too.
  */
 
 #include <mach/mach.h>
@@ -35,22 +64,25 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(__arm64__)
-#include <ptrauth.h>
-#endif
+/* iOS user-space virtual addresses are 39 bits wide; the PAC
+ * occupies the bits above. Masking to 39 bits strips the
+ * signature and restores the canonical address — on an unsigned
+ * pointer it is a no-op. This must NOT go through ptrauth_strip:
+ * the app builds for arm64 (not arm64e), where that builtin is
+ * an identity function, while the values being stripped come
+ * from arm64e system frameworks and ARE signed. */
+#define CONCORD_VA_MASK 0x0000007FFFFFFFFFULL
 
-/* Strips the pointer-authentication code from a return address
- * (arm64e). On a pointer that was never signed — or on a target
- * without pointer authentication — the high bits are already zero
- * and the value comes back unchanged. Only the LR needs this: the
- * PC from thread_get_state is never signed. */
+static uint64_t concord_strip_pac(uint64_t address) {
+    return address & CONCORD_VA_MASK;
+}
+
+/* Strips the pointer-authentication code from a return address.
+ * Only the LR needs this: the PC from thread_get_state is never
+ * signed. Implemented by manual masking (see above), not by
+ * ptrauth_strip — see the file header. */
 uint64_t concord_ptrauth_strip_lr(uint64_t address) {
-#if defined(__arm64__)
-    return (uint64_t)ptrauth_strip((void *)(uintptr_t)address,
-                                  ptrauth_key_return_address);
-#else
-    return address;
-#endif
+    return concord_strip_pac(address);
 }
 
 /* Walks the frame-pointer chain starting at `fp` (the suspended
@@ -80,12 +112,8 @@ int32_t concord_stack_walk_fp(task_t task, uint64_t fp, uint64_t *out,
         if (lr == 0) {
             break;
         }
-#if defined(__arm64__)
-        lr = (uint64_t)ptrauth_strip((void *)(uintptr_t)lr,
-                                    ptrauth_key_return_address);
-        prev_fp = (uint64_t)ptrauth_strip((void *)(uintptr_t)prev_fp,
-                                         ptrauth_key_frame_pointer);
-#endif
+        lr = concord_strip_pac(lr);
+        prev_fp = concord_strip_pac(prev_fp);
         out[count++] = lr;
         if (prev_fp == 0 || prev_fp == cur) {
             break;
@@ -93,4 +121,134 @@ int32_t concord_stack_walk_fp(task_t task, uint64_t fp, uint64_t *out,
         cur = prev_fp;
     }
     return count;
+}
+
+/* Reads one thread's PC + frame pointer (v0.2.171 helper for
+ * concord_sample_other_threads below). The thread must already
+ * be suspended by the caller. Returns 1 and fills *pc_out /
+ * *fp_out on success, 0 on any failure. The PC is never
+ * PAC-signed; the FP is stripped before it is returned so the
+ * caller can walk it. */
+static int32_t concord_thread_pc_fp(thread_t thread, uint64_t *pc_out,
+                                    uint64_t *fp_out) {
+#if defined(__arm64__)
+    arm_thread_state64_t tstate;
+    mach_msg_type_number_t count =
+        (mach_msg_type_number_t)(sizeof(tstate) / sizeof(integer_t));
+    if (thread_get_state(thread, ARM_THREAD_STATE64,
+                         (thread_state_t)&tstate, &count) != KERN_SUCCESS) {
+        return 0;
+    }
+    *pc_out = tstate.__pc;
+    *fp_out = concord_strip_pac(tstate.__fp);
+    return 1;
+#elif defined(__x86_64__)
+    x86_thread_state64_t tstate;
+    mach_msg_type_number_t count =
+        (mach_msg_type_number_t)(sizeof(tstate) / sizeof(integer_t));
+    if (thread_get_state(thread, x86_THREAD_STATE64,
+                         (thread_state_t)&tstate, &count) != KERN_SUCCESS) {
+        return 0;
+    }
+    *pc_out = tstate.__rip;
+    *fp_out = tstate.__rbp;
+    return 1;
+#else
+    (void)thread; (void)pc_out; (void)fp_out;
+    return 0;
+#endif
+}
+
+/* Samples the stacks of the task's other threads (v0.2.171).
+ *
+ * The main thread is usually the one WAITING on a lock; the
+ * thread HOLDING it is another thread entirely, and sampling
+ * only the main thread can never show it. This runs right after
+ * the main thread's own sample, while the main thread is still
+ * suspended, and writes one record per sampled thread into
+ * `out` as a flat sequence:
+ *   [frame_count, pc, lr1, lr2, ...]  (repeated per thread)
+ * `frame_count` counts the addresses that follow it (PC first,
+ * then the walked LRs, up to max_frames each). Threads that
+ * fail any step are skipped silently (no record). At most
+ * max_threads threads are sampled; if more threads exist, a
+ * single trailing 0 is written as a sentinel meaning "more
+ * threads not sampled" (a real record always starts with a
+ * count >= 1, so 0 is unambiguous). Returns the number of
+ * uint64_t values written, 0 when nothing was sampled.
+ * `exclude` is the main thread (already sampled by the
+ * caller); the calling thread itself is also skipped — it must
+ * never suspend itself. Each other thread is suspended only
+ * while its own state is read and is always resumed (even on
+ * failure) before moving on, so at most one extra thread is
+ * ever suspended at a time. All Mach calls are checked; any
+ * failure skips that thread, never crashes. */
+int32_t concord_sample_other_threads(task_t task, thread_t exclude,
+                                     uint64_t *out, int32_t out_capacity,
+                                     int32_t max_threads,
+                                     int32_t max_frames) {
+    if (task == TASK_NULL || out == NULL || out_capacity <= 0 ||
+        max_threads <= 0 || max_frames <= 0) {
+        return 0;
+    }
+    thread_act_array_t list = NULL;
+    mach_msg_type_number_t list_count = 0;
+    if (task_threads(task, &list, &list_count) != KERN_SUCCESS ||
+        list == NULL) {
+        return 0;
+    }
+    thread_t self_thread = mach_thread_self();
+    int32_t written = 0;
+    int32_t sampled = 0;
+    for (mach_msg_type_number_t i = 0; i < list_count; i++) {
+        thread_t thread = list[i];
+        if (thread == exclude || thread == self_thread) {
+            continue;
+        }
+        if (sampled >= max_threads) {
+            /* More threads exist than the cap: mark it so the
+             * reader knows the lock holder may be unsampled. */
+            if (written < out_capacity) {
+                out[written++] = 0;
+            }
+            break;
+        }
+        if (thread_suspend(thread) != KERN_SUCCESS) {
+            continue;
+        }
+        uint64_t pc = 0, fp = 0;
+        int32_t got = concord_thread_pc_fp(thread, &pc, &fp);
+        uint64_t walked[8];
+        int32_t walked_count = 0;
+        if (got && fp != 0) {
+            int32_t cap = max_frames < 8 ? max_frames : 8;
+            walked_count = concord_stack_walk_fp(task, fp, walked, cap);
+        }
+        thread_resume(thread);
+        if (!got) {
+            continue;
+        }
+        /* Record: [count, pc, lr1, ...]. Need 1 + 1 + walked
+         * slots; if the buffer cannot hold the whole record,
+         * skip the thread rather than writing a partial one. */
+        int32_t need = 1 + 1 + walked_count;
+        if (written + need > out_capacity) {
+            break;
+        }
+        out[written++] = (uint64_t)(1 + walked_count);
+        out[written++] = pc;
+        for (int32_t j = 0; j < walked_count; j++) {
+            out[written++] = walked[j];
+        }
+        sampled++;
+    }
+    /* The list holds one send right per thread; release them
+     * all, then the array itself. */
+    for (mach_msg_type_number_t i = 0; i < list_count; i++) {
+        mach_port_deallocate(task, list[i]);
+    }
+    vm_deallocate(task, (vm_address_t)list,
+                  (vm_size_t)list_count * sizeof(thread_t));
+    mach_port_deallocate(task, self_thread);
+    return written;
 }
