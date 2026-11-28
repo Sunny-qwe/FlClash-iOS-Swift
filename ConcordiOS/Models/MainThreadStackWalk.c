@@ -8,7 +8,7 @@
  * 0xe3e1d0192f373a8 dladdr'd to libswiftCore+0xe3e1d00003c33a8, a
  * meaningless offset). Two things Swift cannot do are needed here:
  * stripping the PAC (ptrauth_strip is not importable in Swift)
- * and reading the target thread's stack (vm_read_overwritten is
+ * and reading the target thread's stack (vm_read_overwrite is
  * not importable in Swift at all). Both live in this tiny C file,
  * which the app target compiles (ConcordiOS/Models) and Swift
  * calls through the bridging header (ConcordFFI.h).
@@ -19,7 +19,7 @@
  * before it is returned, and each saved FP is stripped before it
  * is followed, so the chain continues past signed frames. The
  * walk reads the suspended thread's stack through its task port
- * (same process, so vm_read_overwritten on mach_task_self_()).
+ * (same process, so vm_read_overwrite on mach_task_self_()).
  * Any failed read stops the walk — it never crashes, it just
  * returns fewer frames. A return of 0 means "no frames": the
  * Swift caller falls back to [PC, LR].
@@ -69,7 +69,7 @@ int32_t concord_stack_walk_fp(task_t task, uint64_t fp, uint64_t *out,
     while (cur != 0 && count < max_frames) {
         uint64_t pair[2];
         mach_msg_type_number_t got = 0;
-        kern_return_t kr = vm_read_overwritten(
+        kern_return_t kr = vm_read_overwrite(
             task, (vm_address_t)cur, sizeof(pair),
             (vm_address_t)pair, &got);
         if (kr != KERN_SUCCESS || got != sizeof(pair)) {
