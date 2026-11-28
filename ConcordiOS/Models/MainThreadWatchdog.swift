@@ -358,7 +358,7 @@ enum MainThreadWatchdog {
         var buffer = [UInt64](repeating: 0, count: maxFrames)
         let count = buffer.withUnsafeMutableBufferPointer { ptr -> Int32 in
             guard let base = ptr.baseAddress else { return 0 }
-            return concord_stack_walk_fp(mach_task_self_(), fp, base, Int32(maxFrames))
+            return concord_stack_walk_fp(mach_task_self_, fp, base, Int32(maxFrames))
         }
         guard count > 0 else { return nil }
         return Array(buffer.prefix(Int(count)))
