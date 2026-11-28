@@ -1132,19 +1132,24 @@ final class TrafficStore: ObservableObject {
     /// contributes nothing, and traffic while the app is
     /// suspended is not observed. The counts are therefore a
     /// lower bound, and the sheet says so.
-    private func noteRuleHit(_ connection: ConcordConnection) {
-        guard accumDate == Self.todayString(),
+    ///
+    /// v0.2.172: static + pure (see computeNodeSpeeds) — the
+    /// 1 s traversal runs off the MainActor, so the hit can
+    /// only touch values handed in and out.
+    private static func noteRuleHit(_ connection: ConcordConnection, accumDate: String?, today: String, ruleHits: inout [String: Int]) {
+        guard accumDate == today,
               let rule = connection.rule, !rule.isEmpty else { return }
-        ruleHitAccum[rule, default: 0] += 1
+        ruleHits[rule, default: 0] += 1
     }
 
     /// Attributes one connection's positive per-direction deltas
     /// to the split and the ranking buckets (called from
-    /// refreshNodeSpeeds, after the first-sighting baseline).
+    /// computeNodeSpeeds, after the first-sighting baseline).
     /// Only positive deltas count per direction; a negative
     /// delta is a counter reset / reused id and adds nothing.
-    private func attributeConnectionTraffic(_ connection: ConcordConnection, upDelta: Int64, downDelta: Int64) {
-        guard accumDate == Self.todayString() else { return }
+    /// v0.2.172: static + pure, as noteRuleHit above.
+    private static func attributeConnectionTraffic(_ connection: ConcordConnection, upDelta: Int64, downDelta: Int64, accumDate: String?, today: String, splitProxyUp: inout Int64, splitProxyDown: inout Int64, splitDirectUp: inout Int64, splitDirectDown: inout Int64, groupAccum: inout [String: DaySplit], nodeAccum: inout [String: DaySplit], domainAccum: inout [String: DaySplit]) {
+        guard accumDate == today else { return }
         let up = max(0, upDelta)
         let down = max(0, downDelta)
         guard up > 0 || down > 0 else { return }
@@ -1173,6 +1178,110 @@ final class TrafficStore: ObservableObject {
             bucket.down += down
             domainAccum[host] = bucket
         }
+    }
+
+    /// The per-node speed computation's output (v0.2.172): the
+    /// updated baselines + accumulators, and the speeds map to
+    /// publish. `speeds` is nil when the tick publishes nothing
+    /// (first sighting / no elapsed time) — exactly the old
+    /// early returns, so the caller can tell "no publish" apart
+    /// from "publish an empty map".
+    private struct NodeSpeedComputation {
+        var seen: [UInt64: (upload: Int64, download: Int64)]
+        var seenAt: Date
+        var speeds: [String: NodeSpeed]?
+        var ruleHits: [String: Int]
+        var splitProxyUp: Int64
+        var splitProxyDown: Int64
+        var splitDirectUp: Int64
+        var splitDirectDown: Int64
+        var groupAccum: [String: DaySplit]
+        var nodeAccum: [String: DaySplit]
+        var domainAccum: [String: DaySplit]
+    }
+
+    /// The 1 s per-node speed traversal, pure and off the
+    /// MainActor (v0.2.172). It replicates the old
+    /// refreshNodeSpeeds body line for line — same baselines,
+    /// same first-sighting rule hits, same deltas, same split
+    /// attribution, same nodeSeen filtering — but every input
+    /// is a value and every output is a value, so the caller
+    /// can run it in a detached Task and apply the result on
+    /// the MainActor. `seenAt` is always `now` (the old code
+    /// set it before the first-sighting guard); `speeds` is nil
+    /// on the two early-return paths.
+    private static func computeNodeSpeeds(
+        snapshot: ConcordConnectionSnapshot,
+        seen: [UInt64: (upload: Int64, download: Int64)],
+        seenAt: Date?,
+        now: Date,
+        accumDate: String?,
+        ruleHits: [String: Int],
+        splitProxyUp: Int64,
+        splitProxyDown: Int64,
+        splitDirectUp: Int64,
+        splitDirectDown: Int64,
+        groupAccum: [String: DaySplit],
+        nodeAccum: [String: DaySplit],
+        domainAccum: [String: DaySplit]
+    ) -> NodeSpeedComputation {
+        var seen = seen
+        var ruleHits = ruleHits
+        var splitProxyUp = splitProxyUp
+        var splitProxyDown = splitProxyDown
+        var splitDirectUp = splitDirectUp
+        var splitDirectDown = splitDirectDown
+        var groupAccum = groupAccum
+        var nodeAccum = nodeAccum
+        var domainAccum = domainAccum
+        let today = Self.todayString()
+        guard let previousAt = seenAt else {
+            for c in snapshot.connections {
+                seen[c.connectionId] = (c.upload ?? 0, c.download ?? 0)
+                // First sighting: one rule hit for this
+                // connection (see noteRuleHit). Baselines
+                // count too — the connection did match its
+                // rule; its bytes so far are still never
+                // attributed (no speed, no split).
+                Self.noteRuleHit(c, accumDate: accumDate, today: today, ruleHits: &ruleHits)
+            }
+            return NodeSpeedComputation(seen: seen, seenAt: now, speeds: nil, ruleHits: ruleHits, splitProxyUp: splitProxyUp, splitProxyDown: splitProxyDown, splitDirectUp: splitDirectUp, splitDirectDown: splitDirectDown, groupAccum: groupAccum, nodeAccum: nodeAccum, domainAccum: domainAccum)
+        }
+        let elapsed = now.timeIntervalSince(previousAt)
+        guard elapsed > 0 else {
+            return NodeSpeedComputation(seen: seen, seenAt: now, speeds: nil, ruleHits: ruleHits, splitProxyUp: splitProxyUp, splitProxyDown: splitProxyDown, splitDirectUp: splitDirectUp, splitDirectDown: splitDirectDown, groupAccum: groupAccum, nodeAccum: nodeAccum, domainAccum: domainAccum)
+        }
+        var speeds: [String: NodeSpeed] = [:]
+        var currentIds = Set<UInt64>()
+        for c in snapshot.connections {
+            currentIds.insert(c.connectionId)
+            let previous = seen[c.connectionId]
+            seen[c.connectionId] = (c.upload ?? 0, c.download ?? 0)
+            guard let previous else {
+                // First sighting of this connection id: one
+                // rule hit, then baseline (no deltas yet).
+                Self.noteRuleHit(c, accumDate: accumDate, today: today, ruleHits: &ruleHits)
+                continue
+            }
+            let upDelta = (c.upload ?? 0) - previous.upload
+            let downDelta = (c.download ?? 0) - previous.download
+            guard upDelta > 0 || downDelta > 0 else { continue }
+            // Same deltas feed the proxy/direct split and the
+            // traffic sheet's rankings (group/node/domain) —
+            // the split is observed from this feed only, so it
+            // shares the sampler's limits (see the split notes
+            // above: short-lived connections between polls and
+            // traffic while suspended are never attributed).
+            Self.attributeConnectionTraffic(c, upDelta: upDelta, downDelta: downDelta, accumDate: accumDate, today: today, splitProxyUp: &splitProxyUp, splitProxyDown: &splitProxyDown, splitDirectUp: &splitDirectUp, splitDirectDown: &splitDirectDown, groupAccum: &groupAccum, nodeAccum: &nodeAccum, domainAccum: &domainAccum)
+            let up = upDelta > 0 ? Double(upDelta) / elapsed : 0
+            let down = downDelta > 0 ? Double(downDelta) / elapsed : 0
+            for name in Set(c.chains ?? []) {
+                let current = speeds[name] ?? .zero
+                speeds[name] = NodeSpeed(up: current.up + up, down: current.down + down)
+            }
+        }
+        seen = seen.filter { currentIds.contains($0.key) }
+        return NodeSpeedComputation(seen: seen, seenAt: now, speeds: speeds, ruleHits: ruleHits, splitProxyUp: splitProxyUp, splitProxyDown: splitProxyDown, splitDirectUp: splitDirectUp, splitDirectDown: splitDirectDown, groupAccum: groupAccum, nodeAccum: nodeAccum, domainAccum: domainAccum)
     }
 
     /// MuYu's direct rule: the chain starts with DIRECT. When
@@ -1368,6 +1477,12 @@ final class TrafficStore: ObservableObject {
     /// otherwise read as one second's spike.
     private var nodeSeen: [UInt64: (upload: Int64, download: Int64)] = [:]
     private var nodeSeenAt: Date?
+    /// v0.2.172: one node-speed refresh in flight at most. The
+    /// traversal below runs in a detached Task, so two overlapping
+    /// ticks could capture the same baselines and the later apply
+    /// would drop the earlier tick's deltas. A skipped tick just
+    /// updates one second later.
+    private var nodeSpeedsRefreshInFlight = false
     /// The live engine status (engine.state): created / initialized /
     /// configured / running / failed, plus any services that failed
     /// to start. Read from the extension's engine.json snapshot.
@@ -1574,61 +1689,66 @@ final class TrafficStore: ObservableObject {
         // on a successful sample, exactly as before. Sample mode keeps
         // its mock answer.
         guard client.mode == .sample || TunnelManager.shared.isRunning else { return }
+        // v0.2.172: one refresh in flight at most (see the flag
+        // by nodeSeenAt) — the traversal runs in a detached Task,
+        // so two overlapping ticks could capture the same
+        // baselines and the later apply would drop the earlier
+        // tick's deltas. A skipped tick just updates one second
+        // later.
+        guard !nodeSpeedsRefreshInFlight else { return }
+        nodeSpeedsRefreshInFlight = true
+        defer { nodeSpeedsRefreshInFlight = false }
         do {
+            // v0.2.172: the snapshot read already runs detached
+            // (v0.2.103 readSnapshot: file read + JSON decode off
+            // the caller's executor), so the await below only
+            // suspends — what moves off the MainActor here is the
+            // full traversal (baselines, deltas, split
+            // attribution), which ran on it every second. The
+            // computation is pure (values in, values out); only
+            // the apply + publish land back here.
+            let readAt = Date()
             let snapshot = try await client.connectionSnapshot()
-            let now = Date()
-            let previousAt = nodeSeenAt
-            nodeSeenAt = now
-            guard let previousAt else {
-                for c in snapshot.connections {
-                    nodeSeen[c.connectionId] = (c.upload ?? 0, c.download ?? 0)
-                    // First sighting: one rule hit for this
-                    // connection (see noteRuleHit). Baselines
-                    // count too — the connection did match its
-                    // rule; its bytes so far are still never
-                    // attributed (no speed, no split).
-                    noteRuleHit(c)
-                }
-                return
-            }
-            let elapsed = now.timeIntervalSince(previousAt)
-            guard elapsed > 0 else { return }
-            var speeds: [String: NodeSpeed] = [:]
-            var currentIds = Set<UInt64>()
-            for c in snapshot.connections {
-                currentIds.insert(c.connectionId)
-                let previous = nodeSeen[c.connectionId]
-                nodeSeen[c.connectionId] = (c.upload ?? 0, c.download ?? 0)
-                guard let previous else {
-                    // First sighting of this connection id: one
-                    // rule hit, then baseline (no deltas yet).
-                    noteRuleHit(c)
-                    continue
-                }
-                let upDelta = (c.upload ?? 0) - previous.upload
-                let downDelta = (c.download ?? 0) - previous.download
-                guard upDelta > 0 || downDelta > 0 else { continue }
-                // Same deltas feed the proxy/direct split and the
-                // traffic sheet's rankings (group/node/domain) —
-                // the split is observed from this feed only, so it
-                // shares the sampler's limits (see the split notes
-                // above: short-lived connections between polls and
-                // traffic while suspended are never attributed).
-                attributeConnectionTraffic(c, upDelta: upDelta, downDelta: downDelta)
-                let up = upDelta > 0 ? Double(upDelta) / elapsed : 0
-                let down = downDelta > 0 ? Double(downDelta) / elapsed : 0
-                for name in Set(c.chains ?? []) {
-                    let current = speeds[name] ?? .zero
-                    speeds[name] = NodeSpeed(up: current.up + up, down: current.down + down)
-                }
-            }
-            nodeSeen = nodeSeen.filter { currentIds.contains($0.key) }
+            let seen = nodeSeen
+            let seenAt = nodeSeenAt
+            let accum = accumDate
+            let hits = ruleHitAccum
+            let proxyUp = splitProxyUp
+            let proxyDown = splitProxyDown
+            let directUp = splitDirectUp
+            let directDown = splitDirectDown
+            let groups = groupAccum
+            let nodes = nodeAccum
+            let domains = domainAccum
+            let computed = await Task.detached(priority: .userInitiated) {
+                Self.computeNodeSpeeds(
+                    snapshot: snapshot, seen: seen, seenAt: seenAt, now: Date(),
+                    accumDate: accum, ruleHits: hits,
+                    splitProxyUp: proxyUp, splitProxyDown: proxyDown,
+                    splitDirectUp: directUp, splitDirectDown: directDown,
+                    groupAccum: groups, nodeAccum: nodes, domainAccum: domains)
+            }.value
+            // Freshness: connection.watch already throws past its
+            // own 10 s max-age, but the background compute can
+            // itself take time — if the snapshot is older than
+            // 10 s by publish time, drop it (keep the last map).
+            guard Date().timeIntervalSince(readAt) < 10 else { return }
+            nodeSeen = computed.seen
+            nodeSeenAt = computed.seenAt
+            ruleHitAccum = computed.ruleHits
+            splitProxyUp = computed.splitProxyUp
+            splitProxyDown = computed.splitProxyDown
+            splitDirectUp = computed.splitDirectUp
+            splitDirectDown = computed.splitDirectDown
+            groupAccum = computed.groupAccum
+            nodeAccum = computed.nodeAccum
+            domainAccum = computed.domainAccum
             // v0.2.68 perf fix: the 1 s tick reassigns nodeSpeeds
             // every second even when nothing is flowing (VPN off /
             // idle), and every @Published fire re-renders the
             // expanded cards' speed rows. Skip the publish when
             // the map is unchanged.
-            if nodeSpeeds != speeds {
+            if let speeds = computed.speeds, nodeSpeeds != speeds {
                 nodeSpeeds = speeds
             }
         } catch {

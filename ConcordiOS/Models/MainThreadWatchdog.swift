@@ -72,8 +72,9 @@ import Foundation
 // main thread is usually the one WAITING on a lock, and the
 // thread HOLDING it is another thread entirely. Each other
 // thread is suspended only while its own state is read (PC +
-// up to 3 walked LRs), capped at 16 threads, and the export
-// labels each thread's stack separately.
+// up to 3 walked LRs), capped at 128 threads (v0.2.172: 16 was
+// too small — the 171 log showed 16 sampled plus "(more threads
+// not sampled)"), and the export labels each thread's stack separately.
 // Also new in 170: a ~250 ms "jank line" tier — the 0.27–1.45 s
 // freezes in the 169 video are all below the 2 s stall
 // threshold, so the stall lines never see the bulk of the
@@ -177,6 +178,21 @@ enum MainThreadWatchdog {
     /// comes back.
     private static func pingLoop() {
         while true {
+            // v0.2.172: foreground guard — when the app is
+            // backgrounded the process can be suspended for
+            // minutes; a ping sent then would "stall" for the
+            // whole suspension and record a bogus ~95 s jank
+            // line on return (00:17:48 on 171: ping sent
+            // 00:16:13, process suspended, not a freeze). Do not
+            // send pings while backgrounded, and abandon any
+            // ping already in flight (see `abandoned` below).
+            if !TunnelManager.shared.isAppForeground {
+                state.lock.lock()
+                state.pingPending = false
+                state.lock.unlock()
+                Thread.sleep(forTimeInterval: pingInterval)
+                continue
+            }
             let sentAt = Date()
             // v0.2.103: baseline main-thread CPU time just before
             // the ping goes out, so the stall line can report how
@@ -195,8 +211,17 @@ enum MainThreadWatchdog {
                 state.lock.unlock()
             }
             var stalled = false
+            var abandoned = false
             while true {
                 Thread.sleep(forTimeInterval: 0.1)
+                // v0.2.172: backgrounded mid-ping — abandon it
+                // (see the loop-head guard): the delay from here
+                // is suspension, not a stall, and must not be
+                // recorded as either a stall or a jank line.
+                if !TunnelManager.shared.isAppForeground {
+                    abandoned = true
+                    break
+                }
                 state.lock.lock()
                 let pending = state.pingPending
                 let sent = state.pingSentAt
@@ -207,20 +232,33 @@ enum MainThreadWatchdog {
                     break
                 }
             }
+            if abandoned {
+                state.lock.lock()
+                state.pingPending = false
+                state.lock.unlock()
+                Thread.sleep(forTimeInterval: pingInterval)
+                continue
+            }
             if stalled {
-                // v0.2.169: sample the stuck stack FIRST, before
-                // building the stall line. Sampling suspends the
-                // main thread briefly (it is already unresponsive)
-                // and must never run while state.lock is held or
-                // take it while suspended — the main thread could
-                // be parked inside noteAction holding it. The
-                // line below (lastActionDescription,
-                // cpuDescription) takes the lock, so it runs only
-                // after the sample has resumed the thread.
+                // v0.2.172: record the stall line FIRST, then
+                // sample the stack. Twice (170, and 00:14:41 on
+                // 171) the stack landed in UserDefaults but the
+                // line did not — the process was killed between
+                // the two writes, and a stack without its line
+                // is orphaned (no stall timestamp / CPU %). The
+                // line-building calls (lastActionDescription,
+                // cpuDescription) take state.lock, but that is
+                // safe here: the main thread is NOT suspended
+                // yet, so if it is parked in noteAction holding
+                // the lock it releases it in microseconds. The
+                // sample below takes the lock only briefly to
+                // read the main-thread port, BEFORE suspending
+                // (see sampleMainThreadStack) — the lock is never
+                // taken while the main thread is suspended.
+                record("main thread stalled >\(Int(stallThreshold))s (ping sent \(timeString(sentAt)); last action: \(lastActionDescription()); \(cpuDescription(cpuBefore: cpuBefore, since: sentAt)))")
                 if let stack = sampleMainThreadStack(pingSentAt: sentAt) {
                     recordStack(stack)
                 }
-                record("main thread stalled >\(Int(stallThreshold))s (ping sent \(timeString(sentAt)); last action: \(lastActionDescription()); \(cpuDescription(cpuBefore: cpuBefore, since: sentAt)))")
                 while true {
                     Thread.sleep(forTimeInterval: 0.5)
                     state.lock.lock()
@@ -307,9 +345,12 @@ enum MainThreadWatchdog {
         guard let thread else { return nil }
         guard thread_suspend(thread) == KERN_SUCCESS else { return nil }
         defer { thread_resume(thread) }
-        guard let addresses = threadStackAddresses(thread) else { return nil }
+        guard let stack = threadStackAddresses(thread) else { return nil }
         var lines: [String] = ["[\(timeString(Date()))] main-thread stack at stall (ping sent \(timeString(pingSentAt))):"]
-        for (index, address) in addresses.enumerated() {
+        // v0.2.172: the raw frame pointer and how far the walk
+        // got (see threadStackAddresses).
+        lines.append("  fp=0x\(String(stack.rawFP, radix: 16)) walked=\(stack.walkedSteps) frames")
+        for (index, address) in stack.addresses.enumerated() {
             lines.append("  #\(index) \(symbolicated(address))")
         }
         // v0.2.171: also sample the other threads — the main
@@ -335,7 +376,11 @@ enum MainThreadWatchdog {
     /// truncation with a trailing 0 record. Returns the
     /// formatted lines, or nil when nothing was sampled.
     private static func sampleOtherThreadStacks(excluding mainThread: thread_t) -> [String]? {
-        let maxThreads = 16
+        // v0.2.172: 16 was too small — the 171 log showed 16
+        // sampled plus "(more threads not sampled)". 128 covers
+        // any realistic process (buffer 128*6+1 values); the
+        // trailing-0 sentinel still reports if it ever truncates.
+        let maxThreads = 128
         let maxFrames = 4
         // Per thread the C helper writes [count, pc, lr...]:
         // at most 1 + 1 + 4 values; +1 for the truncation
@@ -384,7 +429,12 @@ enum MainThreadWatchdog {
     /// x86_64 has no link register in the state, so only __rip
     /// plus the walk (rbp chain) is reported. The thread must
     /// already be suspended by the caller.
-    private static func threadStackAddresses(_ thread: thread_t) -> [UInt64]? {
+    /// Returns the stuck addresses plus the raw frame pointer
+    /// and how far the walk got (v0.2.172): when the walk dies
+    /// after 1 frame the fp tells whether a chain was even there
+    /// (0 = no frame pointer kept by the stuck frame — Swift's
+    /// optimiser often omits it).
+    private static func threadStackAddresses(_ thread: thread_t) -> (addresses: [UInt64], rawFP: UInt64, walkedSteps: Int)? {
 #if arch(arm64)
         var tstate = arm_thread_state64_t()
         var count = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<integer_t>.size)
@@ -406,12 +456,14 @@ enum MainThreadWatchdog {
         // behaviour: [PC, LR], with the LR stripped in C
         // first — 169's unstripped LR dladdr'd to garbage
         // (0xe3e1d0192f373a8 → +0xe3e1d00003c33a8).
+        var walkedSteps = 0
         if let walked = walkFramePointers(fp: tstate.__fp, maxFrames: 8), !walked.isEmpty {
             addresses.append(contentsOf: walked)
+            walkedSteps = walked.count
         } else if tstate.__lr != 0 {
             addresses.append(concord_ptrauth_strip_lr(tstate.__lr))
         }
-        return addresses
+        return (addresses, tstate.__fp, walkedSteps)
 #elseif arch(x86_64)
         var tstate = x86_thread_state64_t()
         var count = mach_msg_type_number_t(MemoryLayout<x86_thread_state64_t>.size / MemoryLayout<integer_t>.size)
@@ -422,10 +474,12 @@ enum MainThreadWatchdog {
         }
         guard result == KERN_SUCCESS else { return nil }
         var addresses: [UInt64] = [tstate.__rip]
+        var walkedSteps = 0
         if let walked = walkFramePointers(fp: tstate.__rbp, maxFrames: 8) {
             addresses.append(contentsOf: walked)
+            walkedSteps = walked.count
         }
-        return addresses
+        return (addresses, tstate.__rbp, walkedSteps)
 #else
         return nil
 #endif

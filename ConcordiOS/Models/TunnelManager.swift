@@ -135,6 +135,16 @@ final class TunnelManager: ObservableObject {
     /// probe that fails across a network switch must not spend
     /// the one auto-restart on a merely flapping tunnel.
     private var lastTunnelStatusChangeAt: Date?
+    /// v0.2.172: generation counter for the async status publish
+    /// (see the observer below). The observer only does cheap
+    /// synchronous bookkeeping and hands the transition to ONE
+    /// MainActor Task; if two flips land in one runloop, only
+    /// the newest Task publishes — a stale Task sees a mismatched
+    /// generation (and a live status that already moved on) and
+    /// skips itself, so a late .connecting can never overwrite a
+    /// newer .connected. Plain Int, touched only on the main
+    /// queue / MainActor, never from a background thread.
+    private var statusPublishGeneration = 0
     /// The in-flight zombie probe, so stop() / a new manual start
     /// can cancel it and a stale probe can never restart a VPN the
     /// user already stopped.
@@ -205,79 +215,123 @@ final class TunnelManager: ObservableObject {
                   (connection.manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.providerBundleID else { return }
             let old = self.status
             let new = connection.status
+            // v0.2.172: cheap synchronous bookkeeping ONLY here —
+            // no Combine publish in the observer. The main thread
+            // was deadlocking inside Combine (168–171: BLOCK in
+            // __ulock_wait2, Combine+0x124c8, no lock holder on
+            // any other thread — a re-entrant send, the main
+            // thread waiting on its own lock). A send can only
+            // nest inside another send if a publish happens
+            // synchronously inside a notification callback, so
+            // every @Published write now goes through ONE
+            // MainActor Task below; the observer only records the
+            // flip and hands it over. The value and the order are
+            // unchanged — the publish just lands one runloop later.
             if new != old {
                 self.lastTunnelStatusChangeAt = Date()
             }
-            self.status = new
-            if new == .connected {
-                self.lastError = nil
-                self.pendingStartFailureMessage = nil
-                self.lastSystemDisconnectError = nil
-                self.unexpectedDisconnect = false
-                self.reachedConnectedThisStart = true
-                self.connectedAt = Date()
-                // Config B1: the extension may have written
-                // tun-restart-needed.json while this tunnel was
-                // coming up (or during a previous run) — re-read it
-                // on every connect so the Dashboard banner shows
-                // without waiting for a pull-refresh.
-                // v0.2.169: fire-and-forget — the read runs on a
-                // background Task (see checkTunRestartNeeded), so
-                // this main-queue observer never parks on disk I/O.
-                Task { @MainActor [weak self] in await self?.checkTunRestartNeeded() }
-                // v0.2.101 (Issue 3): the tunnel is up — the
-                // in-app core must not keep running alongside the
-                // extension core (two Tokio runtimes = heat).
-                // startTunnel() already stops it, but an On-Demand
-                // / system reconnect never passes through
-                // startTunnel, so stop it on every connect. A
-                // no-op when it is not running (AppCore.stop()
-                // returns early then).
-                Task { await AppCore.shared.stop() }
-                // v0.2.101 (Issue 1): re-run the zombie probe on
-                // every connect, not only after startTunnel() — an
-                // On-Demand reconnect boots a fresh extension core
-                // (possibly with a system-minted startupID) that
-                // the app never validated. launchZombieProbe
-                // cancels any probe already running, so the
-                // startTunnel() call just restarts this one.
-                Task { @MainActor [weak self] in self?.launchZombieProbe() }
-                // v0.2.168: adopt a Settings On-Demand change made
-                // while the tunnel was up (see
-                // syncOnDemandFromManager).
-                Task { @MainActor [weak self] in await self?.syncOnDemandFromManager() }
-                return
-            }
-            if new == .disconnected,
-               old == .connected || old == .connecting || old == .reasserting,
-               !self.userInitiatedStop {
-                self.captureLastDisconnectError()
-                self.unexpectedDisconnect = true
-                if old == .connecting, !self.reachedConnectedThisStart {
-                    // FAILED START (never reached .connected): the
-                    // extension's startTunnel failed. Do NOT let
-                    // On-Demand restart it — suspend the rules and
-                    // surface the diagnostic instead of looping.
-                    // D1/D6: a confirmTunnelUp() timeout already named
-                    // the reason — prefer it over the generic fallback
-                    // (and over a stale diagnostic from an older run).
-                    if let pending = self.pendingStartFailureMessage {
-                        self.pendingStartFailureMessage = nil
-                        self.lastError = pending
-                    } else {
-                        self.lastError = self.lastStartupDiagnostic()
-                            ?? "VPN 启动失败（扩展未完成启动）"
-                    }
-                    Task { await OnDemandStore.shared.suspendRules() }
-                } else if old == .connected {
-                    // A drop from a running tunnel: count rapid
-                    // drops for the crash loop (see above).
-                    self.noteRapidDropIfNeeded()
-                }
+            self.statusPublishGeneration += 1
+            let generation = self.statusPublishGeneration
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.statusPublishGeneration else { return }
+                // The live status already moved past `new`: a newer
+                // notification owns this transition, skip. (When
+                // the manager is not loaded yet there is nothing
+                // to re-read — trust the notification instead.)
+                if let live = self.manager?.connection.status, live != new { return }
+                self.publishTunnelStatus(old: old, new: new)
             }
         }
         Task { try? await self.prepare() }
         startAppCoreIdleShutdownPoller()
+    }
+
+    /// v0.2.172: the status transition handler — ALL @Published
+    /// writes for a tunnel status change happen here, on the
+    /// MainActor, from the single Task the observer schedules
+    /// (see above). Never call it synchronously from a
+    /// notification callback: a Combine send nested inside
+    /// another send is the 168–171 deadlock. The four
+    /// .connected follow-ups keep their original order and run
+    /// after the status write; they were four concurrent
+    /// fire-and-forget Tasks before, now they await in turn
+    /// inside this one Task (each is fast or a no-op when idle:
+    /// checkTunRestartNeeded is one file read, AppCore.stop
+    /// returns at once when the in-app core is down,
+    /// launchZombieProbe only arms a Task, syncOnDemandFromManager
+    /// is one preferences read). The .disconnected branch moved
+    /// here too — it also wrote @Published flags synchronously
+    /// (unexpectedDisconnect / lastError) and did a synchronous
+    /// file read (lastStartupDiagnostic) in the observer.
+    @MainActor
+    private func publishTunnelStatus(old: NEVPNStatus, new: NEVPNStatus) {
+        self.status = new
+        if new == .connected {
+            self.lastError = nil
+            self.pendingStartFailureMessage = nil
+            self.lastSystemDisconnectError = nil
+            self.unexpectedDisconnect = false
+            self.reachedConnectedThisStart = true
+            self.connectedAt = Date()
+            // Config B1: the extension may have written
+            // tun-restart-needed.json while this tunnel was
+            // coming up (or during a previous run) — re-read it
+            // on every connect so the Dashboard banner shows
+            // without waiting for a pull-refresh.
+            // v0.2.169: the read runs on a background Task (see
+            // checkTunRestartNeeded), so this publish never
+            // parks on disk I/O.
+            await self.checkTunRestartNeeded()
+            // v0.2.101 (Issue 3): the tunnel is up — the
+            // in-app core must not keep running alongside the
+            // extension core (two Tokio runtimes = heat).
+            // startTunnel() already stops it, but an On-Demand
+            // / system reconnect never passes through
+            // startTunnel, so stop it on every connect. A
+            // no-op when it is not running (AppCore.stop()
+            // returns early then).
+            await AppCore.shared.stop()
+            // v0.2.101 (Issue 1): re-run the zombie probe on
+            // every connect, not only after startTunnel() — an
+            // On-Demand reconnect boots a fresh extension core
+            // (possibly with a system-minted startupID) that
+            // the app never validated. launchZombieProbe
+            // cancels any probe already running, so the
+            // startTunnel() call just restarts this one.
+            self.launchZombieProbe()
+            // v0.2.168: adopt a Settings On-Demand change made
+            // while the tunnel was up (see
+            // syncOnDemandFromManager).
+            await self.syncOnDemandFromManager()
+            return
+        }
+        if new == .disconnected,
+           old == .connected || old == .connecting || old == .reasserting,
+           !self.userInitiatedStop {
+            self.captureLastDisconnectError()
+            self.unexpectedDisconnect = true
+            if old == .connecting, !self.reachedConnectedThisStart {
+                // FAILED START (never reached .connected): the
+                // extension's startTunnel failed. Do NOT let
+                // On-Demand restart it — suspend the rules and
+                // surface the diagnostic instead of looping.
+                // D1/D6: a confirmTunnelUp() timeout already named
+                // the reason — prefer it over the generic fallback
+                // (and over a stale diagnostic from an older run).
+                if let pending = self.pendingStartFailureMessage {
+                    self.pendingStartFailureMessage = nil
+                    self.lastError = pending
+                } else {
+                    self.lastError = self.lastStartupDiagnostic()
+                        ?? "VPN 启动失败（扩展未完成启动）"
+                }
+                Task { await OnDemandStore.shared.suspendRules() }
+            } else if old == .connected {
+                // A drop from a running tunnel: count rapid
+                // drops for the crash loop (see above).
+                self.noteRapidDropIfNeeded()
+            }
+        }
     }
 
     /// Crash-loop bookkeeping, called on a connected -> disconnected

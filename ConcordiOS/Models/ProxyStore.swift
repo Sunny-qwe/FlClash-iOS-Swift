@@ -697,7 +697,15 @@ final class ProxyStore: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] status in
                 guard let self, self.client.mode == .live else { return }
-                self.isRunning = status == .connected || status == .connecting || status == .reasserting
+                // v0.2.172: async delivery — the isRunning publish
+                // must never nest inside another Combine send
+                // (the 168–171 main-thread Combine lock deadlock:
+                // a send inside a send waits on its own lock).
+                // The value and the order are unchanged; the
+                // publish just lands one runloop later, and the
+                // Dashboard .onChange fires then.
+                let running = status == .connected || status == .connecting || status == .reasserting
+                Task { @MainActor [weak self] in self?.isRunning = running }
                 // Audit A1: the tunnel just came up — apply any
                 // selections made while it was off. They sit in
                 // UserDefaults until now; no view refreshes on
