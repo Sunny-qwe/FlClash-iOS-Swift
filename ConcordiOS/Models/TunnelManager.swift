@@ -239,7 +239,7 @@ final class TunnelManager: ObservableObject {
                 // the manager is not loaded yet there is nothing
                 // to re-read — trust the notification instead.)
                 if let live = self.manager?.connection.status, live != new { return }
-                self.publishTunnelStatus(old: old, new: new)
+                await self.publishTunnelStatus(old: old, new: new)
             }
         }
         Task { try? await self.prepare() }
@@ -264,7 +264,7 @@ final class TunnelManager: ObservableObject {
     /// (unexpectedDisconnect / lastError) and did a synchronous
     /// file read (lastStartupDiagnostic) in the observer.
     @MainActor
-    private func publishTunnelStatus(old: NEVPNStatus, new: NEVPNStatus) {
+    private func publishTunnelStatus(old: NEVPNStatus, new: NEVPNStatus) async {
         self.status = new
         if new == .connected {
             self.lastError = nil
