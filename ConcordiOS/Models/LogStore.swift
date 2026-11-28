@@ -68,6 +68,27 @@ final class LogStore: ObservableObject {
             }
             sections.append("== 核心日志 ==\n" + lines.joined(separator: "\n"))
         }
+        // VPN diagnostics (v0.2.170): the extension's diagnostic
+        // snapshots — vpn-startup.json and vpn-diagnostics.json
+        // (stage / packets / memoryMB / peakMemoryMB) — read
+        // fresh from the App Group at export time. v0.2.169
+        // wrote memoryMB into the file and into
+        // readVpnDiagnosticLogs(), but fullExportText never
+        // included those rows (they only ever rendered on the
+        // Logs page), so the 169 export had no memory numbers
+        // at all — the 215814 export proved it (grep memoryMB
+        // → zero hits). Reading fresh here (not the @Published
+        // property) keeps the numbers current even if the Logs
+        // page was not just refreshed.
+        let vpnRows = Self.readVpnDiagnosticLogs()
+        if vpnRows.isEmpty {
+            sections.append("== VPN 诊断 ==\n（暂无 VPN 诊断记录）")
+        } else {
+            let lines = vpnRows.map {
+                "[\(Self.fullTimestamp($0.time))] [\($0.level.uppercased())] \($0.text)"
+            }
+            sections.append("== VPN 诊断 ==\n" + lines.joined(separator: "\n"))
+        }
         if warnings.isEmpty {
             sections.append("== 核心警告 ==\n（无）")
         } else {
@@ -94,6 +115,12 @@ final class LogStore: ObservableObject {
             watchdogText += "\n" + stack
         }
         sections.append("== 主线程卡死诊断 ==\n" + watchdogText)
+        // Main-thread jank lines (v0.2.170): pongs slower than
+        // ~250 ms — the 0.27–1.45 s freezes in the 169 video
+        // never reach the 2 s stall threshold, so they are
+        // invisible to the section above. Separate buffer, so
+        // jank lines can never push stall lines out.
+        sections.append("== 主线程卡顿诊断 ==\n" + (MainThreadWatchdog.lastJankText() ?? "暂无记录（尚未检测到主线程卡顿）"))
         // Proxy group tap diagnostics (v0.2.119 FIX 2): one tap's
         // "button fired" + "toggled" lines, so an untappable group
         // card ships its proof in the export. Always present.

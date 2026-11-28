@@ -31,6 +31,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+/* v0.2.170: task_t for the watchdog's frame-pointer walk below
+ * (MainThreadStackWalk.c). The extension's copy of this header
+ * (PacketTunnel/ConcordFFI.h) does not have it — the watchdog
+ * runs in the app process only. */
+#include <mach/mach.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,6 +84,25 @@ int32_t concord_ios_packet_read(uint64_t handle, uint8_t *buf, size_t cap);
 /* Drops a packet channel. A runner that already took the device is
  * unaffected. */
 void concord_ios_packet_channel_close(uint64_t handle);
+
+/* Frame-pointer backtrace for the main-thread watchdog (v0.2.170).
+ * Implemented in Models/MainThreadStackWalk.c (app target only).
+ * The watchdog suspends the main thread on a stall and reads its
+ * PC + LR with thread_get_state; Swift cannot strip the PAC from
+ * the LR (ptrauth_strip is not importable in Swift) nor read the
+ * thread's stack (vm_read_overwritten is not importable in Swift),
+ * so both live here. See MainThreadStackWalk.c for the contract:
+ * concord_ptrauth_strip_lr strips the PAC from one return
+ * address; concord_stack_walk_fp walks the frame-pointer chain
+ * starting at fp (the suspended thread's __fp on arm64, __rbp on
+ * x86_64) through `task` (mach_task_self_() in-process) and
+ * writes up to max_frames PAC-stripped return addresses into
+ * out, current frame first, returning how many were written
+ * (0 = nothing readable; the Swift caller falls back to
+ * [PC, LR]). */
+uint64_t concord_ptrauth_strip_lr(uint64_t address);
+int32_t concord_stack_walk_fp(task_t task, uint64_t fp, uint64_t *out,
+                              int32_t max_frames);
 
 #ifdef __cplusplus
 }

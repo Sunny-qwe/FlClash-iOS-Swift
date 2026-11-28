@@ -39,6 +39,25 @@ import Foundation
 // without a stack, never a crash. The stack is stored under its
 // own key (latest stall only) and appended to the same export
 // section as the stall lines.
+//
+// v0.2.170: the stack goes deeper, and the LR is PAC-stripped.
+// 169's stack had two frames, both in libswiftCore, and the LR
+// was an unstripped arm64e PAC pointer (0xe3e1d0192f373a8) that
+// dladdr resolved to garbage — it could not name the stuck
+// call. The frame-pointer walk needs vm_read_overwritten and
+// the strip needs ptrauth_strip, neither of which Swift can
+// call, so both live in a small C helper
+// (Models/MainThreadStackWalk.c, via the bridging header).
+// The walk returns up to 8 PAC-stripped return addresses;
+// the first is the current frame's LR (= __lr, stripped).
+// Also new in 170: a ~250 ms "jank line" tier — the 0.27–1.45 s
+// freezes in the 169 video are all below the 2 s stall
+// threshold, so the stall lines never see the bulk of the
+// jank — in its own 16-line buffer, so jank lines can never
+// push stall lines out of their 32-line buffer. And the ping
+// loop runs at .utility instead of .background: two stall
+// lines showed detection delays of 14 s and 71 s, meaning the
+// background-QoS thread itself was starved.
 
 enum MainThreadWatchdog {
     private static let storageKey = "concord.mainThreadWatchdog"
@@ -47,9 +66,15 @@ enum MainThreadWatchdog {
     /// keeps the one stack that belongs to the newest stall.
     private static let stackStorageKey = "concord.mainThreadWatchdog.stack"
     private static let maxLines = 32
-    /// Ping interval and stall threshold.
+    /// Jank lines (v0.2.170): pongs slower than ~250 ms, in
+    /// their own buffer so they can never push stall lines
+    /// out of the 32-line buffer above.
+    private static let jankStorageKey = "concord.mainThreadWatchdog.jank"
+    private static let maxJankLines = 16
+    /// Ping interval, stall threshold, and jank threshold.
     private static let pingInterval: TimeInterval = 0.5
     private static let stallThreshold: TimeInterval = 2.0
+    private static let jankThreshold: TimeInterval = 0.25
 
     /// Mutable state, guarded by its own lock: the ping loop runs
     /// on a background thread while start / noteAction run on the
@@ -97,7 +122,10 @@ enum MainThreadWatchdog {
                 state.lock.unlock()
             }
         }
-        DispatchQueue.global(qos: .background).async {
+        // v0.2.170: .utility, not .background — two stall lines
+        // showed detection delays of 14 s and 71 s, i.e. the
+        // background-QoS ping thread itself was starved.
+        DispatchQueue.global(qos: .utility).async {
             pingLoop()
         }
     }
@@ -177,6 +205,17 @@ enum MainThreadWatchdog {
                     if !pending { break }
                 }
                 record("main thread recovered at \(timeString(Date()))")
+            } else {
+                // v0.2.170: jank line — the pong came back, but
+                // late. The 0.27–1.45 s freezes in the 169 video
+                // are all below the 2 s stall threshold, so the
+                // stall lines never see the bulk of the jank. A
+                // pong slower than ~250 ms gets one line
+                // (delay + last action); no suspend, no sampling.
+                let delay = Date().timeIntervalSince(sentAt)
+                if delay > jankThreshold {
+                    recordJank("main thread jank \(Int(delay * 1000))ms (ping sent \(timeString(sentAt)); last action: \(lastActionDescription()))")
+                }
             }
             Thread.sleep(forTimeInterval: pingInterval)
         }
@@ -222,18 +261,21 @@ enum MainThreadWatchdog {
         return String(format: "main thread CPU %.0f%% during stall", percent)
     }
 
-    // MARK: - Stack sampling (v0.2.169)
+    // MARK: - Stack sampling (v0.2.169, deepened v0.2.170)
 
     /// Suspends the main thread, reads its PC and link register
-    /// with thread_get_state, resolves both addresses to
-    /// image+offset with dladdr, and resumes the thread. Called
+    /// with thread_get_state plus the frame-pointer chain via
+    /// the C helper, resolves every address to image+offset
+    /// with dladdr, and resumes the thread. Called
     /// only from the ping loop after a stall is detected, with
     /// no lock held. Returns nil when the port is not captured
     /// or any Mach step fails — the caller then records the
     /// stall line without a stack. The suspend is brief (one
-    /// state read) and always paired with a resume via defer,
-    /// so even a false-positive stall (app backgrounded) costs
-    /// the main thread a sub-millisecond pause at most.
+    /// state read plus a short frame-pointer walk, a few
+    /// microseconds of reads) and always paired with a resume
+    /// via defer, so even a false-positive stall (app
+    /// backgrounded) costs the main thread a sub-millisecond
+    /// pause at most.
     private static func sampleMainThreadStack(pingSentAt: Date) -> String? {
         state.lock.lock()
         let thread = state.mainThread
@@ -250,12 +292,13 @@ enum MainThreadWatchdog {
     }
 
     /// The main thread's PC and link register, straight out of
-    /// the thread state — no frame-pointer walk (the
-    /// vm_read_overwritten it needed is not importable in
-    /// Swift). arm64: __pc is the stuck instruction, __lr is
-    /// its caller. x86_64 has no link register in the state,
-    /// so only __rip is reported. The thread must already be
-    /// suspended by the caller.
+    /// the thread state, plus the frame-pointer chain walked by
+    /// the C helper (v0.2.170). arm64: __pc is the stuck
+    /// instruction, __lr is its caller; the walk (x29 chain)
+    /// returns the deeper return addresses, current frame first.
+    /// x86_64 has no link register in the state, so only __rip
+    /// plus the walk (rbp chain) is reported. The thread must
+    /// already be suspended by the caller.
     private static func threadStackAddresses(_ thread: thread_t) -> [UInt64]? {
 #if arch(arm64)
         var tstate = arm_thread_state64_t()
@@ -267,9 +310,21 @@ enum MainThreadWatchdog {
         }
         guard result == KERN_SUCCESS else { return nil }
         var addresses: [UInt64] = [tstate.__pc]
-        // The link register is the current frame's return
-        // address.
-        if tstate.__lr != 0 { addresses.append(tstate.__lr) }
+        // v0.2.170: the C helper walks the frame-pointer chain
+        // (Swift cannot call vm_read_overwritten) and strips
+        // the PAC from every LR (Swift cannot call
+        // ptrauth_strip). The walk's first address is the
+        // current frame's LR — the same value as __lr, already
+        // stripped. When the walk finds nothing (no frame
+        // pointer, unreadable stack), fall back to the 169
+        // behaviour: [PC, LR], with the LR stripped in C
+        // first — 169's unstripped LR dladdr'd to garbage
+        // (0xe3e1d0192f373a8 → +0xe3e1d00003c33a8).
+        if let walked = walkFramePointers(fp: tstate.__fp, maxFrames: 8), !walked.isEmpty {
+            addresses.append(contentsOf: walked)
+        } else if tstate.__lr != 0 {
+            addresses.append(concord_ptrauth_strip_lr(tstate.__lr))
+        }
         return addresses
 #elseif arch(x86_64)
         var tstate = x86_thread_state64_t()
@@ -280,10 +335,33 @@ enum MainThreadWatchdog {
             }
         }
         guard result == KERN_SUCCESS else { return nil }
-        return [tstate.__rip]
+        var addresses: [UInt64] = [tstate.__rip]
+        if let walked = walkFramePointers(fp: tstate.__rbp, maxFrames: 8) {
+            addresses.append(contentsOf: walked)
+        }
+        return addresses
 #else
         return nil
 #endif
+    }
+
+    /// Walks the suspended thread's frame-pointer chain through
+    /// the C helper (v0.2.170). Returns the PAC-stripped return
+    /// addresses, current frame first, up to maxFrames; nil when
+    /// the walk finds nothing. The task port is mach_task_self_()
+    /// (same process, so the C helper can read the stack with
+    /// vm_read_overwritten); one send right per stall is the
+    /// same pattern PacketTunnelProvider already uses per
+    /// diagnostics write.
+    private static func walkFramePointers(fp: UInt64, maxFrames: Int) -> [UInt64]? {
+        guard fp != 0 else { return nil }
+        var buffer = [UInt64](repeating: 0, count: maxFrames)
+        let count = buffer.withUnsafeMutableBufferPointer { ptr -> Int32 in
+            guard let base = ptr.baseAddress else { return 0 }
+            return concord_stack_walk_fp(mach_task_self_(), fp, base, Int32(maxFrames))
+        }
+        guard count > 0 else { return nil }
+        return Array(buffer.prefix(Int(count)))
     }
 
     /// "0x1a2b3c4 FlClash+0x12345 (symbol+0x10)" — the image
@@ -324,6 +402,19 @@ enum MainThreadWatchdog {
         UserDefaults.standard.set(lines.joined(separator: "\n"), forKey: storageKey)
     }
 
+    /// Appends one jank line (last maxJankLines kept), same
+    /// pattern as record() but its own key — jank lines can
+    /// never push stall lines out of their buffer.
+    private static func recordJank(_ line: String) {
+        var lines = UserDefaults.standard.string(forKey: jankStorageKey)
+            .map { $0.split(separator: "\n").map(String.init) } ?? []
+        lines.append("[\(timeString(Date()))] \(line)")
+        if lines.count > maxJankLines {
+            lines.removeFirst(lines.count - maxJankLines)
+        }
+        UserDefaults.standard.set(lines.joined(separator: "\n"), forKey: jankStorageKey)
+    }
+
     /// Stores the latest sampled stack (overwrites the previous
     /// one); the stall lines above keep the history, this key
     /// keeps the stack that belongs to the newest stall.
@@ -333,6 +424,13 @@ enum MainThreadWatchdog {
 
     static func lastDiagnosticText() -> String? {
         guard let text = UserDefaults.standard.string(forKey: storageKey),
+              !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// The jank lines (pongs slower than ~250 ms), if any.
+    static func lastJankText() -> String? {
+        guard let text = UserDefaults.standard.string(forKey: jankStorageKey),
               !text.isEmpty else { return nil }
         return text
     }
