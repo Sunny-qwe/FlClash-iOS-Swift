@@ -1,4 +1,5 @@
 import Foundation
+import os // v0.2.179 (S3): OSAllocatedUnfairLock lives in the os module — Foundation alone does not bring it into scope (CI #436: "cannot find 'OSAllocatedUnfairLock' in scope").
 
 // MARK: - Main-thread watchdog (v0.2.102, CPU sampling v0.2.103, stack sampling v0.2.169)
 //
