@@ -123,6 +123,23 @@ struct DeveloperView: View {
                     devButtonRow("实时状态卡片测试") {
                         showLiveStatusTest = true
                     }
+                    UpstreamDivider(leading: 16)
+                    // v0.2.181 (E3): manual watchdog sampling —
+                    // proves the sampler is alive without waiting
+                    // for a freeze. Runs on a background thread
+                    // (the sampler suspends the main thread, so a
+                    // main-thread call would suspend the caller
+                    // itself); the sampled stack lands in `message`
+                    // below, same display as the logs test.
+                    devButtonRow("看门狗手动采样（验证采样器）") {
+                        message = "采样中…"
+                        DispatchQueue.global(qos: .utility).async {
+                            let text = MainThreadWatchdog.manualSample()
+                            DispatchQueue.main.async {
+                                message = text ?? "采样失败或正在进行（原因见日志导出「看门狗采样追踪」）"
+                            }
+                        }
+                    }
                 }
                 // v0.2.153: the MITM memory-pressure control is back
                 // (cut in v0.2.141 with the Settings developer

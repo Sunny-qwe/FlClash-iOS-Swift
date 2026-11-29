@@ -2912,8 +2912,7 @@ final class ProfileStore: ObservableObject {
         let tunnelRunning = TunnelManager.shared.isRunning
         // 1. Validate with the core while it is reachable. A parse error
         // aborts the switch before the broken file replaces the active
-        // config. When the tunnel is stopped the core is unreachable;
-        // the extension validates again at the next VPN start.
+        // config.
         if client.mode == .live, tunnelRunning {
             do {
                 let issues = try await client.configValidate(profilePath: absolutePath)
@@ -2926,6 +2925,37 @@ final class ProfileStore: ObservableObject {
             } catch {
                 // Validation unavailable (core busy, IPC hiccup): proceed
                 // — config.apply below reports the real error, if any.
+            }
+        } else if client.mode == .live, !tunnelRunning {
+            // v0.2.181 (D4): the R2 gap — when the tunnel is
+            // stopped the branch above never ran, so a rejected
+            // config was written straight into the shared file
+            // (177: the file the core rejected at 14:37:28 stayed
+            // in place, and the next start read it again). Validate
+            // with the app-side core instead: ensureValidationSession
+            // opens a bare session (hello + init, NO config.apply /
+            // engine.start), so the check parses the file without
+            // running it; the session stays up afterwards (the
+            // repair-all loop's established pattern — the next
+            // ensureStarted restarts it on the new config, and
+            // AppCore.stop() on connect stops it). A rejected
+            // config aborts the switch BEFORE the shared file is
+            // written (step 2 below). When validation itself is
+            // unavailable (the app core cannot boot), proceed as
+            // before — the extension validates again at the next
+            // VPN start.
+            do {
+                try await AppCore.shared.ensureValidationSession()
+                let issues = try await AppCore.shared.configValidate(profilePath: absolutePath)
+                if !issues.isEmpty {
+                    validationIssues = issues
+                    lastError = "配置校验未通过：\(issues[0].message)"
+                    return
+                }
+                validationIssues = []
+            } catch {
+                // Validation unavailable: proceed — the extension
+                // validates again at the next VPN start.
             }
         }
         // v0.2.178 (R2): remember what the shared file held

@@ -155,6 +155,20 @@ enum MainThreadWatchdog {
         var stage = ""
         var lines: [String] = []
         var aborted = false
+        /// v0.2.181 (E3): a sample is in flight (set at entry of
+        /// sampleMainThreadStack, cleared on every exit via defer)
+        /// — a manual sample and a stall sample must never run
+        /// concurrently: both suspend the main thread, and a
+        /// second suspend/resume pair would corrupt the first
+        /// sample's resume accounting.
+        var sampling = false
+        /// v0.2.181 (E4): the graded failure of the latest
+        /// sample (nil = it succeeded). Set at each failure
+        /// exit and by the 5 s rescue on timeout; the ping loop
+        /// records it into the stall lines after the sample
+        /// returns, so a sampler failure is visible in the
+        /// export's stall section, not only in the trace file.
+        var failure: String?
     }
     private static let stageState = OSAllocatedUnfairLock(initialState: SampleStageState())
 
@@ -179,6 +193,32 @@ enum MainThreadWatchdog {
             $0.stage = "start"
             $0.lines = []
             $0.aborted = false
+            $0.failure = nil
+        }
+    }
+
+    /// v0.2.181 (E2): the app version, stamped on every
+    /// stall/jank/trace line so an export names the build it
+    /// came from (the 179 freeze could not be attributed to
+    /// 178 or 179 — no version appeared in any log record).
+    private static var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+    }
+
+    /// v0.2.181 (E4): records the graded failure of the
+    /// current sample (stage lock — the rescue thread sets
+    /// this too, never state.lock).
+    private static func setSampleFailure(_ failure: String) {
+        stageState.withLock { $0.failure = failure }
+    }
+
+    /// Reads and clears the latest sample failure (for the
+    /// ping loop to record into the stall lines).
+    private static func takeSampleFailure() -> String? {
+        stageState.withLock {
+            let failure = $0.failure
+            $0.failure = nil
+            return failure
         }
     }
 
@@ -223,6 +263,17 @@ enum MainThreadWatchdog {
         // background-QoS ping thread itself was starved.
         DispatchQueue.global(qos: .utility).async {
             pingLoop()
+        }
+        // v0.2.181 (E1): startup probe — the trace file's first
+        // line carries the version + pid, and a failed open/write
+        // is reported (with errno) instead of silently dropped:
+        // a trace file the app cannot write is itself evidence,
+        // and the 178/179 sampler failures proved a silent
+        // write path hides exactly the failures that matter.
+        // record() is safe here (main thread, launch — nothing
+        // suspended yet).
+        if let probeErrno = appendSamplingTrace("watchdog started v\(appVersion) pid \(ProcessInfo.processInfo.processIdentifier)") {
+            record("watchdog trace file unavailable at startup (errno \(probeErrno)) — sampling stages will not be on disk")
         }
     }
 
@@ -356,6 +407,15 @@ enum MainThreadWatchdog {
                 if let stack = sampleMainThreadStack(pingSentAt: sentAt) {
                     recordStack(stack)
                 }
+                // v0.2.181 (E4): a failed sample is reported in
+                // the stall lines (graded), so the export shows
+                // WHY there is no stack — a missing stack with no
+                // reason was the 178/179 failure mode. The main
+                // thread is resumed by now (or force-resumed by
+                // the rescue), so record() is safe here.
+                if let failure = takeSampleFailure() {
+                    record("watchdog sampling failed [\(failure)]")
+                }
                 state.lock.lock()
                 let mainPort = state.mainThread
                 state.lock.unlock()
@@ -476,17 +536,51 @@ enum MainThreadWatchdog {
     /// the first line in the file ("sampling started") is
     /// written before any Mach call, and "sampling done"
     /// (with a reason) at every exit.
-    private static func sampleMainThreadStack(pingSentAt: Date) -> String? {
+    /// v0.2.181 (E3): manual sampling trigger — runs the sampler
+    /// once outside a stall, from the Developer page test section,
+    /// so the sampler can be proven alive without waiting for a
+    /// freeze. MUST be called from a BACKGROUND thread: the
+    /// sampler suspends the main thread, so calling it from the
+    /// main thread would suspend the caller itself. Returns the
+    /// sampled stack text, or nil when the sample failed or one
+    /// is already running (the reason is in the trace file and,
+    /// for a failure, in the export's stall lines via E4).
+    static func manualSample() -> String? {
+        sampleMainThreadStack(pingSentAt: Date(), manual: true)
+    }
+
+    private static func sampleMainThreadStack(pingSentAt: Date, manual: Bool = false) -> String? {
+        // v0.2.181 (E3): never run two samples concurrently — both
+        // suspend the main thread, and a second suspend/resume
+        // pair would corrupt the first sample's resume
+        // accounting. The stage lock is a userspace unfair lock
+        // the main thread never holds, so taking it here cannot
+        // block on the suspended main thread (unlike state.lock
+        // in the 178 diagnosis — the sampler must not share a
+        // lock with its victim).
+        let alreadySampling = stageState.withLock { state in
+            if state.sampling { return true }
+            state.sampling = true
+            return false
+        }
+        guard !alreadySampling else {
+            appendSamplingTrace("sampling skipped: another sample is already running")
+            return nil
+        }
+        defer { stageState.withLock { $0.sampling = false } }
         // v0.2.179 (S4): the sampler's own first words go to
         // the FILE before any Mach call, any lock, any dladdr —
         // if the sampler dies on its first step, the export
         // still proves it started, and the last stage line in
         // the file names where it died.
-        appendSamplingTrace("sampling started (ping sent \(timeString(pingSentAt)))")
+        appendSamplingTrace(manual ? "manual sampling started (Developer page test)" : "sampling started (ping sent \(timeString(pingSentAt)))")
         state.lock.lock()
         let thread = state.mainThread
         state.lock.unlock()
         guard let thread else {
+            // v0.2.181 (E4): graded failure — the sampler never
+            // got a thread to sample.
+            setSampleFailure("no-port: no main thread port captured at start()")
             appendSamplingTrace("sampling done: no main thread port")
             return nil
         }
@@ -509,6 +603,10 @@ enum MainThreadWatchdog {
             thread_resume(thread)
             setSampleAborted()
             setSampleStage("TIMEOUT at \(stage2)")
+            // v0.2.181 (E4): the timeout is a graded failure,
+            // not just a trace line — the ping loop records it
+            // into the stall lines after the sample returns.
+            setSampleFailure("timeout: sampler stuck at stage \(stage2) for 5s (main thread force-resumed)")
             // v0.2.179 (S3): the timeout line goes to the FILE,
             // not UserDefaults — record() shares the UD write
             // path with the (possibly suspended) main thread.
@@ -517,6 +615,9 @@ enum MainThreadWatchdog {
         let suspendKR = thread_suspend(thread)
         setSampleStage("suspend kr=\(suspendKR)")
         guard suspendKR == KERN_SUCCESS else {
+            // v0.2.181 (E4): graded failure — thread_suspend
+            // itself refused.
+            setSampleFailure("suspend-failed: thread_suspend kr=\(suspendKR)")
             appendSamplingTrace("sampling done: suspend failed kr=\(suspendKR)")
             return nil
         }
@@ -532,6 +633,9 @@ enum MainThreadWatchdog {
         }
         guard let stack = threadStackAddresses(thread) else {
             setSampleStage("get_state failed")
+            // v0.2.181 (E4): graded failure — the state read
+            // (thread_get_state / frame-pointer walk) failed.
+            setSampleFailure("get-state-failed: thread_get_state or frame-pointer walk failed")
             resumeOnce()
             if !sampleAborted() { setSampleStage("done") }
             appendSamplingTrace("sampling done: get_state failed")
@@ -542,7 +646,9 @@ enum MainThreadWatchdog {
         // stack read off a thread that is running again.
         let aborted = sampleAborted()
         let stageLines = sampleStageLines()
-        var lines: [String] = ["[\(timeString(Date()))] main-thread stack at stall (ping sent \(timeString(pingSentAt))):"]
+        // v0.2.181 (E2): the stack header carries the version,
+        // like the stall lines.
+        var lines: [String] = ["[\(timeString(Date())) v\(appVersion)] main-thread stack at stall (ping sent \(timeString(pingSentAt))):"]
         lines.append("  stages: \(stageLines.joined(separator: "; "))")
         // v0.2.172: the raw frame pointer and how far the walk
         // got (see threadStackAddresses).
@@ -822,10 +928,12 @@ enum MainThreadWatchdog {
 
     /// Appends one timestamped line (last maxLines kept), same pattern
     /// as ZombieProbeDiagnostics.
+    /// v0.2.181 (E2): the line carries the app version — an export
+    /// must name the build it came from.
     private static func record(_ line: String) {
         var lines = UserDefaults.standard.string(forKey: storageKey)
             .map { $0.split(separator: "\n").map(String.init) } ?? []
-        lines.append("[\(timeString(Date()))] \(line)")
+        lines.append("[\(timeString(Date())) v\(appVersion)] \(line)")
         if lines.count > maxLines {
             lines.removeFirst(lines.count - maxLines)
         }
@@ -835,10 +943,11 @@ enum MainThreadWatchdog {
     /// Appends one jank line (last maxJankLines kept), same
     /// pattern as record() but its own key — jank lines can
     /// never push stall lines out of their buffer.
+    /// v0.2.181 (E2): version-stamped, like record().
     private static func recordJank(_ line: String) {
         var lines = UserDefaults.standard.string(forKey: jankStorageKey)
             .map { $0.split(separator: "\n").map(String.init) } ?? []
-        lines.append("[\(timeString(Date()))] \(line)")
+        lines.append("[\(timeString(Date())) v\(appVersion)] \(line)")
         if lines.count > maxJankLines {
             lines.removeFirst(lines.count - maxJankLines)
         }
@@ -877,17 +986,27 @@ enum MainThreadWatchdog {
     private static let samplingTraceFileName = "watchdog-sampling.log"
     private static let maxSamplingTraceLines = 120
 
-    private static func appendSamplingTrace(_ line: String) {
+    /// Appends one line to the sampling trace file. Returns nil
+    /// on success, the errno of the first failed step otherwise
+    /// (v0.2.181, E1 — the errno used to be silently dropped by
+    /// the `guard ... else { return }` exits, so a trace file
+    /// the app could not write hid exactly the failures that
+    /// matter; callers that can report it do).
+    /// v0.2.181 (E2): the line carries the app version.
+    @discardableResult
+    private static func appendSamplingTrace(_ line: String) -> Int32? {
         guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID) else { return }
+            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID) else { return ENOTDIR }
         let url = container.appendingPathComponent(samplingTraceFileName)
-        let text = "[\(timeString(Date()))] \(line)\n"
-        guard let data = text.data(using: .utf8) else { return }
+        let text = "[\(timeString(Date())) v\(appVersion)] \(line)\n"
+        guard let data = text.data(using: .utf8) else { return EINVAL }
         let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
-        guard fd >= 0 else { return }
+        guard fd >= 0 else { return errno }
         defer { close(fd) }
-        _ = data.withUnsafeBytes { write(fd, $0.baseAddress!, $0.count) }
+        let written = data.withUnsafeBytes { write(fd, $0.baseAddress!, $0.count) }
+        guard written == data.count else { return errno }
         trimSamplingTraceIfNeeded(url: url)
+        return nil
     }
 
     /// Best-effort ring trim, same pattern as

@@ -546,6 +546,16 @@ struct ServiceStatusSheet: View {
         // itself is looping). Logging only.
         .onAppear { ServiceSheetDiagnostics.record("服务状态 sheet 已出现") }
         .task { await probeNodeIPs(source: "打开时") }
+        // v0.2.181 (D3): per-store publish counters — which store
+        // is publishing how often (the 179 log's 1024 body
+        // evaluations in 11 s had no named publisher). Counts
+        // only; the export's "发布风暴诊断" section shows them,
+        // and a ≥50/s burst is logged once to the service-sheet
+        // diagnostics. The counters touch no @Published state,
+        // so counting can never re-render the sheet itself.
+        .onReceive(trafficStore.objectWillChange) { _ in PublishStormDiagnostics.notePublish(store: "trafficStore") }
+        .onReceive(proxyStore.objectWillChange) { _ in PublishStormDiagnostics.notePublish(store: "proxyStore") }
+        .onReceive(client.objectWillChange) { _ in PublishStormDiagnostics.notePublish(store: "client") }
         .sheet(isPresented: $showManage) {
             ServiceManageSheet()
                 .presentationDetents([.fraction(0.5625), .fraction(0.9)])

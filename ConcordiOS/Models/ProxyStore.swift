@@ -1489,8 +1489,15 @@ final class ProxyStore: ObservableObject {
     /// key is what the Proxies page displays, so one node can
     /// hold a different delay per test address (audit B3/B7).
     private func recordLatency(name: String, url: String, value: Int32) {
-        latencies[name] = value
-        latenciesByURL[LatencyKey(testUrl: url.trimmingCharacters(in: .whitespaces), name: name)] = value
+        // v0.2.181 (D3): change-only publish — a delay run that
+        // re-reports the same latency (re-run, duplicate result)
+        // must not republish the dictionaries and re-render
+        // every Proxies row.
+        CombineReentrancy.withScope("recordLatency") {
+            if latencies[name] != value { latencies[name] = value }
+            let key = LatencyKey(testUrl: url.trimmingCharacters(in: .whitespaces), name: name)
+            if latenciesByURL[key] != value { latenciesByURL[key] = value }
+        }
     }
 
     /// Drops the recorded latencies for `targets` (both keys), so

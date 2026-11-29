@@ -37,11 +37,23 @@ enum BrandIcon {
 enum BrandIcons {
     /// MuYu's _brandIcons map, verbatim (20 keys; chatgpt/disney/
     /// prime are aliases of the openai/disneyplus/primevideo art,
-    /// rocket is a glyph, not an image).
+    /// rocket is a glyph, not an image) — plus the v0.2.181
+    /// extension (38 keys): 26 Simple Icons marks (current
+    /// release, CC0 — the 13.0.0 set no longer carries them, or
+    /// they postdate it) and 10 Wikimedia Commons logos
+    /// converted to black silhouettes (microsoft/copilot/grok/
+    /// midjourney/douyin/amap/didi/iqiyi/toutiao/youku). Keys are
+    /// the compacted GROUP names ("通义千问", "微信", "微博", …),
+    /// so a group matches its own brand instead of sharing one
+    /// emoji with its whole category.
     private static let brandIcons: [String: BrandIcon] = [
         "apple": .image("brand-apple"),
         "appletv": .image("brand-appletv"),
         "bilibili": .image("brand-bilibili"),
+        // v0.2.181: the group is named 哔哩哔哩, not "bilibili" —
+        // the Latin key never matched it (its compacted key is
+        // 哔哩哔哩), so it fell back to the 📹 emoji all along.
+        "哔哩哔哩": .image("brand-bilibili"),
         "chatgpt": .image("brand-openai"),
         "claude": .image("brand-claude"),
         "discord": .image("brand-discord"),
@@ -60,11 +72,54 @@ enum BrandIcons {
         "youtube": .image("brand-youtube"),
         // MuYu: rocket → AppGlyphs.send (a paper-plane glyph).
         "rocket": .glyph("paperplane.fill"),
+        // v0.2.181 — Simple Icons (current release, CC0).
+        "anthropic": .image("brand-anthropic"),
+        "perplexity": .image("brand-perplexity"),
+        "deepseek": .image("brand-deepseek"),
+        "kimi": .image("brand-kimi"),
+        "通义千问": .image("brand-qwen"),
+        "qwen": .image("brand-qwen"),
+        "微信": .image("brand-wechat"),
+        "支付宝": .image("brand-alipay"),
+        "淘宝天猫": .image("brand-taobao"),
+        "快手": .image("brand-kuaishou"),
+        "小红书": .image("brand-xiaohongshu"),
+        "微博": .image("brand-sinaweibo"),
+        "weibo": .image("brand-sinaweibo"),
+        "百度": .image("brand-baidu"),
+        "网易云音乐": .image("brand-neteasecloudmusic"),
+        "知乎": .image("brand-zhihu"),
+        "美团": .image("brand-meituan"),
+        "携程": .image("brand-tripdotcom"),
+        "豆瓣": .image("brand-douban"),
+        "telegram": .image("brand-telegram"),
+        "twitter": .image("brand-x"),
+        "instagram": .image("brand-instagram"),
+        "facebook": .image("brand-facebook"),
+        "whatsapp": .image("brand-whatsapp"),
+        "reddit": .image("brand-reddit"),
+        "pinterest": .image("brand-pinterest"),
+        "line": .image("brand-line"),
+        "linkedin": .image("brand-linkedin"),
+        // v0.2.181 — Wikimedia Commons (official logos,
+        // converted to black silhouettes; see the generator
+        // script header for the per-logo notes).
+        "copilot": .image("brand-copilot-icon"),
+        "grok": .image("brand-grok"),
+        "midjourney": .image("brand-midjourney"),
+        "抖音": .image("brand-douyin"),
+        "高德地图": .image("brand-amap"),
+        "滴滴": .image("brand-didi"),
+        "爱奇艺": .image("brand-iqiyi"),
+        "今日头条": .image("brand-toutiao"),
+        "优酷": .image("brand-youku"),
+        "microsoft": .image("brand-microsoft"),
     ]
 
     /// MuYu's _compactBrandName: lowercase, strip non-alphanumerics.
-    /// Microsoft and OneDrive are absent: Simple Icons 13.0.0
-    /// carries neither (MuYu's comment, kept).
+    /// OneDrive is absent: Simple Icons 13.0.0 carries neither it
+    /// nor Microsoft (MuYu's comment, kept) — Microsoft is covered
+    /// since v0.2.181 via the Wikimedia Commons 4-squares mark.
     static func compactName(_ value: String) -> String {
         value.lowercased().filter { $0.isLetter || $0.isNumber }
     }
@@ -88,7 +143,7 @@ enum BrandIcons {
     /// Decoded brand marks, cached once (v0.2.175 S5): view(for:)
     /// used to base64-decode + rebuild the UIImage on every
     /// evaluation, so every Proxies row re-decoded on each scroll
-    /// frame. 20 marks at 144×144 — negligible memory. NSCache is
+    /// frame. 52 marks at 144×144 — negligible memory. NSCache is
     /// thread-safe, so no locking is needed; a failed decode is
     /// not cached, so a later retry can succeed.
     private static let imageCache = NSCache<NSString, UIImage>()

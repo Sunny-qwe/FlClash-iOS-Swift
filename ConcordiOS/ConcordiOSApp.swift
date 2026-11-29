@@ -47,6 +47,12 @@ struct ConcordiOSApp: App {
         // future freeze leaves its time + last user action in the
         // log export.
         MainThreadWatchdog.start()
+        // v0.2.181 (P0): MetricKit hang diagnostics — the
+        // system-side witness for the freeze (see
+        // MetricKitHangDiagnostics.swift). Daily payloads, raw
+        // addresses only, never symbolicated in-app; a missing
+        // payload is a silent no-op.
+        MetricKitHangDiagnostics.shared.start()
         // v0.2.174 (D4): the watchdog is running.
         LaunchHeartbeat.mark("watchdog-started")
         let client = ConcordClient()

@@ -2293,10 +2293,38 @@ struct ProxiesView: View {
 /// A failed image load falls back to the monogram: the cached
 /// image view shows the placeholder on failure as well as while
 /// loading (v0.2.68: CachedIconImage, decoded once per URL).
+/// Display name for a proxy group (v0.2.181): the config's group
+/// names carry an emoji prefix ("🤖 ChatGPT", "📕 小红书"), and
+/// the icon already shows that emoji — the text showed it a
+/// second time, once in the icon and once inline. Display only:
+/// the identity (expandedGroups keys, rule references) keeps the
+/// full name. Drops leading non-letter/non-digit graphemes (the
+/// emoji, plus any space after it); names that start with a
+/// letter or digit ("ChatGPT", "12306", "节点选择") are untouched.
+/// Node names never pass through here (their flag emoji stays).
+private func displayGroupName(_ name: String) -> String {
+    var text = name
+    while let first = text.first, !first.isLetter, !first.isNumber {
+        text.removeFirst()
+    }
+    return text
+}
+
 private struct GroupIconImageView: View {
     @ObservedObject private var iconPack = IconPackStore.shared
     let icon: String
     let name: String
+    /// The frame the caller gives the content (v0.2.181): the
+    /// emoji/monogram fallback scales with it — a 48pt frame
+    /// gets a ~28pt glyph, a 16pt inline icon keeps 15pt (the
+    /// old .subheadline, which already fits the 16pt slot). A
+    /// fixed 28pt would overflow the 16pt selected-node/member
+    /// icons, which share this view.
+    let size: CGFloat
+
+    /// Fallback glyph size: ~60% of the content frame, never
+    /// below the 15pt the 16pt slots already used.
+    private var fallbackFontSize: CGFloat { max(15, size * 0.6) }
 
     var body: some View {
         let monogram = String(name.prefix(1))
@@ -2305,7 +2333,7 @@ private struct GroupIconImageView: View {
             if isURL, let url = URL(string: icon) {
                 CachedIconImage(url: url) {
                     Text(monogram)
-                        .font(.subheadline)
+                        .font(.system(size: fallbackFontSize))
                         .fontWeight(.semibold)
                 }
             } else if !icon.isEmpty {
@@ -2318,27 +2346,27 @@ private struct GroupIconImageView: View {
                 if let packURL = iconPack.iconURL(for: icon) {
                     CachedIconImage(url: packURL) {
                         Text(monogram)
-                            .font(.subheadline)
+                            .font(.system(size: fallbackFontSize))
                             .fontWeight(.semibold)
                     }
                 } else if let brand = BrandIcons.icon(for: icon) {
                     BrandIcons.view(for: brand)
                 } else {
                     Text(icon)
-                        .font(.subheadline)
+                        .font(.system(size: fallbackFontSize))
                         .fontWeight(.semibold)
                 }
             } else if let packURL = iconPack.iconURL(for: name) {
                 CachedIconImage(url: packURL) {
                     Text(monogram)
-                        .font(.subheadline)
+                        .font(.system(size: fallbackFontSize))
                         .fontWeight(.semibold)
                 }
             } else if let brand = BrandIcons.icon(for: name) {
                 BrandIcons.view(for: brand)
             } else {
                 Text(monogram)
-                    .font(.subheadline)
+                    .font(.system(size: fallbackFontSize))
                     .fontWeight(.semibold)
             }
         }
@@ -2357,7 +2385,11 @@ private struct GroupBrandIconView: View {
     let iconStyle: ProxyStyleStore.IconStyle
 
     var body: some View {
-        let content: some View = GroupIconImageView(icon: icon, name: name)
+        // v0.2.181: the content frame differs by style (plain =
+        // size, filled = size − 12) — the fallback glyph scales
+        // with the content frame, not the outer tile.
+        let contentSize: CGFloat = iconStyle == .filled ? max(size - 12, 4) : size
+        let content: some View = GroupIconImageView(icon: icon, name: name, size: contentSize)
         switch iconStyle {
         case .hidden:
             EmptyView()
@@ -2622,7 +2654,7 @@ private struct IconGroupCard: View {
     /// the Button — see body).
     private func nameRow(m: CardMetrics) -> some View {
         HStack(alignment: .top, spacing: m.nameIconGap) {
-            Text(name)
+            Text(displayGroupName(name))
                 .font(.callout)
                 .fontWeight(.bold)
                 .lineLimit(1)
@@ -2878,7 +2910,7 @@ private struct ListGroupHeader: View {
         HStack(spacing: 10) {
             groupIconView(icon: icon, name: name, iconStyle: iconStyle)
             VStack(alignment: .leading, spacing: 2) {
-                Text(name)
+                Text(displayGroupName(name))
                     .font(.callout)
                     .fontWeight(.bold)
                     .lineLimit(1)
@@ -3015,7 +3047,10 @@ private struct ListGroupHeader: View {
 // The old 40pt icon + 8pt tile radius left the logo visibly
 // smaller than MuYu's and the tile almost square ("有的都没有圆角").
 private func groupIconView(icon: String, name: String, iconStyle: ProxyStyleStore.IconStyle) -> some View {
-    let content: some View = GroupIconImageView(icon: icon, name: name)
+    // v0.2.181: the content frame differs by style (plain = 48,
+    // filled = 36) — the fallback glyph scales with it.
+    let contentSize: CGFloat = iconStyle == .filled ? 36 : 48
+    let content: some View = GroupIconImageView(icon: icon, name: name, size: contentSize)
     switch iconStyle {
     case .hidden:
         return AnyView(Color.clear.frame(width: 4, height: 48))

@@ -123,6 +123,23 @@ final class LogStore: ObservableObject {
         // runs, so the next freeze ships the sampler's last
         // words even if it died mid-sample. Always present.
         sections.append("== 看门狗采样追踪 ==\n" + (MainThreadWatchdog.lastSamplingTraceText() ?? "暂无记录（尚未采样，或追踪文件未写入）"))
+        // MetricKit hang diagnostics (v0.2.181, P0): the
+        // system-side witness — raw call-stack trees for hangs
+        // iOS recorded itself, independent of the watchdog
+        // sampler. Always present; a missing record means the
+        // system has not delivered a payload yet (daily,
+        // previous 24 h — see MetricKitHangDiagnostics).
+        sections.append("== MetricKit 卡顿诊断 ==\n" + (MetricKitHangDiagnostics.exportText() ?? "暂无记录（系统尚未下发卡顿诊断；MetricKit 按天汇总，需次日打开应用才收到）"))
+        // Combine reentrancy + publish storm (v0.2.181, D2/D3):
+        // the reentrant-publish chains (if any) and the per-store
+        // publish counts from the service sheet. Always present.
+        var stormText = CombineReentrancy.exportText() ?? "未检测到重入发布"
+        if let counts = PublishStormDiagnostics.exportText() {
+            stormText += "\n服务状态 sheet 各 store 发布次数：\n" + counts
+        } else {
+            stormText += "\n服务状态 sheet 各 store 发布次数：暂无记录（尚未打开服务状态）"
+        }
+        sections.append("== 发布风暴诊断 ==\n" + stormText)
         // Launch heartbeat (v0.2.174, D4): the timestamped stage
         // markers from the app and the extension, so the next
         // freeze export shows exactly how far launch got. Always

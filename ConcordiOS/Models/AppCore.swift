@@ -982,7 +982,20 @@ final class AppCore {
     @MainActor
     func stop() async {
         guard session != 0 else { return }
-        sendNotification(method: "engine.stop", params: [:])
+        // v0.2.181 (D1): the engine.stop send is a synchronous
+        // FFI call (concord_ios_send blocks until the core reads
+        // it); it used to run on the MainActor, so a core busy in
+        // a long handler parked the main thread — the same shape
+        // as the v0.2.132 coreQueue.sync freeze. The send now
+        // runs on a detached task and is awaited (a suspension,
+        // not a block: the main thread stays free while the send
+        // completes). The session id is captured first, so a
+        // session opened afterwards is untouched; the 200 ms
+        // pause and tearDown keep their order after the send.
+        let sessionID = session
+        await Task.detached {
+            Self.sendNotification(session: sessionID, method: "engine.stop", params: [:])
+        }.value
         // Give the engine a moment to stop before closing the
         // session; the close fires releaseCallback, which balances
         // the passRetained in ensureStarted.
@@ -1998,6 +2011,14 @@ final class AppCore {
     }
 
     private func sendNotification(method: String, params: [String: Any]) {
+        Self.sendNotification(session: session, method: method, params: params)
+    }
+
+    /// The send itself, without instance state: the JSON build +
+    /// the synchronous concord_ios_send, runnable on any thread
+    /// (v0.2.181, D1 — AppCore.stop() runs it on a detached
+    /// task instead of the MainActor).
+    private static func sendNotification(session: UInt64, method: String, params: [String: Any]) {
         guard session != 0 else { return }
         guard let data = try? JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "method": method, "params": params,

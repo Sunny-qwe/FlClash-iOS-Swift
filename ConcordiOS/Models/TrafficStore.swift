@@ -2185,16 +2185,39 @@ final class TrafficStore: ObservableObject {
             servicesHeld = false
         }
         do {
-            services = try await probeServicesThroughCore(proxy: proxy, names: names ?? enabledServiceNames)
-            servicesError = nil
+            let fresh = try await probeServicesThroughCore(proxy: proxy, names: names ?? enabledServiceNames)
+            // v0.2.181 (D3): change-only publish — a re-probe
+            // whose verdicts are identical to the last sweep
+            // (the common case: same status/delay/IP per
+            // service) must not republish the whole list and
+            // re-render the sheet. checkedAt/epoch/version/hits
+            // move on every probe and are NOT displayed, so they
+            // are excluded from the comparison on purpose.
+            CombineReentrancy.withScope("probeServices") {
+                if services.map({ Self.displaySignature(of: $0) }) != fresh.map({ Self.displaySignature(of: $0) }) {
+                    services = fresh
+                }
+                if servicesError != nil { servicesError = nil }
+            }
         } catch {
             // v0.2.130: a cancelled probe (sheet closed, tunnel
             // state changed mid-sweep) is not a failure — don't
             // surface it as a sheet error.
             if !(error is CancellationError) {
-                servicesError = error.localizedDescription
+                let message = error.localizedDescription
+                if servicesError != message { servicesError = message }
             }
         }
+    }
+
+    /// The displayed fields of a service item (name, status,
+    /// region, delay, exit chains, egress IP) — the change-only
+    /// comparison for D3 (see probeServices). checkedAt/epoch/
+    /// version/hits are per-probe metadata and are excluded on
+    /// purpose: they move on every probe even when nothing the
+    /// user sees changed.
+    private static func displaySignature(of item: ConcordServiceItem) -> (String, String, String?, Int64?, [String]?, String?) {
+        (item.name, item.status, item.region, item.delay, item.chains, item.ip)
     }
 
     /// Runs one service probe against the tunnel core when it is
@@ -2284,14 +2307,21 @@ final class TrafficStore: ObservableObject {
         do {
             let fresh = try await probeServicesThroughCore(proxy: proxy, names: [name])
             guard let item = fresh.first else { return }
-            if let index = services.firstIndex(where: { $0.name == name }) {
-                services[index] = item
-            } else {
-                services.append(item)
+            // v0.2.181 (D3): change-only publish, same rule as
+            // probeServices (see there).
+            CombineReentrancy.withScope("probeService") {
+                if let index = services.firstIndex(where: { $0.name == name }) {
+                    if Self.displaySignature(of: services[index]) != Self.displaySignature(of: item) {
+                        services[index] = item
+                    }
+                } else {
+                    services.append(item)
+                }
+                if servicesError != nil { servicesError = nil }
             }
-            servicesError = nil
         } catch {
-            servicesError = error.localizedDescription
+            let message = error.localizedDescription
+            if servicesError != message { servicesError = message }
         }
     }
 }

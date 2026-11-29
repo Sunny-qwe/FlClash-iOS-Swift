@@ -265,14 +265,26 @@ final class TunnelManager: ObservableObject {
     /// file read (lastStartupDiagnostic) in the observer.
     @MainActor
     private func publishTunnelStatus(old: NEVPNStatus, new: NEVPNStatus) async {
-        self.status = new
+        // v0.2.181 (D1): change-only guards — every @Published
+        // write publishes synchronously to all subscribers, so a
+        // write of the value already held is a pure re-render.
+        // The .connected branch used to write 7 values on every
+        // connect even when 6 of them were already at their
+        // target (nil/false); with the guards only the values
+        // that actually move publish.
+        if self.status != new { self.status = new }
         if new == .connected {
-            self.lastError = nil
-            self.pendingStartFailureMessage = nil
-            self.lastSystemDisconnectError = nil
-            self.unexpectedDisconnect = false
-            self.reachedConnectedThisStart = true
-            self.connectedAt = Date()
+            CombineReentrancy.withScope("publishTunnelStatus.connected") {
+                if self.lastError != nil { self.lastError = nil }
+                if self.pendingStartFailureMessage != nil { self.pendingStartFailureMessage = nil }
+                if self.lastSystemDisconnectError != nil { self.lastSystemDisconnectError = nil }
+                if self.unexpectedDisconnect { self.unexpectedDisconnect = false }
+                if !self.reachedConnectedThisStart { self.reachedConnectedThisStart = true }
+                // connectedAt genuinely moves on every connect
+                // (the uptime anchor); it is the one write that
+                // always publishes here.
+                self.connectedAt = Date()
+            }
             // Config B1: the extension may have written
             // tun-restart-needed.json while this tunnel was
             // coming up (or during a previous run) — re-read it
@@ -309,22 +321,32 @@ final class TunnelManager: ObservableObject {
            old == .connected || old == .connecting || old == .reasserting,
            !self.userInitiatedStop {
             self.captureLastDisconnectError()
-            self.unexpectedDisconnect = true
-            if old == .connecting, !self.reachedConnectedThisStart {
-                // FAILED START (never reached .connected): the
-                // extension's startTunnel failed. Do NOT let
-                // On-Demand restart it — suspend the rules and
-                // surface the diagnostic instead of looping.
-                // D1/D6: a confirmTunnelUp() timeout already named
-                // the reason — prefer it over the generic fallback
-                // (and over a stale diagnostic from an older run).
-                if let pending = self.pendingStartFailureMessage {
-                    self.pendingStartFailureMessage = nil
-                    self.lastError = pending
-                } else {
-                    self.lastError = self.lastStartupDiagnostic()
-                        ?? "VPN 启动失败（扩展未完成启动）"
+            // v0.2.181 (D1/D2): the disconnect writes are one
+            // publish scope (see the .connected branch) — the
+            // scope must cover the whole synchronous write
+            // sequence, not a single write: reentrancy is a
+            // second publish landing while the first is still
+            // being delivered.
+            CombineReentrancy.withScope("publishTunnelStatus.disconnected") {
+                if !self.unexpectedDisconnect { self.unexpectedDisconnect = true }
+                if old == .connecting, !self.reachedConnectedThisStart {
+                    // FAILED START (never reached .connected): the
+                    // extension's startTunnel failed. Do NOT let
+                    // On-Demand restart it — suspend the rules and
+                    // surface the diagnostic instead of looping.
+                    // D1/D6: a confirmTunnelUp() timeout already named
+                    // the reason — prefer it over the generic fallback
+                    // (and over a stale diagnostic from an older run).
+                    if let pending = self.pendingStartFailureMessage {
+                        self.pendingStartFailureMessage = nil
+                        self.lastError = pending
+                    } else {
+                        self.lastError = self.lastStartupDiagnostic()
+                            ?? "VPN 启动失败（扩展未完成启动）"
+                    }
                 }
+            }
+            if old == .connecting, !self.reachedConnectedThisStart {
                 Task { await OnDemandStore.shared.suspendRules() }
             } else if old == .connected {
                 // A drop from a running tunnel: count rapid
