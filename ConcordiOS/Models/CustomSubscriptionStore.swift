@@ -158,13 +158,14 @@ struct CustomProvider: Codable, Equatable, Identifiable {
     var filter: String
     var excludeFilter: String
     /// Upstream _ProviderOption extras (custom/providers.dart:257-291):
-    /// health-check url / timeout / lazy / expectedStatus, and proxy
+    /// health-check url / interval / timeout / lazy / expectedStatus, and proxy
     /// overrides udp / skip-cert-verify / ip-version /
     /// additional-prefix / additional-suffix. Nil = unset (bakes
     /// nothing); healthCheckURL etc. only bake inside the
     /// `health-check:` map, the overrides only under
     /// `proxy-override:` — both standard mihomo provider keys.
     var healthCheckURL: String?
+    var healthCheckInterval: Int?
     var healthCheckTimeout: Int?
     var healthCheckLazy: Bool?
     var expectedStatus: String?
@@ -194,7 +195,7 @@ struct CustomProvider: Codable, Equatable, Identifiable {
     init(id: String = UUID().uuidString, name: String = "", kind: String = "http",
          url: String = "", path: String = "", interval: Int = 0,
          healthCheck: Bool = false, filter: String = "", excludeFilter: String = "",
-         healthCheckURL: String? = nil, healthCheckTimeout: Int? = nil,
+         healthCheckURL: String? = nil, healthCheckInterval: Int? = nil, healthCheckTimeout: Int? = nil,
          healthCheckLazy: Bool? = nil, expectedStatus: String? = nil,
          udp: Bool? = nil, skipCertVerify: Bool? = nil, ipVersion: String? = nil,
          additionalPrefix: String? = nil, additionalSuffix: String? = nil,
@@ -209,6 +210,7 @@ struct CustomProvider: Codable, Equatable, Identifiable {
         self.filter = filter
         self.excludeFilter = excludeFilter
         self.healthCheckURL = healthCheckURL
+        self.healthCheckInterval = healthCheckInterval
         self.healthCheckTimeout = healthCheckTimeout
         self.healthCheckLazy = healthCheckLazy
         self.expectedStatus = expectedStatus
@@ -230,7 +232,7 @@ struct CustomProvider: Codable, Equatable, Identifiable {
     // decodeIfPresent and the init's defaults.
     enum CodingKeys: String, CodingKey {
         case id, name, kind, url, path, interval, healthCheck, filter,
-             excludeFilter, healthCheckURL, healthCheckTimeout,
+             excludeFilter, healthCheckURL, healthCheckInterval, healthCheckTimeout,
              healthCheckLazy, expectedStatus, udp, skipCertVerify,
              ipVersion, additionalPrefix, additionalSuffix, behavior,
              format, payload
@@ -248,6 +250,7 @@ struct CustomProvider: Codable, Equatable, Identifiable {
         filter = try c.decodeIfPresent(String.self, forKey: .filter) ?? ""
         excludeFilter = try c.decodeIfPresent(String.self, forKey: .excludeFilter) ?? ""
         healthCheckURL = try c.decodeIfPresent(String.self, forKey: .healthCheckURL)
+        healthCheckInterval = try c.decodeIfPresent(Int.self, forKey: .healthCheckInterval)
         healthCheckTimeout = try c.decodeIfPresent(Int.self, forKey: .healthCheckTimeout)
         healthCheckLazy = try c.decodeIfPresent(Bool.self, forKey: .healthCheckLazy)
         expectedStatus = try c.decodeIfPresent(String.self, forKey: .expectedStatus)
@@ -2535,11 +2538,12 @@ final class CustomSubscriptionStore: ObservableObject {
             lines.append("    type: \(provider.kind)")
         }
         if provider.interval > 0 { lines.append("    interval: \(provider.interval)") }
-        if provider.healthCheck || provider.healthCheckURL != nil || provider.healthCheckTimeout != nil
+        if provider.healthCheck || provider.healthCheckURL != nil || provider.healthCheckInterval != nil || provider.healthCheckTimeout != nil
             || provider.healthCheckLazy != nil || provider.expectedStatus != nil {
             var parts: [String] = []
             if provider.healthCheck { parts.append("enable: true") }
             if let url = provider.healthCheckURL, !url.isEmpty { parts.append("url: \(CustomProxy.quote(url))") }
+            if let interval = provider.healthCheckInterval { parts.append("interval: \(interval)") }
             if let timeout = provider.healthCheckTimeout { parts.append("timeout: \(timeout)") }
             if let lazy = provider.healthCheckLazy { parts.append("lazy: \(lazy)") }
             if let expected = provider.expectedStatus, !expected.isEmpty { parts.append("expected-status: \(CustomProxy.quote(expected))") }

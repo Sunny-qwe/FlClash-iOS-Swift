@@ -1553,7 +1553,7 @@ private struct CustomProviderOptionsView: View {
                         .autocorrectionDisabled()
                 }
                 // Health-check extras (FlClash custom/providers.dart
-                // _ProviderOption: url / timeout / lazy /
+                // _ProviderOption: url / interval / timeout / lazy /
                 // expectedStatus) and proxy overrides (udp /
                 // skip-cert-verify / ip-version / additional-prefix /
                 // additional-suffix).
@@ -1565,6 +1565,14 @@ private struct CustomProviderOptionsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
+                    HStack {
+                        Text("检查间隔（秒）")
+                        Spacer()
+                        TextField("默认", value: $provider.healthCheckInterval, format: .number)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 80)
+                    }
                     HStack {
                         Text("超时（毫秒）")
                         Spacer()

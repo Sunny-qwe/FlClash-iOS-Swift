@@ -750,7 +750,7 @@ enum CustomSubscriptionImporter {
         return (provider, notes, ageSecretKey)
     }
 
-    private static let healthCheckKeys: Set<String> = ["enable", "url", "timeout", "lazy", "expected-status"]
+    private static let healthCheckKeys: Set<String> = ["enable", "url", "interval", "timeout", "lazy", "expected-status"]
 
     private static func parseHealthCheck(_ value: JSONValue, provider: inout CustomProvider, name: String) throws {
         switch value {
@@ -763,6 +763,7 @@ enum CustomSubscriptionImporter {
             }
             provider.healthCheck = try boolField(dict, key: "enable", context: "提供方「\(name)」的 health-check.enable")
             provider.healthCheckURL = try optionalStringField(dict, key: "url", context: "提供方「\(name)」的 health-check.url")
+            provider.healthCheckInterval = try optionalIntField(dict, key: "interval", context: "提供方「\(name)」的 health-check.interval")
             provider.healthCheckTimeout = try optionalIntField(dict, key: "timeout", context: "提供方「\(name)」的 health-check.timeout")
             provider.healthCheckLazy = try optionalBoolField(dict, key: "lazy", context: "提供方「\(name)」的 health-check.lazy")
             provider.expectedStatus = try optionalStringField(dict, key: "expected-status", context: "提供方「\(name)」的 health-check.expected-status")
