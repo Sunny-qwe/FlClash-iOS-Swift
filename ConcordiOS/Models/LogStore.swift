@@ -127,9 +127,10 @@ final class LogStore: ObservableObject {
         // system-side witness — raw call-stack trees for hangs
         // iOS recorded itself, independent of the watchdog
         // sampler. Always present; a missing record means the
-        // system has not delivered a payload yet (daily,
-        // previous 24 h — see MetricKitHangDiagnostics).
-        sections.append("== MetricKit 卡顿诊断 ==\n" + (MetricKitHangDiagnostics.exportText() ?? "暂无记录（系统尚未下发卡顿诊断；MetricKit 按天汇总，需次日打开应用才收到）"))
+        // system has not delivered a payload yet (iOS 15+:
+        // diagnostics arrive at the next app launch after the
+        // hang — see MetricKitHangDiagnostics).
+        sections.append("== MetricKit 卡顿诊断 ==\n" + (MetricKitHangDiagnostics.exportText() ?? "暂无记录（系统尚未下发卡顿诊断；iOS 15+ 上诊断在下次打开应用时下发）"))
         // Combine reentrancy + publish storm (v0.2.181, D2/D3):
         // the reentrant-publish chains (if any) and the per-store
         // publish counts from the service sheet. Always present.

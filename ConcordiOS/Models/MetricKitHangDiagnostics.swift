@@ -5,20 +5,32 @@ import MetricKit
 //
 // The system-side witness for the main-thread freeze. When the
 // main thread is stuck, iOS itself records an MXHangDiagnostic
-// (hangDuration + the callStackTree) and delivers it in the next
-// daily MXMetricPayload — completely independent of the app's own
+// (hangDuration + the callStackTree) and delivers it in an
+// MXDiagnosticPayload — completely independent of the app's own
 // watchdog sampler, which died silently on 178 (dladdr in the
 // sampling path, untimed task_threads) and likely never ran on
 // 179 (the frozen process was probably still 178). A hang
 // diagnostic names the stuck call even when our sampler cannot.
 //
-// LIMITS (read before relying on it):
-// - Payloads arrive roughly once a day, covering the previous
-//   24 h — this is NOT real time. A freeze today is reported
-//   when the user next opens the app tomorrow (or later).
+// NOTE (v0.2.181 CI #2): hangs arrive via MXDiagnosticPayload,
+// NOT MXMetricPayload — the metric payload has no
+// hangDiagnostics member. The subscriber implements
+// didReceive(_ payloads: [MXDiagnosticPayload]).
+//
+// DELIVERY (read before relying on it):
+// - On iOS 15+ diagnostic payloads are NOT held for the daily
+//   rollup (that is the metric payloads' cadence): the system
+//   delivers them at the next opportunity, normally the next
+//   app launch after the hang. Not real-time — the app must be
+//   opened again to receive them — but not "tomorrow" either.
 // - Delivery is best-effort and system-gated: if the system
 //   never delivers a payload, nothing happens — no crash, no
 //   log spam (didReceive simply finds no hangDiagnostics).
+// - start() also drains pastDiagnosticPayloads, so a hang that
+//   arrived before this version's first launch is not lost;
+//   each entry records both the payload's own window and the
+//   time it was stored, so a stale entry cannot be mistaken
+//   for a fresh one.
 // - The callStackTree is stored and exported as RAW ADDRESSES
 //   only. Symbolication is NEVER done in-app (dladdr takes the
 //   dyld lock — resolving inside the app is what most likely
@@ -44,20 +56,24 @@ final class MetricKitHangDiagnostics: NSObject, MXMetricManagerSubscriber {
 
     private override init() { super.init() }
 
-    /// Idempotent; call once from the app entry point.
+    /// Idempotent; call once from the app entry point. Also
+    /// drains past diagnostic payloads (a hang that arrived
+    /// before this version's first launch is not lost).
     func start() {
         guard !started else { return }
         started = true
         MXMetricManager.shared.add(self)
+        didReceive(MXMetricManager.shared.pastDiagnosticPayloads)
     }
 
-    /// One payload per day (previous 24 h), delivered when the
-    /// app runs. Only hangDiagnostics are kept; every other
-    /// metric is ignored, and a payload with no hangs is a
-    /// silent no-op.
-    func didReceive(_ payloads: [MXMetricPayload]) {
+    /// Diagnostic payloads (iOS 15+: delivered at the next
+    /// opportunity, not the daily rollup). Only hangDiagnostics
+    /// are kept; every other diagnostic is ignored, and a
+    /// payload with no hangs is a silent no-op.
+    func didReceive(_ payloads: [MXDiagnosticPayload]) {
         for payload in payloads {
-            for hang in payload.hangDiagnostics {
+            guard let hangs = payload.hangDiagnostics else { continue }
+            for hang in hangs {
                 store(hang, payload: payload)
             }
         }
@@ -67,7 +83,7 @@ final class MetricKitHangDiagnostics: NSObject, MXMetricManagerSubscriber {
     /// failures are swallowed (try?): a diagnostic must never
     /// break the app, and a missing file simply means "no
     /// record yet" at export time.
-    private func store(_ hang: MXHangDiagnostic, payload: MXMetricPayload) {
+    private func store(_ hang: MXHangDiagnostic, payload: MXDiagnosticPayload) {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID) else { return }
         let url = container.appendingPathComponent(Self.fileName)
@@ -78,6 +94,9 @@ final class MetricKitHangDiagnostics: NSObject, MXMetricManagerSubscriber {
         }
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let formatter = ISO8601DateFormatter()
+        // hangDuration is a Measurement<UnitDuration>, not a
+        // TimeInterval — store seconds as a Double.
+        let durationSeconds = hang.hangDuration.converted(to: .seconds).value
         // The call-stack tree as raw JSON (raw addresses — see the
         // header note). Stored as a string so the export can print
         // it verbatim; parsed only by whoever symbolicates it.
@@ -85,7 +104,7 @@ final class MetricKitHangDiagnostics: NSObject, MXMetricManagerSubscriber {
         entries.append([
             "receivedAt": formatter.string(from: Date()),
             "version": version,
-            "hangDuration": hang.hangDuration,
+            "hangDuration": durationSeconds,
             "timeStampBegin": formatter.string(from: payload.timeStampBegin),
             "timeStampEnd": formatter.string(from: payload.timeStampEnd),
             "callStackTree": treeText,
