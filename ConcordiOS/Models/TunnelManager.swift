@@ -673,7 +673,7 @@ final class TunnelManager: ObservableObject {
             guard !Task.isCancelled else { return }
             let stillConnected = await MainActor.run { self.status == .connected }
             guard stillConnected else { return }
-            await MainActor.run { await self.handleZombieDetected() }
+            await Task { @MainActor in await self.handleZombieDetected() }.value
         }
     }
 
@@ -854,7 +854,7 @@ final class TunnelManager: ObservableObject {
                 // when the data plane is dead too.
                 let alive = self.dataPlaneAlive().alive
                 if !alive {
-                    await MainActor.run { await self.handleZombieDetected() }
+                    await Task { @MainActor in await self.handleZombieDetected() }.value
                     return
                 }
                 ZombieProbeDiagnostics.record("recovery re-probe: core still silent, data plane alive — keep waiting")
