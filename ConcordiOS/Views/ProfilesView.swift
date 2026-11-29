@@ -923,7 +923,7 @@ struct ProfilesView: View {
     }
 }
 
-// MARK: - File import picker (UIKit, v0.2.167; reworked v0.2.176)
+// MARK: - File import picker (UIKit, v0.2.167; reworked v0.2.176; dedicated UIWindow v0.2.177)
 
 /// File-import diagnostics (v0.2.176): the four stages of a
 /// + menu file import — present / picked / cancelled /
@@ -984,6 +984,18 @@ struct FileImportDiagnostics {
 /// dismisses the picker explicitly; the type filter is gone
 /// (`UTType.item` — anything selectable, validation happens
 /// after selection in handlePickedFile and failures alert).
+/// v0.2.177: 176's log proved the delegate is alive (present
+/// 13:32:15 + cancelled 13:32:19, didPick never ran) and a fresh
+/// verified 22,851 B file failed identically, so the file and
+/// the delegate handoff are both excluded — the picker's own
+/// selection dispatch swallows the tap. Two changes, both in
+/// present(): asCopy: true (the system copies the file into the
+/// Inbox before calling back) and a dedicated UIWindow at
+/// .alert level with a fresh root VC (the Stack Overflow
+/// workaround for the identical cancel-fires/pick-does-not
+/// symptom). 167 already did "UIKit + topmost VC", so this is
+/// the half it did not do. The window is torn down 0.5s after
+/// pick/cancel and the previous key window is made key again.
 /// No new Swift file: a new file would need a pbxproj
 /// registration.
 final class FileImportPresenter: NSObject, UIDocumentPickerDelegate {
@@ -998,46 +1010,104 @@ final class FileImportPresenter: NSObject, UIDocumentPickerDelegate {
 
     private override init() { super.init() }
 
+    /// The dedicated window the picker is presented from (v0.2.177
+    /// — see below), held strongly while the picker is alive; the
+    /// previous key window, restored when the picker window goes
+    /// away. Both are main-thread only.
+    private var pickerWindow: UIWindow?
+    private weak var previousKeyWindow: UIWindow?
+
     func present(onPicked: @escaping (URL) -> Void) {
         self.onPicked = onPicked
-        // v0.2.176: no type filter, like upstream — anything is
-        // selectable; handlePickedFile validates after selection
-        // and alerts on a non-config file instead of failing
-        // silently.
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.item])
+        // v0.2.177: asCopy — the system copies the picked file
+        // into the app's Inbox and delivers the copy URL.
+        // handlePickedFile reads with Data(contentsOf:) +
+        // security-scoped access, which accepts a tmp copy URL.
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.item], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = false
         // One runloop tick, not a timed delay: let the + menu's
         // dismissal start before presenting, so the picker is
-        // never offered while a presentation is in flight. The
-        // [weak self] is only for the no-root failure path below;
-        // the success path touches only the picker, exactly as
-        // in v0.2.167.
+        // never offered while a presentation is in flight.
         DispatchQueue.main.async { [weak self] in
-            guard let root = Self.keyWindowRootViewController() else {
-                FileImportDiagnostics.record("present: no key window root — picker not shown")
-                self?.onPicked = nil
+            guard let self else { return }
+            guard let scene = Self.foregroundWindowScene() else {
+                FileImportDiagnostics.record("present: no window scene — picker not shown")
+                self.onPicked = nil
                 return
             }
-            var top = root
-            while let presented = top.presentedViewController, !presented.isBeingDismissed {
-                top = presented
-            }
-            FileImportDiagnostics.record("present: from \(String(describing: type(of: top)))")
-            top.present(picker, animated: true)
+            // Tear down any stale picker window from a previous
+            // attempt (defensive; the delegate paths tear down
+            // after every pick/cancel).
+            self.teardownPickerWindow()
+            self.previousKeyWindow = scene.windows.first(where: { $0.isKeyWindow })
+            // v0.2.177: present from a dedicated UIWindow at
+            // .alert level with a fresh root VC, not from the key
+            // window's root VC. 176's log proved the delegate is
+            // alive (present + cancelled both recorded, didPick
+            // never ran) and a fresh verified file failed the
+            // same way, so the break is the picker window's own
+            // selection dispatch swallowing the tap — the
+            // Stack Overflow workaround for exactly this symptom
+            // (cancel fires, pick does not) is a brand-new
+            // UIWindow; minis-open's identical symptom was fixed
+            // by UIKit picker + asCopy: true. 167 already did
+            // "UIKit + topmost VC", so this is the half it did
+            // not do. Window and root view are transparent, so
+            // while the picker dismisses the app shows through
+            // instead of a black flash.
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert
+            window.backgroundColor = .clear
+            let root = UIViewController()
+            root.view.backgroundColor = .clear
+            window.rootViewController = root
+            window.makeKeyAndVisible()
+            self.pickerWindow = window
+            FileImportDiagnostics.record("present: dedicated UIWindow (.alert)")
+            root.present(picker, animated: true)
         }
     }
 
-    /// The key window's root view controller (same connectedScenes
-    /// walk ProxiesView uses for the nav-bar appearance).
-    private static func keyWindowRootViewController() -> UIViewController? {
-        for scene in UIApplication.shared.connectedScenes {
-            guard let windowScene = scene as? UIWindowScene else { continue }
-            if let window = windowScene.windows.first(where: { $0.isKeyWindow }) {
-                return window.rootViewController
-            }
+    /// A foreground window scene to host the picker window.
+    private static func foregroundWindowScene() -> UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let active = scenes.first(where: { $0.activationState == .foregroundActive }) {
+            return active
         }
-        return nil
+        if let keyed = scenes.first(where: { $0.windows.contains(where: { $0.isKeyWindow }) }) {
+            return keyed
+        }
+        return scenes.first
+    }
+
+    /// Hides the dedicated picker window and makes the previous
+    /// key window key again. Idempotent: safe to call from every
+    /// exit path (pick / cancel / a second present()).
+    private func teardownPickerWindow() {
+        guard let window = pickerWindow else { return }
+        pickerWindow = nil
+        window.isHidden = true
+        if let previous = previousKeyWindow {
+            previous.makeKeyAndVisible()
+        } else if let scene = Self.foregroundWindowScene(),
+                  let visible = scene.windows.first(where: { !$0.isHidden }) {
+            // Fallback: no previous key window was recorded;
+            // make the first visible window key again.
+            visible.makeKeyAndVisible()
+        }
+        previousKeyWindow = nil
+    }
+
+    /// Schedules the picker window's teardown after the picker's
+    /// dismiss animation (~0.35s). Delayed, not in the dismiss
+    /// completion: if iOS already dismissed the picker itself
+    /// the completion may never run, and a leftover .alert
+    /// window would blank the app.
+    private func schedulePickerWindowTeardown() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.teardownPickerWindow()
+        }
     }
 
     // MARK: UIDocumentPickerDelegate
@@ -1047,6 +1117,9 @@ final class FileImportPresenter: NSObject, UIDocumentPickerDelegate {
         // picker; calling dismiss on an already-dismissed picker
         // is a no-op.
         controller.dismiss(animated: true)
+        // The picker is dismissing out of the dedicated window;
+        // hide the window after the animation.
+        schedulePickerWindowTeardown()
         let callback = onPicked
         onPicked = nil
         guard let url = urls.first else {
@@ -1062,6 +1135,7 @@ final class FileImportPresenter: NSObject, UIDocumentPickerDelegate {
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         controller.dismiss(animated: true)
+        schedulePickerWindowTeardown()
         onPicked = nil
         // Cancel is not an error: nothing to report, no alert.
         FileImportDiagnostics.record("cancelled")
