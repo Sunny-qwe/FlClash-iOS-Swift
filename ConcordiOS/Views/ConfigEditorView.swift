@@ -773,6 +773,11 @@ struct YamlEditorView: UIViewRepresentable {
     @Binding var text: String
     @Binding var selectedRange: NSRange
     var controller: YamlEditorController
+    /// Theme changes re-invoke updateUIView so the editor background
+    /// follows the page background (upstream editor.dart: the editor
+    /// sits on colorScheme.surface, one surface for the whole page).
+    @ObservedObject private var themeStore = ThemeStore.shared
+    @Environment(\.colorScheme) private var colorScheme
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -787,7 +792,10 @@ struct YamlEditorView: UIViewRepresentable {
         textView.smartDashesType = .no
         textView.smartInsertDeleteType = .no
         textView.spellCheckingType = .no
-        textView.backgroundColor = .secondarySystemBackground
+        // Upstream editor.dart: the editor sits on
+        // colorScheme.surface — one surface for the whole page, no
+        // grey text box. pageBackground is the same idea here.
+        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
         // v0.2.66: bottom inset clears the floating tab bar so the last YAML lines
         // are not hidden behind it on pushed pages.
         textView.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8 + ConcordTheme.pushedPageClearance, right: 8)
@@ -819,6 +827,9 @@ struct YamlEditorView: UIViewRepresentable {
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
+        // Theme switch (accent / light-dark): re-apply the page
+        // background so the editor keeps blending with the page.
+        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
         // External change (load / discard / draft restore): the
         // binding moved without a user edit, so re-highlight.
         if context.coordinator.lastAppliedText != text {

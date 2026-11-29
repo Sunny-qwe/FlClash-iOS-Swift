@@ -2928,6 +2928,16 @@ final class ProfileStore: ObservableObject {
                 // — config.apply below reports the real error, if any.
             }
         }
+        // v0.2.178 (R2): remember what the shared file held
+        // before this copy — the config the core is actually
+        // running. If step 3's live apply is rejected, the file
+        // is restored to these bytes (see the catch below);
+        // without the backup the rejected config would stay in
+        // the file while the active profile is still the old one
+        // (177: the rejected file stayed, the app core read it
+        // at 14:37:28, the tunnel dropped, and the manual
+        // restart froze). A plain read — the file is ~23 KB.
+        let previousSharedData = try? Data(contentsOf: shared)
         // 2. Copy to the shared config.yaml: this is what the extension
         // reads at startTunnel, so the switch takes effect at the next
         // VPN start even when the tunnel is stopped right now.
@@ -2956,7 +2966,37 @@ final class ProfileStore: ObservableObject {
                 lastError = nil
                 await closeAllConnectionsIfNeeded()
             } catch {
-                lastError = "切换失败：\(error.localizedDescription)（文件已复制，下次启动 VPN 时会使用新配置）"
+                // v0.2.178 (R2): the rejected config must not stay
+                // in the shared config.yaml — the file would then
+                // disagree with the still-active profile, and the
+                // next start reads a config that is guaranteed to
+                // be rejected again. Restore what the file held
+                // before step 2 (the config the core is actually
+                // running); fall back to the active profile's built
+                // bytes when the file did not exist before (first
+                // switch). The backup covers the update-of-active
+                // case too — there the profile's own file already
+                // holds the new data, so rebuilding from it would
+                // write the rejected config right back. When
+                // neither exists, leave the file (old behaviour):
+                // there is nothing running to preserve. The
+                // merged module files are recomputed against the
+                // restored file, so they match what the core will
+                // actually run.
+                var restoredName: String?
+                if let previous = previousSharedData,
+                   (try? previous.write(to: shared, options: .atomic)) != nil {
+                    restoredName = "之前生效的配置"
+                } else if let built = builtActiveProfileData(),
+                          (try? built.data.write(to: shared, options: .atomic)) != nil {
+                    restoredName = "当前配置「\(built.profile.name)」"
+                }
+                if let restoredName {
+                    await onProfileApplied?()
+                    lastError = "切换失败：\(error.localizedDescription)（已恢复为\(restoredName)）"
+                } else {
+                    lastError = "切换失败：\(error.localizedDescription)（文件已复制，下次启动 VPN 时会使用新配置）"
+                }
             }
             return
         }

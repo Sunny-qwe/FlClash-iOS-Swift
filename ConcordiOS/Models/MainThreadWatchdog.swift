@@ -217,7 +217,14 @@ enum MainThreadWatchdog {
                 Thread.sleep(forTimeInterval: pingInterval)
                 continue
             }
-            let sentAt = Date()
+            // v0.2.178 (R1): the baselines are taken BEFORE
+            // sentAt is captured. The CPU snapshot now waits up
+            // to 2 s on a timeout (see snapshotThreadCpu), and a
+            // slow snapshot must not eat into the stall window —
+            // otherwise the ping would look 2 s late the moment
+            // it is dispatched and record a false stall. The
+            // baselines sit ~ms before sentAt, so the CPU%
+            // denominators are unaffected.
             // v0.2.103: baseline main-thread CPU time just before
             // the ping goes out, so the stall line can report how
             // much CPU the main thread burned while it was
@@ -230,6 +237,7 @@ enum MainThreadWatchdog {
             // against, so the stall line can name the thread
             // that is actually burning CPU.
             let cpuBaseline = snapshotThreadCpu()
+            let sentAt = Date()
             state.lock.lock()
             state.pingPending = true
             state.pingSentAt = sentAt
@@ -285,15 +293,19 @@ enum MainThreadWatchdog {
                 // (see sampleMainThreadStack) — the lock is never
                 // taken while the main thread is suspended.
                 record("main thread stalled >\(Int(stallThreshold))s (ping sent \(timeString(sentAt)); last action: \(lastActionDescription()); \(cpuDescription(cpuBefore: cpuBefore, since: sentAt)))")
-                // v0.2.174 (D2): which thread is burning CPU —
-                // recorded before any sampling suspends anything,
-                // so it survives even if the stack sample hangs.
-                record(threadCpuDescription(baseline: cpuBaseline, sentAt: sentAt))
-                // v0.2.174 (D1): the main stack is sampled and
-                // recorded FIRST; the other threads are sampled
-                // and appended only afterwards, so a hang in the
-                // second step can no longer lose the first (the
-                // 172 exports' stalls left no stack at all).
+                // v0.2.178 (R1): the main stack is sampled and
+                // recorded FIRST, before the D2 CPU snapshot.
+                // On 177 the flow died inside the snapshot
+                // (task_threads, no timeout, no stage marker)
+                // and never reached the sampler, so the stall
+                // left no stack at all. The CPU snapshot now
+                // runs last and has its own 2 s timeout — if it
+                // hangs, only the CPU line is lost. Sampling
+                // first is safe for the CPU numbers: they are
+                // cumulative counters, so a suspend in between
+                // only pauses accumulation, and the wall
+                // denominator is measured when the description
+                // is built.
                 if let stack = sampleMainThreadStack(pingSentAt: sentAt) {
                     recordStack(stack)
                 }
@@ -304,6 +316,11 @@ enum MainThreadWatchdog {
                    let other = sampleOtherThreadStacks(excluding: mainPort) {
                     appendStack(other.joined(separator: "\n"))
                 }
+                // v0.2.174 (D2): which thread is burning CPU.
+                // Runs last (see above); on a snapshot timeout
+                // this records "snapshot hung" instead of the
+                // CPU line.
+                record(threadCpuDescription(baseline: cpuBaseline, sentAt: sentAt))
                 while true {
                     Thread.sleep(forTimeInterval: 0.5)
                     state.lock.lock()
@@ -399,6 +416,13 @@ enum MainThreadWatchdog {
     /// suspended forever. The stage is set to "done" BEFORE
     /// the normal resume, so the rescue can only fire while
     /// the thread is actually suspended for sampling.
+    /// v0.2.178: the rescue guards ONLY a hung sampler. It
+    /// cannot rescue a main-thread deadlock — thread_resume
+    /// just lets the thread keep waiting on its own lock —
+    /// and on 177 it never fired at all, because the flow
+    /// died in the CPU snapshot before reaching the sampler
+    /// (R1 moves the stack sample ahead of the snapshot so
+    /// the rescue at least gets a chance to fire).
     private static func sampleMainThreadStack(pingSentAt: Date) -> String? {
         state.lock.lock()
         let thread = state.mainThread
@@ -728,7 +752,45 @@ enum MainThreadWatchdog {
     /// this can run while the main thread is stuck. The ping
     /// loop takes one at ping-send time; at a stall it takes
     /// another and diffs them.
-    private static func snapshotThreadCpu() -> [UInt64: Double] {
+    ///
+    /// v0.2.178 (R1): the snapshot runs on its own thread
+    /// with a 2 s timeout and returns nil on timeout. The 177
+    /// stall died inside `concord_snapshot_thread_cpu`
+    /// (task_threads, no timeout, no stage marker) called
+    /// synchronously from the ping loop — the loop never
+    /// reached the stack sampler and the stall left no stack.
+    /// On timeout the snapshot thread keeps running in the
+    /// background and its buffer is dropped when it returns;
+    /// the caller records a "snapshot hung" line instead of
+    /// the CPU line and moves on. The result crosses threads
+    /// through a lock-guarded box, never a bare captured var.
+    /// Returns an empty dictionary when the C call itself
+    /// returns nothing (no threads sampled).
+    private static func snapshotThreadCpu() -> [UInt64: Double]? {
+        final class SnapshotBox: @unchecked Sendable {
+            var value: [UInt64: Double]?
+        }
+        let box = SnapshotBox()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let snap = snapshotThreadCpuRaw()
+            state.lock.lock()
+            box.value = snap
+            state.lock.unlock()
+            group.leave()
+        }
+        guard group.wait(timeout: .now() + 2.0) == .success else { return nil }
+        state.lock.lock()
+        let value = box.value
+        state.lock.unlock()
+        return value
+    }
+
+    /// The raw snapshot (no timeout): the C helper's
+    /// task_threads + per-thread thread_info. Callers use
+    /// snapshotThreadCpu() instead — never this directly.
+    private static func snapshotThreadCpuRaw() -> [UInt64: Double] {
         // 64 threads per snapshot; 2 values per thread.
         let maxThreads = 64
         var buffer = [UInt64](repeating: 0, count: maxThreads * 2)
@@ -757,10 +819,14 @@ enum MainThreadWatchdog {
     /// multi-core device); a block shows every thread near 0%.
     /// Threads born or dead inside the window have no baseline
     /// and are skipped. "n/a" when the snapshot failed.
-    private static func threadCpuDescription(baseline: [UInt64: Double], sentAt: Date) -> String {
+    private static func threadCpuDescription(baseline: [UInt64: Double]?, sentAt: Date) -> String {
         let wall = Date().timeIntervalSince(sentAt)
-        let now = snapshotThreadCpu()
-        guard wall > 0, !now.isEmpty else { return "thread CPU at stall: n/a" }
+        guard wall > 0 else { return "thread CPU at stall: n/a" }
+        guard let baseline, !baseline.isEmpty else { return "thread CPU at stall: no baseline" }
+        // v0.2.178 (R1): the snapshot itself can hang (177) —
+        // nil means the 2 s timeout fired, not an empty task.
+        guard let now = snapshotThreadCpu() else { return "thread CPU at stall: snapshot hung (2s timeout)" }
+        guard !now.isEmpty else { return "thread CPU at stall: n/a" }
         var deltas: [(tid: UInt64, pct: Double)] = []
         var totalPct = 0.0
         for (tid, seconds) in now {
