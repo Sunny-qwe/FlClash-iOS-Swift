@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Upstream String.webUri (FlClash common/string.dart:13-22):
 /// http/https/ftp with a host. The URL-input dialog's validator
@@ -36,7 +35,6 @@ struct MitmModulesView: View {
     /// v0.2.137: the paste-import sheet is gone too (upstream has
     /// URL / file / editor only).
     @State private var showImportURLDialog = false
-    @State private var showImportFilePicker = false
     @State private var showBlankEditorPage = false
     @State private var consentModule: MitmModule?
     @State private var showConsentAlert = false
@@ -195,21 +193,10 @@ struct MitmModulesView: View {
             Text(urlEditError ?? "输入新的订阅链接。")
         }
         // Upstream mitm_modules.dart:189: file import is the
-        // system file picker.
-        .fileImporter(isPresented: $showImportFilePicker, allowedContentTypes: [UTType.plainText]) { result in
-            switch result {
-            case .success(let url):
-                let accessing = url.startAccessingSecurityScopedResource()
-                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-                guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-                    moduleStore.lastError = "读取模块文件失败：不是 UTF-8 文本"
-                    return
-                }
-                Task { await importFile(text: text, fileName: url.lastPathComponent) }
-            case .failure(let error):
-                moduleStore.lastError = "选择文件失败：\(error.localizedDescription)"
-            }
-        }
+        // system file picker. v0.2.186: picked through
+        // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
+        // orphans its coordinator here, so the pick never fires.
+        // handleModulePickedFile is unchanged, see below.
         // Upstream openMitmModuleEditor(module: null) pushes
         // EditorPage (module_editor.dart:48) — a full page push,
         // not a sheet.
@@ -402,7 +389,11 @@ struct MitmModulesView: View {
                     urlText = ""
                     showImportURLDialog = true
                 }
-                Button("通过文件导入") { showImportFilePicker = true }
+                Button("通过文件导入") {
+                    FileImportPresenter.shared.present { url in
+                        handleModulePickedFile(.success(url))
+                    }
+                }
             }
         }
     }
@@ -535,6 +526,24 @@ struct MitmModulesView: View {
             moduleStore.lastError = "这些链接都已导入过了"
         }
         offerConsentForNewModules(beforeIDs: beforeIDs)
+    }
+
+    /// Module file import (v0.2.186): the old .fileImporter
+    /// handler, unchanged — only the delivery changed (see the
+    /// FileImportPresenter call at the "通过文件导入" button).
+    private func handleModulePickedFile(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+                moduleStore.lastError = "读取模块文件失败：不是 UTF-8 文本"
+                return
+            }
+            Task { await importFile(text: text, fileName: url.lastPathComponent) }
+        case .failure(let error):
+            moduleStore.lastError = "选择文件失败：\(error.localizedDescription)"
+        }
     }
 
     private func importFile(text: String, fileName: String) async {
@@ -846,7 +855,6 @@ struct MitmModuleDetailView: View {
     @State private var isRestartingVpn = false
     /// Attachments (local modules only): file import + detach
     /// confirm state.
-    @State private var showAttachmentImporter = false
     @State private var detachAttachment: String?
     @State private var showDetachConfirm = false
     /// The confirm dialog for a module operation that failed
@@ -934,20 +942,10 @@ struct MitmModuleDetailView: View {
                 .concordNavBarBackground()
             }
         }
-        .fileImporter(isPresented: $showAttachmentImporter, allowedContentTypes: [UTType.data]) { result in
-            switch result {
-            case .success(let url):
-                let accessing = url.startAccessingSecurityScopedResource()
-                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-                guard let module, let data = try? Data(contentsOf: url) else {
-                    moduleStore.lastError = "读取附件失败：不是可读文件"
-                    return
-                }
-                Task { await moduleStore.attachFile(module, fileName: url.lastPathComponent, data: data) }
-            case .failure(let error):
-                moduleStore.lastError = "选择文件失败：\(error.localizedDescription)"
-            }
-        }
+        // v0.2.186: the attachment file is picked through
+        // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
+        // orphans its coordinator here, so the pick never fires.
+        // handleAttachmentPickedFile is unchanged, see below.
         .alert("移除附件", isPresented: $showDetachConfirm) {
             Button("取消", role: .cancel) { detachAttachment = nil }
             Button("移除", role: .destructive) {
@@ -1185,7 +1183,14 @@ struct MitmModuleDetailView: View {
                         .accessibilityLabel("移除附件 \(name)")
                     }
                 }
-                Button("添加本地文件") { showAttachmentImporter = true }
+                Button("添加本地文件") {
+                    // v0.2.186: picked through FileImportPresenter
+                    // (v0.2.177) — SwiftUI's .fileImporter orphans
+                    // its coordinator here, so the pick never fires.
+                    FileImportPresenter.shared.present { url in
+                        handleAttachmentPickedFile(.success(url))
+                    }
+                }
                     .foregroundStyle(Color(.label))
                 Text("附件按内容命名存在核心资源目录；Map Local 行用 data=文件名引用它。")
                     .font(.footnote)
@@ -1436,6 +1441,24 @@ struct MitmModuleDetailView: View {
 
     private var detailConsentMessage: String {
         module.flatMap { moduleStore.consentPrompt(for: $0, content: shownContent)?.message } ?? ""
+    }
+
+    /// Attachment file import (v0.2.186): the old .fileImporter
+    /// handler, unchanged — only the delivery changed (see the
+    /// FileImportPresenter call at the "添加本地文件" button).
+    private func handleAttachmentPickedFile(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            guard let module, let data = try? Data(contentsOf: url) else {
+                moduleStore.lastError = "读取附件失败：不是可读文件"
+                return
+            }
+            Task { await moduleStore.attachFile(module, fileName: url.lastPathComponent, data: data) }
+        case .failure(let error):
+            moduleStore.lastError = "选择文件失败：\(error.localizedDescription)"
+        }
     }
 
     /// The detail page's own enable toggle, with the same consent

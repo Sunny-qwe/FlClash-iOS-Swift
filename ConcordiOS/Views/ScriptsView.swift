@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Scripts (FlClash: lib/views/config/scripts.dart)
 //
@@ -33,7 +32,6 @@ struct ScriptsView: View {
     @State private var showNewEditor = false
     @State private var showImportURLDialog = false
     @State private var importURLText = ""
-    @State private var showFileImporter = false
     @State private var editURLScript: MitmScript?
     @State private var editURLText = ""
     @State private var deleteScript: MitmScript?
@@ -98,13 +96,10 @@ struct ScriptsView: View {
         } message: { _ in
             Text("改链接后会立即从新链接重新下载。清空则只清除链接，不再同步。")
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [.sourceCode, .plainText],
-            allowsMultipleSelection: false
-        ) { result in
-            importFile(result)
-        }
+        // v0.2.186: the script file is picked through
+        // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
+        // orphans its coordinator here, so the pick never fires.
+        // importFile is unchanged, see below.
         .alert("删除脚本", isPresented: $showDeleteConfirm) {
             Button("取消", role: .cancel) { deleteScript = nil }
             Button("删除", role: .destructive) {
@@ -175,7 +170,11 @@ struct ScriptsView: View {
                     importURLText = ""
                     showImportURLDialog = true
                 }
-                Button("通过文件导入") { showFileImporter = true }
+                Button("通过文件导入") {
+                    FileImportPresenter.shared.present { url in
+                        importFile(.success([url]))
+                    }
+                }
             }
         }
         ToolbarItem(placement: .topBarTrailing) {

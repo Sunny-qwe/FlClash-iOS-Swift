@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 // MARK: - Dashboard bottom sheets (v0.2.56, MuYu iOS build)
 //
@@ -828,9 +827,8 @@ struct ProfileDetailSheet: View {
     @State private var previewingProvider: ConcordProviderInfo?
     /// Subscription-info dialog (upstream _handleShowSubscriptionInfo).
     @State private var subscriptionInfoProvider: ConcordProviderInfo?
-    /// Side-load upload target + the system file picker.
+    /// Side-load upload target.
     @State private var uploadTarget: ConcordProviderInfo?
-    @State private var showFileImporter = false
 
     private var providers: [ConcordProviderInfo] {
         ruleStore.providers
@@ -1228,9 +1226,10 @@ struct ProfileDetailSheet: View {
         .sheet(item: $previewingProvider) { provider in
             ProviderDumpPreviewSheet(name: provider.name, text: ruleStore.dumpedRuleSetText ?? "")
         }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.yaml, .plainText]) { result in
-            Task { await handleUploadResult(result) }
-        }
+        // v0.2.186: the upload file is picked through
+        // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
+        // orphans its coordinator here, so the pick never fires.
+        // handleUploadResult is unchanged, see below.
         .alert(
             "订阅信息",
             isPresented: Binding(
@@ -1323,7 +1322,9 @@ struct ProfileDetailSheet: View {
             }
             Button("上传文件") {
                 uploadTarget = provider
-                showFileImporter = true
+                FileImportPresenter.shared.present { url in
+                    Task { await handleUploadResult(.success(url)) }
+                }
             }
             if syncable {
                 Button("更新提供方") {

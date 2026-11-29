@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Edit profile (FlClash: lib/views/profiles/edit.dart)
 //
@@ -40,7 +39,6 @@ struct EditProfileView: View {
     @State private var fileInfo: (size: Int, lastModified: Date?)?
     @State private var pendingFileData: Data?
     @State private var pendingFileSize: Int?
-    @State private var showFileImporter = false
     @State private var showEditor = false
     @State private var uploadError: String?
     @State private var isSaving = false
@@ -221,7 +219,14 @@ struct EditProfileView: View {
                         Label("编辑", systemImage: "square.and.pencil")
                             .font(.subheadline)
                     }
-                    Button { showFileImporter = true } label: {
+                    Button {
+                        // v0.2.186: picked through FileImportPresenter
+                        // (v0.2.177) — SwiftUI's .fileImporter orphans
+                        // its coordinator here, so the pick never fires.
+                        FileImportPresenter.shared.present { url in
+                            handlePickedFile(.success(url))
+                        }
+                    } label: {
                         Label("上传", systemImage: "square.and.arrow.up")
                             .font(.subheadline)
                     }
@@ -257,9 +262,6 @@ struct EditProfileView: View {
         }
         .navigationDestination(isPresented: $showEditor) {
             ConfigEditorView(targetProfile: profile).concordNavBarBackground()
-        }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [UTType.yaml, UTType.plainText]) { result in
-            handlePickedFile(result)
         }
         .alert("提示", isPresented: Binding(
             get: { uploadError != nil },

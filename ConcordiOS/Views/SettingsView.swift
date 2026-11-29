@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 // MARK: - Upstream row atoms (v0.2.159, shared by the Settings cluster)
 // Defined here — not in DesignSystem.swift (coordinator-owned):
@@ -795,7 +794,6 @@ struct ProvidersView: View {
     /// one URL per line; the provider name comes from the URL file
     /// stem and is deduplicated against the existing names.
     @State private var importURLs = ""
-    @State private var showProviderImporter = false
 
     var body: some View {
         List {
@@ -921,7 +919,9 @@ struct ProvidersView: View {
                 // a file, read its bytes, side-load under the file
                 // stem. Same core method as the paste box above.
                 Button("providers.importFile".l10n) {
-                    showProviderImporter = true
+                    FileImportPresenter.shared.present { url in
+                        handleProviderPickedFile(.success([url]))
+                    }
                 }
                 Text("把提供方文件内容（YAML / MRS / 文本）直接贴进来，核心会把它存到该名称下。只处理本地内容，不联网拉取；从文件导入时名称取文件主名。")
                     .font(.footnote)
@@ -973,7 +973,9 @@ struct ProvidersView: View {
                     }
                     .disabled(importURLs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button {
-                        showProviderImporter = true
+                        FileImportPresenter.shared.present { url in
+                            handleProviderPickedFile(.success([url]))
+                        }
                     } label: {
                         Label("从文件导入", systemImage: "doc.badge.plus")
                     }
@@ -1005,22 +1007,10 @@ struct ProvidersView: View {
                 Text("")
             }
         }
-        .fileImporter(isPresented: $showProviderImporter, allowedContentTypes: [.plainText, .data], allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls):
-                guard let url = urls.first else { return }
-                let accessing = url.startAccessingSecurityScopedResource()
-                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-                    ruleStore.lastError = "providers.import.readFailed".l10n
-                    return
-                }
-                let name = uniqueProviderName(url.deletingPathExtension().lastPathComponent)
-                Task { await ruleStore.sideLoadProvider(name: name, data: String(decoding: data, as: UTF8.self)) }
-            case .failure(let error):
-                ruleStore.lastError = "\("providers.import.pickFileFailed".l10n)\(error.localizedDescription)"
-            }
-        }
+        // v0.2.186: the provider file is picked through
+        // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
+        // orphans its coordinator here, so the pick never fires.
+        // handleProviderPickedFile is unchanged, see below.
         // Provider detail is a pushed page (upstream EditorPage),
         // not a sheet — and nothing here observes the shared
         // ruleStore.providerDetail any more, so EditProviderView's
@@ -1033,6 +1023,26 @@ struct ProvidersView: View {
         }
         .sheet(item: $editingProvider) { provider in
             EditProviderView(provider: provider)
+        }
+    }
+
+    /// Provider file import (v0.2.186): the old .fileImporter
+    /// handler, unchanged — only the delivery changed (see the
+    /// FileImportPresenter calls at the two trigger buttons).
+    private func handleProviderPickedFile(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+                ruleStore.lastError = "providers.import.readFailed".l10n
+                return
+            }
+            let name = uniqueProviderName(url.deletingPathExtension().lastPathComponent)
+            Task { await ruleStore.sideLoadProvider(name: name, data: String(decoding: data, as: UTF8.self)) }
+        case .failure(let error):
+            ruleStore.lastError = "\("providers.import.pickFileFailed".l10n)\(error.localizedDescription)"
         }
     }
 

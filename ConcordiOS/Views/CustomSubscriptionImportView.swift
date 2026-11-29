@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - 自定义订阅 YAML 导入（v0.2.55）
 //
@@ -26,7 +25,6 @@ struct CustomSubscriptionImportView: View {
     @State private var result: CustomSubscriptionImportResult?
     @State private var savedSubscription: CustomSubscription?
     @State private var pendingResult: CustomSubscriptionImportResult?
-    @State private var showFileImporter = false
     @State private var showReplaceConfirm = false
     /// Provider-creation failures from the last save (v0.2.148):
     /// a failed provider download keeps the http fallback and is
@@ -63,7 +61,15 @@ struct CustomSubscriptionImportView: View {
                         }
                         .disabled(isLoading || urlText.trimmingCharacters(in: .whitespaces).isEmpty)
                         Button {
-                            showFileImporter = true
+                            // v0.2.186: route through FileImportPresenter
+                            // (v0.2.177) — SwiftUI's .fileImporter orphans
+                            // its coordinator here (same dead tap as the
+                            // pre-177 profile import); the presenter's
+                            // singleton delegate + dedicated .alert window
+                            // delivers didPick.
+                            FileImportPresenter.shared.present { url in
+                                handlePickedFile(.success(url))
+                            }
                         } label: {
                             Label("从文件导入（.yaml）", systemImage: "doc")
                         }
@@ -147,9 +153,6 @@ struct CustomSubscriptionImportView: View {
                         Button("完成") { dismiss() }
                     }
                 }
-            }
-            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [UTType.yaml, UTType.plainText]) { picked in
-                handlePickedFile(picked)
             }
             .alert("替换已有订阅", isPresented: $showReplaceConfirm) {
                 Button("替换", role: .destructive) {

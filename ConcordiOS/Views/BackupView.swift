@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Backup / restore (Tools / Settings -> 备份与恢复)
 // Export: FlClash format (config.json + database.sqlite + the
@@ -39,7 +38,6 @@ struct BackupView: View {
     @StateObject private var backupStore = BackupStore()
 
     @State private var backupURL: URL?
-    @State private var showImporter = false
     @State private var showScopeDialog = false
     /// What happens after the restore-options dialog is dismissed:
     /// pick a local file, or restore a file just downloaded from
@@ -281,19 +279,6 @@ struct BackupView: View {
         }
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "备份与恢复")
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.zip], allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls):
-                if let url = urls.first {
-                    pickedURL = url
-                    // The scope was already chosen in the dialog
-                    // before the picker opened; restore directly.
-                    Task { await restoreBackup() }
-                }
-            case .failure(let error):
-                errorMessage = "选择文件失败：\(error.localizedDescription)"
-            }
-        }
         // Upstream _pickRestoreOption →
         // dialogs.showCommonDialog<RestoreOption>
         // (RestoreOptionsDialog) (backup_and_restore.dart:94): the
@@ -344,6 +329,24 @@ struct BackupView: View {
         .buttonStyle(.plain)
     }
 
+    /// v0.2.186: the picked backup file, read through
+    /// FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
+    /// orphans its coordinator here, so the pick never fires.
+    /// Body is the old fileImporter handler, unchanged.
+    private func handlePickedBackupFile(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            if let url = urls.first {
+                pickedURL = url
+                // The scope was already chosen in the dialog
+                // before the picker opened; restore directly.
+                Task { await restoreBackup() }
+            }
+        case .failure(let error):
+            errorMessage = "选择文件失败：\(error.localizedDescription)"
+        }
+    }
+
     /// Runs after the scope dialog dismisses, so the file picker
     /// is not presented while the dialog is still up.
     private func proceedAfterScope() {
@@ -352,7 +355,9 @@ struct BackupView: View {
         DispatchQueue.main.async {
             switch pending {
             case .pickFile:
-                showImporter = true
+                FileImportPresenter.shared.present { url in
+                    handlePickedBackupFile(.success([url]))
+                }
             case .restoreDownload:
                 Task { await restoreBackup() }
             case .none:

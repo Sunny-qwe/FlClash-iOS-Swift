@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Icon sets (FlClash: IconSetsView, lib/views/config/icon_sets.dart)
 // FlClash icon sets are downloadable packs (remote URL or local
@@ -374,7 +373,6 @@ struct IconSetsView: View {
     @ObservedObject private var iconSetStore = IconSetStore.shared
     @State private var importName = ""
     @State private var importURL = ""
-    @State private var showImporter = false
     /// Local-pack rename dialog (upstream showCommonDialog
     /// InputDialog, icon_sets.dart:67) — the item itself is the
     /// source; the name field binds to it.
@@ -446,7 +444,9 @@ struct IconSetsView: View {
                     .disabled(importURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Spacer()
                     Button("从文件导入…") {
-                        showImporter = true
+                        FileImportPresenter.shared.present { url in
+                            handleIconSetPickedFile(.success([url]))
+                        }
                     }
                 }
                 if let error = iconSetStore.lastError {
@@ -575,7 +575,9 @@ struct IconSetsView: View {
                     }
                     .disabled(importURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button {
-                        showImporter = true
+                        FileImportPresenter.shared.present { url in
+                            handleIconSetPickedFile(.success([url]))
+                        }
                     } label: {
                         Label("从文件导入", systemImage: "doc.badge.plus")
                     }
@@ -585,23 +587,10 @@ struct IconSetsView: View {
         .navigationDestination(item: $previewTarget) { target in
             IconSetPreviewView(target: target)
         }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.plainText, .data], allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls):
-                guard let url = urls.first else { return }
-                let accessing = url.startAccessingSecurityScopedResource()
-                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-                    iconSetStore.lastError = "读取文件失败或文件为空"
-                    return
-                }
-                iconSetStore.importFromFile(
-                    fileName: url.lastPathComponent,
-                    content: String(decoding: data, as: UTF8.self))
-            case .failure(let error):
-                iconSetStore.lastError = "选择文件失败：\(error.localizedDescription)"
-            }
-        }
+        // v0.2.186: the pack file is picked through
+        // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
+        // orphans its coordinator here, so the pick never fires.
+        // handleIconSetPickedFile is unchanged, see below.
         // Remote-pack edit is a form sheet (upstream
         // showNamedUrlForm → showFormSheet); a local pack has no
         // URL to edit, so it uses the rename dialog below.
@@ -655,6 +644,27 @@ struct IconSetsView: View {
 
     private var previewTitle: String {
         iconSetStore.selectedImportedPack?.name ?? iconSetStore.selectedPack.name
+    }
+
+    /// Icon-set file import (v0.2.186): the old .fileImporter
+    /// handler, unchanged — only the delivery changed (see the
+    /// FileImportPresenter calls at the two trigger buttons).
+    private func handleIconSetPickedFile(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+                iconSetStore.lastError = "读取文件失败或文件为空"
+                return
+            }
+            iconSetStore.importFromFile(
+                fileName: url.lastPathComponent,
+                content: String(decoding: data, as: UTF8.self))
+        case .failure(let error):
+            iconSetStore.lastError = "选择文件失败：\(error.localizedDescription)"
+        }
     }
 
     /// The pack's cover: its first icon, or a placeholder.

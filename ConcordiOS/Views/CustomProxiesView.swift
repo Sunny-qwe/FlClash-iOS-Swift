@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Shared form-sheet chrome + dirty-discard guard
 //
@@ -73,7 +72,6 @@ struct CustomProxiesView: View {
     /// the import opens (cleared whenever the form opens for
     /// anything else).
     @State private var showOpenVPNImportSheet = false
-    @State private var showOvpnFileImporter = false
     @State private var importWarnings: [String] = []
     /// Docked search (v0.2.165, B): this page had no search at
     /// all — the pill filters both node lists by name.
@@ -166,7 +164,9 @@ struct CustomProxiesView: View {
                     Label("导入 OpenVPN 链接", systemImage: "link")
                 }
                 Button {
-                    showOvpnFileImporter = true
+                    FileImportPresenter.shared.present { url in
+                        handleOvpnPickedFile(.success([url]))
+                    }
                 } label: {
                     Label("导入 .ovpn 文件", systemImage: "doc.badge.plus")
                 }
@@ -246,7 +246,9 @@ struct CustomProxiesView: View {
                         Label("导入 OpenVPN 链接", systemImage: "link")
                     }
                     Button {
-                        showOvpnFileImporter = true
+                        FileImportPresenter.shared.present { url in
+                            handleOvpnPickedFile(.success([url]))
+                        }
                     } label: {
                         Label("导入 .ovpn 文件", systemImage: "doc.badge.plus")
                     }
@@ -273,32 +275,9 @@ struct CustomProxiesView: View {
             .formSheetChrome()
         }
         // .ovpn file import (v0.2.155): same prefilled-form flow
-        // as the link import (SettingsView provider import uses
-        // the same .plainText/.data fileImporter pattern).
-        .fileImporter(isPresented: $showOvpnFileImporter, allowedContentTypes: [.plainText, .data], allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls):
-                guard let url = urls.first else { return }
-                let accessing = url.startAccessingSecurityScopedResource()
-                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: url), !data.isEmpty,
-                      let text = String(data: data, encoding: .utf8) else {
-                    importWarnings = []
-                    message = "导入失败：无法读取文件内容"
-                    return
-                }
-                do {
-                    let parsed = try OpenVPNImport.parseOvpn(text, suggestedName: url.deletingPathExtension().lastPathComponent)
-                    openImported(parsed)
-                } catch {
-                    importWarnings = []
-                    message = "导入失败：\(error.localizedDescription)"
-                }
-            case .failure(let error):
-                importWarnings = []
-                message = "选择文件失败：\(error.localizedDescription)"
-            }
-        }
+        // as the link import. v0.2.186: picked through
+        // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
+        // orphans its coordinator here, so the pick never fires.
         // Raw ("添加到本地") edit: ours-only, stays a sheet, but
         // single-item (the old Bool + index + if-let could show a
         // stale/blank form for a deleted row).
@@ -339,6 +318,34 @@ struct CustomProxiesView: View {
         store.save()
         editingRawItem = nil
         Task { await bakeIntoProfile() }
+    }
+
+    /// .ovpn file import (v0.2.186): the old .fileImporter
+    /// handler, unchanged — only the delivery changed (see the
+    /// FileImportPresenter call at the two trigger buttons).
+    private func handleOvpnPickedFile(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url), !data.isEmpty,
+                  let text = String(data: data, encoding: .utf8) else {
+                importWarnings = []
+                message = "导入失败：无法读取文件内容"
+                return
+            }
+            do {
+                let parsed = try OpenVPNImport.parseOvpn(text, suggestedName: url.deletingPathExtension().lastPathComponent)
+                openImported(parsed)
+            } catch {
+                importWarnings = []
+                message = "导入失败：\(error.localizedDescription)"
+            }
+        case .failure(let error):
+            importWarnings = []
+            message = "选择文件失败：\(error.localizedDescription)"
+        }
     }
 
     /// Opens a parsed OpenVPN import in the form, prefilled,
