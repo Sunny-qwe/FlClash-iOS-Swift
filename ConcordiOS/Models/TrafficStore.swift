@@ -926,6 +926,9 @@ final class TrafficStore: ObservableObject {
     /// Advances the daily-history accumulator from the same
     /// cumulative counters (current.totalUp / totalDown). Runs on
     /// the 1 s tick, after `current` is refreshed.
+    /// v0.2.182: @MainActor with its caller (refresh, @MainActor)
+    /// — it writes @Published `dailyHistory` / `hourlyHistory`.
+    @MainActor
     private func maintainDailyHistory() {
         let today = Self.todayString()
         // First tick of this process: seed the accumulator. A

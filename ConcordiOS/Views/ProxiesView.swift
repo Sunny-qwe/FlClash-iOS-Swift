@@ -582,10 +582,13 @@ struct ProxiesView: View {
     /// Card metrics (MuYu icon_card.dart _cardMetrics, lines 20–49):
     /// inset, name↔icon gap, meta gap, bottom gap, brand icon size.
     private func iconCardMetrics() -> (inset: CGFloat, nameIconGap: CGFloat, metaGap: CGFloat, bottomGap: CGFloat, brandSize: CGFloat) {
+        // v0.2.182: the group icon is 32pt in every card type
+        // (MuYu size, user-confirmed) — the types still differ
+        // by inset / gaps, only the icon size is unified.
         switch styleStore.cardType {
-        case .compact: return (8, 6, 4, 8, 40)
-        case .standard: return (12, 8, 6, 8, 48)
-        case .loose: return (16, 8, 8, 10, 56)
+        case .compact: return (8, 6, 4, 8, 32)
+        case .standard: return (12, 8, 6, 8, 32)
+        case .loose: return (16, 8, 8, 10, 32)
         }
     }
 
@@ -2314,17 +2317,20 @@ private struct GroupIconImageView: View {
     @ObservedObject private var iconPack = IconPackStore.shared
     let icon: String
     let name: String
-    /// The frame the caller gives the content (v0.2.181): the
-    /// emoji/monogram fallback scales with it — a 48pt frame
-    /// gets a ~28pt glyph, a 16pt inline icon keeps 15pt (the
+    /// The frame the caller gives the content (v0.2.182): the
+    /// emoji/monogram fallback scales with it — a 32pt frame
+    /// gets a ~29pt glyph, a 16pt inline icon keeps 15pt (the
     /// old .subheadline, which already fits the 16pt slot). A
-    /// fixed 28pt would overflow the 16pt selected-node/member
+    /// fixed 29pt would overflow the 16pt selected-node/member
     /// icons, which share this view.
     let size: CGFloat
 
-    /// Fallback glyph size: ~60% of the content frame, never
-    /// below the 15pt the 16pt slots already used.
-    private var fallbackFontSize: CGFloat { max(15, size * 0.6) }
+    /// Fallback glyph size: ~90% of the content frame, so the
+    /// emoji/monogram matches the brand mark visually at the
+    /// v0.2.182 32pt MuYu size (the v0.2.181 60% factor left the
+    /// emoji visibly smaller than the brand); never below the
+    /// 15pt the 16pt slots already used.
+    private var fallbackFontSize: CGFloat { max(15, size * 0.9) }
 
     var body: some View {
         let monogram = String(name.prefix(1))
@@ -2511,10 +2517,13 @@ private struct IconGroupCard: View {
     /// Same switch as ProxiesView.iconCardMetrics — the struct
     /// derives them from cardType instead of reading the store.
     private static func metrics(for cardType: ProxyStyleStore.CardType) -> CardMetrics {
+        // v0.2.182: the group icon is 32pt in every card type
+        // (MuYu size, user-confirmed) — same as
+        // ProxiesView.iconCardMetrics.
         switch cardType {
-        case .compact: return (8, 6, 4, 8, 40)
-        case .standard: return (12, 8, 6, 8, 48)
-        case .loose: return (16, 8, 8, 10, 56)
+        case .compact: return (8, 6, 4, 8, 32)
+        case .standard: return (12, 8, 6, 8, 32)
+        case .loose: return (16, 8, 8, 10, 32)
         }
     }
 
@@ -2904,8 +2913,10 @@ private struct ListGroupHeader: View {
 
     /// Brand icon + name / selected node (MuYu ListHeader,
     /// v0.2.81): name = callout 16pt emphasized, subtitle +
-    /// type = caption1 12pt emphasized grey. Row stays 60pt:
-    /// 48pt icon + 2×6pt padding.
+    /// type = caption1 12pt emphasized grey. Row ~49pt:
+    /// 32pt icon + 2×6pt padding (v0.2.182 — was 60pt with a
+    /// 48pt icon; the name/subtitle stack is now taller than
+    /// the icon, so the row is text-driven).
     private var leftContent: some View {
         HStack(spacing: 10) {
             groupIconView(icon: icon, name: name, iconStyle: iconStyle)
@@ -3041,32 +3052,34 @@ private struct ListGroupHeader: View {
 /// plain shows it bare, hidden leaves a small gap so the title
 /// lines up with the card names below.
 // MuYu list.dart _GroupIcon (v0.2.81): the plain icon fills the
-// header row height (listHeaderHeight − card padding = 48pt), and
-// the filled tile is the same 48pt with 6pt inner padding (36pt
-// icon) and a 14pt radius (AppCorner.xl 24 − _headerInset 10).
-// The old 40pt icon + 8pt tile radius left the logo visibly
-// smaller than MuYu's and the tile almost square ("有的都没有圆角").
+// header row height (listHeaderHeight − card padding = 32pt,
+// v0.2.182 — was 48pt in v0.2.181, user confirmed 32pt like
+// MuYu, IMG_1470), and the filled tile is the same 32pt with
+// 6pt inner padding (20pt icon) and a 9pt radius (the 48pt
+// tile's 14pt radius scaled by 32/48). The old 40pt icon + 8pt
+// tile radius left the logo visibly smaller than MuYu's and the
+// tile almost square ("有的都没有圆角").
 private func groupIconView(icon: String, name: String, iconStyle: ProxyStyleStore.IconStyle) -> some View {
-    // v0.2.181: the content frame differs by style (plain = 48,
-    // filled = 36) — the fallback glyph scales with it.
-    let contentSize: CGFloat = iconStyle == .filled ? 36 : 48
+    // v0.2.182: the content frame differs by style (plain = 32,
+    // filled = 20) — the fallback glyph scales with it.
+    let contentSize: CGFloat = iconStyle == .filled ? 20 : 32
     let content: some View = GroupIconImageView(icon: icon, name: name, size: contentSize)
     switch iconStyle {
     case .hidden:
-        return AnyView(Color.clear.frame(width: 4, height: 48))
+        return AnyView(Color.clear.frame(width: 4, height: 32))
     case .plain:
         return AnyView(
             content
                 .foregroundStyle(ConcordTheme.accent)
-                .frame(width: 48, height: 48)
+                .frame(width: 32, height: 32)
         )
     case .filled:
         return AnyView(
             content
-                .frame(width: 36, height: 36)
-                .frame(width: 48, height: 48)
-                .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 14))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .frame(width: 20, height: 20)
+                .frame(width: 32, height: 32)
+                .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 9))
+                .clipShape(RoundedRectangle(cornerRadius: 9))
         )
     }
 }

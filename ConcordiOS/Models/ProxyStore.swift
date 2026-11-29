@@ -161,6 +161,11 @@ final class ProxyStore: ObservableObject {
     /// are real Buttons now; see IconGroupCard / ListGroupHeader.)
     @Published var expandedGroups: Set<String> = []
 
+    /// v0.2.182: @MainActor — it writes @Published
+    /// `expandedGroups` (in-place Set mutation); called from
+    /// main-thread taps, annotated so no future pool-thread
+    /// caller can land the write off the MainActor.
+    @MainActor
     func toggleExpanded(_ name: String) {
         if expandedGroups.contains(name) {
             expandedGroups.remove(name)
@@ -229,12 +234,18 @@ final class ProxyStore: ObservableObject {
     /// writes only lastError, which the Dashboard reads — the
     /// per-run diagnosis still goes to the Logs export via
     /// AppCore.recordDelayTestReport).
+    /// v0.2.182: @MainActor with its callers (runLatencyTest /
+    /// testLatency, both @MainActor) — it writes @Published
+    /// `lastError`.
+    @MainActor
     private func noteTestError(_ error: Error) {
         lastError = error.localizedDescription
     }
 
     /// Same as noteTestError, for a channel failure that is not an
     /// Error (e.g. every node returning -2 — a value, not a throw).
+    /// v0.2.182: @MainActor, same as noteTestError.
+    @MainActor
     private func noteTestMessage(_ message: String) {
         lastError = message
     }
@@ -673,6 +684,10 @@ final class ProxyStore: ObservableObject {
     /// pin, exactly as captured before the tap). No-op when nothing
     /// was captured — the caller still drops the pending, so the
     /// core's actual pick shows after the refresh.
+    /// v0.2.182: @MainActor with rollbackFailedSelection — it
+    /// writes @Published `groups`; its only caller is
+    /// rollbackFailedSelection.
+    @MainActor
     private func restorePreviousPick(profileID: UUID, group: String) {
         guard let previous = previousPicks[profileID.uuidString]?[group] else { return }
         groups = groups.map { g in
@@ -847,6 +862,22 @@ final class ProxyStore: ObservableObject {
     /// the core has not finished applying — the caller then falls
     /// back to the local YAML instead of showing an empty page
     /// (v0.2.32: the v0.2.31 "节点也看不见" report).
+    /// v0.2.182 (old-deadlock fix): @MainActor — this writes the
+    /// @Published `groups` (and, via applyLatencies(),
+    /// `delaysAtLastTestBatch`), and it is called from @MainActor
+    /// refresh / applyPendingSelections. Before this it was
+    /// nonisolated, so the `await` from those callers hopped OFF
+    /// the MainActor and the `groups = ...` write landed on a
+    /// cooperative-pool thread — a @Published write whose
+    /// synchronous Combine delivery runs the SwiftUI graph
+    /// update on that background thread, blocking on the graph
+    /// lock (_MovableLockSyncMain) while holding the Combine
+    /// lock: the 15:42 (pure launch) / 17:38 (tunnel start)
+    /// .ips deadlock, both on the refresh path (see NOTES.md).
+    /// The I/O inside is all `await` (snapshot read + RPC),
+    /// which suspends — marking it @MainActor does not park the
+    /// main thread on disk or network.
+    @MainActor
     private func fetchCoreGroups(profileID: UUID? = nil) async throws {
         // proxy.watch is the live table: the extension subscribes
         // once at startup and rewrites snapshots/proxies.json on
@@ -975,6 +1006,9 @@ final class ProxyStore: ObservableObject {
     /// The remembered selection (if any) becomes the group's `now` /
     /// `fixed`, so the pick the user made while off survives a
     /// restart. No latency data exists offline — nodes show no delay.
+    /// v0.2.182: @MainActor with its caller (refresh, @MainActor)
+    /// — it writes @Published `groups` and `isLocalFallback`.
+    @MainActor
     private func loadLocalGroups(_ local: ProfileStore.LocalProxyGroups, profileID: UUID) -> Bool {
         guard !local.groups.isEmpty else { return false }
         let typeByName = Dictionary(uniqueKeysWithValues: local.nodes.map { ($0.name, $0.type) })
@@ -1056,6 +1090,18 @@ final class ProxyStore: ObservableObject {
     /// disagrees with. Refresh()/on-connect callers leave it empty,
     /// so their entries keep the old keep-for-next-attempt
     /// behaviour.
+    /// v0.2.182 (old-deadlock fix): @MainActor — this writes the
+    /// @Published `groups` (via restorePreviousPick) and
+    /// `lastError`, and it is also called from a bare pool-thread
+    /// Task (the 3 s retry after a failed select). A @Published
+    /// write on a pool thread publishes synchronously on that
+    /// thread, and SwiftUI's subscriber then runs the
+    /// AttributeGraph update there, blocking on the graph lock
+    /// (_MovableLockSyncMain) while holding the Combine lock —
+    /// the 15:42/17:38 .ips deadlock (see NOTES.md). The two
+    /// callers both await it (refresh is @MainActor; the retry
+    /// Task hops), so the annotation changes no call site.
+    @MainActor
     private func applyPendingSelections(profileID: UUID, rollbackGroups: Set<String> = []) async {
         let pendings = loadPendingSelections()[profileID.uuidString] ?? [:]
         guard !pendings.isEmpty else { return }
@@ -1096,6 +1142,11 @@ final class ProxyStore: ObservableObject {
     /// pre-pick was captured (e.g. the app restarted after the
     /// tap) — dropping the pending alone already lets the core's
     /// actual pick show.
+    /// v0.2.182: @MainActor with applyPendingSelections — it
+    /// writes @Published `lastError` and (via
+    /// restorePreviousPick) `groups`; its only caller is
+    /// applyPendingSelections.
+    @MainActor
     private func rollbackFailedSelection(profileID: UUID, group: String, error: Error) {
         // v0.2.147: the rejected pick is already in the baked
         // subscription's selectedMap (applySelect wrote it there).
@@ -1199,6 +1250,9 @@ final class ProxyStore: ObservableObject {
     /// AND selectedNodeName (the displayed pick follows the pin).
     /// An empty proxy clears both. Called BEFORE the RPC so the
     /// tap is visible immediately, whatever the core does.
+    /// v0.2.182: @MainActor with its caller (performSelect,
+    /// @MainActor) — it writes @Published `groups`.
+    @MainActor
     private func applyLocalPick(group: ProxyGroup, proxy: String) {
         groups = groups.map { g in
             guard g.name == group.name else { return g }
@@ -1488,6 +1542,14 @@ final class ProxyStore: ObservableObject {
     /// file is out of scope for this batch); the (testUrl, name)
     /// key is what the Proxies page displays, so one node can
     /// hold a different delay per test address (audit B3/B7).
+    /// v0.2.182: @MainActor with its callers (runLatencyTest /
+    /// testLatency, both @MainActor) — it writes @Published
+    /// `latencies` / `latenciesByURL` by in-place mutation
+    /// (the `modify` accessor, which is the shape the 17:38
+    /// .ips second thread showed). A future non-MainActor
+    /// caller must not be able to land this write on a pool
+    /// thread.
+    @MainActor
     private func recordLatency(name: String, url: String, value: Int32) {
         // v0.2.181 (D3): change-only publish — a delay run that
         // re-reports the same latency (re-run, duplicate result)
@@ -1505,6 +1567,10 @@ final class ProxyStore: ObservableObject {
     /// own (v0.2.49, IMG_1163). Called after the in-flight guard
     /// passes — never on a refused tap, so a refused tap keeps
     /// the old results on screen.
+    /// v0.2.182: @MainActor with its callers (runLatencyTest /
+    /// testLatency, both @MainActor) — it mutates @Published
+    /// `latencies` / `latenciesByURL` in place.
+    @MainActor
     private func clearLatencies(for targets: [DelayTarget]) {
         for target in targets {
             latencies.removeValue(forKey: target.proxyName)
@@ -2689,6 +2755,10 @@ final class ProxyStore: ObservableObject {
         delaysAtLastTestBatch = Self.snapshotLatencies(from: groups)
     }
 
+    /// v0.2.182: @MainActor with its callers (fetchCoreGroups /
+    /// testLatency, both @MainActor) — it writes @Published
+    /// `groups` and `delaysAtLastTestBatch`.
+    @MainActor
     private func applyLatencies() {
         groups = groups.map { g in
             var g = g
@@ -2729,10 +2799,21 @@ final class ProxyStore: ObservableObject {
     /// setting and does NOT start/stop the tunnel; the play button
     /// `toggle()` is the only start/stop). The flag's didSet
     /// persists it to UserDefaults.
+    /// v0.2.182: @MainActor — it writes @Published
+    /// `vpnEnabled`, and the Dashboard calls it from bare pool
+    /// Tasks (the VPN Toggle setter / tap). A @Published write
+    /// on a pool thread is the 15:42/17:38 .ips deadlock shape
+    /// (see fetchCoreGroups / NOTES.md).
+    @MainActor
     func setVpnEnabled(_ enabled: Bool) async {
         vpnEnabled = enabled
     }
 
+    /// v0.2.182: @MainActor — it writes @Published `isRunning` /
+    /// `startError` / `lastError`, and the Dashboard calls it
+    /// from bare pool Tasks (the VPN switch). Same deadlock
+    /// shape as setVpnEnabled (tunnel-start path).
+    @MainActor
     func toggle() async {
         guard !isToggling else { return }
         isToggling = true

@@ -362,6 +362,9 @@ final class TunnelManager: ObservableObject {
     /// At 3 rapid drops inside a 5-minute window the tunnel is
     /// crash-looping: suspend On-Demand (stop the restart loop) and
     /// flag it for the Dashboard banner.
+    /// v0.2.182: @MainActor with its caller (publishTunnelStatus,
+    /// @MainActor) — it writes @Published `crashLoopActive`.
+    @MainActor
     private func noteRapidDropIfNeeded() {
         let now = Date()
         if let connectedAt, now.timeIntervalSince(connectedAt) > 60 {

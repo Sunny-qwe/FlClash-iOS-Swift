@@ -1742,15 +1742,17 @@ struct DashboardView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                HStack(spacing: -10) {
+                // v0.2.182: group circles 32pt (MuYu icon size,
+                // was 40pt) — the overlap scales with them.
+                HStack(spacing: -8) {
                     ForEach(proxyStore.nonHiddenGroups.prefix(4)) { group in
                         PackTileImage(
                             name: group.name,
                             fallback: group.name == "github" ? "GH" : String(group.name.prefix(1)).uppercased(),
-                            fontSize: 17
+                            fontSize: 14
                         )
                         .foregroundStyle(Color(.label))
-                        .frame(width: 40, height: 40)
+                        .frame(width: 32, height: 32)
                         .background(ConcordTheme.softFill, in: Circle())
                         .clipShape(Circle())
                         .overlay(Circle().stroke(Color.white, lineWidth: 2))
