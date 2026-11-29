@@ -1647,12 +1647,24 @@ struct ProxiesView: View {
                         // header carries the top corners when
                         // expanded and the full radius when
                         // collapsed, the node container the bottom
-                        // corners. The 8pt inter-card gap is a
-                        // clear spacer at the end of each section's
-                        // content (NOT header padding, which would
-                        // stick to the pinned header, and NOT stack
-                        // spacing, which would also gap the header
-                        // from its own nodes).
+                        // corners.
+                        // v0.2.185: the 8pt inter-card gap lives in
+                        // the HEADER (bottom padding) while collapsed,
+                        // NOT in the section content. The old trailing
+                        // Color.clear spacer was section content, so
+                        // it scrolled away when the header pinned and
+                        // the pinned card lost its gap — the next card
+                        // slid up and touched it (gap 8pt -> 0 on
+                        // every scroll-up; IMG_1476: first gap white,
+                        // all other gaps normal 8pt; the 21:36 video:
+                        // first gap collapsed in ~8% of frames, other
+                        // gaps ~1%). The gap must pin WITH the header,
+                        // so it is header padding when collapsed.
+                        // While expanded the header keeps the flush
+                        // seam (no padding) and the gap stays a
+                        // trailing spacer after the nodes. (Stack
+                        // spacing is still out: it would gap the
+                        // header from its own nodes.)
                         LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                             ForEach(listGroups) { group in
                                 Section {
@@ -1661,11 +1673,12 @@ struct ProxiesView: View {
                                             .padding(.horizontal, 12)
                                             .padding(.bottom, 12)
                                             .background(ConcordTheme.cardBackground, in: UnevenRoundedRectangle(bottomLeadingRadius: ConcordTheme.panelRadius, bottomTrailingRadius: ConcordTheme.panelRadius))
+                                        Color.clear.frame(height: 8)
                                     }
-                                    Color.clear.frame(height: 8)
                                 } header: {
                                     listGroupHeader(group)
                                         .id(groupHeaderID(group.name))
+                                        .padding(.bottom, proxyStore.expandedGroups.contains(group.name) ? 0 : 8)
                                 }
                             }
                         }
