@@ -84,6 +84,20 @@ import Foundation
 // lines showed detection delays of 14 s and 71 s, meaning the
 // background-QoS thread itself was starved.
 
+// v0.2.179 (S1–S4): the sampler itself is hardened, because on
+// 178 it produced NOTHING — no stack, no stage, no timeout, no
+// CPU line — twice. The sampler shares locks with the thread it
+// suspends (dyld lock via dladdr, task_threads' thread table,
+// UserDefaults' internal lock), so suspending the main thread
+// can freeze the sampler too. S1: raw addresses only in the
+// sampler, dladdr moved to export time. S2: the other-thread
+// pass gets the same 2 s timeout as the CPU snapshot. S3: stage
+// markers go to an append-only file (O_APPEND), and the rescue
+// reads the stage through its own unfair lock, never state.lock.
+// S4: "sampling started" is the first line in the file, before
+// any Mach call. The 179 release must NOT claim the freeze is
+// fixed — only that the next freeze will bring evidence.
+
 enum MainThreadWatchdog {
     private static let storageKey = "concord.mainThreadWatchdog"
     /// Latest sampled stack, one per stall (overwritten each
@@ -124,16 +138,48 @@ enum MainThreadWatchdog {
         /// Port names are re-allocated by task_threads on every
         /// call and cannot be matched across snapshots.
         var mainThreadID: UInt64?
-        /// v0.2.174 (D1): sampling-stage markers. The sampler
-        /// records each stage as it passes it (suspend return,
-        /// get_state return, walk steps) so a hung sample still
-        /// says where it died; the rescue thread reads these
-        /// under the same lock.
-        var sampleStage: String = ""
-        var sampleStageLines: [String] = []
-        var sampleAborted = false
     }
     private static let state = State()
+
+    /// v0.2.179 (S3): the sampling stage, guarded by its own
+    /// unfair lock — NOT state.lock. The sampler writes it while
+    /// the main thread is suspended; the 5 s rescue reads it
+    /// from another thread. Sharing state.lock between the two
+    /// meant the rescuer could block on the same lock the
+    /// sampler holds, and the 178 diagnosis could not rule
+    /// that out. The lock is held only for a string assignment
+    /// or read — never across a Mach call, a file write, or a
+    /// UserDefaults write.
+    private struct SampleStageState {
+        var stage = ""
+        var lines: [String] = []
+        var aborted = false
+    }
+    private static let stageState = OSAllocatedUnfairLock(initialState: SampleStageState())
+
+    private static func sampleStage() -> String {
+        stageState.withLock { $0.stage }
+    }
+
+    private static func sampleStageLines() -> [String] {
+        stageState.withLock { $0.lines }
+    }
+
+    private static func sampleAborted() -> Bool {
+        stageState.withLock { $0.aborted }
+    }
+
+    private static func setSampleAborted() {
+        stageState.withLock { $0.aborted = true }
+    }
+
+    private static func resetSampleStage() {
+        stageState.withLock {
+            $0.stage = "start"
+            $0.lines = []
+            $0.aborted = false
+        }
+    }
 
     /// Starts the background ping loop. Idempotent; call once from
     /// the app entry point (main thread).
@@ -389,8 +435,8 @@ enum MainThreadWatchdog {
 
     /// Suspends the main thread, reads its PC and link register
     /// with thread_get_state plus the frame-pointer chain via
-    /// the C helper, resolves every address to image+offset
-    /// with dladdr, and resumes the thread. Called
+    /// the C helper, records the addresses RAW (no dladdr —
+    /// v0.2.179, S1), and resumes the thread. Called
     /// only from the ping loop after a stall is detected, with
     /// no lock held. Returns nil when the port is not captured
     /// or any Mach step fails — the caller then records the
@@ -423,44 +469,56 @@ enum MainThreadWatchdog {
     /// died in the CPU snapshot before reaching the sampler
     /// (R1 moves the stack sample ahead of the snapshot so
     /// the rescue at least gets a chance to fire).
+    /// v0.2.179 (S3/S4): the rescue reads the stage through
+    /// the stage lock (never state.lock) and writes its
+    /// timeout line to the trace FILE (never UserDefaults);
+    /// the first line in the file ("sampling started") is
+    /// written before any Mach call, and "sampling done"
+    /// (with a reason) at every exit.
     private static func sampleMainThreadStack(pingSentAt: Date) -> String? {
+        // v0.2.179 (S4): the sampler's own first words go to
+        // the FILE before any Mach call, any lock, any dladdr —
+        // if the sampler dies on its first step, the export
+        // still proves it started, and the last stage line in
+        // the file names where it died.
+        appendSamplingTrace("sampling started (ping sent \(timeString(pingSentAt)))")
         state.lock.lock()
         let thread = state.mainThread
         state.lock.unlock()
-        guard let thread else { return nil }
-        state.lock.lock()
-        state.sampleStage = "start"
-        state.sampleStageLines = []
-        state.sampleAborted = false
-        state.lock.unlock()
+        guard let thread else {
+            appendSamplingTrace("sampling done: no main thread port")
+            return nil
+        }
+        resetSampleStage()
+        // v0.2.179 (S3): the rescue reads the stage through
+        // the stage lock, never state.lock — the sampler and
+        // its rescue no longer share a lock or a write path.
+        // The thread port is captured here, not re-read inside
+        // the rescue, for the same reason.
         DispatchQueue.global(qos: .utility).async {
             Thread.sleep(forTimeInterval: 5)
-            state.lock.lock()
-            let stage = state.sampleStage
-            let aborted = state.sampleAborted
-            let main = state.mainThread
-            state.lock.unlock()
-            guard !aborted, stage != "done", let main else { return }
-            // Re-check under the lock immediately before
-            // acting — the normal path sets "done" before its
-            // resume, so a sample that finished in the gap
-            // above is not reported as a timeout.
-            state.lock.lock()
-            let stage2 = state.sampleStage
-            let aborted2 = state.sampleAborted
-            state.lock.unlock()
-            guard !aborted2, stage2 != "done" else { return }
-            thread_resume(main)
-            state.lock.lock()
-            state.sampleAborted = true
-            state.sampleStage = "TIMEOUT at \(stage2)"
-            state.sampleStageLines.append("TIMEOUT at \(stage2) after 5s — main thread force-resumed")
-            state.lock.unlock()
-            record("watchdog sampling timed out at stage \(stage2) after 5s — main thread force-resumed; sampled stack (if any) is partial")
+            let stage = sampleStage()
+            guard !sampleAborted(), stage != "done" else { return }
+            // Re-check immediately before acting — the normal
+            // path sets "done" before its resume, so a sample
+            // that finished in the gap above is not reported
+            // as a timeout.
+            let stage2 = sampleStage()
+            guard !sampleAborted(), stage2 != "done" else { return }
+            thread_resume(thread)
+            setSampleAborted()
+            setSampleStage("TIMEOUT at \(stage2)")
+            // v0.2.179 (S3): the timeout line goes to the FILE,
+            // not UserDefaults — record() shares the UD write
+            // path with the (possibly suspended) main thread.
+            appendSamplingTrace("watchdog sampling timed out at stage \(stage2) after 5s — main thread force-resumed; sampled stack (if any) is partial")
         }
         let suspendKR = thread_suspend(thread)
         setSampleStage("suspend kr=\(suspendKR)")
-        guard suspendKR == KERN_SUCCESS else { return nil }
+        guard suspendKR == KERN_SUCCESS else {
+            appendSamplingTrace("sampling done: suspend failed kr=\(suspendKR)")
+            return nil
+        }
         // No defer resume: the rescue thread may already have
         // resumed it — resume exactly once, and only when the
         // rescue did not (a second resume is a harmless Mach
@@ -469,67 +527,115 @@ enum MainThreadWatchdog {
         func resumeOnce() {
             guard !resumed else { return }
             resumed = true
-            state.lock.lock()
-            let aborted = state.sampleAborted
-            state.lock.unlock()
-            if !aborted { thread_resume(thread) }
+            if !sampleAborted() { thread_resume(thread) }
         }
         guard let stack = threadStackAddresses(thread) else {
             setSampleStage("get_state failed")
             resumeOnce()
-            state.lock.lock()
-            let aborted = state.sampleAborted
-            state.lock.unlock()
-            if !aborted { setSampleStage("done") }
+            if !sampleAborted() { setSampleStage("done") }
+            appendSamplingTrace("sampling done: get_state failed")
             return nil
         }
         // The rescue may have fired mid-sample: return the
         // partial text (with the TIMEOUT marker) instead of a
         // stack read off a thread that is running again.
-        state.lock.lock()
-        let aborted = state.sampleAborted
-        let stageLines = state.sampleStageLines
-        state.lock.unlock()
+        let aborted = sampleAborted()
+        let stageLines = sampleStageLines()
         var lines: [String] = ["[\(timeString(Date()))] main-thread stack at stall (ping sent \(timeString(pingSentAt))):"]
         lines.append("  stages: \(stageLines.joined(separator: "; "))")
         // v0.2.172: the raw frame pointer and how far the walk
         // got (see threadStackAddresses).
         lines.append("  fp=0x\(String(stack.rawFP, radix: 16)) walked=\(stack.walkedSteps) frames")
+        // v0.2.179 (S1): raw addresses only — NO dladdr here.
+        // dladdr takes the dyld lock, and the suspended main
+        // thread may be holding it (lazy binding); resolving
+        // here is what most likely froze the 178 sampler with
+        // zero output. Symbolication happens at export time
+        // (lastStackTextForExport), when nothing is suspended.
         for (index, address) in stack.addresses.enumerated() {
-            lines.append("  #\(index) \(symbolicated(address))")
+            lines.append("  #\(index) 0x\(String(address, radix: 16))")
         }
         if aborted {
             lines.append("  (sampling aborted by the 5s rescue — stack may be partial)")
         }
         resumeOnce()
         if !aborted { setSampleStage("done") }
+        appendSamplingTrace("sampling done")
         return lines.joined(separator: "\n")
     }
 
     /// v0.2.174 (D1): appends one sampling-stage marker
     /// (suspend return, get_state return, walk steps) to the
     /// current sample's stage list, and keeps the latest as
-    /// `sampleStage` for the rescue thread. Lock-guarded; safe
-    /// to call from the ping thread and from the sampler.
+    /// `sampleStage` for the rescue thread.
+    /// v0.2.179 (S3): every marker ALSO goes to the
+    /// append-only trace FILE (O_APPEND, LaunchHeartbeat
+    /// pattern), so a sampler that dies mid-step still leaves
+    /// its last stage on disk. The file write is synchronous
+    /// and outside the stage lock: a few syscalls on a file
+    /// the main thread never touches, so it cannot block on
+    /// any lock the suspended main thread might hold.
     private static func setSampleStage(_ stage: String) {
-        state.lock.lock()
-        state.sampleStage = stage
-        state.sampleStageLines.append(stage)
-        state.lock.unlock()
+        stageState.withLock {
+            $0.stage = stage
+            $0.lines.append(stage)
+        }
+        appendSamplingTrace("stage: \(stage)")
     }
 
     /// Samples the other threads' stacks at a stall (v0.2.171).
     /// The main thread is usually the one WAITING on a lock;
     /// the thread HOLDING it is another thread entirely, and
     /// the main-thread stack alone can never show it. Called
-    /// from sampleMainThreadStack while the main thread is
-    /// still suspended, so all stacks are from the same frozen
-    /// moment. The C helper suspends each other thread only
-    /// while its own state is read, caps the work at 16
-    /// threads x 4 frames (PC + up to 3 walked LRs), and marks
-    /// truncation with a trailing 0 record. Returns the
-    /// formatted lines, or nil when nothing was sampled.
+    /// from the ping loop AFTER the main-thread stack is
+    /// recorded and the main thread is resumed (v0.2.174, D1)
+    /// — so these stacks are from a slightly later moment than
+    /// the main stack, and a hang in this pass can no longer
+    /// lose the main stack. The C helper suspends each other
+    /// thread only while its own state is read, caps the work
+    /// at 16 threads x 4 frames (PC + up to 3 walked LRs),
+    /// and marks truncation with a trailing 0 record. Returns
+    /// the formatted lines, or nil when nothing was sampled.
+    ///
+    /// v0.2.179 (S2): the C call runs on its own thread with
+    /// a 2 s timeout, same pattern as snapshotThreadCpu —
+    /// task_threads with no timeout is the 177 suspect, and on
+    /// 178 the flow may have died in it with no trace at all.
+    /// On timeout the returned lines carry the TIMEOUT marker
+    /// instead of stacks; the C call is monolithic, so partial
+    /// per-thread results are not available mid-call — the
+    /// marker is the evidence. The worker thread keeps running
+    /// in the background and its result is dropped.
     private static func sampleOtherThreadStacks(excluding mainThread: thread_t) -> [String]? {
+        final class OtherThreadsBox: @unchecked Sendable {
+            var value: [String]?
+        }
+        let box = OtherThreadsBox()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let result = sampleOtherThreadStacksRaw(excluding: mainThread)
+            state.lock.lock()
+            box.value = result
+            state.lock.unlock()
+            group.leave()
+        }
+        guard group.wait(timeout: .now() + 2.0) == .success else {
+            setSampleStage("other-threads TIMEOUT")
+            return ["  other threads at stall: TIMEOUT after 2s (task_threads hung)"]
+        }
+        state.lock.lock()
+        let value = box.value
+        state.lock.unlock()
+        return value
+    }
+
+    /// The raw other-thread sample (no timeout): the C
+    /// helper's task_threads + per-thread suspend/read/resume.
+    /// Callers use sampleOtherThreadStacks() instead — never
+    /// this directly. Addresses are RAW (v0.2.179, S1):
+    /// symbolication happens at export time.
+    private static func sampleOtherThreadStacksRaw(excluding mainThread: thread_t) -> [String]? {
         // v0.2.174 (D1): back to 16. 172 raised this to 128
         // because the 171 log showed 16 sampled plus "(more
         // threads not sampled)" — but sampling 128 threads
@@ -572,7 +678,10 @@ enum MainThreadWatchdog {
             threadNumber += 1
             lines.append("  -- thread #\(threadNumber):")
             for frame in 0..<count {
-                lines.append("    #\(frame) \(symbolicated(values[index + 1 + frame]))")
+                // v0.2.179 (S1): raw address — see
+                // sampleMainThreadStack; no dladdr in the
+                // sampler.
+                lines.append("    #\(frame) 0x\(String(values[index + 1 + frame], radix: 16))")
             }
             index += 1 + count
         }
@@ -680,6 +789,15 @@ enum MainThreadWatchdog {
     /// authoritative part (it can be symbolicated later against
     /// the build's dSYM); the dladdr symbol name is a bonus that
     /// may be absent or approximate on a stripped release binary.
+    ///
+    /// v0.2.179 (S1): EXPORT TIME ONLY — never call this from
+    /// the sampler path. dladdr takes the dyld lock, and the
+    /// suspended main thread may be holding it; resolving
+    /// inside the sampler is what most likely froze the 178
+    /// sampler with zero output. The only caller is
+    /// symbolicateStackText (via lastStackTextForExport),
+    /// which runs when the user exports the log and nothing
+    /// is suspended.
     private static func symbolicated(_ address: UInt64) -> String {
         let hex = String(format: "0x%llx", address)
         guard address != 0 else { return "\(hex) (null)" }
@@ -740,6 +858,59 @@ enum MainThreadWatchdog {
     private static func appendStack(_ text: String) {
         let existing = UserDefaults.standard.string(forKey: stackStorageKey) ?? ""
         UserDefaults.standard.set(existing.isEmpty ? text : existing + "\n" + text, forKey: stackStorageKey)
+    }
+
+    // MARK: - Sampling trace file (v0.2.179, S3/S4)
+
+    /// Append-only trace of the sampler's own steps, in the App
+    /// Group next to launch-heartbeat.log (same O_APPEND
+    /// pattern as LaunchHeartbeat). UserDefaults is NOT used
+    /// here: its internal lock may be held by the suspended
+    /// main thread, and the 178 sampler proved a trace that
+    /// shares a write path with its victim can die silently.
+    /// Synchronous — the line must be on disk before the next
+    /// step runs — and lock-free (no lock is held across the
+    /// write; the stage lock is released before this is
+    /// called). Included in the log export, so the next freeze
+    /// ships the sampler's last words.
+    private static let samplingTraceFileName = "watchdog-sampling.log"
+    private static let maxSamplingTraceLines = 120
+
+    private static func appendSamplingTrace(_ line: String) {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID) else { return }
+        let url = container.appendingPathComponent(samplingTraceFileName)
+        let text = "[\(timeString(Date()))] \(line)\n"
+        guard let data = text.data(using: .utf8) else { return }
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        _ = data.withUnsafeBytes { write(fd, $0.baseAddress!, $0.count) }
+        trimSamplingTraceIfNeeded(url: url)
+    }
+
+    /// Best-effort ring trim, same pattern as
+    /// LaunchHeartbeat.trimIfNeeded: when the file grows past
+    /// ~4x the cap, rewrite it with the last maxLines lines.
+    private static func trimSamplingTraceIfNeeded(url: URL) {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? NSNumber, size.intValue > maxSamplingTraceLines * 64 else { return }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+        guard lines.count > maxSamplingTraceLines else { return }
+        let kept = lines.suffix(maxSamplingTraceLines).joined(separator: "\n") + "\n"
+        try? kept.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    /// The sampling trace (last maxSamplingTraceLines lines),
+    /// for the log export.
+    static func lastSamplingTraceText() -> String? {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID),
+              let text = try? String(contentsOf: container.appendingPathComponent(samplingTraceFileName), encoding: .utf8),
+              !text.isEmpty else { return nil }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+        return lines.suffix(maxSamplingTraceLines).joined(separator: "\n")
     }
 
     // MARK: - Per-thread CPU (v0.2.174, D2)
@@ -868,6 +1039,37 @@ enum MainThreadWatchdog {
         guard let text = UserDefaults.standard.string(forKey: stackStorageKey),
               !text.isEmpty else { return nil }
         return text
+    }
+
+    /// The stack sampled at the newest stall, with its raw
+    /// addresses resolved to image+offset at EXPORT time
+    /// (v0.2.179, S1). The sampler records raw addresses only:
+    /// dladdr takes the dyld lock, and the suspended main
+    /// thread may be holding it — resolving inside the sampler
+    /// is what most likely froze the 178 sampler with zero
+    /// output. At export time nothing is suspended, so dladdr
+    /// is safe here. Only frame lines ("  #N 0x..." /
+    /// "    #N 0x...") carry code addresses; the fp= line is
+    /// a stack address and is left alone.
+    static func lastStackTextForExport() -> String? {
+        guard let text = lastStackText(), !text.isEmpty else { return nil }
+        return symbolicateStackText(text)
+    }
+
+    /// Resolves the hex address at the end of each frame line
+    /// ("  #N 0x..." / "    #N 0x...") via dladdr; every other
+    /// line passes through unchanged.
+    private static func symbolicateStackText(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { rawLine in
+            let line = String(rawLine)
+            guard let hexRange = line.range(of: #"0x[0-9a-fA-F]+$"#, options: .regularExpression),
+                  line[line.startIndex..<hexRange.lowerBound]
+                    .trimmingCharacters(in: .whitespaces).hasPrefix("#"),
+                  let address = UInt64(line[hexRange].dropFirst(2), radix: 16) else {
+                return line
+            }
+            return line.replacingCharacters(in: hexRange, with: symbolicated(address))
+        }.joined(separator: "\n")
     }
 
     private static func timeString(_ date: Date) -> String {

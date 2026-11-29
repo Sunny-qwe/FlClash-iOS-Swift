@@ -111,10 +111,18 @@ final class LogStore: ObservableObject {
         // v0.2.169: the stack sampled at the newest stall rides
         // along with the stall lines, so the next freeze names the
         // stuck call instead of only timing it.
-        if let stack = MainThreadWatchdog.lastStackText() {
+        // v0.2.179 (S1): the stored stack holds raw addresses
+        // only — they are resolved here, at export time, when
+        // nothing is suspended.
+        if let stack = MainThreadWatchdog.lastStackTextForExport() {
             watchdogText += "\n" + stack
         }
         sections.append("== 主线程卡死诊断 ==\n" + watchdogText)
+        // Watchdog sampling trace (v0.2.179, S3/S4): the
+        // sampler's own stage markers, written to a file as it
+        // runs, so the next freeze ships the sampler's last
+        // words even if it died mid-sample. Always present.
+        sections.append("== 看门狗采样追踪 ==\n" + (MainThreadWatchdog.lastSamplingTraceText() ?? "暂无记录（尚未采样，或追踪文件未写入）"))
         // Launch heartbeat (v0.2.174, D4): the timestamped stage
         // markers from the app and the extension, so the next
         // freeze export shows exactly how far launch got. Always

@@ -1580,10 +1580,22 @@ final class TrafficStore: ObservableObject {
     /// + engine status). All four tabs stay mounted, so the tick
     /// re-rendered the Dashboard every second even on Tools /
     /// Profiles, loading the main thread under scrolling and
-    /// sheet presentation. Per-node speeds keep ticking (the
-    /// Proxies tab needs them). ContentView sets this from the
+    /// sheet presentation. Per-node speeds have their own gate
+    /// below (nodeSpeedsPaused). ContentView sets this from the
     /// selected tab; default false (Dashboard selected at launch).
     var liveTickPaused = false
+
+    /// v0.2.179 (F1): when true, the 1 s tick skips
+    /// refreshNodeSpeeds(). nodeSpeeds has exactly one reader in
+    /// the whole UI — SelectedNodeSpeedsView on the Proxies tab
+    /// (ProxiesView.swift:3307) — so on Dashboard / Tools /
+    /// Profiles the tick was doing a snapshot read + detached
+    /// compute + publish every second for no visible consumer,
+    /// and the publish re-rendered the whole Dashboard tree
+    /// while scrolling. ContentView sets this from the selected
+    /// tab; default true (Dashboard selected at launch, not
+    /// Proxies). Switching back to Proxies resumes within 1 s.
+    var nodeSpeedsPaused = true
 
     func start() {
         stop()
@@ -1602,9 +1614,14 @@ final class TrafficStore: ObservableObject {
                         // retry while the tunnel runs and it is empty.
                         await self?.maybeRetryOutboundIpProbe()
                     }
-                    // The per-node speeds ride the same 1 s tick as
-                    // the traffic snapshot (MuYu updateTraffic).
-                    await self?.refreshNodeSpeeds()
+                    // v0.2.179 (F1): the per-node speeds ride the
+                    // same 1 s tick as the traffic snapshot (MuYu
+                    // updateTraffic) — but only the Proxies tab
+                    // reads them, so skip the snapshot + publish
+                    // on the other three tabs.
+                    if !(self?.nodeSpeedsPaused ?? false) {
+                        await self?.refreshNodeSpeeds()
+                    }
                 }
             }
         Task { await refresh() }
@@ -2049,14 +2066,19 @@ final class TrafficStore: ObservableObject {
         // the card is showing (the 2 s poll retries it anyway).
         if TunnelManager.shared.isRunning {
             if let rss = await TunnelController.memoryRSS() {
-                coreMemoryBytes = rss
+                // v0.2.179 (F3): change-only guard — the 2 s poll
+                // used to reassign both legs unconditionally, and
+                // RSS is never twice the same, so every poll
+                // published and re-rendered the Dashboard tree.
+                // Same S1 pattern as refreshEngineStatus.
+                if coreMemoryBytes != rss { coreMemoryBytes = rss }
                 // D-42: the same /memory number is the extension
                 // leg — the tunnel core runs in the extension
                 // process, and GET /memory reports that process's
                 // RSS (MuYu MemorySnapshot extensionTotal). The
                 // card and the detail sheet both split it as the
                 // extension leg, with the core leg 0.
-                extensionMemoryBytes = rss
+                if extensionMemoryBytes != rss { extensionMemoryBytes = rss }
             }
             return
         }
@@ -2069,15 +2091,21 @@ final class TrafficStore: ObservableObject {
         // "核心未运行" note instead of a stale number. Sample mode
         // keeps its mock answer below.
         if client.mode != .sample {
-            coreMemoryBytes = nil
-            extensionMemoryBytes = nil
+            // v0.2.179 (F3): same change-only guard — assigning
+            // nil to an already-nil @Published still fires, so
+            // the 2 s poll re-rendered the Dashboard even with
+            // the VPN off.
+            if coreMemoryBytes != nil { coreMemoryBytes = nil }
+            if extensionMemoryBytes != nil { extensionMemoryBytes = nil }
             return
         }
         do {
-            coreMemoryBytes = try await client.coreStats().rss
+            let rss = try await client.coreStats().rss
+            // v0.2.179 (F3): change-only guard (see above).
+            if coreMemoryBytes != rss { coreMemoryBytes = rss }
             // Sample mode has no extension process — its mock core
             // is in-process, so the extension leg stays nil.
-            extensionMemoryBytes = nil
+            if extensionMemoryBytes != nil { extensionMemoryBytes = nil }
         } catch {
             lastError = error.localizedDescription
         }

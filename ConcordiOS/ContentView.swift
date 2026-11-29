@@ -410,11 +410,13 @@ struct ContentView: View {
         // TrafficStore 1 s Dashboard tick while the Dashboard tab
         // is not selected — all four tabs stay mounted, so the
         // tick re-rendered the Dashboard every second even on
-        // Tools / Profiles. Per-node speeds keep ticking (the
-        // pause only skips the traffic + engine work), and the
-        // next tick after returning refreshes within 1 s.
+        // Tools / Profiles. Per-node speeds have their own gate
+        // (v0.2.179 F1): they tick only on the Proxies tab, the
+        // only reader. The next tick after returning refreshes
+        // within 1 s.
         .onChange(of: selectedTab) { _, tab in
             trafficStore.liveTickPaused = tab != .dashboard
+            trafficStore.nodeSpeedsPaused = tab != .proxies
             // v0.2.175 (S2/S3): refresh the events feed only when
             // the Dashboard itself appears. The old unconditional
             // refresh ran the snapshot read + 500-event merge
