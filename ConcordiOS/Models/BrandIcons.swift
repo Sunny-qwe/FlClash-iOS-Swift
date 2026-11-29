@@ -85,6 +85,22 @@ enum BrandIcons {
         icon(for: name) != nil
     }
 
+    /// Decoded brand marks, cached once (v0.2.175 S5): view(for:)
+    /// used to base64-decode + rebuild the UIImage on every
+    /// evaluation, so every Proxies row re-decoded on each scroll
+    /// frame. 20 marks at 144×144 — negligible memory. NSCache is
+    /// thread-safe, so no locking is needed; a failed decode is
+    /// not cached, so a later retry can succeed.
+    private static let imageCache = NSCache<NSString, UIImage>()
+
+    private static func cachedImage(for resource: String) -> UIImage? {
+        if let hit = imageCache.object(forKey: resource as NSString) { return hit }
+        guard let data = BrandIconData.all[resource].flatMap({ Data(base64Encoded: $0) }),
+              let image = UIImage(data: data) else { return nil }
+        imageCache.setObject(image, forKey: resource as NSString)
+        return image
+    }
+
     /// The mark as a tintable SwiftUI view (template rendering, so
     /// the caller supplies the colour via .foregroundStyle, as
     /// MuYu's SvgTheme(currentColor:) does).
@@ -92,8 +108,7 @@ enum BrandIcons {
     static func view(for brand: BrandIcon) -> some View {
         switch brand {
         case .image(let resource):
-            if let data = BrandIconData.all[resource].flatMap({ Data(base64Encoded: $0) }),
-               let uiImage = UIImage(data: data) {
+            if let uiImage = cachedImage(for: resource) {
                 Image(uiImage: uiImage)
                     .renderingMode(.template)
                     .resizable()

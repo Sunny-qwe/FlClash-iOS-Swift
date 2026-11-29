@@ -149,11 +149,18 @@ final class DnsStore: ObservableObject {
                 pendingEntries = sorted
             } else {
                 pendingEntries = nil
-                entries = sorted
+                // v0.2.175 (S1): publish only when the list moved —
+                // the merge rebuilds a fresh array every refresh, so
+                // an unconditional assign re-rendered the sheet and
+                // the Dashboard DNS stat every second. ConcordDnsEntry
+                // is Equatable (all fields are); seq is stable per
+                // id across merges, so equal arrays mean equal rows.
+                if entries != sorted { entries = sorted }
             }
-            lastError = nil
+            if lastError != nil { lastError = nil }
         } catch {
-            lastError = error.localizedDescription
+            let message = error.localizedDescription
+            if lastError != message { lastError = message }
         }
     }
 

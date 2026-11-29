@@ -186,7 +186,13 @@ final class EventStore: ObservableObject {
             var merged = byKey.values.filter { freshKeys.contains($0.key) }
             merged.sort { $0.receivedAt < $1.receivedAt }
             if merged.count > 500 { merged.removeFirst(merged.count - 500) }
-            entries = merged
+            // v0.2.175 (S1): publish only when the key set moved —
+            // the merge rebuilds the array every refresh, and an
+            // unconditional assign re-rendered every observer of
+            // this store on each tick. Keys identify content
+            // (receivedAt is stamped on first sight and preserved
+            // by the merge), so equal key arrays mean equal rows.
+            if entries.map(\.key) != merged.map(\.key) { entries = merged }
             // Script-notification banner (upstream
             // core_manager.dart `_onScriptNotification`): discard
             // when the text is empty; several arrivals in one

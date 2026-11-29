@@ -1975,10 +1975,23 @@ enum StatsDestination: String, Identifiable {
 /// history (TrafficStore.history, one point per traffic poll) as
 /// a filled area in the theme tint with a thin stroke, drawn
 /// behind the panel's numbers.
-private struct SpeedPanelAreaWaveform: View {
+private struct SpeedPanelAreaWaveform: View, Equatable {
     let history: [TrafficPoint]
     let value: KeyPath<TrafficPoint, Int64>
     let color: Color
+
+    /// v0.2.175 (S6): equality is history + value only — the color
+    /// is fixed per panel (upload/download tint of the theme
+    /// accent). The parent re-evaluates on every TrafficStore
+    /// publish, but with .equatable() at the use site the Path
+    /// rebuild (≤120 points × 2 panels) only runs when the data
+    /// actually moved. Note: a theme change while traffic is idle
+    /// leaves the tint until the next history append (≤1 s once
+    /// traffic flows); the numbers/labels sit outside this view
+    /// and update immediately.
+    static func == (lhs: SpeedPanelAreaWaveform, rhs: SpeedPanelAreaWaveform) -> Bool {
+        lhs.history == rhs.history && lhs.value == rhs.value
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -2766,8 +2779,20 @@ private struct DashboardTrafficEffects: View {
                     // ticking every second; the stores serialize on
                     // the MainActor and each refresh is a read, so
                     // overlapping runs are harmless.
-                    Task { await connectionStore.refresh() }
-                    Task { await dnsStore.refresh() }
+                    // v0.2.175 (S4): one 1 s connections poll, not
+                    // two — while a stats sheet is open, the sheet's
+                    // own ConnectionsView poll owns the refresh, so
+                    // this loop skips its two fire-and-forget
+                    // refreshes. The stats row behind the sheet is
+                    // invisible anyway; uptime correction and the
+                    // request counter below keep running. The
+                    // Tools-tab Requests page does not overlap:
+                    // liveTickPaused gates this whole loop off while
+                    // another tab is selected.
+                    if statsDestination == nil {
+                        Task { await connectionStore.refresh() }
+                        Task { await dnsStore.refresh() }
+                    }
                     // v0.2.146 (D-39): feed the unbounded request
                     // counter from the last refreshed snapshot —
                     // the refreshes above are fire-and-forget
@@ -3058,6 +3083,9 @@ private struct SpeedPanelView: View {
                 value: isUp ? \.up : \.down,
                 color: isUp ? uploadColor : ConcordTheme.accent
             )
+            // v0.2.175 (S6): skip the Path rebuild when the data
+            // did not move (see the Equatable conformance).
+            .equatable()
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: isUp ? "arrow.up" : "arrow.down")

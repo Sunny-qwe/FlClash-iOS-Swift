@@ -642,7 +642,8 @@ final class ConnectionStore: ObservableObject {
 
     @MainActor
     func refresh() async {
-        defer { loaded = true }
+        // v0.2.175 (S1): a true→true assign still publishes.
+        defer { if !loaded { loaded = true } }
         do {
             // v0.2.115: the live table no longer comes from the
             // extension snapshot only. Tunnel up → the extension
@@ -697,15 +698,29 @@ final class ConnectionStore: ObservableObject {
             // recorded is updated in place (final totals + end
             // reason); a new one is inserted. A failed dial only
             // ever arrives this way.
+            // v0.2.175 (S1): whether this refresh touched the
+            // recent list at all — the sort + cap below must only
+            // run then, or they republish every second.
+            var endedChanged = false
             for ended in snapshot.ended ?? [] {
                 // A connection the core re-opened after closing it
                 // (an `opened` repeat) is live again, not recent.
                 guard !liveIds.contains(ended.connection.connectionId) else { continue }
                 let record = LiveConnection(ended: ended)
                 if let index = recentConnections.firstIndex(where: { $0.id == record.id }) {
-                    recentConnections[index] = record
+                    // v0.2.175 (S1): only replace when the record
+                    // actually moved (final totals / end reason) —
+                    // the same ended entry replays on every poll.
+                    let old = recentConnections[index]
+                    if old.upload != record.upload || old.download != record.download
+                        || old.endReason != record.endReason || old.endedAt != record.endedAt
+                        || old.endMessage != record.endMessage {
+                        recentConnections[index] = record
+                        endedChanged = true
+                    }
                 } else {
                     recentConnections.append(record)
+                    endedChanged = true
                 }
             }
             // Record what finished since the last poll: ids that were
@@ -721,24 +736,60 @@ final class ConnectionStore: ObservableObject {
                 // extension saw the delta).
                 let endedIds = Set((snapshot.ended ?? []).map { $0.connection.connectionId })
                 let uncovered = finished.filter { !endedIds.contains($0.id) }
-                recentConnections = (uncovered + recentConnections)
-                    .sorted { $0.start > $1.start }
+                if !uncovered.isEmpty {
+                    recentConnections = (uncovered + recentConnections)
+                        .sorted { $0.start > $1.start }
+                    if recentConnections.count > 200 {
+                        recentConnections = Array(recentConnections.prefix(200))
+                    }
+                }
+            }
+            // The `ended` inserts above are unsorted and uncapped
+            // when nothing finished by diffing; sort + cap them too
+            // — but only when the `ended` loop actually touched
+            // the list (v0.2.175 S1): an in-place sort on a
+            // @Published array publishes even when the order did
+            // not change, so an unconditional sort republished
+            // every second.
+            if endedChanged {
+                recentConnections.sort { $0.start > $1.start }
                 if recentConnections.count > 200 {
                     recentConnections = Array(recentConnections.prefix(200))
                 }
             }
-            // The `ended` inserts above are unsorted and uncapped
-            // when nothing finished by diffing; sort + cap them too.
-            recentConnections.sort { $0.start > $1.start }
-            if recentConnections.count > 200 {
-                recentConnections = Array(recentConnections.prefix(200))
+            // v0.2.175 (S1): publish the table only when its
+            // content actually moved. Same ids in the same order
+            // with the same byte counts AND the same live speeds
+            // means the same visible rows — and the speeds must be
+            // part of the comparison: when a connection stops,
+            // its bytes freeze but its speed falls to 0, which
+            // IS a visible change (without it, a stopped row
+            // would keep showing its last speed forever).
+            // lastUpdated rides the same guard — a timestamp that
+            // moves every second for identical data is a publish.
+            if connectionsHaveChanged(next) {
+                connections = next
+                lastUpdated = Date()
             }
-            connections = next
-            lastUpdated = Date()
-            lastError = nil
+            if lastError != nil { lastError = nil }
         } catch {
-            lastError = error.localizedDescription
+            let message = error.localizedDescription
+            if lastError != message { lastError = message }
         }
+    }
+
+    /// Whether a fresh snapshot differs from the published table
+    /// (v0.2.175 S1): same ids in the same order with the same
+    /// byte counts and the same live speeds. An order change alone
+    /// still publishes (the list order is user-visible), so this
+    /// only skips the steady-state tick.
+    private func connectionsHaveChanged(_ next: [LiveConnection]) -> Bool {
+        guard next.count == connections.count else { return true }
+        for (old, new) in zip(connections, next) {
+            guard old.id == new.id, old.upload == new.upload, old.download == new.download,
+                  old.upSpeed == new.upSpeed, old.downSpeed == new.downSpeed else { return true }
+        }
+        return false
     }
 
     /// One-line-per-record diagnostics for the log export

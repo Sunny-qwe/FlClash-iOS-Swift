@@ -333,10 +333,22 @@ final class LogStore: ObservableObject {
             // copy of each (id = time + text) and sort oldest first.
             var merged = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
             for entry in fresh { merged[entry.id] = entry }
-            entries = merged.values.sorted { $0.time < $1.time }
-            lastError = nil
+            // v0.2.175 (S7): cap at the newest 500 (the extension
+            // side caps the same way) — the merge never removed
+            // entries, so the list grew without bound over a
+            // session and every refresh re-sorted + republished
+            // the whole thing. The Logs page itself is untouched
+            // (the user's bug-report channel); only unseen old
+            // rows past the cap are dropped. ConcordLogEntry is
+            // Equatable, so the publish is skipped when nothing
+            // moved (the Logs page polls this every second).
+            let sorted = merged.values.sorted { $0.time < $1.time }
+            let capped = sorted.count > 500 ? Array(sorted.suffix(500)) : sorted
+            if entries != capped { entries = capped }
+            if lastError != nil { lastError = nil }
         } catch {
-            lastError = error.localizedDescription
+            let message = error.localizedDescription
+            if lastError != message { lastError = message }
         }
     }
 }

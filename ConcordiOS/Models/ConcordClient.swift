@@ -624,7 +624,7 @@ private struct TolerantConnectionSnapshot: Decodable {
     }
 }
 
-struct ConcordLogEntry: Codable, Identifiable {
+struct ConcordLogEntry: Codable, Identifiable, Equatable {
     var id: String { "\(time)-\(text)" }
     let level: String
     let time: Int64
@@ -635,7 +635,7 @@ struct ConcordLogSnapshot: Decodable {
     let entries: [ConcordLogEntry]
 }
 
-struct ConcordDnsEntry: Codable, Identifiable {
+struct ConcordDnsEntry: Codable, Identifiable, Equatable {
     var id: String { "\(time)-\(domain)-\(type)" }
     let domain: String
     let type: String
@@ -1437,7 +1437,7 @@ struct ConcordEventSnapshot: Codable {
 }
 
 /// One service that did not start (engine.state faults).
-struct ConcordServiceFault: Codable {
+struct ConcordServiceFault: Codable, Equatable {
     let service: String
     let address: String?
     let reason: String
@@ -1447,7 +1447,7 @@ struct ConcordServiceFault: Codable {
 /// The engine status (engine.state snapshot + events). `state` is
 /// one of created / initialized / configured / running / failed;
 /// `kind` says why it is `failed`.
-struct ConcordEngineStatus: Codable {
+struct ConcordEngineStatus: Codable, Equatable {
     let state: String
     let kind: String?
     let faults: [ConcordServiceFault]?

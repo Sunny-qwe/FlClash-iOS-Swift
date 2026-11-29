@@ -8,7 +8,7 @@ import UIKit
 // the mock snapshot with a small amount of jitter so the chart moves;
 // the totals are the mock totals. Sample values are labelled in the UI.
 
-struct TrafficPoint: Identifiable {
+struct TrafficPoint: Identifiable, Equatable {
     let id = UUID()
     let date: Date
     let up: Int64
@@ -1658,16 +1658,25 @@ final class TrafficStore: ObservableObject {
             }
             maintainDailyHistory()
             consecutiveRefreshFailures = 0
-            lastError = nil
+            // v0.2.175 (S1): don't publish a nil→nil "change" —
+            // every @Published write re-renders all observers of
+            // this store, and this runs on the 1 s tick.
+            if lastError != nil { lastError = nil }
             // v0.2.174 (D4): the first successful tick.
             LaunchHeartbeat.markOnce("first-tick")
         } catch {
-            lastError = error.localizedDescription
+            let message = error.localizedDescription
+            if lastError != message { lastError = message }
             consecutiveRefreshFailures += 1
             if consecutiveRefreshFailures >= 3 {
                 // The core has been unreachable for 3 ticks: drop
                 // the stale live rates (keep the cumulative totals).
-                current = ConcordTraffic(up: 0, down: 0, totalUp: current.totalUp, totalDown: current.totalDown)
+                // v0.2.175 (S1): only when the rates are not
+                // already zero — an equal-struct assign still
+                // publishes, every second, while the core is down.
+                if current.up != 0 || current.down != 0 {
+                    current = ConcordTraffic(up: 0, down: 0, totalUp: current.totalUp, totalDown: current.totalDown)
+                }
             }
         }
     }
@@ -2081,8 +2090,15 @@ final class TrafficStore: ObservableObject {
     func refreshEngineStatus() async {
         do {
             let previousState = engineStatus?.state
-            engineStatus = try await client.engineSnapshot()
-            engineStatusError = nil
+            let snapshot = try await client.engineSnapshot()
+            // v0.2.175 (S1): publish only on a real change — the
+            // 1 s tick used to reassign an identical status (and
+            // clear an already-nil error) and re-render every
+            // observer each second. ConcordEngineStatus is
+            // Equatable (all fields are); a real state/fault
+            // change still publishes immediately.
+            if engineStatus != snapshot { engineStatus = snapshot }
+            if engineStatusError != nil { engineStatusError = nil }
             // v0.2.86 item 10: the engine newly reaching "running"
             // means a config apply / engine start just completed
             // (upstream setup.dart calls _loadConfigWarnings after
@@ -2096,13 +2112,17 @@ final class TrafficStore: ObservableObject {
                 await refreshWarnings()
             }
         } catch {
-            engineStatus = nil
-            engineStatusError = error.localizedDescription
+            if engineStatus != nil { engineStatus = nil }
+            let message = error.localizedDescription
+            if engineStatusError != message { engineStatusError = message }
             // The warnings end with the core (upstream
             // ConfigWarningsState clears when coreStatus is not
             // connected): the snapshot is unreadable, so the core
             // is gone and its config's warnings are stale.
-            lastWarnings = []
+            // v0.2.175 (S1): only clear when something is there —
+            // an empty→empty assign still publishes, every second,
+            // while the core is down.
+            if !lastWarnings.isEmpty { lastWarnings = [] }
         }
     }
 
