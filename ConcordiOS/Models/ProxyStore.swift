@@ -2799,12 +2799,10 @@ final class ProxyStore: ObservableObject {
     /// setting and does NOT start/stop the tunnel; the play button
     /// `toggle()` is the only start/stop). The flag's didSet
     /// persists it to UserDefaults.
-    /// v0.2.182: @MainActor — it writes @Published
-    /// `vpnEnabled`, and the Dashboard calls it from bare pool
-    /// Tasks (the VPN Toggle setter / tap). A @Published write
-    /// on a pool thread is the 15:42/17:38 .ips deadlock shape
-    /// (see fetchCoreGroups / NOTES.md).
-    @MainActor
+    /// v0.2.182: already @MainActor (line above, pre-existing) —
+    /// it writes @Published `vpnEnabled`, and the Dashboard calls
+    /// it from bare pool Tasks (the VPN Toggle setter / tap). The
+    /// @MainActor was already there; no change needed here.
     func setVpnEnabled(_ enabled: Bool) async {
         vpnEnabled = enabled
     }
