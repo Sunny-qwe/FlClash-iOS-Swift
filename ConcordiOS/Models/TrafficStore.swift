@@ -2216,8 +2216,19 @@ final class TrafficStore: ObservableObject {
     /// version/hits are per-probe metadata and are excluded on
     /// purpose: they move on every probe even when nothing the
     /// user sees changed.
-    private static func displaySignature(of item: ConcordServiceItem) -> (String, String, String?, Int64?, [String]?, String?) {
-        (item.name, item.status, item.region, item.delay, item.chains, item.ip)
+    /// A struct, not a tuple: tuples never conform to Equatable,
+    /// so an array of tuples cannot use != (v0.2.181 CI #1).
+    private struct ServiceDisplaySignature: Equatable {
+        let name: String
+        let status: String
+        let region: String?
+        let delay: Int64?
+        let chains: [String]?
+        let ip: String?
+    }
+
+    private static func displaySignature(of item: ConcordServiceItem) -> ServiceDisplaySignature {
+        ServiceDisplaySignature(name: item.name, status: item.status, region: item.region, delay: item.delay, chains: item.chains, ip: item.ip)
     }
 
     /// Runs one service probe against the tunnel core when it is
