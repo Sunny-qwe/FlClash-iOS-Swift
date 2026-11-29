@@ -324,7 +324,12 @@ final class OverrideStore: ObservableObject {
             dict[key] = value
             global[section.rawValue] = dict
         }
-        objectWillChange.send()
+        // v0.2.174 (F1): deferred send — the manual send must
+        // never nest inside a Combine delivery (these setters run
+        // from view actions that can fire inside an .onChange).
+        // The values are already written, so the re-render a tick
+        // later reads fresh data.
+        Task { @MainActor [weak self] in self?.objectWillChange.send() }
         save()
     }
 
@@ -339,7 +344,8 @@ final class OverrideStore: ObservableObject {
         } else {
             global = values
         }
-        objectWillChange.send()
+        // v0.2.174 (F1): deferred send — see setValue.
+        Task { @MainActor [weak self] in self?.objectWillChange.send() }
         save()
     }
 
@@ -356,7 +362,8 @@ final class OverrideStore: ObservableObject {
         } else {
             global[section.rawValue] = values
         }
-        objectWillChange.send()
+        // v0.2.174 (F1): deferred send — see setValue.
+        Task { @MainActor [weak self] in self?.objectWillChange.send() }
         save()
     }
 
@@ -373,7 +380,8 @@ final class OverrideStore: ObservableObject {
         } else {
             global[section.rawValue]?.removeValue(forKey: key)
         }
-        objectWillChange.send()
+        // v0.2.174 (F1): deferred send — see setValue.
+        Task { @MainActor [weak self] in self?.objectWillChange.send() }
         save()
     }
 

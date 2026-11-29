@@ -40,11 +40,15 @@ struct ConcordiOSApp: App {
     @StateObject private var clashProviderStore = ClashProviderStore()
 
     init() {
+        // v0.2.174 (D4): launch heartbeat — the first two stages.
+        LaunchHeartbeat.mark("app-init")
         // v0.2.102: the main-thread watchdog (see
         // MainThreadWatchdog.swift) — start once at launch so a
         // future freeze leaves its time + last user action in the
         // log export.
         MainThreadWatchdog.start()
+        // v0.2.174 (D4): the watchdog is running.
+        LaunchHeartbeat.mark("watchdog-started")
         let client = ConcordClient()
         _client = StateObject(wrappedValue: client)
         let proxyStore = ProxyStore(client: client)

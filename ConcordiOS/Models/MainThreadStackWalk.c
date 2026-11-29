@@ -182,7 +182,18 @@ static int32_t concord_thread_pc_fp(thread_t thread, uint64_t *pc_out,
  * while its own state is read and is always resumed (even on
  * failure) before moving on, so at most one extra thread is
  * ever suspended at a time. All Mach calls are checked; any
- * failure skips that thread, never crashes. */
+ * failure skips that thread, never crashes.
+ *
+ * v0.2.174 — the self-skip is by KERNEL OBJECT, not by port
+ * name. mach_thread_self() allocates a NEW send right (a new
+ * port name) on every call, so comparing `thread ==
+ * self_thread` almost never matched: the sampler could
+ * suspend its own ping thread and hang the whole sample (the
+ * 172 exports' stalls left no stack at all). mach_port_
+ * kernel_object returns the kernel object's address, which is
+ * stable for the thread's lifetime; two distinct live threads
+ * never share it. If the lookup fails, fall back to the name
+ * comparison (best effort, as before). */
 int32_t concord_sample_other_threads(task_t task, thread_t exclude,
                                      uint64_t *out, int32_t out_capacity,
                                      int32_t max_threads,
@@ -198,11 +209,28 @@ int32_t concord_sample_other_threads(task_t task, thread_t exclude,
         return 0;
     }
     thread_t self_thread = mach_thread_self();
+    natural_t self_obj = 0;
+    unsigned int self_type = 0;
+    const int have_self_obj =
+        (mach_port_kernel_object(task, self_thread, &self_type,
+                                 &self_obj) == KERN_SUCCESS &&
+         self_obj != 0);
     int32_t written = 0;
     int32_t sampled = 0;
     for (mach_msg_type_number_t i = 0; i < list_count; i++) {
         thread_t thread = list[i];
-        if (thread == exclude || thread == self_thread) {
+        if (thread == exclude) {
+            continue;
+        }
+        if (have_self_obj) {
+            natural_t obj = 0;
+            unsigned int type = 0;
+            if (mach_port_kernel_object(task, thread, &type, &obj) ==
+                    KERN_SUCCESS &&
+                obj == self_obj) {
+                continue;
+            }
+        } else if (thread == self_thread) {
             continue;
         }
         if (sampled >= max_threads) {
@@ -250,5 +278,74 @@ int32_t concord_sample_other_threads(task_t task, thread_t exclude,
     vm_deallocate(task, (vm_address_t)list,
                   (vm_size_t)list_count * sizeof(thread_t));
     mach_port_deallocate(task, self_thread);
+    return written;
+}
+
+/* Per-thread CPU snapshot for the stall report (v0.2.174, D2).
+ *
+ * The watchdog needs to know WHICH thread is burning CPU at a
+ * stall — a spin shows one thread near 100% of a core, a block
+ * shows every thread near 0% — but the port names task_threads
+ * returns are re-allocated on every call, so threads cannot be
+ * matched across two snapshots by name. The stable key is the
+ * kernel thread_id (THREAD_IDENTIFIER_INFO): unique per thread,
+ * stable for the thread's lifetime. concord_thread_identifier
+ * returns it for one thread (0 on failure); concord_snapshot_
+ * thread_cpu writes one [thread_id, cpu_microseconds] pair per
+ * live thread into `out` (user + system time, THREAD_BASIC_
+ * INFO) and returns how many uint64_t values were written (0
+ * when nothing could be read). Nothing is suspended — thread_
+ * info on a live thread is safe — so this can run while the
+ * main thread is stuck. The Swift caller takes one snapshot at
+ * ping-send time and one at stall detection and diffs them
+ * over the wall time; threads born or dead in between are
+ * skipped (no baseline, no delta). */
+uint64_t concord_thread_identifier(thread_t thread) {
+    thread_identifier_info_data_t info;
+    mach_msg_type_number_t count = THREAD_IDENTIFIER_INFO_COUNT;
+    if (thread_info(thread, THREAD_IDENTIFIER_INFO,
+                    (thread_state_t)&info, &count) != KERN_SUCCESS) {
+        return 0;
+    }
+    return info.thread_id;
+}
+
+int32_t concord_snapshot_thread_cpu(task_t task, uint64_t *out,
+                                    int32_t out_capacity) {
+    if (task == TASK_NULL || out == NULL || out_capacity < 2) {
+        return 0;
+    }
+    thread_act_array_t list = NULL;
+    mach_msg_type_number_t list_count = 0;
+    if (task_threads(task, &list, &list_count) != KERN_SUCCESS ||
+        list == NULL) {
+        return 0;
+    }
+    int32_t written = 0;
+    for (mach_msg_type_number_t i = 0; i < list_count; i++) {
+        if (written + 2 > out_capacity) {
+            break;
+        }
+        thread_t thread = list[i];
+        uint64_t tid = concord_thread_identifier(thread);
+        thread_basic_info_data_t basic;
+        mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+        if (tid == 0 ||
+            thread_info(thread, THREAD_BASIC_INFO,
+                        (thread_state_t)&basic, &count) != KERN_SUCCESS) {
+            continue;
+        }
+        uint64_t usec = (uint64_t)basic.user_time.seconds * 1000000ULL +
+                        (uint64_t)basic.user_time.microseconds +
+                        (uint64_t)basic.system_time.seconds * 1000000ULL +
+                        (uint64_t)basic.system_time.microseconds;
+        out[written++] = tid;
+        out[written++] = usec;
+    }
+    for (mach_msg_type_number_t i = 0; i < list_count; i++) {
+        mach_port_deallocate(task, list[i]);
+    }
+    vm_deallocate(task, (vm_address_t)list,
+                  (vm_size_t)list_count * sizeof(thread_t));
     return written;
 }

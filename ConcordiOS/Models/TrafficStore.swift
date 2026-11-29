@@ -315,7 +315,13 @@ final class TrafficStore: ObservableObject {
     @MainActor
     func setServiceOrder(_ order: [String]) {
         UserDefaults.standard.set(order, forKey: Self.serviceOrderKey)
-        objectWillChange.send()
+        // v0.2.174 (F1): never send() synchronously from a
+        // setter that view actions call — a drag-reorder / toggle
+        // can fire inside a Combine delivery, and a nested
+        // objectWillChange.send() is the B1 deadlock shape. The
+        // value is already persisted, so the re-render a tick
+        // later still reads fresh data.
+        Task { @MainActor [weak self] in self?.objectWillChange.send() }
     }
 
     var disabledServices: Set<String> {
@@ -327,7 +333,8 @@ final class TrafficStore: ObservableObject {
         var set = disabledServices
         if disabled { set.insert(name) } else { set.remove(name) }
         UserDefaults.standard.set(Array(set), forKey: Self.disabledServicesKey)
-        objectWillChange.send()
+        // v0.2.174 (F1): deferred send — see setServiceOrder.
+        Task { @MainActor [weak self] in self?.objectWillChange.send() }
     }
 
     var enabledServiceNames: [String] {
@@ -1652,6 +1659,8 @@ final class TrafficStore: ObservableObject {
             maintainDailyHistory()
             consecutiveRefreshFailures = 0
             lastError = nil
+            // v0.2.174 (D4): the first successful tick.
+            LaunchHeartbeat.markOnce("first-tick")
         } catch {
             lastError = error.localizedDescription
             consecutiveRefreshFailures += 1

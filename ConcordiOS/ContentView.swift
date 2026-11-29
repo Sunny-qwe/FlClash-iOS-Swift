@@ -241,6 +241,8 @@ struct ContentView: View {
         .preferredColorScheme(themeStore.colorScheme)
         .environment(\.dynamicTypeSize, themeStore.dynamicTypeSize ?? .large)
         .task {
+            // v0.2.174 (D4): launch heartbeat — the view appeared.
+            LaunchHeartbeat.mark("content-view-appeared")
             // S2 (config B2): make sure the shared files the
             // extension reads (dns.json / sniffer.json /
             // general.json / tunnel.json / mitm.json) exist before
@@ -357,6 +359,8 @@ struct ContentView: View {
                     UserDefaults.standard.set(true, forKey: "ConcordiOS.update.lastChecked")
                 }
             }
+            // v0.2.174 (D4): launch prepare finished.
+            LaunchHeartbeat.mark("prepare-done")
         }
         .onChange(of: client.mode) { _, _ in
             Task {

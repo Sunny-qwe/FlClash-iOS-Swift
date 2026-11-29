@@ -321,6 +321,34 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// the probe Task hops back there to clear it), so a second
     /// probe is never launched before the first one resolves.
     private var watchdogProbeInFlight = false
+    /// v0.2.174 (D3/F2): the last time a real RPC REPLY arrived
+    /// (a message whose id matched a pending request in
+    /// handleCoreMessage). Stream events ($/event) do NOT touch
+    /// it — that is the whole point: the old liveness signal
+    /// (lastCoreMessageAt) was refreshed by ANY core message, so
+    /// a core that chats but never answers RPCs never looked
+    /// dead. lastRpcReplyAt is the F2 watchdog's liveness basis.
+    private var lastRpcReplyAt: Date?
+    /// v0.2.174 (D3): the adopted TUN fd and the tun.start result,
+    /// recorded at boot so the next freeze export can say which fd
+    /// the core is reading and whether tun.start really succeeded.
+    private var adoptedTunFd: Int32?
+    private var tunStartResultText: String?
+    /// v0.2.174 (F3): when tun.start succeeded, and the last
+    /// traffic totals seen (subscribe snapshot + traffic.watch
+    /// events). A data plane that never moves after boot is the
+    /// zero-traffic fallback's trigger.
+    private var tunStartAt: Date?
+    private var lastTrafficTotals: (totalUp: Int64, totalDown: Int64)?
+    private var lastTrafficEventAt: Date?
+    private var zeroTrafficRestartAttempted = false
+    /// v0.2.174 (D3): previous CPU samples for the % in
+    /// writeVPNDiagnostics — process user+system seconds
+    /// (task_info) and per-thread cumulative seconds keyed by
+    /// thread_id, each with its sample time.
+    private var lastProcessCpuSample: (at: Date, seconds: Double)?
+    private var lastThreadCpuSample: [UInt64: Double]?
+    private var lastThreadCpuSampleAt: Date?
     // Memory pressure: the extension lives under the NetworkExtension
     // memory limit (historically ~15 MB, reported ~50 MB more
     // recently); Jetsam kills the tunnel when it is exceeded.
@@ -473,6 +501,102 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return UInt64(info.resident_size)
     }
 
+    /// v0.2.174 (D3): this process's CPU% over the interval
+    /// since the last call (task_info user+system time delta /
+    /// wall time). Nil on the first call (no baseline yet) or
+    /// when task_info fails. Can exceed 100% on a multi-core
+    /// device — a spinning core thread shows ~100% of one core.
+    private func processCpuPercent() -> Double? {
+        var info = task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<task_basic_info>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_BASIC_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        let seconds = Double(info.user_time.seconds) + Double(info.user_time.microseconds) / 1_000_000
+            + Double(info.system_time.seconds) + Double(info.system_time.microseconds) / 1_000_000
+        let now = Date()
+        defer { lastProcessCpuSample = (at: now, seconds: seconds) }
+        guard let prev = lastProcessCpuSample else { return nil }
+        let wall = now.timeIntervalSince(prev.at)
+        guard wall > 1 else { return nil }
+        return max(0, (seconds - prev.seconds) / wall * 100)
+    }
+
+    /// v0.2.174 (D3): one per-thread CPU snapshot — [thread_id:
+    /// cumulative user+system seconds], keyed by the stable
+    /// kernel thread_id (THREAD_IDENTIFIER_INFO), not the Mach
+    /// port name (task_threads re-allocates names on every
+    /// call). Same shape as the app watchdog's C helper
+    /// (MainThreadStackWalk.c), re-implemented here in Swift
+    /// because the extension target does not compile that file.
+    /// Nothing is suspended, so this can run on any queue.
+    private func snapshotThreadCpu() -> [UInt64: Double] {
+        var list: thread_act_array_t?
+        var count: mach_msg_type_number_t = 0
+        guard task_threads(mach_task_self_, &list, &count) == KERN_SUCCESS,
+              let list else { return [:] }
+        defer {
+            for i in 0..<Int(count) {
+                mach_port_deallocate(mach_task_self_, list[i])
+            }
+            vm_deallocate(mach_task_self_, vm_address_t(bitPattern: list),
+                          vm_size_t(count) * vm_size_t(MemoryLayout<thread_t>.size))
+        }
+        var result: [UInt64: Double] = [:]
+        for i in 0..<Int(count) {
+            let thread = list[i]
+            var idInfo = thread_identifier_info()
+            var idCount = mach_msg_type_number_t(MemoryLayout<thread_identifier_info>.size / MemoryLayout<integer_t>.size)
+            let idKR = withUnsafeMutablePointer(to: &idInfo) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(idCount)) {
+                    thread_info(thread, thread_flavor_t(THREAD_IDENTIFIER_INFO), $0, &idCount)
+                }
+            }
+            guard idKR == KERN_SUCCESS else { continue }
+            var basic = thread_basic_info()
+            var basicCount = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
+            let basicKR = withUnsafeMutablePointer(to: &basic) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(basicCount)) {
+                    thread_info(thread, thread_flavor_t(THREAD_BASIC_INFO), $0, &basicCount)
+                }
+            }
+            guard basicKR == KERN_SUCCESS else { continue }
+            let seconds = Double(basic.user_time.seconds) + Double(basic.user_time.microseconds) / 1_000_000
+                + Double(basic.system_time.seconds) + Double(basic.system_time.microseconds) / 1_000_000
+            result[idInfo.thread_id] = seconds
+        }
+        return result
+    }
+
+    /// v0.2.174 (D3): the hottest threads over the interval
+    /// since the last call ("#1234 98%, #5678 12%"), or nil on
+    /// the first call. A spinning core thread (e.g. a TUN read
+    /// loop on a wrong fd) shows near 100% here while the app
+    /// process sits idle — that is the B2 signature.
+    private func hottestThreadsText() -> String? {
+        let now = snapshotThreadCpu()
+        let at = Date()
+        defer {
+            lastThreadCpuSample = now
+            lastThreadCpuSampleAt = at
+        }
+        guard let prev = lastThreadCpuSample, let prevAt = lastThreadCpuSampleAt, !now.isEmpty else { return nil }
+        let wall = at.timeIntervalSince(prevAt)
+        guard wall > 1 else { return nil }
+        var deltas: [(tid: UInt64, pct: Double)] = []
+        for (tid, seconds) in now {
+            guard let before = prev[tid] else { continue }
+            deltas.append((tid: tid, pct: max(0, (seconds - before) / wall * 100)))
+        }
+        deltas.sort { $0.pct > $1.pct }
+        let top = deltas.prefix(3).filter { $0.pct >= 1 }.map { String(format: "#%llu %.0f%%", $0.tid, $0.pct) }
+        guard !top.isEmpty else { return "none >=1%" }
+        return top.joined(separator: ", ")
+    }
+
     private func writeVPNDiagnostics(stage: String) {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) else { return }
@@ -486,7 +610,38 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             "packetsOut": packetsOut,
             "packetsDroppedFull": packetsDroppedFull,
             "lastCoreMessageAt": lastCoreMessageAt.map { Int64($0.timeIntervalSince1970 * 1000) } as Any,
+            // v0.2.174 (D3): extension health telemetry — the
+            // next freeze export must show whether the EXTENSION
+            // is spinning. The app log cannot see it: the app
+            // process sits at CPU 0–1% while the phone heats.
+            // lastRpcReplyAt moves only on a real RPC reply
+            // (see handleCoreMessage); pendingRpc is the
+            // in-flight request count; adoptedTunFd /
+            // tunStartResult say which fd the core reads and
+            // whether tun.start really succeeded; the traffic
+            // totals are the zero-traffic evidence (packetsIn /
+            // packetsOut are dead counters since v0.2.93 and
+            // cannot be used); snapshotFlushTimerAlive says
+            // whether the snapshot writer is still armed.
+            "lastRpcReplyAt": lastRpcReplyAt.map { Int64($0.timeIntervalSince1970 * 1000) } as Any,
+            "pendingRpc": pending.count,
+            "adoptedTunFd": adoptedTunFd as Any,
+            "tunStartResult": tunStartResultText as Any,
+            "tunStartAt": tunStartAt.map { Int64($0.timeIntervalSince1970 * 1000) } as Any,
+            "lastTrafficTotals": lastTrafficTotals.map { ["totalUp": $0.totalUp, "totalDown": $0.totalDown] } as Any,
+            "lastTrafficEventAt": lastTrafficEventAt.map { Int64($0.timeIntervalSince1970 * 1000) } as Any,
+            "snapshotFlushTimerAlive": snapshotFlushTimer != nil,
+            "zeroTrafficRestartAttempted": zeroTrafficRestartAttempted,
         ]
+        // v0.2.174 (D3): extension process CPU% and hottest
+        // threads over the interval since the last diagnostics
+        // write (nil on the first write — no baseline yet).
+        if let cpuPct = processCpuPercent() {
+            record["extensionCpuPct"] = cpuPct
+        }
+        if let hottest = hottestThreadsText() {
+            record["hottestThreads"] = hottest
+        }
         // v0.2.169: resident memory now + peak this run. The
         // extension is killed by the system when it exceeds its
         // memory limit, and the 168 freeze's tunnel died ~30 s
@@ -563,6 +718,27 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         try? data.write(to: file, options: .atomic)
     }
 
+    /// v0.2.174 (D4): appends one launch-heartbeat line to the
+    /// shared launch-heartbeat.log (same file the app writes —
+    /// see LaunchHeartbeat in the app target; the extension does
+    /// not compile that file, so this is a local duplicate of
+    /// its append). O_APPEND so the two processes never clobber
+    /// each other. Fire-and-forget, never throws.
+    private func markHeartbeat(_ stage: String) {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroupID) else { return }
+        let url = container.appendingPathComponent("launch-heartbeat.log")
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        let line = "\(formatter.string(from: Date())) \(stage)\n"
+        guard let data = line.data(using: .utf8) else { return }
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        _ = data.withUnsafeBytes { write(fd, $0.baseAddress!, $0.count) }
+    }
+
     /// Boot counter (v0.2.98): persisted in the App Group container
     /// so a reused extension process is distinguishable from a fresh
     /// one. Incremented once per startTunnel and recorded as a boot
@@ -603,6 +779,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // MARK: - Lifecycle
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
+        // v0.2.174 (D4): launch heartbeat — the extension started.
+        markHeartbeat("ext-start-tunnel")
         // The extension retains itself for the core session's lifetime
         // (released by releaseCallback when the session ends).
         // Adopt the app's startupID when it passed one in
@@ -961,6 +1139,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             appendStartupStep("concord_ios_adopt_fd: returned 0")
             throw TunnelSetupError.tunAdoptFailed
         }
+        // v0.2.174 (D3): which fd the core is reading.
+        adoptedTunFd = tunFd
         appendStartupStep("concord_ios_adopt_fd: handle=\(handle)")
         let tunParams = tunStartParams(handle: handle, tun: tun)
         recordStartup("tun-start")
@@ -975,6 +1155,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             appendStartupStep("tun.start: failed: \(error)")
             throw error
         }
+        // v0.2.174 (D3/F3): record what tun.start returned and
+        // when the data plane started; a reused extension process
+        // must not carry the previous run's traffic totals into
+        // the zero-traffic check.
+        tunStartResultText = String(String(describing: tunStartResult).prefix(200))
+        tunStartAt = Date()
+        zeroTrafficRestartAttempted = false
+        lastTrafficTotals = nil
+        lastTrafficEventAt = nil
+        // v0.2.174 (D4): launch heartbeat — tun.start succeeded.
+        markHeartbeat("ext-tun-start-ok")
         Self.log.info("tun.start ok: \(String(describing: tunStartResult), privacy: .public)")
         // Config B1: the runner this tun.start created is the
         // baseline — a later live apply/patch that moves the triple
@@ -986,6 +1177,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         do {
             try await subscribeToStreams()
             appendStartupStep("subscribeToStreams: ok")
+            // v0.2.174 (D4): launch heartbeat — streams subscribed.
+            markHeartbeat("ext-streams-ok")
         } catch {
             appendStartupStep("subscribeToStreams: failed: \(error)")
             throw error
@@ -993,6 +1186,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // The core reads/writes the utun fd directly (Inherited
         // path); there is no Swift packet pump (removed in v0.2.144).
         startStabilityGuards()
+        // v0.2.174 (D4): launch heartbeat — guards running.
+        markHeartbeat("ext-running")
         tunnelStartedAt = Date()
         writeVPNDiagnostics(stage: "running")
         Self.log.info("tunnel up: fd \(tunFd, privacy: .public), handle \(handle), stack \(tun.stack, privacy: .public), mtu \(tun.mtu)")
@@ -1280,6 +1475,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
               let request = pending.removeValue(forKey: extID) else {
             return
         }
+        // v0.2.174 (D3/F2): a REAL reply — the only place
+        // lastRpcReplyAt moves. Stream events ($/event) return
+        // above without touching it, so a core that chats but
+        // never answers RPCs is now visible as RPC-dead.
+        lastRpcReplyAt = Date()
         var response = object
         if let appID = request.appID {
             response["id"] = appID
@@ -1408,6 +1608,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         case .traffic:
             // Each event is a full Traffic value; keep the newest.
             if let last = items.last {
+                noteTrafficTotals(last)
                 writeSnapshot(name: "traffic", data: last)
             }
         case .connection:
@@ -1544,9 +1745,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         ])
     }
 
+    /// v0.2.174 (F3): records the newest traffic totals from a
+    /// traffic.watch value (subscribe snapshot or event). The
+    /// keys are the same as the app's ConcordTraffic (up/down/
+    /// totalUp/totalDown); a value without totals is ignored
+    /// (no traffic seen yet, not zero traffic).
+    private func noteTrafficTotals(_ value: Any) {
+        guard let dict = value as? [String: Any],
+              let up = (dict["totalUp"] as? NSNumber)?.int64Value,
+              let down = (dict["totalDown"] as? NSNumber)?.int64Value else { return }
+        lastTrafficTotals = (totalUp: up, totalDown: down)
+        lastTrafficEventAt = Date()
+    }
+
     private func applyStreamSnapshot(kind: StreamKind, snapshot: Any) {
         switch kind {
         case .traffic:
+            noteTrafficTotals(snapshot)
             writeSnapshot(name: "traffic", data: snapshot)
         case .connection:
             guard let snapshot = snapshot as? [String: Any],
@@ -1721,32 +1936,34 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         startMemoryPressureWatch()
     }
 
-    /// Health watchdog: every 30s, checks whether any core message
-    /// has arrived recently. A tick only counts a failure after 75s
-    /// of total core silence, and two consecutive failures are needed
-    /// before the tunnel is cancelled — conservative on purpose, so a
+    /// Health watchdog: every 30s, probes the core's RPC liveness
+    /// and refreshes the diagnostics file. Two consecutive probe
+    /// failures cancel the tunnel — conservative on purpose, so a
     /// scheduling stall cannot cause a reconnect loop. Cancelling
     /// lets the system restart the tunnel when On-Demand is enabled
     /// (the default); with On-Demand off, the tunnel stays down and
     /// the app shows the unexpected-disconnect banner instead.
     ///
-    /// Liveness basis (changesOnly, v0.2.119): traffic.watch with
-    /// changesOnly no longer ticks every second while the tunnel is
-    /// idle — a healthy idle tunnel emits no stream events at all,
-    /// so silence alone is NOT proof the core is dead. A silent
-    /// tick therefore fires one cheap unary `core.stats` probe
-    /// (side-effect-free read, 10 s timeout, well inside the 30 s
-    /// tick): a reply proves the core's JSON-RPC session and event
-    /// loop are alive (the reply itself refreshes
-    /// lastCoreMessageAt via handleCoreMessage), a timeout / error
-    /// counts as one failure. Two consecutive probe failures still
-    /// cancel the tunnel, exactly as two silent ticks did before.
-    /// Only one probe is ever in flight, and a probe is only sent
-    /// after 75 s of silence, so an idle tunnel costs ~one tiny
-    /// RPC every ~2 minutes. While the core is chatty no probe is
-    /// ever sent.
+    /// Liveness basis (v0.2.174, F2): EVERY tick probes core.stats
+    /// unconditionally (side-effect-free read, 10 s timeout, well
+    /// inside the 30 s tick). The old gate — probe only after 75 s
+    /// of total core silence — let a core that "chats" (stream
+    /// events refreshing lastCoreMessageAt) but never answers RPCs
+    /// live forever: the silence never arrived. RPC liveness is
+    /// now judged by lastRpcReplyAt, which only a real reply
+    /// refreshes (see handleCoreMessage). A reply proves the core's
+    /// JSON-RPC session and event loop are alive; a timeout / error
+    /// counts as one failure. Only one probe is ever in flight
+    /// (the 10 s timeout bounds it — sendRawJSONRPC resumes the
+    /// continuation on timeout, so the flag cannot stick). An idle
+    /// tunnel costs one tiny RPC per 30 s.
+    ///
+    /// Zero-traffic fallback (v0.2.174, F3): tun.start success with
+    /// no traffic totals 90 s after boot rebuilds the TUN runner
+    /// once through the packet-channel path (see the tick body).
     private func startWatchdog() {
         lastCoreMessageAt = Date()
+        lastRpcReplyAt = Date()
         watchdogFailures = 0
         watchdogProbeInFlight = false
         let timer = DispatchSource.makeTimerSource(queue: coreQueue)
@@ -1754,32 +1971,53 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             guard self.session != 0, !self.isStopping else { return }
-            guard let last = self.lastCoreMessageAt else { return }
-            let silent = Date().timeIntervalSince(last)
             // Refresh the diagnostics file on every tick so the
-            // packet counters stay current for the app's
-            // Diagnostics page even when the tunnel is healthy.
+            // extension CPU / RPC health stays current for the
+            // app's Diagnostics page even when the tunnel is
+            // healthy.
             self.writeVPNDiagnostics(stage: "running")
-            if silent <= 75 {
-                self.watchdogFailures = 0
-                return
+            // v0.2.174 (F3): tun.start succeeded but the data
+            // plane never moved — no traffic totals 90 s after
+            // boot. Rebuild the runner ONCE through the
+            // packet-channel path; if traffic still does not
+            // move, the F2 watchdog below cancels the tunnel
+            // when the core also stops answering RPCs. A
+            // healthy-but-idle tunnel can trip this once (a
+            // live iPhone almost always moves some traffic
+            // within 90 s of boot); the rebuild is transparent
+            // — same tunnel, fresh channel — and the one-shot
+            // flag never repeats it.
+            if !self.zeroTrafficRestartAttempted,
+               let started = self.tunStartAt,
+               Date().timeIntervalSince(started) >= 90,
+               (self.lastTrafficTotals == nil ||
+                (self.lastTrafficTotals?.totalUp == 0 && self.lastTrafficTotals?.totalDown == 0)) {
+                self.zeroTrafficRestartAttempted = true
+                Self.log.error("watchdog: zero traffic 90s after tun.start (totals \(String(describing: self.lastTrafficTotals))); rebuilding TUN runner once via packet channel")
+                Task { [weak self] in
+                    guard let self else { return }
+                    do {
+                        try await self.restartChannelTun()
+                        Self.log.info("watchdog: zero-traffic TUN rebuild ok")
+                    } catch {
+                        Self.log.error("watchdog: zero-traffic TUN rebuild failed: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
             }
-            // Silent for over 75 s. With changesOnly this is
-            // expected for a healthy idle tunnel, so do NOT count
-            // a failure yet: probe the core once instead. While a
+            // v0.2.174 (F2): probe EVERY tick, not only after
+            // 75 s of silence (see the doc comment). While a
             // probe is in flight, wait for its outcome.
             guard !self.watchdogProbeInFlight else { return }
             self.watchdogProbeInFlight = true
-            Self.log.info("watchdog: no core message for \(Int(silent))s; probing core.stats")
             Task { [weak self] in
                 guard let self else { return }
                 do {
                     _ = try await self.sendCoreRequest(method: "core.stats", params: [:], timeoutSeconds: 10)
                     self.coreQueue.async {
-                        // The probe reply already refreshed
-                        // lastCoreMessageAt via handleCoreMessage;
-                        // the core is alive, so clear the failure
-                        // count as a healthy tick would.
+                        // The probe reply refreshed lastRpcReplyAt
+                        // via handleCoreMessage; the core is alive,
+                        // so clear the failure count as a healthy
+                        // tick would.
                         self.watchdogProbeInFlight = false
                         guard self.session != 0, !self.isStopping else { return }
                         self.watchdogFailures = 0
@@ -1789,12 +2027,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         self.watchdogProbeInFlight = false
                         guard self.session != 0, !self.isStopping else { return }
                         self.watchdogFailures += 1
-                        Self.log.error("watchdog: core.stats probe failed after \(Int(silent))s silence (failure \(self.watchdogFailures)/2)")
+                        Self.log.error("watchdog: core.stats probe failed (failure \(self.watchdogFailures)/2)")
                         if self.watchdogFailures >= 2 {
                             self.watchdogTimer?.cancel()
                             self.watchdogTimer = nil
                             Self.log.error("watchdog: core unresponsive, cancelling tunnel so On-Demand restarts it")
-                            self.cancelTunnelWithError(TunnelSetupError.rpcFailed("核心无响应（看门狗：75 秒以上无核心消息且 core.stats 探测连续两次失败）"))
+                            self.cancelTunnelWithError(TunnelSetupError.rpcFailed("核心无响应（看门狗：core.stats 探测连续两次失败）"))
                         }
                     }
                 }

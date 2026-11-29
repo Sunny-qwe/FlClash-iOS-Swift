@@ -380,6 +380,9 @@ final class TunnelManager: ObservableObject {
     func prepare() async throws {
         if manager != nil {
             await syncOnDemandFromManager()
+            // v0.2.174 (D4): launch heartbeat — the tunnel
+            // status is known (manager already loaded).
+            LaunchHeartbeat.mark("status-known")
             return
         }
         let managers = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[NETunnelProviderManager], Error>) in
@@ -459,6 +462,9 @@ final class TunnelManager: ObservableObject {
         // v0.2.168: first load is also a readback point — adopt a
         // Settings On-Demand change made while the app was closed.
         await syncOnDemandFromManager()
+        // v0.2.174 (D4): launch heartbeat — the tunnel status is
+        // known (manager loaded, status read).
+        LaunchHeartbeat.mark("status-known")
     }
 
     /// Start the system VPN. The extension's startTunnel boots the
@@ -621,7 +627,16 @@ final class TunnelManager: ObservableObject {
         zombieProbeTask = nil
         zombieRecoveryTask?.cancel()
         zombieRecoveryTask = nil
-        zombieProbeTask = Task { [weak self] in
+        // v0.2.174 (D5): the probe loop runs DETACHED — its sleeps
+        // and RPC awaits must never share the MainActor executor
+        // with the UI. The RPC itself still hops to MainActor
+        // inside sendProviderMessage (the IPC queue is
+        // MainActor-guarded by design), but the probe's own
+        // @Published writes (zombieNotice / banner) now land as
+        // fresh MainActor jobs via MainActor.run, never as
+        // continuations nested inside another MainActor job (e.g.
+        // a Combine send delivery — the B1 nested-publish shape).
+        zombieProbeTask = Task.detached { [weak self] in
             guard let self else { return }
             // 8 s grace: the tunnel reports .connected as soon as
             // the network settings are in, while the extension's
@@ -642,8 +657,8 @@ final class TunnelManager: ObservableObject {
             // counted as a failure at 10 s. Silent all the while,
             // and the tunnel keeps proxying if it is healthy.
             for attempt in 1...3 {
-                if await self.probeExtensionCore() {
-                    self.zombieNotice = nil
+                if await self.probeExtensionCoreDetached() {
+                    await MainActor.run { self.zombieNotice = nil }
                     return
                 }
                 guard !Task.isCancelled else { return }
@@ -655,8 +670,10 @@ final class TunnelManager: ObservableObject {
             // All attempts failed — but only declare a zombie while
             // the tunnel is still up; if it dropped on its own the
             // disconnect path owns the recovery, not the probe.
-            guard !Task.isCancelled, self.status == .connected else { return }
-            await self.handleZombieDetected()
+            guard !Task.isCancelled else { return }
+            let stillConnected = await MainActor.run { self.status == .connected }
+            guard stillConnected else { return }
+            await MainActor.run { await self.handleZombieDetected() }
         }
     }
 
@@ -679,14 +696,34 @@ final class TunnelManager: ObservableObject {
     /// + status + startupID match) — the v0.2.99 false positive
     /// was undiagnosable because this used to be
     /// `catch { return false }`.
-    @MainActor
-    private func probeExtensionCore() async -> Bool {
+    ///
+    /// v0.2.174 (D5): the probe runs in the detached loops of
+    /// launchZombieProbe / scheduleZombieRecoveryReprobe, never
+    /// on MainActor — the class itself is not @MainActor, so
+    /// this method is nonisolated by construction (no keyword
+    /// needed). The RPC itself still hops to MainActor inside
+    /// sendProviderMessage (the IPC queue is MainActor-guarded
+    /// by design), but the diagnostics recording is
+    /// fire-and-forget (a MainActor Task that never gates the
+    /// verdict), so a blocked main thread can never stall the
+    /// probe's result. The @Published write (zombieNotice) is
+    /// done by the CALLER via MainActor.run. The first success
+    /// also marks the D4 heartbeat.
+    private func probeExtensionCoreDetached() async -> Bool {
         do {
             let _: ConcordGeneralState = try await ConcordClient().configGeneral()
-            ZombieProbeDiagnostics.record("probe ok (queue \(messageQueue.count), status \(status), \(startupIDMatchText()))")
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                ZombieProbeDiagnostics.record("probe ok (queue \(self.messageQueue.count), status \(self.status), \(self.startupIDMatchText()))")
+            }
+            LaunchHeartbeat.markOnce("first-extension-rpc-ok")
             return true
         } catch {
-            ZombieProbeDiagnostics.recordFailure(error: error, queueDepth: messageQueue.count, status: status, startupIDMatch: startupIDMatchText())
+            let captured = error
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                ZombieProbeDiagnostics.recordFailure(error: captured, queueDepth: self.messageQueue.count, status: self.status, startupIDMatch: self.startupIDMatchText())
+            }
             return false
         }
     }
@@ -793,20 +830,31 @@ final class TunnelManager: ObservableObject {
     @MainActor
     private func scheduleZombieRecoveryReprobe() {
         zombieRecoveryTask?.cancel()
-        zombieRecoveryTask = Task { [weak self] in
+        // v0.2.174 (D5): detached, like launchZombieProbe — the
+        // 15 s sleeps and the probes never sit on MainActor. The
+        // 15 s is a GAP between completed probes, not a fixed
+        // period: a probe may take up to its 60 s config.general
+        // deadline, which stretches the cycle to ~75 s — the two
+        // never overlap or fight each other.
+        zombieRecoveryTask = Task.detached { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
-                guard !Task.isCancelled, self.status == .connected else { return }
-                if await self.probeExtensionCore() {
-                    self.zombieNotice = nil
+                guard !Task.isCancelled else { return }
+                let connected = await MainActor.run { self.status == .connected }
+                guard connected else { return }
+                if await self.probeExtensionCoreDetached() {
+                    await MainActor.run { self.zombieNotice = nil }
                     return
                 }
-                guard !Task.isCancelled, self.status == .connected else { return }
+                guard !Task.isCancelled else { return }
+                let stillConnected = await MainActor.run { self.status == .connected }
+                guard stillConnected else { return }
                 // Still no IPC answer: only re-declare a zombie
                 // when the data plane is dead too.
-                if !self.dataPlaneAlive().alive {
-                    await self.handleZombieDetected()
+                let alive = self.dataPlaneAlive().alive
+                if !alive {
+                    await MainActor.run { await self.handleZombieDetected() }
                     return
                 }
                 ZombieProbeDiagnostics.record("recovery re-probe: core still silent, data plane alive — keep waiting")

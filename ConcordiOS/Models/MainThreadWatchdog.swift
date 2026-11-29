@@ -118,6 +118,20 @@ enum MainThreadWatchdog {
         /// background thread — never via the main queue, so
         /// sampling still works while the main thread is stuck.
         var mainThread: thread_t?
+        /// v0.2.174 (D2): the main thread's stable kernel
+        /// thread_id (THREAD_IDENTIFIER_INFO via the C helper) —
+        /// the key that names it in a per-thread CPU snapshot.
+        /// Port names are re-allocated by task_threads on every
+        /// call and cannot be matched across snapshots.
+        var mainThreadID: UInt64?
+        /// v0.2.174 (D1): sampling-stage markers. The sampler
+        /// records each stage as it passes it (suspend return,
+        /// get_state return, walk steps) so a hung sample still
+        /// says where it died; the rescue thread reads these
+        /// under the same lock.
+        var sampleStage: String = ""
+        var sampleStageLines: [String] = []
+        var sampleAborted = false
     }
     private static let state = State()
 
@@ -140,10 +154,20 @@ enum MainThreadWatchdog {
         // lifetime and needs no deallocation.
         if Thread.isMainThread {
             state.mainThread = mach_thread_self()
+            // v0.2.174 (D2): stable identity for the CPU
+            // snapshot — see the State comment.
+            if let main = state.mainThread {
+                let id = concord_thread_identifier(main)
+                if id != 0 { state.mainThreadID = id }
+            }
         } else {
             DispatchQueue.main.async {
                 state.lock.lock()
                 state.mainThread = mach_thread_self()
+                if let main = state.mainThread {
+                    let id = concord_thread_identifier(main)
+                    if id != 0 { state.mainThreadID = id }
+                }
                 state.lock.unlock()
             }
         }
@@ -201,6 +225,11 @@ enum MainThreadWatchdog {
             // shows ~100% of one core over the stall window, a
             // block (deadlock/semaphore) shows ~0%.
             let cpuBefore = mainThreadCpuSeconds()
+            // v0.2.174 (D2): same moment, all threads — the
+            // baseline the stall-time snapshot is diffed
+            // against, so the stall line can name the thread
+            // that is actually burning CPU.
+            let cpuBaseline = snapshotThreadCpu()
             state.lock.lock()
             state.pingPending = true
             state.pingSentAt = sentAt
@@ -256,8 +285,24 @@ enum MainThreadWatchdog {
                 // (see sampleMainThreadStack) — the lock is never
                 // taken while the main thread is suspended.
                 record("main thread stalled >\(Int(stallThreshold))s (ping sent \(timeString(sentAt)); last action: \(lastActionDescription()); \(cpuDescription(cpuBefore: cpuBefore, since: sentAt)))")
+                // v0.2.174 (D2): which thread is burning CPU —
+                // recorded before any sampling suspends anything,
+                // so it survives even if the stack sample hangs.
+                record(threadCpuDescription(baseline: cpuBaseline, sentAt: sentAt))
+                // v0.2.174 (D1): the main stack is sampled and
+                // recorded FIRST; the other threads are sampled
+                // and appended only afterwards, so a hang in the
+                // second step can no longer lose the first (the
+                // 172 exports' stalls left no stack at all).
                 if let stack = sampleMainThreadStack(pingSentAt: sentAt) {
                     recordStack(stack)
+                }
+                state.lock.lock()
+                let mainPort = state.mainThread
+                state.lock.unlock()
+                if let mainPort,
+                   let other = sampleOtherThreadStacks(excluding: mainPort) {
+                    appendStack(other.joined(separator: "\n"))
                 }
                 while true {
                     Thread.sleep(forTimeInterval: 0.5)
@@ -334,34 +379,119 @@ enum MainThreadWatchdog {
     /// or any Mach step fails — the caller then records the
     /// stall line without a stack. The suspend is brief (one
     /// state read plus a short frame-pointer walk, a few
-    /// microseconds of reads) and always paired with a resume
-    /// via defer, so even a false-positive stall (app
-    /// backgrounded) costs the main thread a sub-millisecond
-    /// pause at most.
+    /// microseconds of reads) and always paired with a resume,
+    /// so even a false-positive stall (app backgrounded) costs
+    /// the main thread a sub-millisecond pause at most.
+    ///
+    /// v0.2.174 (D1): staged and self-rescuing, main thread
+    /// ONLY — the other threads are sampled separately by the
+    /// caller, AFTER this stack is recorded. The 172 export's
+    /// two stalls left NO stack at all: the main stack and the
+    /// other-thread stacks were built into ONE string and
+    /// recorded together, so a hang anywhere in the chain lost
+    /// both. Every stage is marked (suspend return, get_state
+    /// return, walk steps — see setSampleStage) and included
+    /// in the returned text, so a hung sample still says where
+    /// it died. A rescue thread fires 5 s after sampling
+    /// starts: if sampling has not finished by then it
+    /// force-resumes the main thread and records the stuck
+    /// stage, so the sampler can never leave the main thread
+    /// suspended forever. The stage is set to "done" BEFORE
+    /// the normal resume, so the rescue can only fire while
+    /// the thread is actually suspended for sampling.
     private static func sampleMainThreadStack(pingSentAt: Date) -> String? {
         state.lock.lock()
         let thread = state.mainThread
         state.lock.unlock()
         guard let thread else { return nil }
-        guard thread_suspend(thread) == KERN_SUCCESS else { return nil }
-        defer { thread_resume(thread) }
-        guard let stack = threadStackAddresses(thread) else { return nil }
+        state.lock.lock()
+        state.sampleStage = "start"
+        state.sampleStageLines = []
+        state.sampleAborted = false
+        state.lock.unlock()
+        DispatchQueue.global(qos: .utility).async {
+            Thread.sleep(forTimeInterval: 5)
+            state.lock.lock()
+            let stage = state.sampleStage
+            let aborted = state.sampleAborted
+            let main = state.mainThread
+            state.lock.unlock()
+            guard !aborted, stage != "done", let main else { return }
+            // Re-check under the lock immediately before
+            // acting — the normal path sets "done" before its
+            // resume, so a sample that finished in the gap
+            // above is not reported as a timeout.
+            state.lock.lock()
+            let stage2 = state.sampleStage
+            let aborted2 = state.sampleAborted
+            state.lock.unlock()
+            guard !aborted2, stage2 != "done" else { return }
+            thread_resume(main)
+            state.lock.lock()
+            state.sampleAborted = true
+            state.sampleStage = "TIMEOUT at \(stage2)"
+            state.sampleStageLines.append("TIMEOUT at \(stage2) after 5s — main thread force-resumed")
+            state.lock.unlock()
+            record("watchdog sampling timed out at stage \(stage2) after 5s — main thread force-resumed; sampled stack (if any) is partial")
+        }
+        let suspendKR = thread_suspend(thread)
+        setSampleStage("suspend kr=\(suspendKR)")
+        guard suspendKR == KERN_SUCCESS else { return nil }
+        // No defer resume: the rescue thread may already have
+        // resumed it — resume exactly once, and only when the
+        // rescue did not (a second resume is a harmless Mach
+        // no-op, but there is no reason to rely on that).
+        var resumed = false
+        func resumeOnce() {
+            guard !resumed else { return }
+            resumed = true
+            state.lock.lock()
+            let aborted = state.sampleAborted
+            state.lock.unlock()
+            if !aborted { thread_resume(thread) }
+        }
+        guard let stack = threadStackAddresses(thread) else {
+            setSampleStage("get_state failed")
+            resumeOnce()
+            state.lock.lock()
+            let aborted = state.sampleAborted
+            state.lock.unlock()
+            if !aborted { setSampleStage("done") }
+            return nil
+        }
+        // The rescue may have fired mid-sample: return the
+        // partial text (with the TIMEOUT marker) instead of a
+        // stack read off a thread that is running again.
+        state.lock.lock()
+        let aborted = state.sampleAborted
+        let stageLines = state.sampleStageLines
+        state.lock.unlock()
         var lines: [String] = ["[\(timeString(Date()))] main-thread stack at stall (ping sent \(timeString(pingSentAt))):"]
+        lines.append("  stages: \(stageLines.joined(separator: "; "))")
         // v0.2.172: the raw frame pointer and how far the walk
         // got (see threadStackAddresses).
         lines.append("  fp=0x\(String(stack.rawFP, radix: 16)) walked=\(stack.walkedSteps) frames")
         for (index, address) in stack.addresses.enumerated() {
             lines.append("  #\(index) \(symbolicated(address))")
         }
-        // v0.2.171: also sample the other threads — the main
-        // thread is usually the one WAITING on a lock; the
-        // thread HOLDING it is another thread entirely. The
-        // main thread is still suspended here, so all stacks
-        // are from the same frozen moment.
-        if let other = sampleOtherThreadStacks(excluding: thread) {
-            lines.append(contentsOf: other)
+        if aborted {
+            lines.append("  (sampling aborted by the 5s rescue — stack may be partial)")
         }
+        resumeOnce()
+        if !aborted { setSampleStage("done") }
         return lines.joined(separator: "\n")
+    }
+
+    /// v0.2.174 (D1): appends one sampling-stage marker
+    /// (suspend return, get_state return, walk steps) to the
+    /// current sample's stage list, and keeps the latest as
+    /// `sampleStage` for the rescue thread. Lock-guarded; safe
+    /// to call from the ping thread and from the sampler.
+    private static func setSampleStage(_ stage: String) {
+        state.lock.lock()
+        state.sampleStage = stage
+        state.sampleStageLines.append(stage)
+        state.lock.unlock()
     }
 
     /// Samples the other threads' stacks at a stall (v0.2.171).
@@ -376,11 +506,16 @@ enum MainThreadWatchdog {
     /// truncation with a trailing 0 record. Returns the
     /// formatted lines, or nil when nothing was sampled.
     private static func sampleOtherThreadStacks(excluding mainThread: thread_t) -> [String]? {
-        // v0.2.172: 16 was too small — the 171 log showed 16
-        // sampled plus "(more threads not sampled)". 128 covers
-        // any realistic process (buffer 128*6+1 values); the
-        // trailing-0 sentinel still reports if it ever truncates.
-        let maxThreads = 128
+        // v0.2.174 (D1): back to 16. 172 raised this to 128
+        // because the 171 log showed 16 sampled plus "(more
+        // threads not sampled)" — but sampling 128 threads
+        // (suspend + get_state + walk each) is slow and raises
+        // the odds of the sampler itself hanging mid-sample,
+        // which is exactly the failure that left the 172 stalls
+        // stackless. The lock holder is among the first threads
+        // in practice; the trailing-0 sentinel still reports
+        // when the cap truncates.
+        let maxThreads = 16
         let maxFrames = 4
         // Per thread the C helper writes [count, pc, lr...]:
         // at most 1 + 1 + 4 values; +1 for the truncation
@@ -418,6 +553,10 @@ enum MainThreadWatchdog {
             index += 1 + count
         }
         guard threadNumber > 0 else { return nil }
+        // v0.2.174 (D1): the sampled count is itself a stage
+        // marker — the export shows how far the other-thread
+        // pass got before it returned.
+        lines[0] = "  other threads at stall: \(threadNumber) sampled"
         return lines
     }
 
@@ -444,6 +583,8 @@ enum MainThreadWatchdog {
             }
         }
         guard result == KERN_SUCCESS else { return nil }
+        // v0.2.174 (D1): stage marker for the rescue thread.
+        setSampleStage("get_state kr=0")
         var addresses: [UInt64] = [tstate.__pc]
         // v0.2.170: the C helper walks the frame-pointer chain
         // (Swift cannot call vm_read_overwrite) and strips
@@ -463,6 +604,8 @@ enum MainThreadWatchdog {
         } else if tstate.__lr != 0 {
             addresses.append(concord_ptrauth_strip_lr(tstate.__lr))
         }
+        // v0.2.174 (D1): stage marker for the rescue thread.
+        setSampleStage("walk walked=\(walkedSteps)")
         return (addresses, tstate.__fp, walkedSteps)
 #elseif arch(x86_64)
         var tstate = x86_thread_state64_t()
@@ -473,12 +616,16 @@ enum MainThreadWatchdog {
             }
         }
         guard result == KERN_SUCCESS else { return nil }
+        // v0.2.174 (D1): stage marker for the rescue thread.
+        setSampleStage("get_state kr=0")
         var addresses: [UInt64] = [tstate.__rip]
         var walkedSteps = 0
         if let walked = walkFramePointers(fp: tstate.__rbp, maxFrames: 8) {
             addresses.append(contentsOf: walked)
             walkedSteps = walked.count
         }
+        // v0.2.174 (D1): stage marker for the rescue thread.
+        setSampleStage("walk walked=\(walkedSteps)")
         return (addresses, tstate.__rbp, walkedSteps)
 #else
         return nil
@@ -560,6 +707,81 @@ enum MainThreadWatchdog {
     /// keeps the stack that belongs to the newest stall.
     private static func recordStack(_ stack: String) {
         UserDefaults.standard.set(stack, forKey: stackStorageKey)
+    }
+
+    /// Appends text to the stored stack (v0.2.174, D1): the
+    /// other-thread stacks land after the main-thread stack was
+    /// already recorded, so a hang in the second pass can no
+    /// longer lose the first.
+    private static func appendStack(_ text: String) {
+        let existing = UserDefaults.standard.string(forKey: stackStorageKey) ?? ""
+        UserDefaults.standard.set(existing.isEmpty ? text : existing + "\n" + text, forKey: stackStorageKey)
+    }
+
+    // MARK: - Per-thread CPU (v0.2.174, D2)
+
+    /// One per-thread CPU snapshot: [thread_id: cumulative
+    /// user+system seconds], keyed by the stable kernel
+    /// thread_id (see the C helper — port names are
+    /// re-allocated by task_threads on every call and cannot
+    /// be matched across snapshots). Nothing is suspended, so
+    /// this can run while the main thread is stuck. The ping
+    /// loop takes one at ping-send time; at a stall it takes
+    /// another and diffs them.
+    private static func snapshotThreadCpu() -> [UInt64: Double] {
+        // 64 threads per snapshot; 2 values per thread.
+        let maxThreads = 64
+        var buffer = [UInt64](repeating: 0, count: maxThreads * 2)
+        let written = buffer.withUnsafeMutableBufferPointer { ptr -> Int32 in
+            guard let base = ptr.baseAddress else { return 0 }
+            return concord_snapshot_thread_cpu(mach_task_self_, base, Int32(maxThreads * 2))
+        }
+        guard written > 0 else { return [:] }
+        var result: [UInt64: Double] = [:]
+        var i = 0
+        while i + 1 < Int(written) {
+            let tid = buffer[i]
+            if tid != 0 {
+                result[tid] = Double(buffer[i + 1]) / 1_000_000
+            }
+            i += 2
+        }
+        return result
+    }
+
+    /// "thread CPU at stall: process 143% over 2.0s; main 1%;
+    /// hottest: #1234 62%, #5678 31%" — the per-thread CPU%
+    /// over the ping-to-stall window, from the baseline taken
+    /// at ping-send time. A spin shows one thread near 100%
+    /// (of one core — the process total can exceed 100% on a
+    /// multi-core device); a block shows every thread near 0%.
+    /// Threads born or dead inside the window have no baseline
+    /// and are skipped. "n/a" when the snapshot failed.
+    private static func threadCpuDescription(baseline: [UInt64: Double], sentAt: Date) -> String {
+        let wall = Date().timeIntervalSince(sentAt)
+        let now = snapshotThreadCpu()
+        guard wall > 0, !now.isEmpty else { return "thread CPU at stall: n/a" }
+        var deltas: [(tid: UInt64, pct: Double)] = []
+        var totalPct = 0.0
+        for (tid, seconds) in now {
+            guard let before = baseline[tid] else { continue }
+            let pct = max(0, (seconds - before) / wall * 100)
+            deltas.append((tid: tid, pct: pct))
+            totalPct += pct
+        }
+        deltas.sort { $0.pct > $1.pct }
+        var parts: [String] = [String(format: "process %.0f%% over %.1fs", totalPct, wall)]
+        state.lock.lock()
+        let mainID = state.mainThreadID
+        state.lock.unlock()
+        if let mainID, let main = deltas.first(where: { $0.tid == mainID }) {
+            parts.append(String(format: "main %.0f%%", main.pct))
+        }
+        let top = deltas.prefix(5).map { String(format: "#%llu %.0f%%", $0.tid, $0.pct) }
+        if !top.isEmpty {
+            parts.append("hottest: " + top.joined(separator: ", "))
+        }
+        return "thread CPU at stall: " + parts.joined(separator: "; ")
     }
 
     static func lastDiagnosticText() -> String? {

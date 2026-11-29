@@ -115,6 +115,12 @@ final class LogStore: ObservableObject {
             watchdogText += "\n" + stack
         }
         sections.append("== 主线程卡死诊断 ==\n" + watchdogText)
+        // Launch heartbeat (v0.2.174, D4): the timestamped stage
+        // markers from the app and the extension, so the next
+        // freeze export shows exactly how far launch got. Always
+        // present, even with no record — a missing marker is
+        // itself evidence (see LaunchHeartbeat.swift).
+        sections.append("== 启动心跳 ==\n" + (LaunchHeartbeat.lastText() ?? "暂无记录（尚未启动，或心跳文件未写入）"))
         // Main-thread jank lines (v0.2.170): pongs slower than
         // ~250 ms — the 0.27–1.45 s freezes in the 169 video
         // never reach the 2 s stall threshold, so they are
@@ -229,10 +235,16 @@ final class LogStore: ObservableObject {
         // vpn-diagnostics.json: {stage, pid, startedAt, updatedAt,
         // packetsIn, packetsOut, packetsDroppedFull,
         // lastCoreMessageAt} — written by PacketTunnelProvider.
+        // v0.2.174 (D3): the extension health telemetry keys
+        // (lastRpcReplyAt, pendingRpc, adoptedTunFd,
+        // tunStartResult, tunStartAt, lastTrafficTotals,
+        // lastTrafficEventAt, snapshotFlushTimerAlive,
+        // zeroTrafficRestartAttempted, extensionCpuPct,
+        // hottestThreads) ride along in the same row.
         if let data = try? Data(contentsOf: container.appendingPathComponent("vpn-diagnostics.json")),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             var selected: [String: Any] = [:]
-            for key in ["stage", "pid", "startedAt", "updatedAt", "packetsIn", "packetsOut", "packetsDroppedFull", "lastCoreMessageAt", "memoryMB", "peakMemoryMB"] {
+            for key in ["stage", "pid", "startedAt", "updatedAt", "packetsIn", "packetsOut", "packetsDroppedFull", "lastCoreMessageAt", "memoryMB", "peakMemoryMB", "lastRpcReplyAt", "pendingRpc", "adoptedTunFd", "tunStartResult", "tunStartAt", "lastTrafficTotals", "lastTrafficEventAt", "snapshotFlushTimerAlive", "zeroTrafficRestartAttempted", "extensionCpuPct", "hottestThreads"] {
                 if let value = json[key] { selected[key] = value }
             }
             let time = (json["updatedAt"] as? Int64) ?? (json["startedAt"] as? Int64) ?? Int64(Date().timeIntervalSince1970 * 1000)

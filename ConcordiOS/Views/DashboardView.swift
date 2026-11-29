@@ -2844,7 +2844,14 @@ private struct DashboardTrafficEffects: View {
                 // current. The next services probe clears the hold
                 // (TrafficStore.probeServices), and the services card
                 // shows the held state until then.
-                if running { trafficStore.holdServices() }
+                // v0.2.174 (F1): holdServices writes @Published
+                // synchronously — never do that inside an .onChange
+                // handler, where the isRunning send is still being
+                // delivered (nested Combine publish). Defer it to a
+                // fresh MainActor job.
+                if running {
+                    Task { @MainActor in trafficStore.holdServices() }
+                }
                 // Morph circle -> cookie9 over 450ms (easeOutBack, the
                 // forward curve of FlClash's _StartToggle).
                 withAnimation(.timingCurve(0.34, 1.56, 0.64, 1, duration: 0.45)) {
@@ -2859,7 +2866,12 @@ private struct DashboardTrafficEffects: View {
                 // probe when the route changes) and the geo
                 // enrichment follows the fresh probed IP.
                 if running {
-                    trafficStore.clearOutboundIp()
+                    // v0.2.174 (F1): clearOutboundIp writes
+                    // @Published synchronously — same nested-publish
+                    // rule as holdServices above; the @State writes
+                    // (ipInfo / ipAsn) stay inline, they are not
+                    // Combine publishes.
+                    Task { @MainActor in trafficStore.clearOutboundIp() }
                     ipInfo = nil
                     ipAsn = nil
                 }

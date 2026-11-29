@@ -119,6 +119,20 @@ int32_t concord_sample_other_threads(task_t task, thread_t exclude,
                                      int32_t max_threads,
                                      int32_t max_frames);
 
+/* Per-thread CPU snapshot for the stall report (v0.2.174, D2).
+ * Implemented in Models/MainThreadStackWalk.c. The stable key
+ * is the kernel thread_id (THREAD_IDENTIFIER_INFO), not the
+ * Mach port name — task_threads re-allocates port names on
+ * every call, so threads cannot be matched across snapshots
+ * by name. concord_thread_identifier returns one thread's id
+ * (0 on failure); concord_snapshot_thread_cpu writes one
+ * [thread_id, cpu_microseconds] pair per live thread into
+ * `out` and returns how many uint64_t values were written
+ * (0 when nothing could be read). Nothing is suspended. */
+uint64_t concord_thread_identifier(thread_t thread);
+int32_t concord_snapshot_thread_cpu(task_t task, uint64_t *out,
+                                    int32_t out_capacity);
+
 #ifdef __cplusplus
 }
 #endif
