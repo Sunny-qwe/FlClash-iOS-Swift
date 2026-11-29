@@ -131,6 +131,12 @@ final class LogStore: ObservableObject {
         // "button fired" + "toggled" lines, so an untappable group
         // card ships its proof in the export. Always present.
         sections.append("== 代理组点按诊断 ==\n" + (ProxyTapDiagnostics.lastDiagnosticText() ?? "暂无记录（尚未点按代理组卡片）"))
+        // File import diagnostics (v0.2.176): the four stages of
+        // a + menu file import (present / picked / cancelled /
+        // handlePickedFile entry), so a "tap does nothing"
+        // report ships its exact break point in the export.
+        // Always present.
+        sections.append("== 文件导入诊断 ==\n" + (FileImportDiagnostics.lastDiagnosticText() ?? "暂无记录（尚未从文件导入过配置）"))
         // Service-status sheet open diagnostics (v0.2.123): the four
         // phases of opening the 服务状态 sheet (tap, sheet state set,
         // sheet appeared, probeNodeIPs enter/exit), so a freeze ships

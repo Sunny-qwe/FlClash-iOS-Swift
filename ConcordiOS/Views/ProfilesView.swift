@@ -108,12 +108,6 @@ struct ProfilesView: View {
     /// + scanned-text state.
     @State private var unifiedImportDraft: UnifiedImportDraft?
     @State private var showCustomSubscriptionImport = false
-    /// The + menu's 文件 picker presenter (v0.2.167): a UIKit
-    /// UIDocumentPickerViewController held by @StateObject, so its
-    /// delegate survives the menu dismissal — SwiftUI's
-    /// .fileImporter orphaned its coordinator there (see
-    /// FileImportPresenter, below the view).
-    @StateObject private var fileImportPresenter = FileImportPresenter()
     @State private var showReorder = false
     @State private var reorderDraft: [Profile] = []
     @State private var qrProfile: Profile?
@@ -319,21 +313,6 @@ struct ProfilesView: View {
                     alertMessage = "\("profiles.notice.exportFailed".l10n)\(error.localizedDescription)"
                 }
             }
-            // v0.2.167: the file picker is a UIKit
-            // UIDocumentPickerViewController (FileImportPresenter,
-            // below) — SwiftUI's .fileImporter orphaned its
-            // coordinator when presented out of the + menu: the
-            // picker opened but a tap on a file never called back
-            // and never dismissed (user video cf/cfc04069; the
-            // 350ms delay in v0.2.166 did not fix it). The picked
-            // URL routes through the same handlePickedFile chain
-            // as before; a cancel leaves pickedURL untouched, so
-            // cancelling shows no alert.
-            .onChange(of: fileImportPresenter.pickedURL) { _, url in
-                guard let url else { return }
-                fileImportPresenter.pickedURL = nil
-                handlePickedFile(.success(url))
-            }
             // Age-encrypted file import (upstream _withAgeSecretKey):
             // the picked file needs its key before it can be
             // decrypted. A sheet, not a third .alert on this view
@@ -468,11 +447,17 @@ struct ProfilesView: View {
                 .font(.subheadline)
         }
         Button {
-            // v0.2.167: UIKit picker, presented from the key
-            // window's root view controller — no delay. The 350ms
-            // wait in v0.2.166 did not fix the orphaned delegate;
-            // the SwiftUI .fileImporter is gone entirely.
-            fileImportPresenter.present()
+            // v0.2.176: the picker callback is a one-shot closure
+            // on the long-lived FileImportPresenter.shared — no
+            // @Published + .onChange handoff, no weak-delegate
+            // orphan. v0.2.167's @StateObject presenter still
+            // dropped the tap (user confirmed 2026-11-29: both
+            // files tap-dead, cancel shows no alert), so the
+            // delegate callback never ran at all.
+            FileImportPresenter.shared.present { [weak store = profileStore] url in
+                guard store != nil else { return }
+                self.handlePickedFile(.success(url))
+            }
         } label: {
             Label("profiles.addMenu.file".l10n, systemImage: "doc")
                 .font(.subheadline)
@@ -905,6 +890,11 @@ struct ProfilesView: View {
     private func handlePickedFile(_ result: Result<URL, Error>) {
         switch result {
         case .success(let url):
+            // v0.2.176: diagnostics entry point (see
+            // FileImportDiagnostics) — if the picker callback
+            // fires, this line is in the export; if it does not,
+            // the export shows present/picked without it.
+            FileImportDiagnostics.record("handlePickedFile: \(url.lastPathComponent)")
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
             let data: Data
@@ -933,42 +923,107 @@ struct ProfilesView: View {
     }
 }
 
-// MARK: - File import picker (UIKit, v0.2.167)
+// MARK: - File import picker (UIKit, v0.2.167; reworked v0.2.176)
 
-/// Presents the system document picker for a .yaml file import.
+/// File-import diagnostics (v0.2.176): the four stages of a
+/// + menu file import — present / picked / cancelled /
+/// handlePickedFile entry — as timestamped lines in a
+/// UserDefaults ring buffer (same pattern as
+/// ProxyTapDiagnostics, last 8 lines), surfaced in
+/// LogStore.fullExportText. If 176 still fails on-device, the
+/// export names the exact break point instead of "tap does
+/// nothing".
+struct FileImportDiagnostics {
+    private static let storageKey = "concord.fileImportDiagnostics"
+    private static let maxLines = 8
+
+    static func record(_ line: String) {
+        var lines = UserDefaults.standard.string(forKey: storageKey)
+            .map { $0.split(separator: "\n").map(String.init) } ?? []
+        lines.append("[\(timestamp())] \(line)")
+        if lines.count > maxLines {
+            lines.removeFirst(lines.count - maxLines)
+        }
+        UserDefaults.standard.set(lines.joined(separator: "\n"), forKey: storageKey)
+    }
+
+    static func lastDiagnosticText() -> String? {
+        guard let text = UserDefaults.standard.string(forKey: storageKey),
+              !text.isEmpty else { return nil }
+        return text
+    }
+
+    private static func timestamp() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: Date())
+    }
+}
+
+/// Presents the system document picker for a file import.
 ///
-/// SwiftUI's `.fileImporter` orphaned its coordinator when
-/// presented out of the + menu: the picker opened, but tapping a
-/// file neither dismissed it nor called back (user video
-/// cf/cfc04069; the 350ms delay in v0.2.166 did not fix it). A
-/// UIDocumentPickerViewController presented from the key window's
-/// root view controller bypasses SwiftUI's presentation machinery
-/// entirely. The presenter is the picker's delegate itself and is
-/// kept alive by the view's @StateObject, so the delegate can
-/// never be orphaned mid-pick; the picked URL is handed to the
-/// view through `pickedURL`, which routes it through the existing
-/// handlePickedFile chain (importFileData -> importYamlDocument ->
-/// addFromFile). No new Swift file: a new file would need a
-/// pbxproj registration.
-final class FileImportPresenter: NSObject, ObservableObject, UIDocumentPickerDelegate {
-    /// The picked document URL; the view consumes it (and resets
-    /// it to nil) in .onChange. A cancel leaves it untouched —
-    /// cancelling is not an error and shows no alert.
-    @Published var pickedURL: URL?
+/// History: SwiftUI's `.fileImporter` orphaned its coordinator
+/// when presented out of the + menu (user video cf/cfc04069);
+/// v0.2.166's 350ms delay did not fix it, and v0.2.167's UIKit
+/// UIDocumentPickerViewController held by a @StateObject
+/// presenter did not fix it either — the user confirmed
+/// 2026-11-29 that tapping either file does nothing and
+/// cancelling shows no alert, so the delegate callback never
+/// ran at all. The break point was never the presentation; it
+/// was the handoff: `delegate` is weak, and the picked URL
+/// travelled through `@Published pickedURL` + `.onChange`.
+///
+/// v0.2.176 removes both fragile links at once, following
+/// upstream (FilePicker.pickFile(): no type filter, menu
+/// dismissed first, a long-lived plugin-singleton delegate,
+/// validation after selection with errors surfaced, never
+/// silent): the presenter is a singleton, so the weak delegate
+/// always has a strong holder; the picked URL is delivered
+/// through a one-shot closure passed to `present(onPicked:)`,
+/// cleared after it fires (or on cancel); the delegate
+/// dismisses the picker explicitly; the type filter is gone
+/// (`UTType.item` — anything selectable, validation happens
+/// after selection in handlePickedFile and failures alert).
+/// No new Swift file: a new file would need a pbxproj
+/// registration.
+final class FileImportPresenter: NSObject, UIDocumentPickerDelegate {
+    /// Long-lived singleton: UIDocumentPickerViewController.delegate
+    /// is weak, so the delegate must outlive the pick independent
+    /// of any view's lifetime.
+    static let shared = FileImportPresenter()
 
-    func present() {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.yaml, UTType.plainText])
+    /// One-shot callback from present(onPicked:), cleared after
+    /// it fires (or on cancel). Runs on the main thread.
+    private var onPicked: ((URL) -> Void)?
+
+    private override init() { super.init() }
+
+    func present(onPicked: @escaping (URL) -> Void) {
+        self.onPicked = onPicked
+        // v0.2.176: no type filter, like upstream — anything is
+        // selectable; handlePickedFile validates after selection
+        // and alerts on a non-config file instead of failing
+        // silently.
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.item])
         picker.delegate = self
         picker.allowsMultipleSelection = false
         // One runloop tick, not a timed delay: let the + menu's
         // dismissal start before presenting, so the picker is
-        // never offered while a presentation is in flight.
-        DispatchQueue.main.async {
-            guard let root = Self.keyWindowRootViewController() else { return }
+        // never offered while a presentation is in flight. The
+        // [weak self] is only for the no-root failure path below;
+        // the success path touches only the picker, exactly as
+        // in v0.2.167.
+        DispatchQueue.main.async { [weak self] in
+            guard let root = Self.keyWindowRootViewController() else {
+                FileImportDiagnostics.record("present: no key window root — picker not shown")
+                self?.onPicked = nil
+                return
+            }
             var top = root
             while let presented = top.presentedViewController, !presented.isBeingDismissed {
                 top = presented
             }
+            FileImportDiagnostics.record("present: from \(String(describing: type(of: top)))")
             top.present(picker, animated: true)
         }
     }
@@ -988,13 +1043,28 @@ final class FileImportPresenter: NSObject, ObservableObject, UIDocumentPickerDel
     // MARK: UIDocumentPickerDelegate
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        if let url = urls.first {
-            pickedURL = url
+        // Explicit dismiss: never rely on iOS auto-dismissing the
+        // picker; calling dismiss on an already-dismissed picker
+        // is a no-op.
+        controller.dismiss(animated: true)
+        let callback = onPicked
+        onPicked = nil
+        guard let url = urls.first else {
+            FileImportDiagnostics.record("didPickDocumentsAt: empty urls")
+            return
         }
+        FileImportDiagnostics.record("didPickDocumentsAt: \(url.lastPathComponent)")
+        // Delegate callbacks arrive on the main thread, so call
+        // the closure directly — no @Published + .onChange
+        // handoff in between.
+        callback?(url)
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        controller.dismiss(animated: true)
+        onPicked = nil
         // Cancel is not an error: nothing to report, no alert.
+        FileImportDiagnostics.record("cancelled")
     }
 }
 
