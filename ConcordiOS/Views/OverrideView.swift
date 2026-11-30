@@ -1240,7 +1240,7 @@ private struct OverrideStringListPage: View {
         _draft = State(initialValue: items.wrappedValue)
     }
 
-    private var isDirty: Bool { draft != items.wrappedValue }
+    private var isDirty: Bool { draft != items }
 
     var body: some View {
         ScrollView {
@@ -1262,11 +1262,11 @@ private struct OverrideStringListPage: View {
                 UpstreamBarButtonGroup(
                     firstSystemName: "checkmark",
                     firstLabel: "保存",
-                    firstAction: { items.wrappedValue = draft },
+                    firstAction: { items = draft },
                     firstDisabled: !isDirty,
                     secondSystemName: "arrow.counterclockwise",
                     secondLabel: "重置",
-                    secondAction: { draft = items.wrappedValue },
+                    secondAction: { draft = items },
                     secondDisabled: !isDirty
                 )
             }
@@ -1297,7 +1297,7 @@ private struct OverrideNumberListPage: View {
         _draft = State(initialValue: items.wrappedValue)
     }
 
-    private var isDirty: Bool { draft != items.wrappedValue }
+    private var isDirty: Bool { draft != items }
 
     var body: some View {
         ScrollView {
@@ -1364,11 +1364,11 @@ private struct OverrideNumberListPage: View {
                 UpstreamBarButtonGroup(
                     firstSystemName: "checkmark",
                     firstLabel: "保存",
-                    firstAction: { items.wrappedValue = draft },
+                    firstAction: { items = draft },
                     firstDisabled: !isDirty,
                     secondSystemName: "arrow.counterclockwise",
                     secondLabel: "重置",
-                    secondAction: { draft = items.wrappedValue },
+                    secondAction: { draft = items },
                     secondDisabled: !isDirty
                 )
             }
@@ -1416,7 +1416,7 @@ private struct OverrideStringMapPage: View {
         _draft = State(initialValue: items.wrappedValue)
     }
 
-    private var isDirty: Bool { draft != items.wrappedValue }
+    private var isDirty: Bool { draft != items }
 
     var body: some View {
         ScrollView {
@@ -1438,11 +1438,11 @@ private struct OverrideStringMapPage: View {
                 UpstreamBarButtonGroup(
                     firstSystemName: "checkmark",
                     firstLabel: "保存",
-                    firstAction: { items.wrappedValue = draft },
+                    firstAction: { items = draft },
                     firstDisabled: !isDirty,
                     secondSystemName: "arrow.counterclockwise",
                     secondLabel: "重置",
-                    secondAction: { draft = items.wrappedValue },
+                    secondAction: { draft = items },
                     secondDisabled: !isDirty
                 )
             }
