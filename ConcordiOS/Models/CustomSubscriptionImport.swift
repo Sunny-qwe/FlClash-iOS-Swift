@@ -850,14 +850,15 @@ enum CustomSubscriptionImporter {
             throw CustomSubscriptionImportError(message: "提供方「\(name)」是 inline 类型但缺少 payload")
         }
         var provider = CustomProvider(
-            name: name, kind: kind, url: url, path: path,
+            name: name, kind: kind, url: url,
+            proxy: try stringField(dict, key: "proxy", context: "提供方「\(name)」的 proxy"),
+            path: path,
             interval: try intField(dict, key: "interval", context: "提供方「\(name)」的 interval"),
             healthCheck: false,
             filter: try stringField(dict, key: "filter", context: "提供方「\(name)」的 filter"),
             excludeFilter: try stringField(dict, key: "exclude-filter", context: "提供方「\(name)」的 exclude-filter"),
             excludeType: try stringField(dict, key: "exclude-type", context: "提供方「\(name)」的 exclude-type"),
             dialerProxy: try stringField(dict, key: "dialer-proxy", context: "提供方「\(name)」的 dialer-proxy"),
-            proxy: try stringField(dict, key: "proxy", context: "提供方「\(name)」的 proxy"),
             behavior: behavior, format: format, payload: payload)
         // Accepted but not stored (v0.2.188, G4): the core reads
         // these keys, but the model has no place for them yet —
