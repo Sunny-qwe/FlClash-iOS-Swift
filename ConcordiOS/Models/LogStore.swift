@@ -216,6 +216,24 @@ final class LogStore: ObservableObject {
         if let lastError {
             sections.append("== 日志拉取错误 ==\n\(lastError)")
         }
+        // Failed validation bake (v0.2.196): ProfileStore keeps
+        // the exact bytes that failed configValidate at
+        // profiles/.scoped-validate-last-failed.yaml (v0.2.194);
+        // until now no UI exposed it, so a "line N" refusal could
+        // never be inspected afterwards. Append it here when
+        // present so the next failure ships its bytes in the
+        // export. (The whole export passes through
+        // redactForExport below, so tokens in the baked config are
+        // hidden like everywhere else.)
+        if let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID),
+           let failedBake = try? String(
+               contentsOf: container.appendingPathComponent("profiles/.scoped-validate-last-failed.yaml"),
+               encoding: .utf8), !failedBake.isEmpty {
+            sections.append("== 上次校验失败的烘焙配置 ==\n" + failedBake)
+        } else {
+            sections.append("== 上次校验失败的烘焙配置 ==\n（暂无记录——尚未校验失败过，或失败文件未写入）")
+        }
         sections.append("注：订阅链接中的 token / 密码等敏感信息已在导出时隐藏。")
         return Self.redactForExport(sections.joined(separator: "\n\n"))
     }

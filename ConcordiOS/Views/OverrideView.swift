@@ -694,9 +694,13 @@ struct OverrideSectionEditor: View {
         .toolbar {
             if showToolbarAdd {
                 ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamBarButton(systemName: "plus.circle", label: "添加覆盖项") {
+                    // v0.2.196: tonal pill behind the add button
+                    // (user request, IMG_1509 — see the DesignSystem
+                    // note on UpstreamBarButtonGroup).
+                    UpstreamBarButton(systemName: "plus", label: "添加覆盖项") {
                         showAddSheet = true
                     }
+                    .background(ConcordTheme.tonalFill, in: Capsule())
                     .disabled(remainingSpecs.isEmpty)
                 }
             }
@@ -827,9 +831,13 @@ struct OverrideSectionEditorCard: View {
         .toolbar {
             if showToolbarAdd {
                 ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamBarButton(systemName: "plus.circle", label: "添加覆盖项") {
+                    // v0.2.196: tonal pill behind the add button
+                    // (user request, IMG_1509 — see the DesignSystem
+                    // note on UpstreamBarButtonGroup).
+                    UpstreamBarButton(systemName: "plus", label: "添加覆盖项") {
                         showAddSheet = true
                     }
+                    .background(ConcordTheme.tonalFill, in: Capsule())
                     .disabled(remainingSpecs.isEmpty)
                 }
             }
@@ -1271,9 +1279,13 @@ private struct OverrideStringListPage: View {
                 )
             }
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "plus.circle", label: "新增") {
+                // v0.2.196: tonal pill behind the add button
+                // (user request, IMG_1509 — see the DesignSystem
+                // note on UpstreamBarButtonGroup).
+                UpstreamBarButton(systemName: "plus", label: "新增") {
                     draft.append("")
                 }
+                .background(ConcordTheme.tonalFill, in: Capsule())
             }
         }
     }
@@ -1373,10 +1385,14 @@ private struct OverrideNumberListPage: View {
                 )
             }
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "plus.circle", label: "新增") {
+                // v0.2.196: tonal pill behind the add button
+                // (user request, IMG_1509 — see the DesignSystem
+                // note on UpstreamBarButtonGroup).
+                UpstreamBarButton(systemName: "plus", label: "新增") {
                     addDialogText = ""
                     showAddDialog = true
                 }
+                .background(ConcordTheme.tonalFill, in: Capsule())
             }
         }
         .alert("添加数字", isPresented: $showAddDialog) {
@@ -1447,9 +1463,13 @@ private struct OverrideStringMapPage: View {
                 )
             }
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "plus.circle", label: "新增") {
+                // v0.2.196: tonal pill behind the add button
+                // (user request, IMG_1509 — see the DesignSystem
+                // note on UpstreamBarButtonGroup).
+                UpstreamBarButton(systemName: "plus", label: "新增") {
                     draft[""] = ""
                 }
+                .background(ConcordTheme.tonalFill, in: Capsule())
             }
         }
     }

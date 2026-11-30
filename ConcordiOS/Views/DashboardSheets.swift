@@ -2234,25 +2234,6 @@ struct MemoryDetailSheet: View {
     private var coreLeg: UInt64 { coreBytes ?? 0 }
     private var totalBytes: UInt64 { appBytes + coreLeg + (extensionBytes ?? 0) }
 
-    /// The honest note (v0.2.189): the old "两个进程，相加
-    /// 为总和" was wrong twice — VPN-off the core runs INSIDE
-    /// the app process (one process, not two), and VPN-on the
-    /// core runs inside the extension process, so its memory
-    /// is part of the extension's, not in addition to it.
-    /// The core's heap/stack breakdown MuYu shows does not
-    /// exist in this core's API (core.stats returns rss
-    /// only), so there are no core sub-rows — do not
-    /// fabricate them.
-    private var memoryNote: String {
-        if hasExtension {
-            return "核心运行在扩展进程里：内核内存是扩展内存的一部分，不是额外占用；总和按 MuYu 的三项相加（应用 + 内核 + 扩展）。"
-        }
-        if coreBytes != nil {
-            return "VPN 未连接时核心与应用在同一进程：内核自报的常驻内存就是应用进程的常驻内存，无法再分项（核心只返回 rss，没有堆/栈分项）。"
-        }
-        return "核心未运行：应用内核心只在需要时启动（延迟测试、DNS 查询等）。"
-    }
-
     var body: some View {
         DashboardBottomSheet(
             title: "内存信息",
@@ -2304,10 +2285,6 @@ struct MemoryDetailSheet: View {
                     }
                     .padding(16)
                     .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: ConcordTheme.panelRadius))
-                    // v0.2.189: the honest note — see memoryNote.
-                    Text(memoryNote)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
                     if let message = releaseMessage {
                         Text(message).font(.caption2).foregroundStyle(.secondary)
                     }

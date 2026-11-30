@@ -229,11 +229,15 @@ struct ProfilesView: View {
                         Menu {
                             addProfileMenuItems
                         } label: {
-                            Image(systemName: "plus.circle")
+                            Image(systemName: "plus")
                                 .font(.system(size: 16))
                                 .foregroundStyle(Color(.label))
                                 .frame(width: 44, height: 44)
                         }
+                        // v0.2.196: tonal pill behind the add button
+                        // (user request, IMG_1509 — see the
+                        // DesignSystem note on UpstreamBarButtonGroup).
+                        .background(ConcordTheme.tonalFill, in: Capsule())
                         .accessibilityLabel("profiles.add".l10n)
                     }
                 }

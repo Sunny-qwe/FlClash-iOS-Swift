@@ -423,7 +423,10 @@ struct UpstreamBackButton: View {
 /// white circle this used to paint (v0.2.165–191) is our own
 /// invention — upstream has no such thing — so it is gone.
 /// Glyphs: `ellipsis` for ⋯ menus (never `ellipsis.circle`),
-/// `plus.circle` for ⊕ add, `square.and.pencil` for ✎ quick-edit.
+/// `square.and.pencil` for ✎ quick-edit. Add buttons use plain
+/// `plus` (not `plus.circle`) + a tonal pill at the call site —
+/// v0.2.196, user request (IMG_1509); see the
+/// UpstreamBarButtonGroup note.
 struct UpstreamBarButton: View {
     let systemName: String
     let label: String
@@ -476,7 +479,14 @@ struct UpstreamBarButtonMenu<Content: View>: View {
 /// `ConcordTheme.tonalFill` (light gray, never white). Use ONLY
 /// for a pair upstream actually groups (e.g. Profiles sync+sort,
 /// Proxies search+test-all, Logs search+filter); a lone action is
-/// a bare `UpstreamBarButton`, never a one-item pill.
+/// a bare `UpstreamBarButton`, never a one-item pill — EXCEPT the
+/// add (+) buttons (v0.2.196): the user explicitly asked
+/// (2026-11-30, IMG_1509) for a rounded tonal background on the
+/// bare `plus.circle` top-bar buttons, whose glyph-built-in circle
+/// outline reads as an unfinished bare icon. Those call sites use
+/// a plain `plus` glyph + `.background(tonalFill, in: Capsule())`
+/// (one clean disc); this is a deliberate deviation from upstream,
+/// applied ONLY to the add buttons.
 struct UpstreamBarButtonGroup: View {
     let firstSystemName: String
     let firstLabel: String

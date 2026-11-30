@@ -1184,12 +1184,57 @@ final class CustomProxyStore: ObservableObject {
                 lines[proxiesIndex] = "proxies:"
             }
         }
+        // v0.2.196: match the host's item indent (same trap as
+        // bakeSection — a host whose `proxies:` items sit at 4
+        // spaces breaks on 2-space inserts; see
+        // CustomSubscriptionStore.sectionContentIndent). The user
+        // has no custom proxies now, so this is hardening, not the
+        // active line-87 bug.
+        var contentLines: [String] = []
+        for proxy in proxies { contentLines.append(contentsOf: proxy.yamlLines()) }
+        for definition in rawProxies { contentLines.append(contentsOf: YAMLValue.proxyItemLines(for: definition, indent: 2)) }
+        contentLines = reindent(contentLines, by: max(0, sectionContentIndent(in: lines, after: proxiesIndex) - 2))
         var block: [String] = [beginMarker]
-        for proxy in proxies { block.append(contentsOf: proxy.yamlLines()) }
-        for definition in rawProxies { block.append(contentsOf: YAMLValue.proxyItemLines(for: definition, indent: 2)) }
+        block.append(contentsOf: contentLines)
         block.append(endMarker)
         lines.insert(contentsOf: block, at: proxiesIndex + 1)
         return lines.joined(separator: "\n")
+    }
+
+    /// Leading-space count of the first content line of the section
+    /// starting after `keyIndex` (v0.2.196; same rule as
+    /// CustomSubscriptionStore.sectionContentIndent): the host's
+    /// item indent. Empty and comment lines are skipped; a
+    /// non-indented line means the section is empty and the
+    /// default 2 is returned.
+    private static func sectionContentIndent(in lines: [String], after keyIndex: Int) -> Int {
+        for idx in (keyIndex + 1)..<lines.endIndex {
+            let line = lines[idx]
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix(" ") || line.hasPrefix("\t") {
+                var count = 0
+                for ch in line {
+                    if ch == " " || ch == "\t" { count += 1 } else { break }
+                }
+                return count
+            }
+            return 2
+        }
+        return 2
+    }
+
+    /// Re-indent generated block lines by `shift` extra spaces
+    /// (v0.2.196; same rule as
+    /// CustomSubscriptionStore.reindent): every proxy generator
+    /// uses 2 as the base indent. Empty and comment lines are
+    /// left alone; the begin/end marker comments are never passed
+    /// through here.
+    private static func reindent(_ lines: [String], by shift: Int) -> [String] {
+        guard shift > 0 else { return lines }
+        let pad = String(repeating: " ", count: shift)
+        return lines.map { line in
+            line.isEmpty || line.hasPrefix("#") ? line : pad + line
+        }
     }
 
     /// The group/proxy name on a `- name: ...` line, quotes

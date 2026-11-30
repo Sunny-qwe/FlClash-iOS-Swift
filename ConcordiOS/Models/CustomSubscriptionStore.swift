@@ -1413,6 +1413,49 @@ final class CustomSubscriptionStore: ObservableObject {
         return value
     }
 
+    /// Leading-space count of the first content line of the section
+    /// starting after `keyIndex` (v0.2.196): the host's item indent.
+    /// Empty and comment lines are skipped; a non-indented line
+    /// means the section is empty (the next top-level key) and the
+    /// default 2 is returned. A host that indents its sequence
+    /// items at 4 spaces (良心云） needs the baked block shifted by
+    /// 2, or the 2-space items dedent out of the host's sequence
+    /// and the parser fails at the first custom item ("did not
+    /// find expected key", line-87 — proven on the real 良心云
+    /// host, 2026-11-30). A 2-space host (我的订阅） returns 2, so
+    /// the shift is 0 and the bake is unchanged there.
+    private static func sectionContentIndent(in lines: [String], after keyIndex: Int) -> Int {
+        for idx in (keyIndex + 1)..<lines.endIndex {
+            let line = lines[idx]
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix(" ") || line.hasPrefix("\t") {
+                var count = 0
+                for ch in line {
+                    if ch == " " || ch == "\t" { count += 1 } else { break }
+                }
+                return count
+            }
+            return 2
+        }
+        return 2
+    }
+
+    /// Re-indent generated block lines by `shift` extra spaces
+    /// (v0.2.196): every generator uses 2 as the base indent
+    /// (groupYAML `  - name:`, providerYAML `  Name:`, rules
+    /// `  - ...`, subRuleYAML `  Name:`); a host whose items sit
+    /// deeper needs the whole block shifted or it dedents out of
+    /// the host's sequence. Empty and comment lines are left
+    /// alone; the begin/end marker comments are never passed
+    /// through here.
+    private static func reindent(_ lines: [String], by shift: Int) -> [String] {
+        guard shift > 0 else { return lines }
+        let pad = String(repeating: " ", count: shift)
+        return lines.map { line in
+            line.isEmpty || line.hasPrefix("#") ? line : pad + line
+        }
+    }
+
     /// Insert (or re-insert) a marker-delimited block at the END
     /// of the `key:` section (after the section's own entries, so
     /// baked content never outranks them); when the key is missing,
@@ -1428,9 +1471,6 @@ final class CustomSubscriptionStore: ObservableObject {
             out.removeSubrange(beginIndex...endIndex)
         }
         guard !lines.isEmpty else { return out.joined(separator: "\n") }
-        var block = [begin]
-        block.append(contentsOf: lines)
-        block.append(end)
         if let keyIndex = out.firstIndex(where: { $0 == key || $0.hasPrefix(key + " ") }) {
             if out[keyIndex] == key {
                 // B26-sub: the block belongs at the END of the
@@ -1441,6 +1481,13 @@ final class CustomSubscriptionStore: ObservableObject {
                 // non-comment line at column 0 after the key (the
                 // next top-level key); the block goes just before
                 // it, or at the end of file.
+                // v0.2.196: match the host's item indent — a
+                // 4-space host takes a 2-space shift (see
+                // sectionContentIndent / reindent above).
+                let shift = max(0, sectionContentIndent(in: out, after: keyIndex) - 2)
+                var block = [begin]
+                block.append(contentsOf: reindent(lines, by: shift))
+                block.append(end)
                 var insertAt = out.endIndex
                 for idx in (keyIndex + 1)..<out.endIndex {
                     let line = out[idx]
@@ -1470,6 +1517,14 @@ final class CustomSubscriptionStore: ObservableObject {
                     .trimmingCharacters(in: .whitespaces)
                 if ["[]", "{}", "null", "~", ""].contains(inlineValue) {
                     out[keyIndex] = key
+                    // v0.2.196: same host-indent match as the
+                    // bare-key branch — the section is empty here,
+                    // so the shift is 0 unless the host has content
+                    // lines after the (now bare) key.
+                    let shift = max(0, sectionContentIndent(in: out, after: keyIndex) - 2)
+                    var block = [begin]
+                    block.append(contentsOf: reindent(lines, by: shift))
+                    block.append(end)
                     var insertAt = out.endIndex
                     for idx in (keyIndex + 1)..<out.endIndex {
                         let line = out[idx]
@@ -1480,12 +1535,18 @@ final class CustomSubscriptionStore: ObservableObject {
                     }
                     out.insert(contentsOf: block, at: insertAt)
                 } else {
+                    var block = [begin]
+                    block.append(contentsOf: lines)
+                    block.append(end)
                     out.insert(contentsOf: block, at: keyIndex + 1)
                 }
             }
         } else {
             if let last = out.last, !last.isEmpty { out.append("") }
             out.append(key)
+            var block = [begin]
+            block.append(contentsOf: lines)
+            block.append(end)
             out.append(contentsOf: block)
         }
         return out.joined(separator: "\n")

@@ -167,7 +167,7 @@ struct FiltersView: View {
                                 showNamedSearch.toggle()
                                 if !showNamedSearch { namedSearch = "" }
                             },
-                            secondSystemName: "plus.circle",
+                            secondSystemName: "plus",
                             secondLabel: "添加过滤器",
                             secondAction: { editingNamed = NamedFilter() }
                         )

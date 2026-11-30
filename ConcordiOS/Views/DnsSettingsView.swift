@@ -234,6 +234,18 @@ struct DnsSettingsView: View {
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
                 .onSubmit { applyDns() }
+                // v0.2.196: the divider below this row was missing —
+                // the GeoSite StringListEditor's addRow hides its
+                // own listRowSeparator (which hides the separator
+                // ABOVE it, i.e. this row's bottom edge) and only
+                // draws a manual Divider at ITS OWN bottom, so
+                // nothing ever drew this boundary. Restore it with
+                // the same manual hairline StringListEditor uses
+                // (Divider offset 10pt, landing on the boundary),
+                // so it matches the GeoSite→IP段→域名 dividers.
+                .overlay(alignment: .bottom) {
+                    Divider().offset(y: 10)
+                }
             StringListEditor(items: $settingsStore.dnsFallbackFilterGeosite, placeholder: "GeoSite，如 gfw")
                 .onChange(of: settingsStore.dnsFallbackFilterGeosite) { _, _ in applyDns() }
             StringListEditor(items: $settingsStore.dnsFallbackFilterIpcidr, placeholder: "IP 段，如 1.2.3.0/24")

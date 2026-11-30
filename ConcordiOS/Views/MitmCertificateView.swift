@@ -248,6 +248,9 @@ struct MitmHostnameEditorView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if !isSelecting {
+                    // v0.2.196: tonal pill behind the add button
+                    // (user request, IMG_1509 — see the DesignSystem
+                    // note on UpstreamBarButtonGroup).
                     UpstreamBarButtonMenu(systemName: "plus", label: "添加") {
                         Button {
                             newHostname = ""
@@ -263,6 +266,7 @@ struct MitmHostnameEditorView: View {
                             Label("快速编辑", systemImage: "list.bullet")
                         }
                     }
+                    .background(ConcordTheme.tonalFill, in: Capsule())
                 }
             }
         }

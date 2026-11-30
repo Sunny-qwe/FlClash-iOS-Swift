@@ -164,7 +164,10 @@ struct ScriptsView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加脚本") {
+            // v0.2.196: tonal pill behind the add button (user
+            // request, IMG_1509 — see the DesignSystem note on
+            // UpstreamBarButtonGroup).
+            UpstreamBarButtonMenu(systemName: "plus", label: "添加脚本") {
                 Button {
                     showNewEditor = true
                 } label: {
@@ -184,12 +187,14 @@ struct ScriptsView: View {
                     Label("通过文件导入", systemImage: "doc.badge.plus")
                 }
             }
+            .background(ConcordTheme.tonalFill, in: Capsule())
         }
         // B-96: >1 script → sort glyph (upstream canSort,
         // scripts.dart:370-400); no EditButton text button. The +
         // menu is a Menu, so it cannot share the tonal capsule
-        // (UpstreamBarButtonGroup takes plain actions only) — both
-        // stay bare icons, as upstream's add IconButton does.
+        // (UpstreamBarButtonGroup takes plain actions only) — the +
+        // menu takes its OWN tonal pill (v0.2.196) and the sort
+        // button stays bare, as upstream's add IconButton does.
         if scriptStore.scripts.count > 1 {
             ToolbarItem(placement: .topBarTrailing) {
                 UpstreamBarButton(systemName: "line.3.horizontal.decrease", label: "排序") {

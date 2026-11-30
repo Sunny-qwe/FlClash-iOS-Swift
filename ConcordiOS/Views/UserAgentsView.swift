@@ -132,7 +132,12 @@ struct UserAgentsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 if settingsStore.userAgents.count > 1 {
                     UpstreamBarButtonGroup(
-                        firstSystemName: "plus.circle",
+                        // v0.2.196: plain `plus` in the pill (not
+                        // `plus.circle`) so the pill reads as one
+                        // clean disc — same as the lone add button
+                        // below (see the DesignSystem note on
+                        // UpstreamBarButtonGroup).
+                        firstSystemName: "plus",
                         firstLabel: "添加 User-Agent",
                         firstAction: {
                             showDeleteConfirm = nil
@@ -143,10 +148,14 @@ struct UserAgentsView: View {
                         secondAction: { isSorting.toggle() }
                     )
                 } else {
-                    UpstreamBarButton(systemName: "plus.circle", label: "添加 User-Agent") {
+                    // v0.2.196: tonal pill behind the add button
+                    // (user request, IMG_1509 — see the DesignSystem
+                    // note on UpstreamBarButtonGroup).
+                    UpstreamBarButton(systemName: "plus", label: "添加 User-Agent") {
                         showDeleteConfirm = nil
                         uaDraft = UserAgentDraft(original: nil, text: "")
                     }
+                    .background(ConcordTheme.tonalFill, in: Capsule())
                 }
             }
         }

@@ -139,7 +139,7 @@ struct HostsView: View {
             // first two share one tonal capsule, ↺ is bare.
             ToolbarItem(placement: .topBarTrailing) {
                 UpstreamBarButtonGroup(
-                    firstSystemName: "plus.circle",
+                    firstSystemName: "plus",
                     firstLabel: "添加 Hosts",
                     firstAction: {
                         addHostDraft = ""

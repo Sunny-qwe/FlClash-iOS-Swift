@@ -1009,8 +1009,11 @@ struct ProvidersView: View {
             // B-11 (providers.dart:390-420): upstream's toolbar has
             // a single bare addCircle; there is no refresh button
             // (pull-to-refresh below covers refresh).
+            // v0.2.196: the + menu takes a tonal pill (user
+            // request, IMG_1509 — see the DesignSystem note on
+            // UpstreamBarButtonGroup).
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加") {
+                UpstreamBarButtonMenu(systemName: "plus", label: "添加") {
                     // B-12 (providers.dart:390-420): the three menu
                     // items are always enabled upstream. The icons
                     // were already present (Label glyphs); the
@@ -1044,6 +1047,7 @@ struct ProvidersView: View {
                         Label("从文件导入", systemImage: "doc.badge.plus")
                     }
                 }
+                .background(ConcordTheme.tonalFill, in: Capsule())
             }
         }
         .refreshable { await ruleStore.refresh() }
