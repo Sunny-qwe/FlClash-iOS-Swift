@@ -34,10 +34,135 @@ enum AppTab: Int, CaseIterable {
     }
 }
 
-struct ContentView: View {
-    @EnvironmentObject private var proxyStore: ProxyStore
-    @EnvironmentObject private var profileStore: ProfileStore
+/// Lifecycle action channel (v0.2.193, J7): the TrafficStore 1 s
+/// tick start/stop, the proxy refresh and the VPN auto-run live in
+/// the ContentTickLifecycleView leaf (which observes TrafficStore /
+/// ProxyStore itself), so ContentView's root no longer subscribes
+/// to either store. A class, not a struct: the root's launch .task
+/// captures this reference at body-evaluation time, and the leaf
+/// fills the closures in .onAppear — the task reads them through
+/// the same object when it reaches them, after its earlier awaits.
+/// (A struct channel would freeze the empty defaults: the .task
+/// closure captures the struct value, not the later fill.)
+final class ContentLifecycleActions {
+    var startTrafficTick: () -> Void = {}
+    var stopTrafficTick: () -> Void = {}
+    var refreshProxy: () async -> Void = {}
+    var autoRunIfNeeded: () async -> Void = {}
+}
+
+/// Zero-size lifecycle leaf (v0.2.193, J7): owns the TrafficStore
+/// tick start/stop, the tab gates, the mode-change refresh and the
+/// auto-run toggle that used to live in ContentView's .task /
+/// .onChange — those are the only TrafficStore / ProxyStore
+/// touches in the root, and they subscribed the whole tab
+/// container to the 1 s tick. Mounted in .background, so it
+/// appears with the root and its .onAppear fills the channel
+/// before the root's launch .task reaches the tick start (several
+/// awaits in). Start/stop timing is unchanged: the leaf mounts
+/// with the root, and the scenePhase / selectedTab onChanges
+/// fire exactly as they did on the root.
+private struct ContentTickLifecycleView: View {
     @EnvironmentObject private var trafficStore: TrafficStore
+    @EnvironmentObject private var proxyStore: ProxyStore
+    @EnvironmentObject private var settingsStore: SettingsStore
+    @EnvironmentObject private var profileStore: ProfileStore
+    @EnvironmentObject private var ruleStore: RuleStore
+    @EnvironmentObject private var connectionStore: ConnectionStore
+    @EnvironmentObject private var logStore: LogStore
+    @EnvironmentObject private var eventStore: EventStore
+    @EnvironmentObject private var client: ConcordClient
+    @Environment(\.scenePhase) private var scenePhase
+
+    let actions: ContentLifecycleActions
+    let selectedTab: AppTab
+
+    var body: some View {
+        Color.clear
+            .onAppear {
+                actions.startTrafficTick = { trafficStore.start() }
+                actions.stopTrafficTick = { trafficStore.stop() }
+                actions.refreshProxy = { await proxyStore.refresh() }
+                actions.autoRunIfNeeded = {
+                    if settingsStore.autoRun, profileStore.activeProfile != nil, !proxyStore.isRunning {
+                        await proxyStore.toggle()
+                    }
+                }
+            }
+            .onChange(of: client.mode) { _, _ in
+                Task {
+                    await proxyStore.refresh()
+                    await ruleStore.refresh()
+                    await connectionStore.refresh()
+                    await logStore.refresh()
+                }
+            }
+            // T1: stop the TrafficStore 1 s timer when the app goes to
+            // the background, restart it on foreground. start() is
+            // idempotent (it stops first) and re-fires one immediate
+            // refresh / probe / memory read.
+            .onChange(of: scenePhase) { _, phase in
+                switch phase {
+                case .active:
+                    trafficStore.start()
+                    // v0.2.102 (MuYu parity): the app runs its own core
+                    // from launch while the tunnel is off, so the
+                    // Dashboard DNS count and the DNS sheet have live
+                    // records with the VPN off (MuYu's startCore at
+                    // bootstrap). Best-effort and never blocking: the
+                    // call is a no-op when the core is already running
+                    // the same config, and it throws (swallowed) when
+                    // the tunnel is up, when there is no config, or
+                    // when the boot fails — every caller reboots on
+                    // demand through ensureStarted anyway. Also fires
+                    // on every foreground return, which restarts the
+                    // core after a backgrounded idle shutdown.
+                    TunnelManager.shared.isAppForeground = true
+                    Task { try? await AppCore.shared.ensureStarted() }
+                case .background:
+                    trafficStore.stop()
+                    // v0.2.102: the app is backgrounded — the in-app
+                    // core's 5-minute idle shutdown (TunnelManager
+                    // poller) applies again from here.
+                    TunnelManager.shared.isAppForeground = false
+                    // v0.2.86 item 4: upstream only shows a script
+                    // notification while resumed — a banner showing
+                    // when the app backgrounds is discarded, not kept
+                    // for the return.
+                    eventStore.dismissScriptNotification()
+                default: break
+                }
+            }
+            // v0.2.82 (stats freeze / Tools lag): pause the
+            // TrafficStore 1 s Dashboard tick while the Dashboard tab
+            // is not selected — all four tabs stay mounted, so the
+            // tick re-rendered the Dashboard every second even on
+            // Tools / Profiles. Per-node speeds have their own gate
+            // (v0.2.179 F1): they tick only on the Proxies tab, the
+            // only reader. The next tick after returning refreshes
+            // within 1 s.
+            .onChange(of: selectedTab) { _, tab in
+                trafficStore.liveTickPaused = tab != .dashboard
+                trafficStore.nodeSpeedsPaused = tab != .proxies
+                // v0.2.175 (S2/S3): refresh the events feed only when
+                // the Dashboard itself appears. The old unconditional
+                // refresh ran the snapshot read + 500-event merge
+                // inside every 0.3 s switch animation, and the
+                // per-second poll below is gone. All four pages stay
+                // mounted, so DashboardView's .task/.onAppear fire
+                // only once at launch — this onChange is the only true
+                // "Dashboard appeared" signal. The banner still picks
+                // up on return to the Dashboard; pull-to-refresh and
+                // the launch entry task are the other refresh paths.
+                if tab == .dashboard {
+                    Task { await eventStore.refresh() }
+                }
+            }
+    }
+}
+
+struct ContentView: View {
+    @EnvironmentObject private var profileStore: ProfileStore
     @EnvironmentObject private var connectionStore: ConnectionStore
     @EnvironmentObject private var logStore: LogStore
     @EnvironmentObject private var eventStore: EventStore
@@ -60,6 +185,16 @@ struct ContentView: View {
     @EnvironmentObject private var localization: LocalizationManager
 
     @State private var selectedTab: AppTab = .dashboard
+    /// v0.2.193 (J7): the lifecycle action channel — the tick
+    /// start/stop and auto-run closures the
+    /// ContentTickLifecycleView leaf fills in .onAppear. A class,
+    /// not a struct: the root's launch .task captures this
+    /// reference at body-evaluation time and reads the closures
+    /// through the same object when it reaches them, after its
+    /// earlier awaits (a struct channel would freeze the empty
+    /// defaults — the .task closure captures the struct value,
+    /// not the later fill).
+    @State private var lifecycleActions = ContentLifecycleActions()
     /// v0.2.167 (B): the shared push depth (NavDepthStore) — the
     /// tab bar hides while the selected tab has a pushed page.
     @ObservedObject private var navDepthStore = NavDepthStore.shared
@@ -240,6 +375,13 @@ struct ContentView: View {
         .id(localization.language)
         .preferredColorScheme(themeStore.colorScheme)
         .environment(\.dynamicTypeSize, themeStore.dynamicTypeSize ?? .large)
+        // v0.2.193 (J7): the tick / tab-gate / auto-run lifecycle
+        // lives in this zero-size leaf, which observes
+        // TrafficStore / ProxyStore itself — the root no longer
+        // subscribes to either store. Mounted in .background, so
+        // it appears with the root and fills the channel before
+        // the launch .task below reaches the tick start.
+        .background { ContentTickLifecycleView(actions: lifecycleActions, selectedTab: selectedTab) }
         .task {
             // v0.2.174 (D4): launch heartbeat — the view appeared.
             LaunchHeartbeat.mark("content-view-appeared")
@@ -258,11 +400,11 @@ struct ContentView: View {
             await Task.detached { SettingsStore().ensureSharedFilesExist() }.value
             // Load the first snapshot for every page once, like FlClash
             // does when the home page mounts.
-            await proxyStore.refresh()
+            await lifecycleActions.refreshProxy()
             await ruleStore.refresh()
             await connectionStore.refresh()
             await logStore.refresh()
-            trafficStore.start()
+            lifecycleActions.startTrafficTick()
             // Sync the subscription-download flags into ProfileStore
             // (they live in SettingsStore's saved blob).
             profileStore.checkCertificate = settingsStore.checkCertificate
@@ -318,9 +460,7 @@ struct ContentView: View {
             }
             // Auto-run: start the VPN on launch when the user asked
             // for it and a profile is ready.
-            if settingsStore.autoRun, profileStore.activeProfile != nil, !proxyStore.isRunning {
-                await proxyStore.toggle()
-            }
+            await lifecycleActions.autoRunIfNeeded()
             // v0.2.157: scheduled ClashProvider auto-update
             // (upstream resources.dart autoUpdate — same launch +
             // 20-minute timer as profiles, gated on the geo
@@ -362,75 +502,11 @@ struct ContentView: View {
             // v0.2.174 (D4): launch prepare finished.
             LaunchHeartbeat.mark("prepare-done")
         }
-        .onChange(of: client.mode) { _, _ in
-            Task {
-                await proxyStore.refresh()
-                await ruleStore.refresh()
-                await connectionStore.refresh()
-                await logStore.refresh()
-            }
-        }
-        // T1: stop the TrafficStore 1 s timer when the app goes to
-        // the background, restart it on foreground. start() is
-        // idempotent (it stops first) and re-fires one immediate
-        // refresh / probe / memory read.
-        .onChange(of: scenePhase) { _, phase in
-            switch phase {
-            case .active:
-                trafficStore.start()
-                // v0.2.102 (MuYu parity): the app runs its own core
-                // from launch while the tunnel is off, so the
-                // Dashboard DNS count and the DNS sheet have live
-                // records with the VPN off (MuYu's startCore at
-                // bootstrap). Best-effort and never blocking: the
-                // call is a no-op when the core is already running
-                // the same config, and it throws (swallowed) when
-                // the tunnel is up, when there is no config, or
-                // when the boot fails — every caller reboots on
-                // demand through ensureStarted anyway. Also fires
-                // on every foreground return, which restarts the
-                // core after a backgrounded idle shutdown.
-                TunnelManager.shared.isAppForeground = true
-                Task { try? await AppCore.shared.ensureStarted() }
-            case .background:
-                trafficStore.stop()
-                // v0.2.102: the app is backgrounded — the in-app
-                // core's 5-minute idle shutdown (TunnelManager
-                // poller) applies again from here.
-                TunnelManager.shared.isAppForeground = false
-                // v0.2.86 item 4: upstream only shows a script
-                // notification while resumed — a banner showing
-                // when the app backgrounds is discarded, not kept
-                // for the return.
-                eventStore.dismissScriptNotification()
-            default: break
-            }
-        }
-        // v0.2.82 (stats freeze / Tools lag): pause the
-        // TrafficStore 1 s Dashboard tick while the Dashboard tab
-        // is not selected — all four tabs stay mounted, so the
-        // tick re-rendered the Dashboard every second even on
-        // Tools / Profiles. Per-node speeds have their own gate
-        // (v0.2.179 F1): they tick only on the Proxies tab, the
-        // only reader. The next tick after returning refreshes
-        // within 1 s.
-        .onChange(of: selectedTab) { _, tab in
-            trafficStore.liveTickPaused = tab != .dashboard
-            trafficStore.nodeSpeedsPaused = tab != .proxies
-            // v0.2.175 (S2/S3): refresh the events feed only when
-            // the Dashboard itself appears. The old unconditional
-            // refresh ran the snapshot read + 500-event merge
-            // inside every 0.3 s switch animation, and the
-            // per-second poll below is gone. All four pages stay
-            // mounted, so DashboardView's .task/.onAppear fire
-            // only once at launch — this onChange is the only true
-            // "Dashboard appeared" signal. The banner still picks
-            // up on return to the Dashboard; pull-to-refresh and
-            // the launch entry task are the other refresh paths.
-            if tab == .dashboard {
-                Task { await eventStore.refresh() }
-            }
-        }
+        // v0.2.193 (J7): the client.mode / scenePhase /
+        // selectedTab onChanges live in ContentTickLifecycleView
+        // now — they are the only TrafficStore / ProxyStore
+        // touches in this root, and they subscribed the whole
+        // tab container to the 1 s tick.
         // v0.2.111 (DNS freeze, TOCTOU): while the DNS sheet is
         // open, DnsStore defers background publishes — a publish
         // landing mid-presentation is a freeze suspect. The flag

@@ -1659,7 +1659,13 @@ final class TrafficStore: ObservableObject {
 
     func start() {
         stop()
-        timer = Timer.publish(every: 1.0, on: .main, in: .common)
+        // v0.2.193 (J5/F4): `.default`, not `.common` — the tick
+        // used to fire mid-scroll and publish straight into a
+        // scroll frame. In `.default` it pauses while scrolling
+        // and fires once on release (the traffic numbers allow a
+        // 1 s delay); the Dashboard 1 s loop is offset half a
+        // phase from this tick, so the two never land together.
+        timer = Timer.publish(every: 1.0, on: .main, in: .default)
             .autoconnect()
             .sink { [weak self] _ in
                 Task {
@@ -2181,6 +2187,17 @@ final class TrafficStore: ObservableObject {
         Task { await probe() }
     }
 
+    /// v0.2.193 (J3): RSS jitters by a few hundred KB between
+    /// polls, so the `!=` guard still published every 2 s and
+    /// re-rendered the Dashboard tree. A sub-1MB change is
+    /// invisible at the card's 0.1MB display precision — publish
+    /// only when the value moved by at least 1MB (or is new).
+    private static func memoryDeltaSignificant(old: UInt64?, new: UInt64) -> Bool {
+        guard let old else { return true }
+        let delta = new > old ? new - old : old - new
+        return delta >= 1_048_576
+    }
+
     @MainActor
     func refreshMemory() async {
         // v0.2.189 (memory card, MuYu MemorySnapshot.resolve):
@@ -2214,14 +2231,14 @@ final class TrafficStore: ObservableObject {
                 // same, so every poll published and re-rendered
                 // the Dashboard tree. Same S1 pattern as
                 // refreshEngineStatus.
-                if extensionMemoryBytes != rss { extensionMemoryBytes = rss }
+                if Self.memoryDeltaSignificant(old: extensionMemoryBytes, new: rss) { extensionMemoryBytes = rss }
             }
             // Core leg: the extension core's self-reported rss.
             // Best-effort, no lastError pollution — a failed
             // core.stats on one tick must not set the error
             // banner (the 2 s poll retries it anyway).
             if let rss = try? await client.coreStats().rss {
-                if coreMemoryBytes != rss { coreMemoryBytes = rss }
+                if Self.memoryDeltaSignificant(old: coreMemoryBytes, new: rss) { coreMemoryBytes = rss }
             }
             return
         }
@@ -2231,7 +2248,7 @@ final class TrafficStore: ObservableObject {
             do {
                 let rss = try await client.coreStats().rss
                 // v0.2.179 (F3): change-only guard (see above).
-                if coreMemoryBytes != rss { coreMemoryBytes = rss }
+                if Self.memoryDeltaSignificant(old: coreMemoryBytes, new: rss) { coreMemoryBytes = rss }
             } catch {
                 lastError = error.localizedDescription
             }
@@ -2249,7 +2266,7 @@ final class TrafficStore: ObservableObject {
             return
         }
         if let rss = try? await AppCore.shared.coreStats().rss {
-            if coreMemoryBytes != rss { coreMemoryBytes = rss }
+            if Self.memoryDeltaSignificant(old: coreMemoryBytes, new: rss) { coreMemoryBytes = rss }
         }
     }
 

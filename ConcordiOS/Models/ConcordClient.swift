@@ -235,7 +235,7 @@ struct EmptyResult: Codable {}
 // MARK: - Concord types (field names follow schema/api.json $defs;
 // wire keys are snake_case — see the header comment)
 
-struct ConcordWarning: Codable {
+struct ConcordWarning: Codable, Equatable {
     let level: String
     let code: String?
     let path: String

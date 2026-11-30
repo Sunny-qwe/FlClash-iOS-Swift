@@ -640,10 +640,21 @@ final class ConnectionStore: ObservableObject {
     var recentTotalUpload: Int64 { recentConnections.reduce(0) { $0 + $1.upload } }
     var recentTotalDownload: Int64 { recentConnections.reduce(0) { $0 + $1.download } }
 
+    /// v0.2.193 (J6): one refresh in flight at most — the merge
+    /// runs in a detached Task, so two overlapping ticks could
+    /// snapshot the same baselines and the later apply would drop
+    /// the earlier tick's deltas. A skipped tick just updates one
+    /// second later (same rule as TrafficStore.refreshNodeSpeeds,
+    /// v0.2.172).
+    private var refreshInFlight = false
+
     @MainActor
     func refresh() async {
         // v0.2.175 (S1): a true→true assign still publishes.
         defer { if !loaded { loaded = true } }
+        guard !refreshInFlight else { return }
+        refreshInFlight = true
+        defer { refreshInFlight = false }
         do {
             // v0.2.115: the live table no longer comes from the
             // extension snapshot only. Tunnel up → the extension
@@ -667,95 +678,24 @@ final class ConnectionStore: ObservableObject {
                     }
                     return await AppCore.shared.connectionSnapshot()
                 })
+            // v0.2.193 (J6): the merge runs off the MainActor (172
+            // pattern) — snapshot the inputs first, compute in a
+            // detached task, apply the results back here. The RPC
+            // await above stays: it only suspends.
             let now = Date()
-            var next = snapshot.connections.map(LiveConnection.init)
-            // Live per-connection speeds (upstream downloadSpeed /
-            // uploadSpeed): byte deltas since the previous poll over
-            // the elapsed seconds. A connection first seen here is
-            // only a baseline — its bytes so far would otherwise read
-            // as one second's spike (same rule as
-            // TrafficStore.refreshNodeSpeeds).
-            for index in next.indices {
-                let id = next[index].id
-                if let previous = previousBytes[id] {
-                    let elapsed = now.timeIntervalSince(previous.at)
-                    if elapsed > 0 {
-                        let upDelta = next[index].upload - previous.upload
-                        let downDelta = next[index].download - previous.download
-                        next[index].upSpeed = upDelta > 0 ? Double(upDelta) / elapsed : 0
-                        next[index].downSpeed = downDelta > 0 ? Double(downDelta) / elapsed : 0
-                    }
-                }
-                previousBytes[id] = (next[index].upload, next[index].download, now)
-            }
-            let liveIds = Set(next.map(\.id))
-            previousBytes = previousBytes.filter { liveIds.contains($0.key) }
-            // Ended connections with final totals (upstream 0c9788f
-            // ConnectionDelta.ended, forwarded by the extension):
-            // apply them FIRST, so a connection the core closed with
-            // its final totals keeps those exact totals instead of
-            // the last-seen ones from the diff below. An id already
-            // recorded is updated in place (final totals + end
-            // reason); a new one is inserted. A failed dial only
-            // ever arrives this way.
-            // v0.2.175 (S1): whether this refresh touched the
-            // recent list at all — the sort + cap below must only
-            // run then, or they republish every second.
-            var endedChanged = false
-            for ended in snapshot.ended ?? [] {
-                // A connection the core re-opened after closing it
-                // (an `opened` repeat) is live again, not recent.
-                guard !liveIds.contains(ended.connection.connectionId) else { continue }
-                let record = LiveConnection(ended: ended)
-                if let index = recentConnections.firstIndex(where: { $0.id == record.id }) {
-                    // v0.2.175 (S1): only replace when the record
-                    // actually moved (final totals / end reason) —
-                    // the same ended entry replays on every poll.
-                    let old = recentConnections[index]
-                    if old.upload != record.upload || old.download != record.download
-                        || old.endReason != record.endReason || old.endedAt != record.endedAt
-                        || old.endMessage != record.endMessage {
-                        recentConnections[index] = record
-                        endedChanged = true
-                    }
-                } else {
-                    recentConnections.append(record)
-                    endedChanged = true
-                }
-            }
-            // Record what finished since the last poll: ids that were
-            // live and are gone now. (A connection the user closed by
-            // hand is recorded too — it did finish.)
-            let nextIds = liveIds
-            let finished = connections.filter { !nextIds.contains($0.id) }
-            if !finished.isEmpty {
-                // Ids the `ended` list already covered keep the
-                // core's record (final totals + end reason); the
-                // diff only adds the ones the core did not report
-                // (e.g. closed by connection.close before the
-                // extension saw the delta).
-                let endedIds = Set((snapshot.ended ?? []).map { $0.connection.connectionId })
-                let uncovered = finished.filter { !endedIds.contains($0.id) }
-                if !uncovered.isEmpty {
-                    recentConnections = (uncovered + recentConnections)
-                        .sorted { $0.start > $1.start }
-                    if recentConnections.count > 200 {
-                        recentConnections = Array(recentConnections.prefix(200))
-                    }
-                }
-            }
-            // The `ended` inserts above are unsorted and uncapped
-            // when nothing finished by diffing; sort + cap them too
-            // — but only when the `ended` loop actually touched
-            // the list (v0.2.175 S1): an in-place sort on a
-            // @Published array publishes even when the order did
-            // not change, so an unconditional sort republished
-            // every second.
-            if endedChanged {
-                recentConnections.sort { $0.start > $1.start }
-                if recentConnections.count > 200 {
-                    recentConnections = Array(recentConnections.prefix(200))
-                }
+            let prevBytes = previousBytes
+            let prevRecent = recentConnections
+            let current = connections
+            let merged = await Task.detached(priority: .userInitiated) {
+                Self.mergeConnections(
+                    snapshot: snapshot, now: now,
+                    previousBytes: prevBytes,
+                    recentConnections: prevRecent,
+                    currentConnections: current)
+            }.value
+            previousBytes = merged.previousBytes
+            if recentConnectionsHaveChanged(merged.recent) {
+                recentConnections = merged.recent
             }
             // v0.2.175 (S1): publish the table only when its
             // content actually moved. Same ids in the same order
@@ -767,8 +707,8 @@ final class ConnectionStore: ObservableObject {
             // would keep showing its last speed forever).
             // lastUpdated rides the same guard — a timestamp that
             // moves every second for identical data is a publish.
-            if connectionsHaveChanged(next) {
-                connections = next
+            if connectionsHaveChanged(merged.next) {
+                connections = merged.next
                 lastUpdated = Date()
             }
             if lastError != nil { lastError = nil }
@@ -776,6 +716,134 @@ final class ConnectionStore: ObservableObject {
             let message = error.localizedDescription
             if lastError != message { lastError = message }
         }
+    }
+
+    /// Pure merge for refresh() (v0.2.193, J6 — the v0.2.172
+    /// computeNodeSpeeds pattern): the snapshot merge, speed
+    /// deltas, ended-record application and finished-diff run in a
+    /// detached task, off the MainActor. Values in, values out —
+    /// the caller snapshots previousBytes / recentConnections /
+    /// connections first and applies the returned triple back on
+    /// the MainActor. The logic is the old refresh() body verbatim,
+    /// only the mutated state became locals.
+    private static func mergeConnections(
+        snapshot: ConcordConnectionSnapshot,
+        now: Date,
+        previousBytes: [UInt64: (upload: Int64, download: Int64, at: Date)],
+        recentConnections: [LiveConnection],
+        currentConnections: [LiveConnection]
+    ) -> (next: [LiveConnection],
+          previousBytes: [UInt64: (upload: Int64, download: Int64, at: Date)],
+          recent: [LiveConnection]) {
+        var next = snapshot.connections.map(LiveConnection.init)
+        var nextPreviousBytes = previousBytes
+        var nextRecent = recentConnections
+        // Live per-connection speeds (upstream downloadSpeed /
+        // uploadSpeed): byte deltas since the previous poll over
+        // the elapsed seconds. A connection first seen here is
+        // only a baseline — its bytes so far would otherwise read
+        // as one second's spike (same rule as
+        // TrafficStore.refreshNodeSpeeds).
+        for index in next.indices {
+            let id = next[index].id
+            if let previous = nextPreviousBytes[id] {
+                let elapsed = now.timeIntervalSince(previous.at)
+                if elapsed > 0 {
+                    let upDelta = next[index].upload - previous.upload
+                    let downDelta = next[index].download - previous.download
+                    next[index].upSpeed = upDelta > 0 ? Double(upDelta) / elapsed : 0
+                    next[index].downSpeed = downDelta > 0 ? Double(downDelta) / elapsed : 0
+                }
+            }
+            nextPreviousBytes[id] = (next[index].upload, next[index].download, now)
+        }
+        let liveIds = Set(next.map(\.id))
+        nextPreviousBytes = nextPreviousBytes.filter { liveIds.contains($0.key) }
+        // Ended connections with final totals (upstream 0c9788f
+        // ConnectionDelta.ended, forwarded by the extension):
+        // apply them FIRST, so a connection the core closed with
+        // its final totals keeps those exact totals instead of
+        // the last-seen ones from the diff below. An id already
+        // recorded is updated in place (final totals + end
+        // reason); a new one is inserted. A failed dial only
+        // ever arrives this way.
+        // v0.2.175 (S1): whether this refresh touched the
+        // recent list at all — the sort + cap below must only
+        // run then, or they republish every second.
+        var endedChanged = false
+        for ended in snapshot.ended ?? [] {
+            // A connection the core re-opened after closing it
+            // (an `opened` repeat) is live again, not recent.
+            guard !liveIds.contains(ended.connection.connectionId) else { continue }
+            let record = LiveConnection(ended: ended)
+            if let index = nextRecent.firstIndex(where: { $0.id == record.id }) {
+                // v0.2.175 (S1): only replace when the record
+                // actually moved (final totals / end reason) —
+                // the same ended entry replays on every poll.
+                let old = nextRecent[index]
+                if old.upload != record.upload || old.download != record.download
+                    || old.endReason != record.endReason || old.endedAt != record.endedAt
+                    || old.endMessage != record.endMessage {
+                    nextRecent[index] = record
+                    endedChanged = true
+                }
+            } else {
+                nextRecent.append(record)
+                endedChanged = true
+            }
+        }
+        // Record what finished since the last poll: ids that were
+        // live and are gone now. (A connection the user closed by
+        // hand is recorded too — it did finish.)
+        let nextIds = liveIds
+        let finished = currentConnections.filter { !nextIds.contains($0.id) }
+        if !finished.isEmpty {
+            // Ids the `ended` list already covered keep the
+            // core's record (final totals + end reason); the
+            // diff only adds the ones the core did not report
+            // (e.g. closed by connection.close before the
+            // extension saw the delta).
+            let endedIds = Set((snapshot.ended ?? []).map { $0.connection.connectionId })
+            let uncovered = finished.filter { !endedIds.contains($0.id) }
+            if !uncovered.isEmpty {
+                nextRecent = (uncovered + nextRecent)
+                    .sorted { $0.start > $1.start }
+                if nextRecent.count > 200 {
+                    nextRecent = Array(nextRecent.prefix(200))
+                }
+            }
+        }
+        // The `ended` inserts above are unsorted and uncapped
+        // when nothing finished by diffing; sort + cap them too
+        // — but only when the `ended` loop actually touched
+        // the list (v0.2.175 S1): an in-place sort on a
+        // @Published array publishes even when the order did
+        // not change, so an unconditional sort republished
+        // every second.
+        if endedChanged {
+            nextRecent.sort { $0.start > $1.start }
+            if nextRecent.count > 200 {
+                nextRecent = Array(nextRecent.prefix(200))
+            }
+        }
+        return (next: next, previousBytes: nextPreviousBytes, recent: nextRecent)
+    }
+
+    /// v0.2.193 (J6): the recent list's change check, mirroring
+    /// connectionsHaveChanged — the merge now computes off the
+    /// MainActor, so the apply must not publish an identical list.
+    /// The merge only moves upload/download/endReason/endedAt/
+    /// endMessage (and membership/order, covered by the count +
+    /// id check); the sort is by start, so equal rows in equal
+    /// order mean equal content.
+    private func recentConnectionsHaveChanged(_ next: [LiveConnection]) -> Bool {
+        guard next.count == recentConnections.count else { return true }
+        for (old, new) in zip(recentConnections, next) {
+            guard old.id == new.id, old.upload == new.upload, old.download == new.download,
+                  old.endReason == new.endReason, old.endedAt == new.endedAt,
+                  old.endMessage == new.endMessage else { return true }
+        }
+        return false
     }
 
     /// Whether a fresh snapshot differs from the published table

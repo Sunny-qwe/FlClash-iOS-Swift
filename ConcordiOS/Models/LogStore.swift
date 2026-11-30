@@ -340,12 +340,19 @@ final class LogStore: ObservableObject {
         // and the Logs page's 1 s poll + refresh button are the
         // reload path (upstream reloads them on resume and via its
         // iOS-only sync button; the refresh button here does both).
-        vpnDiagnosticEntries = Self.readVpnDiagnosticLogs()
+        // v0.2.193 (J4): change-only publish — the unconditional
+        // assign re-rendered the Logs list every second while
+        // scrolling. ConcordLogEntry is Equatable.
+        let vpnRows = Self.readVpnDiagnosticLogs()
+        if vpnDiagnosticEntries != vpnRows { vpnDiagnosticEntries = vpnRows }
         do {
             let fresh: [ConcordLogEntry]
             if TunnelManager.shared.isRunning {
                 fresh = try await client.logEntries()
-                warnings = try await client.lastWarnings()
+                // v0.2.193 (J4): same change-only guard for the
+                // warnings — ConcordWarning is Equatable now.
+                let freshWarnings = try await client.lastWarnings()
+                if warnings != freshWarnings { warnings = freshWarnings }
             } else {
                 // Lazily (re-)subscribe if the boot-time subscribe
                 // failed or the session restarted since; the call
@@ -356,8 +363,9 @@ final class LogStore: ObservableObject {
                 }
                 fresh = await AppCore.shared.logEntries()
                 if AppCore.shared.isRunning {
-                    warnings = (try? await AppCore.shared.lastWarnings()) ?? []
-                } else {
+                    let freshWarnings = (try? await AppCore.shared.lastWarnings()) ?? []
+                    if warnings != freshWarnings { warnings = freshWarnings }
+                } else if !warnings.isEmpty {
                     warnings = []
                 }
             }

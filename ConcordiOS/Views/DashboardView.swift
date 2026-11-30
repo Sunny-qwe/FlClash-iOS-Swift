@@ -117,17 +117,18 @@ struct ServiceSheetDiagnostics {
 // service status (probe.services); the
 // active subscription card; proxy groups; stats row. The DATA wiring
 // is unchanged from the previous dashboard: proxyStore (running +
-// groups), connectionStore, profileStore, ruleStore (provider list
-// for the subscription info), settingsStore, eventStore / dnsStore
-// (stats), tunnelManager and client. TrafficStore's speed /
-// services / engine reads still live in narrow leaf views
-// (v0.2.69, see the MARK at the end of this file), but v0.2.115
-// adds three direct probe reads here (outboundIp,
-// outboundIpInfo.countryCode, outboundIpProbeFailed) — the status
-// card's IP comes only from the core probe now — so this body
-// subscribes to TrafficStore and re-evaluates when the probe
-// lands (and on the 1 s tick); the leaves still isolate their own
-// re-renders. Only the look and the navigation changed.
+// groups), profileStore, ruleStore (provider list for the
+// subscription info), settingsStore, eventStore / connectionStore /
+// dnsStore (stats, via the refresh channel and stat-cell leaves),
+// tunnelManager and client. TrafficStore's speed / services /
+// engine / probe-IP reads all live in narrow leaf views (v0.2.69,
+// v0.2.193 F2-final) — this root no longer subscribes to
+// TrafficStore, ConnectionStore or DnsStore, so the 1 s tick
+// re-renders only the leaves that actually show the numbers. The
+// status card's IP comes only from the core probe (v0.2.115) —
+// the StatusCardView leaf reads it, and the root learns it
+// through the leaf's onChange (probedOutboundIp) and the
+// probe() return. Only the look and the navigation changed.
 
 struct DashboardView: View {
     /// Switches the main tab (called with .proxies / .profiles from
@@ -135,30 +136,22 @@ struct DashboardView: View {
     var onSelectTab: (AppTab) -> Void = { _ in }
 
     @EnvironmentObject private var proxyStore: ProxyStore
-    @EnvironmentObject private var connectionStore: ConnectionStore
     @EnvironmentObject private var profileStore: ProfileStore
     @EnvironmentObject private var ruleStore: RuleStore
     @EnvironmentObject private var settingsStore: SettingsStore
     @EnvironmentObject private var eventStore: EventStore
-    @EnvironmentObject private var dnsStore: DnsStore
     @EnvironmentObject private var tunnelManager: TunnelManager
     @EnvironmentObject private var client: ConcordClient
     /// MITM modules awaiting consent (fork 2d31f10): the dashboard
     /// surfaces them in a card and asks about each in turn (fork
     /// 0a55a31) instead of only showing them in the modules list.
     @EnvironmentObject private var mitmModuleStore: MitmModuleStore
-    /// v0.2.115: the status card's IP comes ONLY from the core
-    /// probe (TrafficStore.probe + parseOutboundIp), so this view
-    /// reads the probe IP, its country and its failure flag
-    /// directly. NOTE: this subscribes the dashboard body to
-    /// TrafficStore — the v0.2.69 "parent stays unsubscribed"
-    /// design no longer holds for these reads, so the body
-    /// re-evaluates on the 1 s traffic tick too; the per-second
-    /// numbers still live in leaf views, so the tick never
-    /// re-renders the leaves themselves. (Also fixes the base:
-    /// fetchIPInfo already referenced this store with no
-    /// declaration in scope.)
-    @EnvironmentObject private var trafficStore: TrafficStore
+    /// v0.2.193 (F2-final): the status card moved into its own
+    /// StatusCardView leaf, which observes TrafficStore itself —
+    /// this root no longer declares it, so the 1 s traffic tick
+    /// no longer re-evaluates the whole dashboard. The probe IP
+    /// reaches the root only through the leaf's onChange (see
+    /// probedOutboundIp below) and the probe() return.
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
 
@@ -190,11 +183,11 @@ struct DashboardView: View {
     /// DashboardTrafficEffects leaf observes the store and fills
     /// these closures on appear; the dashboard only *calls* them
     /// from user gestures (pull-to-refresh, the clover refresh),
-    /// which never subscribe by themselves. v0.2.115: the view
-    /// itself now observes TrafficStore for the probe IP/flag
-    /// (status card), so the body does re-evaluate on probe
-    /// changes and on the 1 s tick — the channel still avoids
-    /// *extra* subscriptions from gestures.
+    /// which never subscribe by themselves. v0.2.193 (F2-final):
+    /// refreshConnections / refreshDns join the channel so
+    /// refreshAll() can refresh the two stats stores without
+    /// subscribing to them, and probe() returns the fresh IP so
+    /// the geo enrichment can run without reading TrafficStore.
     @State private var trafficActions = DashboardTrafficActions()
     /// Stat-cell destination sheet (D-M6): live / recent
     /// connections, or the DNS queries page. v0.2.111 / v0.2.113:
@@ -286,6 +279,13 @@ struct DashboardView: View {
     /// is kept (see fetchIPEnrichment). Restored from the same
     /// last-known cache as ipInfo (above).
     @State private var ipAsn: String? = DashboardView.cachedIpAsn()
+    /// v0.2.193 (F2-final): the last probe IP the status-card leaf
+    /// reported via its onChange — the root's only copy of the
+    /// probe IP now that it no longer subscribes to TrafficStore.
+    /// The clover re-fetch enriches this IP; refreshAll gets its
+    /// IP from the probe() return instead (the leaf's onChange
+    /// has not fired yet at that point).
+    @State private var probedOutboundIp: String?
     /// Profile sync spinner (FlClash profiles.dart _SyncButton shows
     /// an activity indicator while the profile is updating).
     @State private var isSyncingProfile = false
@@ -566,10 +566,15 @@ struct DashboardView: View {
     /// the old ip-api.com-only fetch. Each source is tried
     /// through the core's local mixed proxy first and directly
     /// second, like the old code.
-    private func fetchIPInfo() async {
+    /// v0.2.193 (F2-final): the IP comes in as a parameter — the
+    /// root no longer subscribes to TrafficStore, so it cannot
+    /// read the probe directly. Callers pass the probe IP they
+    /// already hold: the status-card leaf's onChange, the probe()
+    /// return, or the clover tap's last-known IP.
+    private func fetchIPInfo(ip: String?) async {
         // v0.2.115: the IP comes from the core probe only — no
         // probed IP yet means nothing to enrich.
-        guard let ip = trafficStore.outboundIp, !ip.isEmpty else { return }
+        guard let ip, !ip.isEmpty else { return }
         // v0.2.121: a fresh attempt clears the failure flag; the
         // lookup below sets it again if it fails, so the chips/org
         // settle instead of skeletoning forever.
@@ -611,7 +616,12 @@ struct DashboardView: View {
         }
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         if Task.isCancelled { return }
-        guard trafficStore.outboundIp == ip else { return }
+        // v0.2.193 (F2-final): the retry only runs for the same IP
+        // — a fresh probe in between owns the enrichment. The
+        // status-card leaf's onChange keeps probedOutboundIp
+        // current, so a probe landing mid-retry aborts the stale
+        // one here.
+        guard probedOutboundIp == ip else { return }
         _ = await fetchIPEnrichment(for: ip)
     }
 
@@ -681,7 +691,7 @@ struct DashboardView: View {
         // profileID nil), so the page showed the core's defaults
         // instead of the node the user last picked.
         await proxyStore.refresh(activeProfile: profileStore.activeProfile)
-        await connectionStore.refresh()
+        await trafficActions.refreshConnections()
         await trafficActions.refresh()
         await trafficActions.refreshEngineStatus()
         // v0.2.86 item 10: a transient snapshot failure clears the
@@ -689,14 +699,18 @@ struct DashboardView: View {
         // refresh re-pulls them so the pill does not stay empty.
         await trafficActions.refreshWarnings()
         await eventStore.refresh()
-        await dnsStore.refresh()
+        await trafficActions.refreshDns()
         await refreshSubscription()
         // v0.2.115: probe the egress IP first — fetchIPInfo prefers
         // the core-probed IP for the geo query (see the branch in
         // fetchIPInfo), so the card refreshes to the egress's
         // country/org, not the phone's direct IP.
-        await trafficActions.probe()
-        await fetchIPInfo()
+        // v0.2.193 (F2-final): probe() returns the fresh IP — the
+        // root cannot read trafficStore.outboundIp anymore, and
+        // the leaf's onChange has not fired yet at this point, so
+        // the last-known probedOutboundIp could still be stale.
+        let probedIp = await trafficActions.probe()
+        await fetchIPInfo(ip: probedIp)
     }
 
     // MARK: - Body
@@ -714,14 +728,6 @@ struct DashboardView: View {
         .background { dashboardTrafficEffects }
         .onChange(of: settingsStore.mode) { _, _ in
             Task { await settingsStore.applyGeneralToCore() }
-        }
-        // v0.2.115: the geo/quality enrichment follows the core
-        // probe (upstream ipQualityProvider watches the probe's
-        // IpInfo) — whenever a fresh probed IP lands, enrich it.
-        .onChange(of: trafficStore.outboundIp) { _, ip in
-            if ip != nil {
-                Task { await fetchIPInfo() }
-            }
         }
         .sheet(isPresented: $showMemoryDetail) { memoryDetailSheet }
         .sheet(isPresented: $showTrafficDetail) { trafficDetailSheet }
@@ -1099,248 +1105,37 @@ struct DashboardView: View {
     // _StatusWavePainter, painted behind the content and clipped to
     // the card's rounded rect (34pt, the FlClash mobile card radius).
 
-    /// Chips slot (FlClash _IpChips): two pulsing pills while the
-    /// lookup is loading, the real network-type + quality pills
-    /// once probed, a retry hint if the probe failed. v0.2.115:
-    /// the pills show whenever ipInfo is present — the old
-    /// `!isRunning` branch showed static grey bars with the VPN
-    /// off, but MuYu shows the real chips with the tunnel down
-    /// (the values come from the in-app core's probe at launch);
-    /// the skeleton is only the transient pre-probe state now.
-    private var chipsSlot: some View {
-        Group {
-            if ipInfo != nil {
-                HStack(spacing: 8) {
-                    // v0.2.126: upstream _IpChips shows the EXIT IP's
-                    // type (机房/住宅/… from the assessed lookup)
-                    // only when known; when quality is null and not
-                    // loading it shows only the "类型未知" chip —
-                    // never the device network type.
-                    if let ipType = assessedIpInfo?.qualityType?.label {
-                        PillBadge(text: ipType, tint: .gray)
-                    }
-                    if let assessed = assessedIpInfo, let level = assessed.qualityLevel {
-                        // D-D3: the quality pill comes from the real
-                        // IP type/level (hosting → 普通, else 优),
-                        // not from the lookup latency.
-                        qualityPill(text: "\("dashboard.outbound.qualityPrefix".l10n) \(level.label)", level: level)
-                    } else {
-                        // FlClash _IpChips: quality null and not
-                        // loading shows a "类型未知" chip.
-                        PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray)
-                    }
-                }
-            // v0.2.115: the retry hint is driven by the PROBE
-            // failure now, not the deleted HTTP chain.
-            // v0.2.124: settled failure only (see
-            // outboundIpFailureSettled) — while the fast retries
-            // are still running, the chips below show the probing
-            // skeletons instead of this hint.
-            } else if trafficStore.outboundIpFailureSettled {
-                Text("dashboard.outbound.retryHint".l10n)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else if ipEnrichmentFailed {
-                // v0.2.121: the enrichment failed (e.g. a foreign
-                // body from ip-api.com) — settle on the single
-                // "类型未知" chip instead of pulsing skeletons
-                // forever (upstream _IpChips: quality null and not
-                // loading shows only that chip).
-                PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray)
-            } else {
-                HStack(spacing: 6) {
-                    SkeletonBar(width: 48, height: 28, animated: true)
-                    SkeletonBar(width: 72, height: 28, animated: true)
-                }
-            }
-        }
-        .frame(height: 28, alignment: .leading)
-    }
-
-    /// Org cell (FlClash _Cells): a pulsing skeleton while the
-    /// lookup is loading, the real org once probed (falling back to
-    /// the "AS<n>" token, FlClash: organization ?? "AS{asn}"), "—"
-    /// if the probe answered without an org or failed. v0.2.115:
-    /// shows whenever ipInfo is present, tunnel up or down (MuYu
-    /// shows the org with the VPN off); the skeleton is only the
-    /// transient pre-probe state now.
-    private var orgValue: some View {
-        Group {
-            if let org = ipInfo?.org ?? ipInfo?.isp ?? ipAsn {
-                Text(org)
-                    .font(.system(size: 14))
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-            } else if ipInfo == nil && !trafficStore.outboundIpFailureSettled && !ipEnrichmentFailed {
-                SkeletonBar(width: 96, height: 14, animated: true)
-            } else {
-                Text("—")
-                    .font(.system(size: 14))
-                    .fontWeight(.semibold)
-            }
-        }
-    }
-
+    /// v0.2.193 (F2-final): the whole status card is StatusCardView
+    /// now — it observes TrafficStore itself, so the 1 s tick
+    /// re-renders only the card leaf, never this root. The root
+    /// passes its @State values as plain lets and the callbacks
+    /// that touch root state as closures.
     private var statusCard: some View {
-        ZStack {
-            StatusWaveShape()
-                .fill(waveColor)
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 8) {
-                        CardTitleRow(icon: "waveform.path.ecg", title: "dashboard.status.title".l10n)
-                        PillBadge(text: proxyStore.isRunning ? "dashboard.status.running".l10n : "dashboard.status.notRunning".l10n,
-                                  tint: proxyStore.isRunning ? .green : .gray,
-                                  dot: proxyStore.isRunning)
-                    }
-                    .frame(height: 26)
-                    Spacer().frame(height: 12)
-                    HStack(spacing: 12) {
-                        CloverBadge(
-                            // v0.2.115: the probe's country is
-                            // authoritative; the cached/quality
-                            // ipInfo stays as the instant-on-launch
-                            // fallback.
-                            countryCode: trafficStore.outboundIpInfo?.countryCode ?? ipInfo?.countryCode,
-                            checking: ipChecking || cloverRefreshing,
-                            // D-D9: the clover refresh re-probes the
-                            // egress IP through the core as well as
-                            // the ip-api.com lookup, so the status
-                            // card's IP and the core probe agree.
-                            // v0.2.69: the probe goes through the
-                            // non-subscribing action channel.
-                            onRefresh: {
-                                Task {
-                                    cloverRefreshing = true
-                                    defer { cloverRefreshing = false }
-                                    await fetchIPInfo()
-                                    await trafficActions.probe()
-                                }
-                            }
-                        )
-                        VStack(alignment: .leading, spacing: 0) {
-                            // v0.2.69: the IP slot observes
-                            // TrafficStore itself, so the 1 s tick
-                            // re-renders only the slot.
-                            // v0.2.139 (Q-D3/Q-M5, upstream
-                            // current_outbound.dart:458): ONLY the
-                            // IP text is tappable, and it opens the
-                            // per-IP quality sheet for that IP. The
-                            // rest of the card has no tap (upstream
-                            // has none either). Disabled while no IP
-                            // is known (failure/skeleton show no IP).
-                            Button {
-                                if let ip = dashboardDisplayIp(coreIp: trafficStore.outboundIp) {
-                                    ipQualitySelection = IpQualitySheetTarget(ip: ip)
-                                }
-                            } label: {
-                                StatusIpSlotView()
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(dashboardDisplayIp(coreIp: trafficStore.outboundIp) == nil)
-                            Spacer().frame(height: 4)
-                            chipsSlot
-                        }
-                    }
-                    Spacer().frame(height: 16)
-                    HStack(spacing: 24) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("dashboard.status.uptime".l10n)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            // v0.2.69: the uptime text is its own leaf
-                            // with its own 1 s tick — it no longer
-                            // forces the status card (or the whole
-                            // dashboard) to rebuild every second.
-                            StatusUptimeText(startedAt: tunnelStartedAt)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("dashboard.status.org".l10n)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            orgValue
-                        }
-                        Spacer()
-                    }
+        StatusCardView(
+            ipInfo: ipInfo,
+            assessedIpInfo: assessedIpInfo,
+            ipAsn: ipAsn,
+            ipEnrichmentFailed: ipEnrichmentFailed,
+            ipChecking: ipChecking,
+            cloverRefreshing: cloverRefreshing,
+            tunnelStartedAt: tunnelStartedAt,
+            morphProgress: morphProgress,
+            playButtonSize: playButtonSize,
+            hasActiveProfile: profileStore.activeProfile != nil,
+            ipQualitySelection: $ipQualitySelection,
+            onOutboundIpChanged: { probedOutboundIp = $0 },
+            fetchIPInfo: { ip in await fetchIPInfo(ip: ip) },
+            onRefreshIP: {
+                Task {
+                    cloverRefreshing = true
+                    defer { cloverRefreshing = false }
+                    await fetchIPInfo(ip: probedOutboundIp)
+                    await trafficActions.probe()
                 }
-                Button {
-                    Task { await proxyStore.toggle() }
-                } label: {
-                    ZStack {
-                        StartToggleMorphShape(progress: morphProgress)
-                            .fill(ConcordTheme.accent)
-                            .rotationEffect(.degrees(Double(morphProgress) * 40))
-                            .shadow(color: ConcordTheme.accent.opacity(0.35), radius: 9, x: 0, y: 6)
-                        Image(systemName: proxyStore.isRunning ? "pause.fill" : "play.fill")
-                            .font(.system(size: 21, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                    .frame(width: playButtonSize, height: playButtonSize)
-                }
-                .buttonStyle(.plain)
-                // v0.2.146 (D-9): the start is gated on having a
-                // profile (MuYu _StartToggle enabled: hasProfile)
-                // — proxyStore.toggle() does NOT no-op without one,
-                // it starts the tunnel and lands the failure in
-                // startError. The gate is start-only: a running
-                // tunnel can always be stopped, even if the profile
-                // was deleted mid-run. Dimmed while gated so the
-                // disabled state is visible.
-                .disabled(!proxyStore.isRunning && profileStore.activeProfile == nil)
-                .opacity(proxyStore.isRunning || profileStore.activeProfile != nil ? 1 : 0.4)
-                .accessibilityLabel(proxyStore.isRunning ? "dashboard.stopVpn".l10n : "dashboard.startVpn".l10n)
-                .frame(width: playButtonSize)
-            }
-            .padding(EdgeInsets(top: 18, leading: 20, bottom: 18, trailing: 16))
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 34))
-        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 34))
-        // v0.2.37 A组:去掉状态卡片的蓝色描边。之前这里按 FlClash
-        // current_outbound.dart 的 "root" 概念画了一圈主色描边
-        // (MITM 开关开时 lineWidth 1.5),但 iOS 没有 root 概念,
-        // FlClash 的卡片本身也没有这圈边框;其余卡片用的
-        // .concordCard() 本来就没有描边,此处应与之一致。
-        .accessibilityLabel("dashboard.status.title".l10n)
-        .shadow(color: ConcordTheme.cardShadow, radius: 10, x: 0, y: 3)
-    }
-
-    /// Wave fill (_StatusWavePainter colours): v0.2.68 running is
-    /// the theme accent at low opacity (was blue-gray #E4EBFB);
-    /// not running #EFEDF0 in light mode; white 6% / #262F3E dark.
-    private var waveColor: Color {
-        if colorScheme == .dark {
-            return proxyStore.isRunning
-                ? Color(red: 0.149, green: 0.184, blue: 0.243)
-                : Color.white.opacity(0.06)
-        }
-        return proxyStore.isRunning
-            ? ConcordTheme.accent.opacity(0.14)
-            : Color(red: 0.937, green: 0.929, blue: 0.941)
-    }
-
-    /// Quality pill with the reference's solid pastel colours (the
-    /// shared PillBadge is paler); 13pt like the other pills.
-    /// Levels are the IP-quality ones (IPQualityView): 优 green,
-    /// 普通 amber, 风险 red.
-    private func qualityPill(text: String, level: IpQualityLevel) -> some View {
-        let bg: Color
-        let fg: Color
-        if level == .good {
-            bg = Color(red: 0.80, green: 0.95, blue: 0.74)
-            fg = Color(red: 0.15, green: 0.45, blue: 0.15)
-        } else if level == .normal {
-            bg = Color(red: 1.0, green: 0.92, blue: 0.75)
-            fg = Color(red: 0.72, green: 0.44, blue: 0.05)
-        } else {
-            bg = Color(red: 1.0, green: 0.85, blue: 0.82)
-            fg = Color(red: 0.72, green: 0.15, blue: 0.12)
-        }
-        return Text(text)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(bg, in: Capsule())
-            .foregroundStyle(fg)
+            },
+            onToggle: { Task { await proxyStore.toggle() } },
+            onSelectIP: { ipQualitySelection = IpQualitySheetTarget(ip: $0) }
+        )
     }
 
     // MARK: - Network speed card
@@ -1520,20 +1315,19 @@ struct DashboardView: View {
     // tick, so the card had to move out with the rest.
     private var servicesCard: some View {
         ServicesCardView(
+            // v0.2.193 (F2-final): the tap diagnostic lives in the
+            // leaf now (it observes TrafficStore itself, plus
+            // proxyStore/tunnelManager for the diagnostic line) —
+            // this closure only sets the overlay target.
+            // v0.2.124: the 服务状态 sheet is now a custom
+            // overlay at the ContentView root (statsDestination
+            // .services), like .dns / .live / .recent since
+            // v0.2.111 / v0.2.113 — the system .sheet path
+            // froze on 123 (main-thread CPU 100% after the
+            // sheet appeared, probe skipped).
             onOpenServiceSheet: {
-                // v0.2.124: the 服务状态 sheet is now a custom
-                // overlay at the ContentView root (statsDestination
-                // .services), like .dns / .live / .recent since
-                // v0.2.111 / v0.2.113 — the system .sheet path
-                // froze on 123 (main-thread CPU 100% after the
-                // sheet appeared, probe skipped). The tap
-                // diagnostic stays: it records the tap phase and
-                // the overlay-target phase for the next stall line.
-                MainThreadWatchdog.noteAction("service sheet tap")
-                ServiceSheetDiagnostics.record("点按服务状态 (services=\(trafficStore.services.count) 个, 出站=\(proxyStore.selectedOutbound ?? "无"), VPN=\(tunnelManager.isRunning ? "开" : "关"))")
                 MainThreadWatchdog.noteAction("statsDestination set to .services")
                 statsDestination = .services
-                ServiceSheetDiagnostics.record("服务状态 overlay 目标已置 .services")
             }
         )
     }
@@ -1822,45 +1616,20 @@ struct DashboardView: View {
             // three numbers. The cells below still open their
             // destination sheets.
             HStack(spacing: 0) {
-                statCell(value: dashboardCount(connectionStore.connections.count), label: "dashboard.stats.live".l10n, destination: .live)
+                // v0.2.193 (F2-final): the live/dns cells are leaves
+                // like TotalRequestStatCell — the dashboard root no
+                // longer reads ConnectionStore / DnsStore.
+                LiveConnectionsStatCell(statNumberSize: statNumberSize, statsDestination: $statsDestination)
                 // v0.2.146 (D-39): the unbounded opened-connection
                 // total since core setup (upstream
                 // requestCountProvider), not the 200-capped
                 // recentConnections the sheet renders. A leaf, so
                 // the 1 s tick re-renders only this cell.
                 TotalRequestStatCell(statNumberSize: statNumberSize, statsDestination: $statsDestination)
-                statCell(value: dashboardCount(dnsStore.entries.count), label: "dashboard.stats.dns".l10n, destination: .dns)
+                DnsQueriesStatCell(statNumberSize: statNumberSize, statsDestination: $statsDestination)
             }
         }
         .concordCard()
-    }
-
-    /// D-M6: a stat cell opens its source page — live/recent
-    /// connections, or the DNS queries page for the DNS cell.
-    /// v0.2.64: the contentShape makes the full cell column
-    /// tappable, not just the number/label glyphs.
-    private func statCell(value: String, label: String, destination: StatsDestination) -> some View {
-        Button {
-            // v0.2.111: the DNS publish suspension is now real —
-            // ContentView sets it on DnsStore when this becomes
-            // .dns (setPublishSuspended), and refresh() defers the
-            // publish at publish time, so even a refresh already
-            // in flight when the user taps cannot land
-            // mid-presentation. Note the action for the watchdog.
-            MainThreadWatchdog.noteAction("statsDestination set to .\(destination.rawValue)")
-            statsDestination = destination
-        } label: {
-            VStack(spacing: 4) {
-                Text(value)
-                    .font(.system(size: statNumberSize, weight: .bold))
-                Text(label)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Memory card (FlClash memory_info.dart)
@@ -1939,6 +1708,70 @@ private struct TotalRequestStatCell: View {
                 Text(dashboardCount(trafficStore.totalRequestCount))
                     .font(.system(size: statNumberSize, weight: .bold))
                 Text("dashboard.stats.recent".l10n)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The "实时连接" stat cell (v0.2.193, F2-final): a ConnectionStore
+/// leaf like TotalRequestStatCell — the 1 s tick re-renders only
+/// this cell, never the dashboard root. Tapping opens the live
+/// connections sheet, like before.
+private struct LiveConnectionsStatCell: View {
+    @EnvironmentObject private var connectionStore: ConnectionStore
+
+    let statNumberSize: CGFloat
+    @Binding var statsDestination: StatsDestination?
+
+    var body: some View {
+        Button {
+            MainThreadWatchdog.noteAction("statsDestination set to .live")
+            statsDestination = .live
+        } label: {
+            VStack(spacing: 4) {
+                Text(dashboardCount(connectionStore.connections.count))
+                    .font(.system(size: statNumberSize, weight: .bold))
+                Text("dashboard.stats.live".l10n)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The "DNS 查询" stat cell (v0.2.193, F2-final): a DnsStore leaf
+/// like TotalRequestStatCell — the 1 s tick re-renders only this
+/// cell, never the dashboard root. Tapping opens the DNS queries
+/// page, like before.
+private struct DnsQueriesStatCell: View {
+    @EnvironmentObject private var dnsStore: DnsStore
+
+    let statNumberSize: CGFloat
+    @Binding var statsDestination: StatsDestination?
+
+    var body: some View {
+        Button {
+            // v0.2.111: the DNS publish suspension is now real —
+            // ContentView sets it on DnsStore when this becomes
+            // .dns (setPublishSuspended), and refresh() defers the
+            // publish at publish time, so even a refresh already
+            // in flight when the user taps cannot land
+            // mid-presentation. Note the action for the watchdog.
+            MainThreadWatchdog.noteAction("statsDestination set to .dns")
+            statsDestination = .dns
+        } label: {
+            VStack(spacing: 4) {
+                Text(dashboardCount(dnsStore.entries.count))
+                    .font(.system(size: statNumberSize, weight: .bold))
+                Text("dashboard.stats.dns".l10n)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -2297,7 +2130,13 @@ private struct DashboardTrafficActions {
     var refreshEngineStatus: () async -> Void = {}
     var refreshWarnings: () async -> Void = {}
     var noteTunnelStarted: (Date) async -> Void = { _ in }
-    var probe: () async -> Void = {}
+    /// v0.2.193 (F2-final): probe returns the fresh egress IP so
+    /// callers can enrich it without reading TrafficStore; the
+    /// two stats-store refreshes ride the channel so refreshAll()
+    /// can run them without subscribing to either store.
+    var probe: () async -> String? = { nil }
+    var refreshConnections: () async -> Void = {}
+    var refreshDns: () async -> Void = {}
 }
 
 /// Dashboard bar badge for services that did not start (v0.2.86,
@@ -2575,10 +2414,9 @@ private func readAppMemoryBytes() -> UInt64? {
 /// nothing. It is placed in the ScrollView's background, so its
 /// .task fires exactly when the dashboard first appears, like
 /// the .task it replaces. The closures it receives touch
-/// DashboardView's own @State; fetchIPInfo reads
-/// TrafficStore.outboundIp, but only inside Tasks, which does not
-/// subscribe the parent (v0.2.115: the parent's own subscription
-/// comes from its status-card reads — see the header comment).
+/// DashboardView's own @State; fetchIPInfo takes the probe IP
+/// as its argument (v0.2.193: the parent no longer subscribes
+/// to TrafficStore, so it cannot read the probe itself).
 private struct DashboardTrafficEffects: View {
     @EnvironmentObject private var trafficStore: TrafficStore
     @EnvironmentObject private var proxyStore: ProxyStore
@@ -2607,7 +2445,9 @@ private struct DashboardTrafficEffects: View {
     /// appear task skips its dnsStore.refresh() while one is, so
     /// the fresh entries cannot land mid-presentation.
     @Binding var statsDestination: StatsDestination?
-    let fetchIPInfo: () async -> Void
+    /// v0.2.193 (F2-final): the IP to enrich comes in as a
+    /// parameter — the root no longer subscribes to TrafficStore.
+    let fetchIPInfo: (String?) async -> Void
     let refreshSubscription: () async -> Void
 
     var body: some View {
@@ -2618,7 +2458,12 @@ private struct DashboardTrafficEffects: View {
                     refreshEngineStatus: { await trafficStore.refreshEngineStatus() },
                     refreshWarnings: { await trafficStore.refreshWarnings() },
                     noteTunnelStarted: { await trafficStore.noteTunnelStarted(at: $0) },
-                    probe: { await trafficStore.probe() }
+                    probe: {
+                        await trafficStore.probe()
+                        return trafficStore.outboundIp
+                    },
+                    refreshConnections: { await connectionStore.refresh() },
+                    refreshDns: { await dnsStore.refresh() }
                 )
             }
             .task {
@@ -2678,8 +2523,10 @@ private struct DashboardTrafficEffects: View {
                     // AFTER the probe here; the main sequence no
                     // longer calls it (the in-flight guard would
                     // dedup a concurrent call anyway).
-                    await trafficActions.probe()
-                    await fetchIPInfo()
+                    // v0.2.193 (F2-final): probe() returns the fresh
+                    // IP — the root cannot read it anymore.
+                    let probedIp = await trafficActions.probe()
+                    await fetchIPInfo(probedIp)
                 }
                 await trafficStore.refreshEngineStatus()
                 await refreshSubscription()
@@ -2724,6 +2571,12 @@ private struct DashboardTrafficEffects: View {
             // publish while the DNS sheet is open, so the freeze
             // guard is unaffected.
             .task {
+                // v0.2.193 (J5/F4): half-phase offset — the
+                // TrafficStore 1 s tick and this loop ran in phase,
+                // so two publishes could land in the same frame.
+                // The first tick lands at 1.5 s, then every 1 s,
+                // halfway between the store's ticks.
+                try? await Task.sleep(nanoseconds: 500_000_000)
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     guard !Task.isCancelled else { break }
@@ -2881,6 +2734,9 @@ private struct DashboardTrafficEffects: View {
                 // re-runs for the new egress (upstream refreshes the
                 // probe when the route changes) and the geo
                 // enrichment follows the fresh probed IP.
+                // v0.2.193 (F2-final): the enrichment takes the
+                // current probe IP as its argument — the root cannot
+                // read TrafficStore anymore.
                 if running {
                     // v0.2.174 (F1): clearOutboundIp writes
                     // @Published synchronously — same nested-publish
@@ -2891,7 +2747,7 @@ private struct DashboardTrafficEffects: View {
                     ipInfo = nil
                     ipAsn = nil
                 }
-                Task { await fetchIPInfo() }
+                Task { await fetchIPInfo(trafficStore.outboundIp) }
                 // D8/D10: the tunnel flip also refreshes the engine /
                 // services / connections snapshots and re-probes the
                 // egress IP through the core, otherwise the dashboard
@@ -2961,6 +2817,285 @@ private struct DashboardTrafficEffects: View {
             tunnelStartedAt = run.startedAt
         }
     }
+}
+
+/// Status card leaf (v0.2.193, F2-final): the whole status card
+/// (FlClash CurrentOutboundCard) moved out of DashboardView so the
+/// 1 s traffic tick re-renders only this leaf. It observes
+/// TrafficStore itself (probe IP / failure flag / country) and
+/// ProxyStore (running state) — the dashboard root no longer
+/// subscribes to either for the card. The root passes its @State
+/// values as plain lets; callbacks that touch root state come in
+/// as closures.
+private struct StatusCardView: View {
+    @EnvironmentObject private var trafficStore: TrafficStore
+    @EnvironmentObject private var proxyStore: ProxyStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    let ipInfo: IPQualityInfo?
+    let assessedIpInfo: IPQualityInfo?
+    let ipAsn: String?
+    let ipEnrichmentFailed: Bool
+    let ipChecking: Bool
+    let cloverRefreshing: Bool
+    let tunnelStartedAt: Date?
+    let morphProgress: CGFloat
+    let playButtonSize: CGFloat
+    let hasActiveProfile: Bool
+    @Binding var ipQualitySelection: IpQualitySheetTarget?
+    let onOutboundIpChanged: (String?) -> Void
+    let fetchIPInfo: (String?) async -> Void
+    let onRefreshIP: () -> Void
+    let onToggle: () -> Void
+    let onSelectIP: (String) -> Void
+
+    /// Chips slot (FlClash _IpChips): two pulsing pills while the
+    /// lookup is loading, the real network-type + quality pills
+    /// once probed, a retry hint if the probe failed. v0.2.115:
+    /// the pills show whenever ipInfo is present — the old
+    /// `!isRunning` branch showed static grey bars with the VPN
+    /// off, but MuYu shows the real chips with the tunnel down
+    /// (the values come from the in-app core's probe at launch);
+    /// the skeleton is only the transient pre-probe state now.
+    private var chipsSlot: some View {
+        Group {
+            if ipInfo != nil {
+                HStack(spacing: 8) {
+                    // v0.2.126: upstream _IpChips shows the EXIT IP's
+                    // type (机房/住宅/… from the assessed lookup)
+                    // only when known; when quality is null and not
+                    // loading it shows only the "类型未知" chip —
+                    // never the device network type.
+                    if let ipType = assessedIpInfo?.qualityType?.label {
+                        PillBadge(text: ipType, tint: .gray)
+                    }
+                    if let assessed = assessedIpInfo, let level = assessed.qualityLevel {
+                        // D-D3: the quality pill comes from the real
+                        // IP type/level (hosting → 普通, else 优),
+                        // not from the lookup latency.
+                        qualityPill(text: "\("dashboard.outbound.qualityPrefix".l10n) \(level.label)", level: level)
+                    } else {
+                        // FlClash _IpChips: quality null and not
+                        // loading shows a "类型未知" chip.
+                        PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray)
+                    }
+                }
+            // v0.2.115: the retry hint is driven by the PROBE
+            // failure now, not the deleted HTTP chain.
+            // v0.2.124: settled failure only (see
+            // outboundIpFailureSettled) — while the fast retries
+            // are still running, the chips below show the probing
+            // skeletons instead of this hint.
+            } else if trafficStore.outboundIpFailureSettled {
+                Text("dashboard.outbound.retryHint".l10n)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else if ipEnrichmentFailed {
+                // v0.2.121: the enrichment failed (e.g. a foreign
+                // body from ip-api.com) — settle on the single
+                // "类型未知" chip instead of pulsing skeletons
+                // forever (upstream _IpChips: quality null and not
+                // loading shows only that chip).
+                PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray)
+            } else {
+                HStack(spacing: 6) {
+                    SkeletonBar(width: 48, height: 28, animated: true)
+                    SkeletonBar(width: 72, height: 28, animated: true)
+                }
+            }
+        }
+        .frame(height: 28, alignment: .leading)
+    }
+
+    /// Org cell (FlClash _Cells): a pulsing skeleton while the
+    /// lookup is loading, the real org once probed (falling back to
+    /// the "AS<n>" token, FlClash: organization ?? "AS{asn}"), "—"
+    /// if the probe answered without an org or failed. v0.2.115:
+    /// shows whenever ipInfo is present, tunnel up or down (MuYu
+    /// shows the org with the VPN off); the skeleton is only the
+    /// transient pre-probe state now.
+    private var orgValue: some View {
+        Group {
+            if let org = ipInfo?.org ?? ipInfo?.isp ?? ipAsn {
+                Text(org)
+                    .font(.system(size: 14))
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+            } else if ipInfo == nil && !trafficStore.outboundIpFailureSettled && !ipEnrichmentFailed {
+                SkeletonBar(width: 96, height: 14, animated: true)
+            } else {
+                Text("—")
+                    .font(.system(size: 14))
+                    .fontWeight(.semibold)
+            }
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            StatusWaveShape()
+                .fill(waveColor)
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        CardTitleRow(icon: "waveform.path.ecg", title: "dashboard.status.title".l10n)
+                        PillBadge(text: proxyStore.isRunning ? "dashboard.status.running".l10n : "dashboard.status.notRunning".l10n,
+                                  tint: proxyStore.isRunning ? .green : .gray,
+                                  dot: proxyStore.isRunning)
+                    }
+                    .frame(height: 26)
+                    Spacer().frame(height: 12)
+                    HStack(spacing: 12) {
+                        CloverBadge(
+                            // v0.2.115: the probe's country is
+                            // authoritative; the cached/quality
+                            // ipInfo stays as the instant-on-launch
+                            // fallback.
+                            countryCode: trafficStore.outboundIpInfo?.countryCode ?? ipInfo?.countryCode,
+                            checking: ipChecking || cloverRefreshing,
+                            // D-D9: the clover refresh re-probes the
+                            // egress IP through the core as well as
+                            // the ip-api.com lookup, so the status
+                            // card's IP and the core probe agree.
+                            // v0.2.69: the probe goes through the
+                            // non-subscribing action channel.
+                            onRefresh: { onRefreshIP() }
+                        )
+                        VStack(alignment: .leading, spacing: 0) {
+                            // v0.2.69: the IP slot observes
+                            // TrafficStore itself, so the 1 s tick
+                            // re-renders only the slot.
+                            // v0.2.139 (Q-D3/Q-M5, upstream
+                            // current_outbound.dart:458): ONLY the
+                            // IP text is tappable, and it opens the
+                            // per-IP quality sheet for that IP. The
+                            // rest of the card has no tap (upstream
+                            // has none either). Disabled while no IP
+                            // is known (failure/skeleton show no IP).
+                            Button {
+                                if let ip = dashboardDisplayIp(coreIp: trafficStore.outboundIp) {
+                                    onSelectIP(ip)
+                                }
+                            } label: {
+                                StatusIpSlotView()
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(dashboardDisplayIp(coreIp: trafficStore.outboundIp) == nil)
+                            Spacer().frame(height: 4)
+                            chipsSlot
+                        }
+                    }
+                    Spacer().frame(height: 16)
+                    HStack(spacing: 24) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("dashboard.status.uptime".l10n)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            // v0.2.69: the uptime text is its own leaf
+                            // with its own 1 s tick — it no longer
+                            // forces the status card (or the whole
+                            // dashboard) to rebuild every second.
+                            StatusUptimeText(startedAt: tunnelStartedAt)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("dashboard.status.org".l10n)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            orgValue
+                        }
+                        Spacer()
+                    }
+                }
+                Button {
+                    onToggle()
+                } label: {
+                    ZStack {
+                        StartToggleMorphShape(progress: morphProgress)
+                            .fill(ConcordTheme.accent)
+                            .rotationEffect(.degrees(Double(morphProgress) * 40))
+                            .shadow(color: ConcordTheme.accent.opacity(0.35), radius: 9, x: 0, y: 6)
+                        Image(systemName: proxyStore.isRunning ? "pause.fill" : "play.fill")
+                            .font(.system(size: 21, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: playButtonSize, height: playButtonSize)
+                }
+                .buttonStyle(.plain)
+                // v0.2.146 (D-9): the start is gated on having a
+                // profile (MuYu _StartToggle enabled: hasProfile)
+                // — proxyStore.toggle() does NOT no-op without one,
+                // it starts the tunnel and lands the failure in
+                // startError. The gate is start-only: a running
+                // tunnel can always be stopped, even if the profile
+                // was deleted mid-run. Dimmed while gated so the
+                // disabled state is visible.
+                .disabled(!proxyStore.isRunning && !hasActiveProfile)
+                .opacity(proxyStore.isRunning || hasActiveProfile ? 1 : 0.4)
+                .accessibilityLabel(proxyStore.isRunning ? "dashboard.stopVpn".l10n : "dashboard.startVpn".l10n)
+                .frame(width: playButtonSize)
+            }
+            .padding(EdgeInsets(top: 18, leading: 20, bottom: 18, trailing: 16))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 34))
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 34))
+        // v0.2.37 A组:去掉状态卡片的蓝色描边。之前这里按 FlClash
+        // current_outbound.dart 的 "root" 概念画了一圈主色描边
+        // (MITM 开关开时 lineWidth 1.5),但 iOS 没有 root 概念,
+        // FlClash 的卡片本身也没有这圈边框;其余卡片用的
+        // .concordCard() 本来就没有描边,此处应与之一致。
+        .accessibilityLabel("dashboard.status.title".l10n)
+        .shadow(color: ConcordTheme.cardShadow, radius: 10, x: 0, y: 3)
+        // v0.2.193 (F2-final): the geo/quality enrichment follows
+        // the core probe (upstream ipQualityProvider watches the
+        // probe's IpInfo) — whenever a fresh probed IP lands,
+        // report it to the root and enrich it.
+        .onChange(of: trafficStore.outboundIp) { _, ip in
+            onOutboundIpChanged(ip)
+            if ip != nil {
+                Task { await fetchIPInfo(ip) }
+            }
+        }
+    }
+
+    /// Wave fill (_StatusWavePainter colours): v0.2.68 running is
+    /// the theme accent at low opacity (was blue-gray #E4EBFB);
+    /// not running #EFEDF0 in light mode; white 6% / #262F3E dark.
+    private var waveColor: Color {
+        if colorScheme == .dark {
+            return proxyStore.isRunning
+                ? Color(red: 0.149, green: 0.184, blue: 0.243)
+                : Color.white.opacity(0.06)
+        }
+        return proxyStore.isRunning
+            ? ConcordTheme.accent.opacity(0.14)
+            : Color(red: 0.937, green: 0.929, blue: 0.941)
+    }
+
+    /// Quality pill with the reference's solid pastel colours (the
+    /// shared PillBadge is paler); 13pt like the other pills.
+    /// Levels are the IP-quality ones (IPQualityView): 优 green,
+    /// 普通 amber, 风险 red.
+    private func qualityPill(text: String, level: IpQualityLevel) -> some View {
+        let bg: Color
+        let fg: Color
+        if level == .good {
+            bg = Color(red: 0.80, green: 0.95, blue: 0.74)
+            fg = Color(red: 0.15, green: 0.45, blue: 0.15)
+        } else if level == .normal {
+            bg = Color(red: 1.0, green: 0.92, blue: 0.75)
+            fg = Color(red: 0.72, green: 0.44, blue: 0.05)
+        } else {
+            bg = Color(red: 1.0, green: 0.85, blue: 0.82)
+            fg = Color(red: 0.72, green: 0.15, blue: 0.12)
+        }
+        return Text(text)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(bg, in: Capsule())
+            .foregroundStyle(fg)
+    }
+
 }
 
 /// IP slot (FlClash _ExitRow): a pulsing skeleton while the probe
@@ -3353,8 +3488,22 @@ private struct IntranetIpCardView: View {
 
 private struct ServicesCardView: View {
     @EnvironmentObject private var trafficStore: TrafficStore
+    @EnvironmentObject private var proxyStore: ProxyStore
+    @EnvironmentObject private var tunnelManager: TunnelManager
 
     let onOpenServiceSheet: () -> Void
+
+    /// v0.2.193 (F2-final): the tap diagnostic moved here from
+    /// DashboardView — this leaf already observes TrafficStore,
+    /// and now also the two stores the diagnostic line reads.
+    /// It records the tap phase and the overlay-target phase
+    /// for the next stall line, exactly as before.
+    private func openServiceSheet() {
+        MainThreadWatchdog.noteAction("service sheet tap")
+        ServiceSheetDiagnostics.record("点按服务状态 (services=\(trafficStore.services.count) 个, 出站=\(proxyStore.selectedOutbound ?? "无"), VPN=\(tunnelManager.isRunning ? "开" : "关"))")
+        onOpenServiceSheet()
+        ServiceSheetDiagnostics.record("服务状态 overlay 目标已置 .services")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -3363,7 +3512,7 @@ private struct ServicesCardView: View {
                 // sheet (MuYu key_7). v0.2.130: the chevron no
                 // longer expands inline — it is just the "opens a
                 // sheet" indicator, like the other cards.
-                Button { onOpenServiceSheet() } label: {
+                Button { openServiceSheet() } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "target")
                             .font(.callout.weight(.semibold))
@@ -3403,7 +3552,7 @@ private struct ServicesCardView: View {
         // tapping anywhere on the card shows the drawer, not
         // just the title/chevron.
         .contentShape(Rectangle())
-        .onTapGesture { onOpenServiceSheet() }
+        .onTapGesture { openServiceSheet() }
     }
 
     private func service(named name: String) -> ConcordServiceItem? {
@@ -3613,10 +3762,22 @@ private struct MemoryCardView: View {
     }
 
     private func refreshMemorySnapshot() async {
-        if let bytes = readAppMemoryBytes() {
+        // v0.2.193 (J3): same 1MB threshold as TrafficStore —
+        // the app RSS jitters by a few hundred KB every poll,
+        // and the unconditional write published every 2 s.
+        if let bytes = readAppMemoryBytes(),
+           Self.memoryDeltaSignificant(old: appMemoryBytes, new: bytes) {
             appMemoryBytes = bytes
         }
         await trafficStore.refreshMemory()
+    }
+
+    /// v0.2.193 (J3): 1MB publish threshold, same rule as
+    /// TrafficStore.memoryDeltaSignificant — RSS jitter below
+    /// 1MB is invisible at the card's 0.1MB display precision.
+    private static func memoryDeltaSignificant(old: UInt64, new: UInt64) -> Bool {
+        let delta = new > old ? new - old : old - new
+        return delta >= 1_048_576
     }
 
     /// Core segment colour (FlClash style.dart series2: primary
