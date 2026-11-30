@@ -282,9 +282,11 @@ struct ConcordConfigPatchParams: Encodable {
     var tcpConcurrent: Bool?
     var unifiedDelay: Bool?
     /// Find-process mode ("strict"/"always"/"off"; core
-    /// ConfigPatchParams `find_process_mode`, wire key snake_case
-    /// like the other fields — the Rust struct's fields are
-    /// snake_case and the client's encoder converts to snake_case).
+    /// ConfigPatchParams `find_process_mode`). The wire key is
+    /// camelCase `findProcessMode`: the core's dto! macro applies
+    /// `serde(rename_all = "camelCase")` to every ConfigPatchParams
+    /// field, so the Rust field's snake_case name is NOT the wire
+    /// key (see configPatch).
     var findProcessMode: String?
     /// External-controller secret (core ConfigPatchParams `secret`).
     var secret: String?
@@ -297,23 +299,18 @@ struct ConcordConfigPatchParams: Encodable {
     /// Custom Geo database download URLs, keyed `mmdb` / `asn` /
     /// `geosite` (core ConfigPatchParams `geox_url`,
     /// BTreeMap<String, String>; upstream config.patch `geoxUrl`,
-    /// sent only when non-empty). The .convertToSnakeCase
-    /// requestEncoder wires this as `geox_url` — no camelCase
-    /// repair like unifiedDelay (the core has no camelCase
-    /// geoxUrl). Empty strings are ignored by the core's patch
-    /// path, so the caller must resolve empty/invalid to the
-    /// FlClash defaults first (SettingsStore.resolvedGeoURLs).
+    /// sent only when non-empty). The wire key is camelCase
+    /// `geoxUrl` (dto! rename_all = "camelCase") — NOT `geox_url`.
+    /// Empty strings are ignored by the core's patch path, so the
+    /// caller must resolve empty/invalid to the FlClash defaults
+    /// first (SettingsStore.resolvedGeoURLs).
     var geoxUrl: [String: String]?
     /// CORS for the external controller (v0.2.189, G32): the
     /// config.patch HostSettings side-channel (crates/api/src/
     /// control/config.rs:232-244) reads it as the camelCase
     /// object `externalControllerCors: {allowOrigins,
     /// allowPrivateNetwork}` (dto! rename_all = "camelCase").
-    /// The snake_case encoder would send `allow_origins` /
-    /// `allow_private_network`, which the core silently ignores
-    /// (dispatch.rs decode is plain serde_json::from_str, no
-    /// case conversion) — so configPatch repairs this object
-    /// to camelCase, like unifiedDelay. nil = leave unchanged.
+    /// nil = leave unchanged.
     var externalControllerCors: ControllerCorsPatch?
 
     /// CORS for the external controller (v0.2.189, G32). ON =
@@ -2042,28 +2039,31 @@ final class ConcordClient: ObservableObject {
     }
 
     func configPatch(_ params: ConcordConfigPatchParams) async throws {
-        // Keep legacy encoding for other settings; only repair this field.
-        let encoded = try Self.requestEncoder.encode(AnyEncodable(params))
-        guard var object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+        // v0.2.190: encode with a PLAIN JSONEncoder (default key
+        // strategy), NOT the shared .convertToSnakeCase
+        // requestEncoder. The core's dto! macro applies
+        // `serde(rename_all = "camelCase")` to ConfigPatchParams
+        // (crates/proto/src/types/config.rs:176-226, mod.rs:5-15),
+        // so every wire key is camelCase — and every Swift
+        // property here is already camelCase, 1:1 (mode, logLevel,
+        // mixedPort, allowLan, ipv6, tcpConcurrent, unifiedDelay,
+        // findProcessMode, secret, authentication,
+        // externalController, geoxUrl, externalControllerCors).
+        // The old code encoded with the snake_case encoder and
+        // repaired only unifiedDelay (+ the CORS object in 189),
+        // so logLevel/mixedPort/allowLan/tcpConcurrent/
+        // findProcessMode/externalController/geoxUrl were sent as
+        // snake_case and silently dropped by the core's plain
+        // serde_json::from_str decode (no case conversion, no
+        // unknown-key error). The per-field repairs are gone:
+        // with the right encoder there is nothing to repair, and
+        // a repair list is exactly how this bug survived — every
+        // new multi-word field needed a manual entry.
+        let encoder = JSONEncoder()
+        let encoded = try encoder.encode(AnyEncodable(params))
+        guard let object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
             throw NSError(domain: "ConcordConfigPatch", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "无法编码通用设置"])
-        }
-        if let unifiedDelay = params.unifiedDelay {
-            object.removeValue(forKey: "unified_delay")
-            object["unifiedDelay"] = unifiedDelay
-        }
-        // v0.2.189 (G32): the CORS object must be camelCase
-        // (externalControllerCors: {allowOrigins,
-        // allowPrivateNetwork}) — the snake_case encoder wrote
-        // external_controller_cors: {allow_origins,
-        // allow_private_network}, which the core ignores, so OFF
-        // would silently not work.
-        if let cors = params.externalControllerCors {
-            object.removeValue(forKey: "external_controller_cors")
-            object["externalControllerCors"] = [
-                "allowOrigins": cors.allowOrigins,
-                "allowPrivateNetwork": cors.allowPrivateNetwork,
-            ] as [String: Any]
         }
         let data = try JSONSerialization.data(withJSONObject: object)
         let _: EmptyResult = try await callRaw(method: "config.patch", paramsData: data, resultType: EmptyResult.self)

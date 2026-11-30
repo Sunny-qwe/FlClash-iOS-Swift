@@ -140,7 +140,9 @@ import os
 // strict-route / udp-timeout / dns-hijack / … apply; mtu and
 // congestion-controller are additionally folded into tun.start via
 // readTunnelSettings). General settings travel as
-// general.json (ConfigPatchParams wire keys, snake_case) and are sent
+// general.json (ConfigPatchParams wire keys, camelCase — the
+// core's dto! macro applies serde(rename_all = "camelCase");
+// snake_case keys are silently ignored) and are sent
 // as config.patch once at startup, after engine.start, so saved
 // settings take effect on the next VPN start.
 //
@@ -986,13 +988,27 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // fold them into this patch, or it would clobber the
                 // overlay values applied above.
                 var patch = general
-                // Accept existing general.json files without rewriting user settings.
-                if let legacy = patch.removeValue(forKey: "unified_delay"),
-                   patch["unifiedDelay"] == nil {
-                    patch["unifiedDelay"] = legacy
+                // v0.2.190: ConfigPatchParams wire keys are camelCase
+                // (the core's dto! macro applies serde(rename_all =
+                // "camelCase"); snake_case keys are silently
+                // ignored). Accept general.json files written
+                // pre-190 with snake_case keys by renaming them —
+                // but never overwrite a camelCase value that is
+                // already present. The app migrates the file on
+                // launch too (SettingsStore
+                // .migrateGeneralPatchKeysToCamelCase); this repair
+                // covers a file the migration has not rewritten
+                // yet.
+                for (snake, camel) in ["log_level": "logLevel", "mixed_port": "mixedPort",
+                                       "allow_lan": "allowLan", "tcp_concurrent": "tcpConcurrent",
+                                       "unified_delay": "unifiedDelay",
+                                       "external_controller": "externalController"] {
+                    if let legacy = patch.removeValue(forKey: snake), patch[camel] == nil {
+                        patch[camel] = legacy
+                    }
                 }
                 if let overrides = effectiveTopLevelOverrides(section: "general") {
-                    for (key, wire) in ["ipv6": "ipv6", "unified-delay": "unifiedDelay", "tcp-concurrent": "tcp_concurrent"] {
+                    for (key, wire) in ["ipv6": "ipv6", "unified-delay": "unifiedDelay", "tcp-concurrent": "tcpConcurrent"] {
                         if let value = overrides[key] {
                             patch[wire] = value
                         }

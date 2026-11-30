@@ -65,9 +65,9 @@ enum UpdateChannel: String, CaseIterable, Identifiable {
 final class SettingsStore: ObservableObject {
     // General (config.general)
     @Published var mode: OutboundMode = .rule
-    @Published var logLevel: LogLevel = .info
+    @Published var logLevel: LogLevel = .error
     @Published var mixedPort: Int = 7890
-    @Published var socksPort: Int = 7891
+    @Published var socksPort: Int = 0
     @Published var allowLan: Bool = false
     @Published var ipv6: Bool = true
     @Published var tcpConcurrent: Bool = true
@@ -81,12 +81,16 @@ final class SettingsStore: ObservableObject {
     @Published var unifiedDelay: Bool = true
     @Published var sniffing: Bool = true
     // TCP keep-alive (core GeneralConfig `keep-alive-idle` /
-    // `keep-alive-interval` / `disable-keep-alive`, defaults 0/0/
-    // false = the core's built-in 15 s idle). Written to
-    // general-overlay.json by saveSharedFiles (ConfigPatchParams
-    // has no keep-alive field, so general.json cannot carry them).
-    @Published var keepAliveIdle: Int = 0
-    @Published var keepAliveInterval: Int = 0
+    // `keep-alive-interval` / `disable-keep-alive`). Upstream
+    // FlClash defaults: interval 30, idle 15
+    // (clash_config.dart:2156-2159, defaultKeepAliveInterval =
+    // 30). The core's own defaults are 0/0 (general.rs:102-103)
+    // — the old comment's "0/0 = the core's built-in 15 s idle"
+    // was wrong. Written to general-overlay.json by
+    // saveSharedFiles (ConfigPatchParams has no keep-alive
+    // field, so general.json cannot carry them).
+    @Published var keepAliveIdle: Int = 15
+    @Published var keepAliveInterval: Int = 30
     @Published var disableKeepAlive: Bool = false
     @Published var globalUa: String = ""
     @Published var delayTestTimeout: Int = 8000
@@ -230,7 +234,7 @@ final class SettingsStore: ObservableObject {
     // custom = use interfaceName. Written to general-overlay.json
     // (config.patch cannot carry it).
     @Published var interfaceName: String = ""
-    @Published var interfaceNameMode: String = "follow"
+    @Published var interfaceNameMode: String = "clear"
 
     // User-Agent list (FlClash user_agents.dart): the saved list;
     // globalUa stays the selected value ("" = default).
@@ -506,7 +510,7 @@ final class SettingsStore: ObservableObject {
 
         // The MITM fields are new: decode them leniently so settings
         // saved before they existed still load.
-        init(mode: String, logLevel: String, mixedPort: Int, socksPort: Int, allowLan: Bool, ipv6: Bool, tcpConcurrent: Bool, unifiedDelay: Bool, sniffing: Bool, globalUa: String, delayTestTimeout: Int, tunEnabled: Bool, tunStack: String, tunMtu: Int, tunDns: String, dnsEnabled: Bool, dnsNameserver: String, dnsFakeIpEnabled: Bool, dnsFakeIpRange: String, autoUpdateProfiles: Bool, developerMode: Bool, mitmEnabled: Bool, mitmHostnames: String, mitmCaFingerprint: String, autoRun: Bool = false, autoCloseConnections: Bool = false, checkCertificate: Bool = true, autoCheckUpdate: Bool = false, updateChannel: String = "stable", openLogs: Bool = false, routeExcludeAddress: [String] = [], bypassPrivateRoute: Bool = false, dnsHijack: Bool = true, dnsListen: String = "", dnsPreferH3: Bool = false, dnsUseHosts: Bool = true, dnsUseSystemHosts: Bool = true, dnsRespectRules: Bool = false, dnsIpv6Timeout: Int = 100, dnsCacheAlgorithm: String = "lru", dnsCacheMaxSize: Int = 4096, dnsEnhancedMode: String = "fake-ip", dnsFakeIpRange6: String = "", dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"], dnsFakeIpFilterMode: String = "blacklist", dnsFakeIpTtl: Int = 1, dnsDefaultNameserver: [String] = ["114.114.114.114", "223.5.5.5", "8.8.8.8", "1.0.0.1"], dnsNameserverPolicy: [String: String] = [:], dnsExtraNameservers: [String] = [], dnsFallback: [String] = [], dnsFallbackLazyQuery: Bool = false, dnsProxyServerNameserver: [String] = [], dnsProxyServerNameserverPolicy: [String: String] = [:], dnsDirectNameserver: [String] = [], dnsDirectNameserverFollowPolicy: Bool = false, dnsFallbackFilterGeoip: Bool = true, dnsFallbackFilterGeoipCode: String = "", dnsFallbackFilterGeosite: [String] = [], dnsFallbackFilterIpcidr: [String] = [], dnsFallbackFilterDomain: [String] = [], interfaceName: String = "", interfaceNameMode: String = "follow", userAgents: [String] = [], authEnabled: Bool = false, authUsername: String = "", authPassword: String = "", externalControllerSecret: String = "", externalControllerEnabled: Bool = false, mitmSkipServerCertVerify: Bool = false, mitmAutoQuicBlock: Bool = true, mitmTrustedFingerprint: String = "", mitmCapture: Bool = false, mitmCaptureEntries: Int = 2000, hideIp: Bool = false, dnsIpv6: Bool = false, findProcessModeSetting: String = "strict", keepAliveIdle: Int = 0, keepAliveInterval: Int = 0, disableKeepAlive: Bool = false, includeAllNetworks: Bool = false, excludeLocalNetworks: Bool = true, excludeAPNs: Bool = true, excludeCellularServices: Bool = true, enforceRoutes: Bool = false, excludeDeviceCommunication: Bool = true, onlyStatisticsProxy: Bool = false, appendSystemDns: Bool = false, systemProxy: Bool = false, bypassDomain: [String] = [], unifiedDelayMigrated: Bool = false, externalControllerCors: Bool = true) {
+        init(mode: String, logLevel: String, mixedPort: Int, socksPort: Int, allowLan: Bool, ipv6: Bool, tcpConcurrent: Bool, unifiedDelay: Bool, sniffing: Bool, globalUa: String, delayTestTimeout: Int, tunEnabled: Bool, tunStack: String, tunMtu: Int, tunDns: String, dnsEnabled: Bool, dnsNameserver: String, dnsFakeIpEnabled: Bool, dnsFakeIpRange: String, autoUpdateProfiles: Bool, developerMode: Bool, mitmEnabled: Bool, mitmHostnames: String, mitmCaFingerprint: String, autoRun: Bool = false, autoCloseConnections: Bool = false, checkCertificate: Bool = true, autoCheckUpdate: Bool = false, updateChannel: String = "stable", openLogs: Bool = false, routeExcludeAddress: [String] = [], bypassPrivateRoute: Bool = false, dnsHijack: Bool = true, dnsListen: String = "", dnsPreferH3: Bool = false, dnsUseHosts: Bool = true, dnsUseSystemHosts: Bool = true, dnsRespectRules: Bool = false, dnsIpv6Timeout: Int = 100, dnsCacheAlgorithm: String = "lru", dnsCacheMaxSize: Int = 4096, dnsEnhancedMode: String = "fake-ip", dnsFakeIpRange6: String = "", dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"], dnsFakeIpFilterMode: String = "blacklist", dnsFakeIpTtl: Int = 1, dnsDefaultNameserver: [String] = ["114.114.114.114", "223.5.5.5", "8.8.8.8", "1.0.0.1"], dnsNameserverPolicy: [String: String] = [:], dnsExtraNameservers: [String] = [], dnsFallback: [String] = [], dnsFallbackLazyQuery: Bool = false, dnsProxyServerNameserver: [String] = [], dnsProxyServerNameserverPolicy: [String: String] = [:], dnsDirectNameserver: [String] = [], dnsDirectNameserverFollowPolicy: Bool = false, dnsFallbackFilterGeoip: Bool = true, dnsFallbackFilterGeoipCode: String = "", dnsFallbackFilterGeosite: [String] = [], dnsFallbackFilterIpcidr: [String] = [], dnsFallbackFilterDomain: [String] = [], interfaceName: String = "", interfaceNameMode: String = "clear", userAgents: [String] = [], authEnabled: Bool = false, authUsername: String = "", authPassword: String = "", externalControllerSecret: String = "", externalControllerEnabled: Bool = false, mitmSkipServerCertVerify: Bool = false, mitmAutoQuicBlock: Bool = true, mitmTrustedFingerprint: String = "", mitmCapture: Bool = false, mitmCaptureEntries: Int = 2000, hideIp: Bool = false, dnsIpv6: Bool = false, findProcessModeSetting: String = "strict", keepAliveIdle: Int = 15, keepAliveInterval: Int = 30, disableKeepAlive: Bool = false, includeAllNetworks: Bool = false, excludeLocalNetworks: Bool = true, excludeAPNs: Bool = true, excludeCellularServices: Bool = true, enforceRoutes: Bool = false, excludeDeviceCommunication: Bool = true, onlyStatisticsProxy: Bool = false, appendSystemDns: Bool = false, systemProxy: Bool = false, bypassDomain: [String] = [], unifiedDelayMigrated: Bool = false, externalControllerCors: Bool = true) {
             self.mode = mode
             self.logLevel = logLevel
             self.mixedPort = mixedPort
@@ -676,7 +680,7 @@ final class SettingsStore: ObservableObject {
             dnsFallbackFilterIpcidr = try c.decodeIfPresent([String].self, forKey: .dnsFallbackFilterIpcidr) ?? []
             dnsFallbackFilterDomain = try c.decodeIfPresent([String].self, forKey: .dnsFallbackFilterDomain) ?? []
             interfaceName = try c.decodeIfPresent(String.self, forKey: .interfaceName) ?? ""
-            interfaceNameMode = try c.decodeIfPresent(String.self, forKey: .interfaceNameMode) ?? "follow"
+            interfaceNameMode = try c.decodeIfPresent(String.self, forKey: .interfaceNameMode) ?? "clear"
             userAgents = try c.decodeIfPresent([String].self, forKey: .userAgents) ?? []
             authEnabled = try c.decodeIfPresent(Bool.self, forKey: .authEnabled) ?? false
             authUsername = try c.decodeIfPresent(String.self, forKey: .authUsername) ?? ""
@@ -686,8 +690,8 @@ final class SettingsStore: ObservableObject {
             externalControllerCors = try c.decodeIfPresent(Bool.self, forKey: .externalControllerCors) ?? true
             hideIp = try c.decodeIfPresent(Bool.self, forKey: .hideIp) ?? false
             dnsIpv6 = try c.decodeIfPresent(Bool.self, forKey: .dnsIpv6) ?? false
-            keepAliveIdle = try c.decodeIfPresent(Int.self, forKey: .keepAliveIdle) ?? 0
-            keepAliveInterval = try c.decodeIfPresent(Int.self, forKey: .keepAliveInterval) ?? 0
+            keepAliveIdle = try c.decodeIfPresent(Int.self, forKey: .keepAliveIdle) ?? 15
+            keepAliveInterval = try c.decodeIfPresent(Int.self, forKey: .keepAliveInterval) ?? 30
             disableKeepAlive = try c.decodeIfPresent(Bool.self, forKey: .disableKeepAlive) ?? false
             includeAllNetworks = try c.decodeIfPresent(Bool.self, forKey: .includeAllNetworks) ?? false
             excludeLocalNetworks = try c.decodeIfPresent(Bool.self, forKey: .excludeLocalNetworks) ?? true
@@ -806,6 +810,7 @@ final class SettingsStore: ObservableObject {
         // settings save.
         backfillGeoOverlayKeys()
         backfillGeneralCorsKey()
+        migrateGeneralPatchKeysToCamelCase()
         if let url = ConfigStore.sharedFileURL(name: ConfigStore.snifferFileName),
            !FileManager.default.fileExists(atPath: url.path) {
             SnifferStore.shared.save()
@@ -849,6 +854,38 @@ final class SettingsStore: ObservableObject {
         if dict["geox-url"] == nil {
             dict["geox-url"] = Self.resolvedGeoURLs()
             changed = true
+        }
+        guard changed, let out = try? JSONSerialization.data(withJSONObject: dict) else { return }
+        try? out.write(to: url, options: .atomic)
+    }
+
+    /// v0.2.190: renames legacy snake_case patch keys in an
+    /// existing general.json to camelCase (log_level →
+    /// logLevel, mixed_port → mixedPort, allow_lan → allowLan,
+    /// tcp_concurrent → tcpConcurrent, unified_delay →
+    /// unifiedDelay, external_controller → externalController).
+    /// Pre-190 files were written snake_case and the core
+    /// silently ignored those keys at tunnel start; the writer
+    /// now emits camelCase, but ensureSharedFilesExist only
+    /// writes missing files, so an upgraded install would keep
+    /// the dead keys until an unrelated settings save. Only
+    /// renames a key when its camelCase form is absent — a
+    /// present camelCase value is never overwritten. Same C3
+    /// pattern as backfillGeneralCorsKey; runs on every launch
+    /// and every VPN start.
+    private func migrateGeneralPatchKeysToCamelCase() {
+        guard let url = ConfigStore.sharedFileURL(name: ConfigStore.generalSettingsFileName),
+              let data = try? Data(contentsOf: url),
+              var dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        var changed = false
+        for (snake, camel) in ["log_level": "logLevel", "mixed_port": "mixedPort",
+                               "allow_lan": "allowLan", "tcp_concurrent": "tcpConcurrent",
+                               "unified_delay": "unifiedDelay",
+                               "external_controller": "externalController"] {
+            if let legacy = dict.removeValue(forKey: snake), dict[camel] == nil {
+                dict[camel] = legacy
+                changed = true
+            }
         }
         guard changed, let out = try? JSONSerialization.data(withJSONObject: dict) else { return }
         try? out.write(to: url, options: .atomic)
@@ -1036,23 +1073,26 @@ final class SettingsStore: ObservableObject {
         }
         dns["fallback-filter"] = fallbackFilter
         writeSharedJSON(dns, name: ConfigStore.dnsFileName, onlyIfMissing: onlyIfMissing)
-        // general.json: the general settings in ConfigPatchParams wire
-        // keys (snake_case), patched by the extension at tunnel start.
+        // general.json: the general settings in ConfigPatchParams
+        // wire keys (camelCase — the core's dto! macro applies
+        // serde(rename_all = "camelCase"); snake_case keys are
+        // silently ignored, see ConcordClient.configPatch),
+        // patched by the extension at tunnel start.
         var general: [String: Any] = [
             "mode": mode.rawValue,
-            "log_level": logLevel.rawValue,
-            "mixed_port": mixedPort,
-            "allow_lan": allowLan,
+            "logLevel": logLevel.rawValue,
+            "mixedPort": mixedPort,
+            "allowLan": allowLan,
             "ipv6": ipv6,
-            "tcp_concurrent": tcpConcurrent,
-            "unified_delay": unifiedDelay,
+            "tcpConcurrent": tcpConcurrent,
+            "unifiedDelay": unifiedDelay,
         ]
         // Auth + external-controller secret (core ConfigPatchParams
         // accepts all three): an empty secret / disabled auth clears
         // the value in force, so they are always written.
         general["secret"] = externalControllerSecret
         general["authentication"] = authPatchLines
-        general["external_controller"] = externalControllerAddress
+        general["externalController"] = externalControllerAddress
         // v0.2.189 (G32): the external-controller CORS object,
         // camelCase (the core's config.patch HostSettings
         // side-channel reads `externalControllerCors:
@@ -1111,13 +1151,13 @@ final class SettingsStore: ObservableObject {
         // everyone who never touched the toggle.
         overlay["find-process-mode"] = findProcessModeSetting
         // C6: TCP keep-alive (core GeneralConfig `keep-alive-idle` /
-        // `keep-alive-interval` / `disable-keep-alive`, defaults
-        // 0/0/false = the core's built-in 15 s idle). ConfigPatchParams
+        // `keep-alive-interval` / `disable-keep-alive`). Upstream
+        // defaults are idle 15 / interval 30 (v0.2.190, G40);
+        // the core's own defaults are 0/0. ConfigPatchParams
         // has NO keep-alive field, so these cannot travel via
         // general.json — the startup config.patch would drop them —
         // they go here as RawConfig kebab-case keys, like socks-port
-        // and find-process-mode above. 0/0/false are the core
-        // defaults, so an untouched install behaves the same.
+        // and find-process-mode above.
         overlay["keep-alive-idle"] = keepAliveIdle
         overlay["keep-alive-interval"] = keepAliveInterval
         overlay["disable-keep-alive"] = disableKeepAlive
@@ -1224,7 +1264,7 @@ final class SettingsStore: ObservableObject {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         mode = OutboundMode(rawValue: saved.mode) ?? .rule
-        logLevel = LogLevel(rawValue: saved.logLevel) ?? .info
+        logLevel = LogLevel(rawValue: saved.logLevel) ?? .error
         mixedPort = saved.mixedPort
         socksPort = saved.socksPort
         allowLan = saved.allowLan

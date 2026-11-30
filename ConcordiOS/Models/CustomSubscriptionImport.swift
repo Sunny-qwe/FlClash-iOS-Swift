@@ -1106,6 +1106,13 @@ enum CustomSubscriptionImporter {
                 notes.append("规则 #\(index + 1) 的标志「\(flag)」未保存（核心忽略该标志）")
             }
         }
+        // v0.2.190 (G41): the core's flags() is `no_resolve =
+        // src || params.contains("no-resolve")` (pin rule.rs
+        // :419-423) — a `src` rule IS no-resolve, so the model
+        // says so too. CustomRule.text writes `,no-resolve`
+        // only when src is absent, so `...,src` round-trips
+        // verbatim instead of gaining a redundant flag.
+        if src { noResolve = true }
         let rule = CustomRule(type: type, content: content, target: parts[2],
                               noResolve: noResolve, src: src,
                               extendedMatching: extendedMatching, requiresResolve: requiresResolve)

@@ -503,7 +503,12 @@ struct CustomRule: Codable, Equatable, Identifiable {
             content = "\"\(content)\""
         }
         var line = "\(type),\(content),\(target)"
-        if noResolve { line += ",no-resolve" }
+        // v0.2.190 (G41): src implies no-resolve in the core, so
+        // don't write a redundant `,no-resolve` after `,src` —
+        // `...,src` round-trips verbatim. (mapRule sets
+        // noResolve = true whenever src is set, so the model
+        // still reflects the core's behaviour.)
+        if noResolve && !src { line += ",no-resolve" }
         if src { line += ",src" }
         if extendedMatching { line += ",extended-matching" }
         if requiresResolve { line += ",requires-resolve" }
@@ -1839,8 +1844,16 @@ final class CustomSubscriptionStore: ObservableObject {
         if !group.url.isEmpty { lines.append("    url: \(CustomProxy.quote(group.url))") }
         if group.interval > 0 { lines.append("    interval: \(group.interval)") }
         if group.timeout > 0 { lines.append("    timeout: \(group.timeout)") }
-        if group.tolerance > 0 { lines.append("    tolerance: \(group.tolerance)") }
-        if let policyPriority = group.policyPriority, !policyPriority.isEmpty { lines.append("    policy-priority: \(CustomProxy.quote(policyPriority))") }
+        // v0.2.190 (G42): upstream `definition` gates these keys
+        // by group type (clash_config.dart:138-153) — tolerance
+        // url-test/smart only, policy-priority smart only,
+        // default-selected selector only, hash-key load-balance
+        // non-round-robin only. The core ignores out-of-type
+        // keys, but baking them is a fidelity gap; the model
+        // keeps the values, so switching the type back restores
+        // them (same as upstream).
+        if (group.type == "url-test" || group.type == "smart") && group.tolerance > 0 { lines.append("    tolerance: \(group.tolerance)") }
+        if group.type == "smart", let policyPriority = group.policyPriority, !policyPriority.isEmpty { lines.append("    policy-priority: \(CustomProxy.quote(policyPriority))") }
         if group.type == "load-balance" && !group.strategy.isEmpty { lines.append("    strategy: \(group.strategy)") }
         // Tri-state lazy (v0.2.188, G12): nil = unset (bake
         // nothing — the core defaults to lazy), otherwise the
@@ -1854,8 +1867,8 @@ final class CustomSubscriptionStore: ObservableObject {
         if let maxFailedTimes = group.maxFailedTimes { lines.append("    max-failed-times: \(maxFailedTimes)") }
         if let expectedStatus = group.expectedStatus, !expectedStatus.isEmpty { lines.append("    expected-status: \(CustomProxy.quote(expectedStatus))") }
         if let emptyFallback = group.emptyFallback, !emptyFallback.isEmpty { lines.append("    empty-fallback: \(CustomProxy.quote(emptyFallback))") }
-        if let defaultSelected = group.defaultSelected, !defaultSelected.isEmpty { lines.append("    default-selected: \(CustomProxy.quote(defaultSelected))") }
-        if let hashKey = group.hashKey, !hashKey.isEmpty { lines.append("    hash-key: \(CustomProxy.quote(hashKey))") }
+        if group.type == "select", let defaultSelected = group.defaultSelected, !defaultSelected.isEmpty { lines.append("    default-selected: \(CustomProxy.quote(defaultSelected))") }
+        if group.type == "load-balance" && group.strategy != "round-robin", let hashKey = group.hashKey, !hashKey.isEmpty { lines.append("    hash-key: \(CustomProxy.quote(hashKey))") }
         if !group.filter.isEmpty { lines.append("    filter: \(CustomProxy.quote(group.filter))") }
         if !group.excludeFilter.isEmpty { lines.append("    exclude-filter: \(CustomProxy.quote(group.excludeFilter))") }
         // (v0.2.188, G2) exclude-type / include-all-*.

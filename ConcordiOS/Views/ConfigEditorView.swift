@@ -630,11 +630,16 @@ enum YamlClashKeys {
         "sniffer": ["enable", "force-dns-mapping", "parse-pure-ip", "skip-domain",
                     "override-destination", "sniff", "force-domain"],
         "sniff": ["TLS", "HTTP", "QUIC"],
-        "ntp": ["enable", "server", "port", "interval", "dial-proxy"],
+        "ntp": ["enable", "server", "port", "interval", "dialer-proxy"],
         "profile": ["store-selected", "store-fake-ip"],
         "tls": ["certificate", "private-key"],
         "listeners": ["name", "type", "port", "listen", "proxy", "udp"],
-        "experimental": ["sniffer", "quic-go", "dialer-ip4p-convert"],
+        // v0.2.190 (G43): real experimental keys — the core only
+        // reads `dialer-ip4p-convert` (profile.rs:602);
+        // `quic-go-disable-ecn` / `quic-go-disable-gso` are
+        // accepted but ignored (profile.rs:1123 test). The old
+        // list named sections ("sniffer", "quic-go"), not keys.
+        "experimental": ["dialer-ip4p-convert", "quic-go-disable-ecn", "quic-go-disable-gso"],
         // proxy-groups: upstream clash_schema.dart:1298-1352
         // (_proxyGroupFields + _proxyGroup's include-all-* +
         // _proxyGroupVariants). The union of all group-type variants

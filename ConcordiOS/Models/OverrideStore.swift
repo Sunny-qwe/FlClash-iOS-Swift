@@ -162,8 +162,16 @@ final class OverrideStore: ObservableObject {
                 OverrideKeySpec(key: "routing-mark", label: "路由标记", kind: .number,
                                 defaultValue: .int(0), min: 0,
                                 description: "出站连接的路由标记（SO_MARK）；iOS 上无实际效果，仅保留入口"),
+                // v0.2.190 (G40): default memconservative (mihomo's
+                // default for this key). NOTE the core never reads
+                // it — keys.rs lists "geodata-loader" under
+                // TOP_INERT ("what each picks in mihomo has no
+                // counterpart here"), so the baked value has no
+                // runtime effect on-device; the default change is
+                // fidelity-only (an upstream-parity value instead
+                // of our invented "standard").
                 OverrideKeySpec(key: "geodata-loader", label: "地理数据加载方式", kind: .options,
-                                defaultValue: .string("standard"),
+                                defaultValue: .string("memconservative"),
                                 options: ["standard", "memconservative"],
                                 optionLabels: ["standard": "标准", "memconservative": "省内存"]),
             ]

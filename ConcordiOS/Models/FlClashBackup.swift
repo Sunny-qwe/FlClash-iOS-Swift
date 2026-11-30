@@ -424,7 +424,12 @@ enum FlClashRule {
             ruleTarget: type == "SUB-RULE" ? nil : target,
             ruleProvider: type == "RULE-SET" ? payload : nil,
             subRule: type == "SUB-RULE" ? target : nil,
-            noResolve: params.contains("no-resolve"),
+            // v0.2.190 (G41): the core's flags() is `no_resolve
+            // = src || params.contains("no-resolve")` — a `src`
+            // rule IS no-resolve, so the model says so too.
+            // rawValue writes `,no-resolve` only when src is
+            // absent, so `...,src` round-trips verbatim.
+            noResolve: params.contains("no-resolve") || params.contains("src"),
             src: params.contains("src"),
             customExit: type == "MATCH")
     }
@@ -442,7 +447,7 @@ enum FlClashRule {
         }
         let target = parts.ruleAction == "SUB-RULE" ? parts.subRule : parts.ruleTarget
         if let target { fields.append(target) }
-        if parts.noResolve { fields.append("no-resolve") }
+        if parts.noResolve && !parts.src { fields.append("no-resolve") }
         if parts.src { fields.append("src") }
         return fields.joined(separator: ",")
     }
