@@ -148,14 +148,13 @@ struct UserAgentsView: View {
                         secondAction: { isSorting.toggle() }
                     )
                 } else {
-                    // v0.2.196: tonal pill behind the add button
-                    // (user request, IMG_1509 — see the DesignSystem
-                    // note on UpstreamBarButtonGroup).
-                    UpstreamBarButton(systemName: "plus", label: "添加 User-Agent") {
+                    // v0.2.198: tonal pill via tonal: true (painted
+                    // inside the label by the component).
+                    // User request, IMG_1509.
+                    UpstreamBarButton(systemName: "plus", label: "添加 User-Agent", tonal: true) {
                         showDeleteConfirm = nil
                         uaDraft = UserAgentDraft(original: nil, text: "")
                     }
-                    .background(ConcordTheme.tonalFill, in: Capsule())
                 }
             }
         }

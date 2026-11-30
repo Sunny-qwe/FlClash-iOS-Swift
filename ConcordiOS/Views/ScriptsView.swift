@@ -164,10 +164,11 @@ struct ScriptsView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            // v0.2.196: tonal pill behind the add button (user
-            // request, IMG_1509 — see the DesignSystem note on
-            // UpstreamBarButtonGroup).
-            UpstreamBarButtonMenu(systemName: "plus", label: "添加脚本") {
+            // v0.2.198: tonal pill via tonal: true (painted
+            // inside the label — a background on the Menu
+            // container does not render in a toolbar).
+            // User request, IMG_1509.
+            UpstreamBarButtonMenu(systemName: "plus", label: "添加脚本", tonal: true) {
                 Button {
                     showNewEditor = true
                 } label: {
@@ -187,7 +188,6 @@ struct ScriptsView: View {
                     Label("通过文件导入", systemImage: "doc.badge.plus")
                 }
             }
-            .background(ConcordTheme.tonalFill, in: Capsule())
         }
         // B-96: >1 script → sort glyph (upstream canSort,
         // scripts.dart:370-400); no EditButton text button. The +

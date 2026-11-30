@@ -694,13 +694,12 @@ struct OverrideSectionEditor: View {
         .toolbar {
             if showToolbarAdd {
                 ToolbarItem(placement: .topBarTrailing) {
-                    // v0.2.196: tonal pill behind the add button
-                    // (user request, IMG_1509 — see the DesignSystem
-                    // note on UpstreamBarButtonGroup).
-                    UpstreamBarButton(systemName: "plus", label: "添加覆盖项") {
+                    // v0.2.198: tonal pill via tonal: true (painted
+                    // inside the label by the component).
+                    // User request, IMG_1509.
+                    UpstreamBarButton(systemName: "plus", label: "添加覆盖项", tonal: true) {
                         showAddSheet = true
                     }
-                    .background(ConcordTheme.tonalFill, in: Capsule())
                     .disabled(remainingSpecs.isEmpty)
                 }
             }
@@ -831,13 +830,12 @@ struct OverrideSectionEditorCard: View {
         .toolbar {
             if showToolbarAdd {
                 ToolbarItem(placement: .topBarTrailing) {
-                    // v0.2.196: tonal pill behind the add button
-                    // (user request, IMG_1509 — see the DesignSystem
-                    // note on UpstreamBarButtonGroup).
-                    UpstreamBarButton(systemName: "plus", label: "添加覆盖项") {
+                    // v0.2.198: tonal pill via tonal: true (painted
+                    // inside the label by the component).
+                    // User request, IMG_1509.
+                    UpstreamBarButton(systemName: "plus", label: "添加覆盖项", tonal: true) {
                         showAddSheet = true
                     }
-                    .background(ConcordTheme.tonalFill, in: Capsule())
                     .disabled(remainingSpecs.isEmpty)
                 }
             }
@@ -1279,13 +1277,12 @@ private struct OverrideStringListPage: View {
                 )
             }
             ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.196: tonal pill behind the add button
-                // (user request, IMG_1509 — see the DesignSystem
-                // note on UpstreamBarButtonGroup).
-                UpstreamBarButton(systemName: "plus", label: "新增") {
+                // v0.2.198: tonal pill via tonal: true (painted
+                // inside the label by the component).
+                // User request, IMG_1509.
+                UpstreamBarButton(systemName: "plus", label: "新增", tonal: true) {
                     draft.append("")
                 }
-                .background(ConcordTheme.tonalFill, in: Capsule())
             }
         }
     }
@@ -1385,14 +1382,13 @@ private struct OverrideNumberListPage: View {
                 )
             }
             ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.196: tonal pill behind the add button
-                // (user request, IMG_1509 — see the DesignSystem
-                // note on UpstreamBarButtonGroup).
-                UpstreamBarButton(systemName: "plus", label: "新增") {
+                // v0.2.198: tonal pill via tonal: true (painted
+                // inside the label by the component).
+                // User request, IMG_1509.
+                UpstreamBarButton(systemName: "plus", label: "新增", tonal: true) {
                     addDialogText = ""
                     showAddDialog = true
                 }
-                .background(ConcordTheme.tonalFill, in: Capsule())
             }
         }
         .alert("添加数字", isPresented: $showAddDialog) {
@@ -1463,13 +1459,12 @@ private struct OverrideStringMapPage: View {
                 )
             }
             ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.196: tonal pill behind the add button
-                // (user request, IMG_1509 — see the DesignSystem
-                // note on UpstreamBarButtonGroup).
-                UpstreamBarButton(systemName: "plus", label: "新增") {
+                // v0.2.198: tonal pill via tonal: true (painted
+                // inside the label by the component).
+                // User request, IMG_1509.
+                UpstreamBarButton(systemName: "plus", label: "新增", tonal: true) {
                     draft[""] = ""
                 }
-                .background(ConcordTheme.tonalFill, in: Capsule())
             }
         }
     }

@@ -443,15 +443,14 @@ private struct NetworkRouteListPage: View {
         .upstreamNavBar(title: title)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.196: tonal pill behind the add button (user
-                // request, IMG_1509 — see the DesignSystem note on
-                // UpstreamBarButtonGroup).
-                UpstreamBarButton(systemName: "plus", label: "添加") {
+                // v0.2.198: tonal pill via tonal: true (painted
+                // inside the label by the component).
+                // User request, IMG_1509.
+                UpstreamBarButton(systemName: "plus", label: "添加", tonal: true) {
                     addText = ""
                     addError = nil
                     showAddDialog = true
                 }
-                .background(ConcordTheme.tonalFill, in: Capsule())
             }
         }
         .alert("添加", isPresented: $showAddDialog) {

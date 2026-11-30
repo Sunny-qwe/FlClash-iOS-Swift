@@ -578,10 +578,12 @@ struct IconSetsView: View {
         .upstreamNavBar(title: "图标集")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.196: tonal pill behind the add button
-                // (user request, IMG_1509 — see the DesignSystem
-                // note on UpstreamBarButtonGroup).
-                UpstreamBarButtonMenu(systemName: "plus", label: "添加") {
+                // v0.2.198: tonal pill via tonal: true (painted
+                // inside the label by the component — a background
+                // on the Menu container does not render in a
+                // toolbar, which is why the v0.2.196 pill never
+                // showed on-device). User request, IMG_1509.
+                UpstreamBarButtonMenu(systemName: "plus", label: "添加", tonal: true) {
                     // B-107: always enabled — the link import is a
                     // dialog now, not gated on the inline section's
                     // fields (that section stays: B-108 is deferred).
@@ -599,7 +601,6 @@ struct IconSetsView: View {
                         Label("从文件导入", systemImage: "doc.badge.plus")
                     }
                 }
-                .background(ConcordTheme.tonalFill, in: Capsule())
             }
         }
         .navigationDestination(item: $previewTarget) { target in

@@ -386,10 +386,11 @@ struct MitmModulesView: View {
             // the + menu is a Menu, so it cannot share the tonal
             // capsule (UpstreamBarButtonGroup takes plain actions
             // only) — both stay bare icons.
-            // v0.2.196: the + menu takes its OWN tonal pill (user
-            // request, IMG_1509 — see the DesignSystem note on
-            // UpstreamBarButtonGroup); the sort button stays bare.
-            UpstreamBarButtonMenu(systemName: "plus", label: "导入模块") {
+            // v0.2.198: the + menu takes its OWN tonal pill via
+            // tonal: true (painted inside the label — a background
+            // on the Menu container does not render in a toolbar).
+            // User request, IMG_1509; the sort button stays bare.
+            UpstreamBarButtonMenu(systemName: "plus", label: "导入模块", tonal: true) {
                 Button {
                     showBlankEditorPage = true
                 } label: {
@@ -409,7 +410,6 @@ struct MitmModulesView: View {
                     Label("通过文件导入", systemImage: "doc.badge.plus")
                 }
             }
-            .background(ConcordTheme.tonalFill, in: Capsule())
         }
         if moduleStore.modules.count > 1 {
             ToolbarItem(placement: .topBarTrailing) {

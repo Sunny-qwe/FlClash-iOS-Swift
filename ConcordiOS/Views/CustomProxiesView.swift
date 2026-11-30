@@ -296,15 +296,12 @@ struct CustomProxiesView: View {
                 }
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
-                    // v0.2.196: tonal pill behind the add button —
-                    // the user explicitly asked (2026-11-30, IMG_1509)
-                    // for a rounded background on the bare `plus.circle`
-                    // top-bar buttons; the glyph is plain `plus` so the
-                    // pill reads as one clean disc. Deliberate
-                    // deviation from upstream (a lone action is bare
-                    // there — see the DesignSystem note on
-                    // UpstreamBarButtonGroup).
-                    UpstreamBarButtonMenu(systemName: "plus", label: "添加") {
+                    // v0.2.198: tonal pill via tonal: true (painted
+                    // inside the label by the component — a background
+                    // on the Menu container does not render in a
+                    // toolbar, which is why the v0.2.196 pill never
+                    // showed on-device). User request, IMG_1509.
+                    UpstreamBarButtonMenu(systemName: "plus", label: "添加", tonal: true) {
                         Button {
                             importWarnings = []
                             editing = CustomProxy()
@@ -332,7 +329,6 @@ struct CustomProxiesView: View {
                             Label("导入 .ovpn 文件", systemImage: "doc.badge.plus")
                         }
                     }
-                    .background(ConcordTheme.tonalFill, in: Capsule())
                 }
             }
         }

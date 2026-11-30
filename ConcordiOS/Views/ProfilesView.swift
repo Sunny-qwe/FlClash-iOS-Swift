@@ -233,11 +233,13 @@ struct ProfilesView: View {
                                 .font(.system(size: 16))
                                 .foregroundStyle(Color(.label))
                                 .frame(width: 44, height: 44)
+                                // v0.2.198: tonal pill INSIDE the label
+                                // (user request, IMG_1509). A background
+                                // on the Menu container does not render
+                                // in a toolbar — that is why the v0.2.196
+                                // pill never showed on-device.
+                                .background(ConcordTheme.tonalFill, in: Capsule())
                         }
-                        // v0.2.196: tonal pill behind the add button
-                        // (user request, IMG_1509 — see the
-                        // DesignSystem note on UpstreamBarButtonGroup).
-                        .background(ConcordTheme.tonalFill, in: Capsule())
                         .accessibilityLabel("profiles.add".l10n)
                     }
                 }
@@ -577,7 +579,7 @@ struct ProfilesView: View {
     /// (upstream _ProfileItem: tap = onChanged = select): tap
     /// ACTIVATES the subscription (bakes it into the active
     /// profile, see activateSubscription); the editor lives in the
-    /// long-press menu only. The checkmark follows
+    /// long-press menu only. The "已叠加" tag follows
     /// bakedSubscriptionID, like upstream's SelectionBadge.
     private func customSubscriptionCard(_ sub: CustomSubscription) -> some View {
         Button {
@@ -604,9 +606,18 @@ struct ProfilesView: View {
                     ProgressView()
                 } else if let active = profileStore.activeProfile,
                    CustomSubscriptionStore.bakedSubscriptionID(for: active.id) == sub.id {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 24))
-                        .foregroundStyle(ConcordTheme.accent)
+                    // v0.2.198: an active custom subscription shows a
+                    // "已叠加" tag (user choice) instead of the blue
+                    // checkmark — the checkmark is reserved for the
+                    // active host profile, so two checkmarks read as
+                    // two selected configs. Styled like the group-count
+                    // badge in this row (footnote semibold, tonal fill).
+                    Text("已叠加")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(ConcordTheme.tonalFill, in: Capsule())
+                        .foregroundStyle(Color(.label))
                 }
             }
             .padding(16)
@@ -918,8 +929,8 @@ struct ProfilesView: View {
         // the success path is identical, the failure path is not).
         CustomSubscriptionStore.noteBaked(subscriptionID: sub.id, into: host.id)
         _ = await profileStore.reapplyActive()
-        // Success: no alert (like activate(_:)) — the checkmark
-        // moves to this card. bakeMap is UserDefaults-backed and
+        // Success: no alert (like activate(_:)) — the "已叠加"
+        // tag moves to this card. bakeMap is UserDefaults-backed and
         // unobserved, so force the re-render explicitly.
         profileStore.objectWillChange.send()
     }

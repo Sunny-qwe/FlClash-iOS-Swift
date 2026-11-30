@@ -431,12 +431,20 @@ struct UpstreamBarButton: View {
     let systemName: String
     let label: String
     let role: ButtonRole?
+    /// v0.2.198: when true, the tonal pill is painted INSIDE the
+    /// label (on the 44x44 frame). A `.background` applied OUTSIDE
+    /// this button (or a Menu) does not reliably render in a
+    /// toolbar — that is why the v0.2.196 "+" pills never showed
+    /// on-device. Call sites must pass tonal: true, never an
+    /// outer .background.
+    let tonal: Bool
     let action: () -> Void
 
-    init(systemName: String, label: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
+    init(systemName: String, label: String, role: ButtonRole? = nil, tonal: Bool = false, action: @escaping () -> Void) {
         self.systemName = systemName
         self.label = label
         self.role = role
+        self.tonal = tonal
         self.action = action
     }
 
@@ -446,6 +454,7 @@ struct UpstreamBarButton: View {
                 .font(.system(size: 16))
                 .foregroundStyle(Color(.label))
                 .frame(width: 44, height: 44)
+                .background(tonal ? ConcordTheme.tonalFill : Color.clear, in: Capsule())
                 .accessibilityLabel(label)
         }
         .buttonStyle(.plain)
@@ -458,6 +467,10 @@ struct UpstreamBarButton: View {
 struct UpstreamBarButtonMenu<Content: View>: View {
     let systemName: String
     let label: String
+    /// v0.2.198: see UpstreamBarButton.tonal — the pill must be
+    /// painted INSIDE the label; a `.background` on the Menu
+    /// container does not render in a toolbar.
+    let tonal: Bool = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -468,6 +481,7 @@ struct UpstreamBarButtonMenu<Content: View>: View {
                 .font(.system(size: 16))
                 .foregroundStyle(Color(.label))
                 .frame(width: 44, height: 44)
+                .background(tonal ? ConcordTheme.tonalFill : Color.clear, in: Capsule())
                 .accessibilityLabel(label)
         }
     }
@@ -484,9 +498,12 @@ struct UpstreamBarButtonMenu<Content: View>: View {
 /// (2026-11-30, IMG_1509) for a rounded tonal background on the
 /// bare `plus.circle` top-bar buttons, whose glyph-built-in circle
 /// outline reads as an unfinished bare icon. Those call sites use
-/// a plain `plus` glyph + `.background(tonalFill, in: Capsule())`
-/// (one clean disc); this is a deliberate deviation from upstream,
-/// applied ONLY to the add buttons.
+/// a plain `plus` glyph + `tonal: true` on UpstreamBarButton /
+/// UpstreamBarButtonMenu (one clean disc); this is a deliberate
+/// deviation from upstream, applied ONLY to the add buttons.
+/// v0.2.198: the pill is painted INSIDE the label by the component
+/// — a `.background` on a Menu container never rendered in a
+/// toolbar, which is why the v0.2.196 pills did not show on-device.
 struct UpstreamBarButtonGroup: View {
     let firstSystemName: String
     let firstLabel: String
