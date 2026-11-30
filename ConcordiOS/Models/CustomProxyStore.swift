@@ -413,9 +413,9 @@ struct CustomProxy: Codable, Equatable, Identifiable {
     func withType(_ newType: String) -> CustomProxy {
         var out = CustomProxy(
             id: id, name: name, type: newType, server: server, port: port,
-            dialerProxy: dialerProxy, tfo: tfo, mptcp: mptcp,
+            udp: udp, dialerProxy: dialerProxy, tfo: tfo, mptcp: mptcp,
             interfaceName: interfaceName, routingMark: routingMark,
-            ipVersion: ipVersion, udp: udp)
+            ipVersion: ipVersion)
         // Fields kept only when the new type reads them.
         switch newType {
         case "ss":
