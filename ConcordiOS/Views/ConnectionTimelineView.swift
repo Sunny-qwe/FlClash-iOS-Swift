@@ -434,7 +434,7 @@ struct TimelineRailRow: View {
     var body: some View {
         if event.onPressed != nil {
             Button { self.event.onPressed?() } label: { rowContent }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
         } else {
             rowContent
         }

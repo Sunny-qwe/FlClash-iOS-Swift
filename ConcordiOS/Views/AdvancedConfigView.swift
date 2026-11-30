@@ -80,21 +80,21 @@ struct AdvancedConfigView: View {
                     } label: {
                         UpstreamNavRowContent(icon: "puzzlepiece", title: "模块", subtitle: moduleSubtitle)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     UpstreamDivider()
                     NavigationLink {
                         MitmHostnameEditorView().concordNavBarBackground()
                     } label: {
                         UpstreamNavRowContent(icon: "scope", title: "主机名", subtitle: hostnameSubtitle)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     UpstreamDivider()
                     NavigationLink {
                         MitmOptionsView().concordNavBarBackground()
                     } label: {
                         UpstreamNavRowContent(icon: "slider.horizontal.3", title: "选项")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
             .padding(.horizontal, 16)

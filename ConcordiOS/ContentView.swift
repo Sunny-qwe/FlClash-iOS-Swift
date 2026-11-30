@@ -768,7 +768,7 @@ struct ContentView: View {
                     .padding(.vertical, 6)
                     .foregroundStyle(selectedTab == tab ? ConcordTheme.accent : ConcordTheme.tabUnselected)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamSwellButtonStyle())
             }
         }
         .padding(.vertical, 2)
@@ -810,11 +810,18 @@ struct ContentView: View {
                             RoundedRectangle(cornerRadius: 24)
                                 .fill(ConcordTheme.tabSelectedFill)
                                 .matchedGeometryEffect(id: "tabPill", in: tabPillNamespace)
+                                // v0.2.201: upstream's lens travels on a
+                                // spring (navigation_dock.dart _travelSpring
+                                // 400 ms, bounce 0.15), not the page slide's
+                                // easeOut — the pill settles with a slight
+                                // overshoot while the page still slides
+                                // 300 ms easeOut.
+                                .animation(.spring(response: 0.4, dampingFraction: 0.75, blendDuration: 0), value: selectedTab)
                         }
                     }
                     .foregroundStyle(selectedTab == tab ? ConcordTheme.tabSelectedForeground : ConcordTheme.tabUnselected)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamSwellButtonStyle())
             }
         }
         // Upstream NavigationDock: pill 62pt (_barHeight), inner

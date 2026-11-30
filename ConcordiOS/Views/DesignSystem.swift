@@ -409,7 +409,48 @@ struct UpstreamBackButton: View {
             .frame(width: 44, height: 44)
             .background(ConcordTheme.cardBackground, in: Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamTintButtonStyle())
+    }
+}
+
+// MARK: - Upstream press effects (v0.2.201)
+/// Upstream FlClash press feedback, from prism_ui PressSurface
+/// (FlClash-iOS plugins/prism_ui/lib/press_surface.dart) and
+/// FlClash-iOS .agents/surfaces.md "Press". Only the pressed state
+/// changes — no layout, size, color, or function.
+/// - Ink (cards/rows): a state layer of the content color at 10%
+///   fades in over 200 ms while held, out over 200 ms. Nothing scales.
+/// - Tint (buttons): fades to 75% in light, release fades 250 ms
+///   easeInOut. (Upstream mixes 20% white in dark instead of dimming;
+///   ours dims in both modes — a deliberate simplification, the press
+///   is still clearly visible.)
+/// - Swell (dock/bar items): ElasticPress grows the item by 1/8
+///   (12.5%, navigation_dock.dart _pressGrowth) while held, spring release.
+struct UpstreamInkButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay {
+                Color.primary
+                    .opacity(configuration.isPressed ? 0.1 : 0)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .animation(.easeInOut(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+struct UpstreamTintButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .animation(.easeInOut(duration: 0.25), value: configuration.isPressed)
+    }
+}
+
+struct UpstreamSwellButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 1.125 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: configuration.isPressed)
     }
 }
 
@@ -457,7 +498,7 @@ struct UpstreamBarButton: View {
                 .background(tonal ? ConcordTheme.tonalFill : Color.clear, in: Capsule())
                 .accessibilityLabel(label)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamTintButtonStyle())
     }
 }
 
@@ -557,7 +598,7 @@ struct UpstreamBarButtonGroup: View {
                     .frame(width: 44, height: 44)
                     .accessibilityLabel(firstLabel)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
             .disabled(firstDisabled)
             Button(action: secondAction) {
                 Image(systemName: secondSystemName)
@@ -566,7 +607,7 @@ struct UpstreamBarButtonGroup: View {
                     .frame(width: 44, height: 44)
                     .accessibilityLabel(secondLabel)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
             .disabled(secondDisabled)
         }
         .background(ConcordTheme.tonalFill, in: Capsule())
@@ -796,7 +837,7 @@ struct UpstreamNavRow: View {
         Button(action: action) {
             UpstreamNavRowContent(icon: icon, title: title, subtitle: subtitle, value: value)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 }
 
@@ -1333,7 +1374,7 @@ struct DockedSearchBar: View {
                     text = ""
                     isFocused = false
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .foregroundStyle(ConcordTheme.accent)
                 .accessibilityLabel("取消搜索")
             }

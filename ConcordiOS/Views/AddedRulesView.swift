@@ -163,14 +163,14 @@ struct AddedRulesView: View {
                         .font(.system(size: 16))
                         .foregroundStyle(.red)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("删除所选")
                 Button { selectAllVisible() } label: {
                     Image(systemName: "checkmark.square")
                         .font(.system(size: 16))
                         .foregroundStyle(Color(.label))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("全选")
             } else {
                 Button { showPresets = true } label: {
@@ -178,14 +178,14 @@ struct AddedRulesView: View {
                         .font(.system(size: 16))
                         .foregroundStyle(Color(.label))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("快捷操作")
                 Button { editingRule = RuleFormDraft() } label: {
                     Image(systemName: "plus.circle")
                         .font(.system(size: 16))
                         .foregroundStyle(Color(.label))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("添加规则")
             }
         }
@@ -245,7 +245,7 @@ struct AddedRulesView: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 
     /// Upstream RuleItem._checkInvalid target colours.
@@ -544,7 +544,7 @@ struct RulePresetSheetView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
             .navigationTitle("快捷操作")

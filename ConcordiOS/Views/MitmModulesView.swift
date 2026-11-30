@@ -260,7 +260,7 @@ struct MitmModulesView: View {
                             .font(.system(size: 9, weight: .bold))
                     }
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("不再提示")
                 }
             }
@@ -573,7 +573,7 @@ private struct MitmModuleRow: View {
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
             Spacer()
             Toggle("", isOn: Binding(
                 get: { module.enabled },
@@ -819,7 +819,7 @@ struct MitmModuleDetailView: View {
                             .font(.system(size: 9, weight: .bold))
                     }
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("不再提示")
                 }
             }
@@ -873,7 +873,7 @@ struct MitmModuleDetailView: View {
                     }) {
                         LabeledContent("来源", value: url)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     // B-73: the remote module's 更新 lives in the
                     // 来源区 (upstream mitm_modules.dart:526-537),
                     // with a trailing spinner while updating.
@@ -890,7 +890,7 @@ struct MitmModuleDetailView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     .disabled(moduleStore.isBusy)
                 } else {
                     LabeledContent("来源", value: "本地")

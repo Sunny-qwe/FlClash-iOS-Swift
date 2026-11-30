@@ -202,7 +202,7 @@ struct EditProfileView: View {
                     }
                     .padding(.vertical, 4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
                 .contextMenu {
                     Button { showEditor = true } label: {
                         Label("编辑", systemImage: "square.and.pencil")

@@ -89,7 +89,7 @@ struct MitmView: View {
                     Button { detailSummary = exchange } label: {
                         exchangeRow(exchange)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     .contextMenu {
                         MitmExchangeMenuButtons(summary: exchange, model: menuModel)
                     }
@@ -316,7 +316,7 @@ struct MitmCaptureListView: View {
                             Button { detailSummary = exchange } label: {
                                 httpExchangeRow(exchange)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                             .contextMenu {
                                 MitmExchangeMenuButtons(summary: exchange, model: menuModel)
                             }

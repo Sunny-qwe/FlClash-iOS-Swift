@@ -344,7 +344,7 @@ struct AboutView: View {
                         }
                         .frame(width: 96, height: 96)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     Text("Lumen")
                         .font(.title2.bold())
                     HStack(spacing: 8) {
@@ -388,7 +388,7 @@ struct AboutView: View {
                             .frame(minHeight: 44)
                             .background(ConcordTheme.tonalFill, in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     .disabled(isCheckingUpdate)
                 }
                 .frame(maxWidth: .infinity)

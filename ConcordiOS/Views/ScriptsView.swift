@@ -273,7 +273,7 @@ private struct ScriptRow: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
             Spacer()
             if isUpdating {
                 ProgressView()
@@ -434,7 +434,7 @@ private struct ScriptEditorView: View {
                         .frame(width: 44, height: 44)
                         .background(ConcordTheme.cardBackground, in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
             ToolbarItem(placement: .principal) {

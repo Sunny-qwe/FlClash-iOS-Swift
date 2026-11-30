@@ -108,7 +108,7 @@ struct StringListEditor: View {
                 Image(systemName: "minus.circle")
                     .foregroundStyle(.red)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
         }
     }
 
@@ -201,7 +201,7 @@ struct KeyValueListEditor: View {
                 Image(systemName: "minus.circle")
                     .foregroundStyle(.red)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
         }
     }
 

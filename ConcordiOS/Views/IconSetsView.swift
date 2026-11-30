@@ -423,7 +423,7 @@ struct IconSetsView: View {
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         // B-111/B-115: the chevron pushes the preview
                         // (upstream: tap = preview); the pack name
                         // still selects it (B-110, unchanged).
@@ -432,7 +432,7 @@ struct IconSetsView: View {
                         } label: {
                             UpstreamChevron()
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         .accessibilityLabel("预览 \(pack.name)")
                     }
                 }
@@ -516,7 +516,7 @@ struct IconSetsView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamTintButtonStyle())
                             Spacer()
                             if iconSetStore.syncingIDs.contains(pack.id) {
                                 ProgressView()
@@ -533,7 +533,7 @@ struct IconSetsView: View {
                             } label: {
                                 UpstreamChevron()
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                             .accessibilityLabel("预览 \(pack.name)")
                         }
                         // B-111: no visible ⋯ menu — long-press

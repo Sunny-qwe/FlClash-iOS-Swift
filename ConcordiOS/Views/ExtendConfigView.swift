@@ -95,7 +95,7 @@ struct ExtendConfigView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
 
@@ -160,7 +160,7 @@ struct ExtendConfigView: View {
                                 .font(.system(.footnote, design: .monospaced))
                                 .lineLimit(2)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamTintButtonStyle())
                     }
                     .onDelete { offsets in
                         setDraft { $0.profileRules.remove(atOffsets: offsets) }

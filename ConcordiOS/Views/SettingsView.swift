@@ -210,7 +210,7 @@ struct SettingsView: View {
                         } label: {
                             UpstreamNavRowContent(icon: "wifi", title: "settings.ondemand".l10n)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                     Text("自动运行会在打开应用时启动代理。")
                         .font(.footnote)
@@ -235,7 +235,7 @@ struct SettingsView: View {
                                 subtitle: settingsStore.globalUa.isEmpty ? "common.default".l10n : settingsStore.globalUa
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         UpstreamDivider()
                         UpstreamToggleRow(title: "settings.checkCertificate".l10n, isOn: $settingsStore.checkCertificate)
                     }
@@ -257,7 +257,7 @@ struct SettingsView: View {
                         Button { showPortForm = true } label: {
                             UpstreamNavRowContent(icon: "number", title: "端口", subtitle: "\(settingsStore.mixedPort)")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         UpstreamDivider()
                         UpstreamToggleRow(title: "settings.allowLan".l10n, isOn: $settingsStore.allowLan)
                         UpstreamDivider(leading: 16)
@@ -297,7 +297,7 @@ struct SettingsView: View {
                                 value: settingsStore.externalControllerSecret.isEmpty ? "common.notset".l10n : settingsStore.externalControllerSecret
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         UpstreamDivider()
                         UpstreamToggleRow(title: "settings.auth".l10n, isOn: $settingsStore.authEnabled)
                     }
@@ -401,7 +401,7 @@ struct SettingsView: View {
                         } label: {
                             UpstreamNavRowContent(icon: "list.bullet", title: "Hosts", subtitle: hostsSummary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         UpstreamDivider()
                         // FlClash general.dart:360 _coreItems:
                         // appendSystemDns — append the system DNS
@@ -416,7 +416,7 @@ struct SettingsView: View {
                         } label: {
                             UpstreamNavRowContent(icon: "slider.horizontal.3", title: "settings.addOverride".l10n)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                     OverrideSectionEditorCard(section: .general, scope: .constant(nil))
                         .padding(.top, 16) // 8 (group spacing) + 16 = 24, the page's inter-card gap
@@ -451,14 +451,14 @@ struct SettingsView: View {
                         } label: {
                             UpstreamNavRowContent(icon: "clock", title: "NTP")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         UpstreamDivider()
                         NavigationLink {
                             SnifferSettingsView()
                         } label: {
                             UpstreamNavRowContent(icon: "waveform", title: "settings.sniff".l10n)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                     Text("settings.sniff.hint".l10n)
                         .font(.footnote)
@@ -552,21 +552,21 @@ struct SettingsView: View {
                     } label: {
                         UpstreamNavRowContent(icon: "list.bullet.rectangle", title: "规则")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     UpstreamDivider()
                     NavigationLink {
                         ShortcutsView()
                     } label: {
                         UpstreamNavRowContent(icon: "bolt", title: "快捷指令")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     UpstreamDivider()
                     NavigationLink {
                         MitmCaptureListView()
                     } label: {
                         UpstreamNavRowContent(icon: "eye", title: "MITM 拦截记录")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
             .padding(.horizontal, 16)
@@ -783,7 +783,7 @@ private struct PortFormSheet: View {
                             .frame(width: 44, height: 44)
                             .accessibilityLabel("保存")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(issue != nil)
                 }
             }
@@ -925,7 +925,7 @@ struct ProvidersView: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .contextMenu {
                     providerMenu(provider)
                 }
@@ -1432,7 +1432,7 @@ struct ResourcesView: View {
                                     subtitle: "\(Int(geoAutoUpdateHours)) \("resources.geo.hours".l10n)"
                                 )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                         }
                     }
                     // v0.2.157: the same switch + interval also drives

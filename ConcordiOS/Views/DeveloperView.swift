@@ -274,7 +274,7 @@ struct DeveloperView: View {
             .padding(.vertical, 10)
             .frame(minHeight: 56)
             .contentShape(Rectangle())
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
     }
     /// V-D1: one toast per banner level, like upstream's loop
     /// over BannerLevel.values (developer.dart:33-40). Each toast

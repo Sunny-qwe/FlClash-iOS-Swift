@@ -255,7 +255,7 @@ private struct NodeSourcesEditorView: View {
                                     Spacer()
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                         }
                         Button("应用分组选择") { applyGroupSelection(to: sub) }
                             .disabled(selectedGroupNames.isEmpty)
@@ -280,7 +280,7 @@ private struct NodeSourcesEditorView: View {
                                     .foregroundStyle(.tertiary)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                     Button { showAddSubscription = true } label: {
                         Label("添加订阅（链接）", systemImage: "link")
@@ -687,7 +687,7 @@ private struct NodeSourcesExistingPickerPage: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
         }

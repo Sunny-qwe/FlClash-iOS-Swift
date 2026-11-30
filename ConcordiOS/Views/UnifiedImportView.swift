@@ -199,7 +199,7 @@ struct UnifiedImportView: View {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 Button {
                     if let clip = UIPasteboard.general.string,

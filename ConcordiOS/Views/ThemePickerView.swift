@@ -100,7 +100,7 @@ struct ThemePickerView: View {
                                     .font(.system(size: 17, weight: .semibold))
                                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamTintButtonStyle())
                             .accessibilityLabel("恢复默认颜色")
                         }
                     }
@@ -138,7 +138,7 @@ struct ThemePickerView: View {
                                             .foregroundStyle(themeStore.customAccentHex == nil && themeStore.accent == accent ? Color(.label) : .secondary)
                                     }
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(UpstreamInkButtonStyle())
                             }
                             ForEach(Self.extraPresets, id: \.hex) { preset in
                                 Button {
@@ -162,7 +162,7 @@ struct ThemePickerView: View {
                                             .foregroundStyle(themeStore.customAccentHex == preset.hex ? Color(.label) : .secondary)
                                     }
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(UpstreamInkButtonStyle())
                             }
                             ForEach(themeStore.customColors, id: \.self) { hex in
                                 Button {
@@ -186,7 +186,7 @@ struct ThemePickerView: View {
                                             .foregroundStyle(themeStore.customAccentHex == hex ? Color(.label) : .secondary)
                                     }
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(UpstreamInkButtonStyle())
                                 // Upstream's swatch menu (theme.dart
                                 // _ColorSwatches) has 编辑 + 删除 with a
                                 // confirm dialog; ours keeps the delete
@@ -239,7 +239,7 @@ struct ThemePickerView: View {
                             .frame(minHeight: 56)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                     .background(
                         ConcordTheme.cardBackground,
@@ -446,7 +446,7 @@ struct ThemePickerView: View {
             .frame(minHeight: 56)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 
     /// The scale the Aa preview renders at: the custom scale

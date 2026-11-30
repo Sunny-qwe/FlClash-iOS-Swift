@@ -250,7 +250,7 @@ private struct SniffProtocolRow: View {
             }
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 }
 
@@ -281,7 +281,7 @@ private struct SniffProtocolDetailView: View {
                                     Image(systemName: "minus.circle")
                                         .foregroundStyle(.red)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(UpstreamTintButtonStyle())
                             }
                         }
                         HStack {

@@ -78,7 +78,7 @@ struct RulesView: View {
                                     UpstreamChevron()
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button("详情") {
                                     Task {

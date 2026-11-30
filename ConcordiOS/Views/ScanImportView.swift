@@ -74,7 +74,7 @@ struct ScanImportView: View {
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("关闭")
                     Spacer()
                     PhotosPicker(selection: $albumItem, matching: .images) {
@@ -83,7 +83,7 @@ struct ScanImportView: View {
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("从相册选择")
                 }
                 .padding(.horizontal, 8)

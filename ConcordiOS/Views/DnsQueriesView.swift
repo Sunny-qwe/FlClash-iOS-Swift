@@ -266,7 +266,7 @@ struct DnsQueriesView: View {
                             .frame(width: 36, height: 36)
                             .background(ConcordTheme.cardBackground, in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("关闭")
                     Spacer()
                     HStack(spacing: 8) {
@@ -277,7 +277,7 @@ struct DnsQueriesView: View {
                                 .frame(width: 36, height: 36)
                                 .background(ConcordTheme.cardBackground, in: Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         .accessibilityLabel("清除记录")
                         Menu {
                             Picker("记录", selection: $recordFilter) {
@@ -473,7 +473,7 @@ struct DnsQueriesView: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamTintButtonStyle())
     }
 
     /// Shared formatter for the sheet rows ("2026-11-20 19:16:48"):
@@ -687,7 +687,7 @@ struct DnsQueriesView: View {
                                             in: Capsule()
                                         )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(UpstreamTintButtonStyle())
                             }
                         }
                     }
@@ -755,7 +755,7 @@ struct DnsQueriesView: View {
                                 .padding(.vertical, 4)
                                 .background(ConcordTheme.cardBackground, in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                         }
                     }
                     .padding(.horizontal, 16)
@@ -826,7 +826,7 @@ struct DnsQueriesView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 2)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                             .contextMenu { dnsRowContextMenu(entry) }
                         }
                     }
@@ -889,7 +889,7 @@ private struct DnsErrorRow: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 }
 
@@ -965,7 +965,7 @@ private struct DnsEntryDetailView: View {
                                         }
                                     }
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(UpstreamInkButtonStyle())
                             }
                         }
                     }
@@ -1072,7 +1072,7 @@ private struct DnsRelatedConnectionsView: View {
                         } label: {
                             relatedRow(item.connection, isLive: item.isLive)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                 }
             }
@@ -1157,7 +1157,7 @@ private struct DnsFloatingSearchBar: View {
                         .font(.system(size: 15))
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("清除搜索")
             }
         }

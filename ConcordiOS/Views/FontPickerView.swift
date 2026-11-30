@@ -50,7 +50,7 @@ struct FontPickerView: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
             } footer: {
                 Text("默认使用 iOS 系统字体。")
                     .font(.footnote)
@@ -72,7 +72,7 @@ struct FontPickerView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             } header: {
                 Text("已安装字体")

@@ -164,7 +164,7 @@ struct CustomProxiesView: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     // v0.2.189 (G36): copy the node's share link —
                     // the core encodes it as its standard URI
                     // (ss://, vmess://, …).
@@ -249,7 +249,7 @@ struct CustomProxiesView: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
                 .onDelete { offsets in
                     // Offsets are positions in the visible
@@ -286,7 +286,7 @@ struct CustomProxiesView: View {
                             .frame(width: 44, height: 44)
                             .accessibilityLabel("删除所选")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     UpstreamBarButton(systemName: "checkmark.square", label: "全选") {

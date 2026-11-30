@@ -82,7 +82,7 @@ struct LogsView: View {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamTintButtonStyle())
                         }
                         .font(.footnote)
                         .padding(.horizontal, 10)
@@ -492,7 +492,7 @@ struct LogsView: View {
                     .background(levelColor(entry.level).opacity(0.15), in: Capsule())
                     .foregroundStyle(levelColor(entry.level))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
             // v0.2.128 item 4: the body takes its ideal height, so
             // the List cannot compress a multi-line row into a
             // single-line cell (the overlap in video 1). The width

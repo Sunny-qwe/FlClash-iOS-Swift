@@ -285,7 +285,7 @@ struct FiltersView: View {
                 Image(systemName: selectedNamed.contains(filter.id) ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(selectedNamed.contains(filter.id) ? ConcordTheme.accent : .secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
             Button {
                 if !selectedNamed.isEmpty {
                     if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
@@ -306,7 +306,7 @@ struct FiltersView: View {
                     Spacer()
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
         }
         .onLongPressGesture {
             if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
@@ -344,7 +344,7 @@ struct FiltersView: View {
                                     .lineLimit(1)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                 }
             }
@@ -463,10 +463,10 @@ private struct NamedFilterFormView: View {
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     Spacer()
                     Button("保存") { Task { await save() } }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         .foregroundStyle(ConcordTheme.accent)
                         .disabled(isChecking || filter.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter.regex.isEmpty)
                 }

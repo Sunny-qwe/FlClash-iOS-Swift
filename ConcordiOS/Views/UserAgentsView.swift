@@ -219,7 +219,7 @@ struct UserAgentsView: View {
                         .lineLimit(2)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
             Spacer()
             if !value.isEmpty {
                 // B-103: a visible pencil edit button (upstream
@@ -232,7 +232,7 @@ struct UserAgentsView: View {
                     Image(systemName: "pencil")
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("编辑 \(label)")
             }
         }

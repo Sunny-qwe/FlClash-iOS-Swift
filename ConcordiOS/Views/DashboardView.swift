@@ -1013,7 +1013,7 @@ struct DashboardView: View {
                         .frame(width: 44, height: 44)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
             .accessibilityLabel(isEditingDashboard ? "dashboard.edit.done".l10n : "dashboard.edit.editCards".l10n)
         }
     }
@@ -1057,13 +1057,13 @@ struct DashboardView: View {
                         Image(systemName: "chevron.up")
                             .font(.footnote.weight(.semibold))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(orderedCards.first == id)
                     Button { moveCard(id, by: 1) } label: {
                         Image(systemName: "chevron.down")
                             .font(.footnote.weight(.semibold))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(orderedCards.last == id)
                 }
             }
@@ -1178,7 +1178,7 @@ struct DashboardView: View {
         Button { showTrafficDetail = true } label: {
             TrafficCardContent(bigNumberSize: bigNumberSize)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
         .concordCard()
     }
 
@@ -1219,7 +1219,7 @@ struct DashboardView: View {
                             )
                             .foregroundStyle(selected ? .white : Color(.label))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                 }
                 .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 26))
@@ -1363,7 +1363,7 @@ struct DashboardView: View {
                                 .font(.footnote)
                                 .foregroundStyle(Color(.label))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamTintButtonStyle())
                         .accessibilityLabel("dashboard.profile.updateSubscription".l10n)
                     }
                 }
@@ -1372,7 +1372,7 @@ struct DashboardView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
             }
             HStack(spacing: 8) {
                 Text(profileStore.activeProfile?.name ?? "dashboard.profile.noSelection".l10n)
@@ -1389,7 +1389,7 @@ struct DashboardView: View {
                             .font(.footnote)
                             .foregroundStyle(Color(.label))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("dashboard.profile.switchSubscription".l10n)
                 }
             }
@@ -1504,7 +1504,7 @@ struct DashboardView: View {
                 }
                 .foregroundStyle(Color(.label))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
             if proxyStore.nonHiddenGroups.isEmpty {
                 groupsEmptyView
             } else {
@@ -1714,7 +1714,7 @@ private struct TotalRequestStatCell: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 }
 
@@ -1743,7 +1743,7 @@ private struct LiveConnectionsStatCell: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 }
 
@@ -1778,7 +1778,7 @@ private struct DnsQueriesStatCell: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 }
 
@@ -2025,7 +2025,7 @@ private struct CloverBadge: View {
             }
             .frame(width: 48, height: 48)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
         .accessibilityLabel("dashboard.outbound.recheckIp".l10n)
         .onChange(of: checking) { _, isChecking in
             if isChecking {
@@ -2162,7 +2162,7 @@ private struct DashboardServiceFaultsBadge: View {
                 .background(Color.red.opacity(0.14), in: Capsule())
                 .foregroundStyle(.red)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
             .accessibilityLabel("dashboard.services.faults".l10n)
             .alert("dashboard.services.faults".l10n, isPresented: $showFaultsAlert) {
                 Button("common.okay".l10n, role: .cancel) {}
@@ -2298,7 +2298,7 @@ private struct DashboardLiveStatusPill: View {
                     .frame(width: 32, height: 32)
                     .background(ConcordTheme.successContainer, in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
             .accessibilityLabel("实时状态")
             .sheet(isPresented: $showDeck) { deckSheet }
         } else if let top = topStatus {
@@ -2322,7 +2322,7 @@ private struct DashboardLiveStatusPill: View {
                 .background(top.tint.opacity(0.14), in: Capsule())
                 .foregroundStyle(top.tint)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
             .accessibilityLabel("实时状态")
             .sheet(isPresented: $showDeck) { deckSheet }
         }
@@ -2979,7 +2979,7 @@ private struct StatusCardView: View {
                             } label: {
                                 StatusIpSlotView()
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                             .disabled(dashboardDisplayIp(coreIp: trafficStore.outboundIp) == nil)
                             Spacer().frame(height: 4)
                             chipsSlot
@@ -3020,7 +3020,7 @@ private struct StatusCardView: View {
                     }
                     .frame(width: playButtonSize, height: playButtonSize)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 // v0.2.146 (D-9): the start is gated on having a
                 // profile (MuYu _StartToggle enabled: hasProfile)
                 // — proxyStore.toggle() does NOT no-op without one,
@@ -3405,7 +3405,7 @@ private struct IntranetIpCardView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .disabled(copyText == nil)
             }
             if let ip = localIp {
@@ -3524,7 +3524,7 @@ private struct ServicesCardView: View {
                     }
                     .foregroundStyle(Color(.label))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
@@ -3735,7 +3735,7 @@ private struct MemoryCardView: View {
             // transparent part of the card register too.
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
         .concordCard()
         .task {
             await refreshMemorySnapshot()

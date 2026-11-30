@@ -678,7 +678,7 @@ struct ProxiesView: View {
                                 Image(systemName: "xmark")
                                     .font(.caption2)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamTintButtonStyle())
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -722,7 +722,7 @@ struct ProxiesView: View {
                                 .frame(width: 36, height: 36)
                                 .background(ConcordTheme.cardBackground, in: Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamTintButtonStyle())
                         .accessibilityLabel("common.close".l10n)
                     }
                     ToolbarItem(placement: .principal) {
@@ -741,7 +741,7 @@ struct ProxiesView: View {
                                 .frame(width: 36, height: 36)
                                 .background(ConcordTheme.cardBackground, in: Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamTintButtonStyle())
                         .accessibilityLabel("common.search".l10n)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
@@ -957,7 +957,7 @@ struct ProxiesView: View {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("proxies.search.clear".l10n)
                 }
                 Button {
@@ -967,7 +967,7 @@ struct ProxiesView: View {
                     Text("common.cancel".l10n)
                         .font(.subheadline)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -1019,7 +1019,7 @@ struct ProxiesView: View {
                     .imageScale(.medium)
                     .frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
             .accessibilityLabel("common.search".l10n)
             // MuYu _buildPrimaryAction: the bolt is always present.
             // Tab style tests the current group (FlClash
@@ -1057,7 +1057,7 @@ struct ProxiesView: View {
                     .frame(width: 44, height: 44)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamTintButtonStyle())
         .disabled(proxyStore.displayGroups.isEmpty || testing)
         .accessibilityLabel("proxies.testAll".l10n)
     }
@@ -1084,7 +1084,7 @@ struct ProxiesView: View {
             .frame(width: 36, height: 36)
             .background(ConcordTheme.cardBackground, in: Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamTintButtonStyle())
         .disabled(proxyStore.displayGroups.isEmpty || testing)
         .accessibilityLabel("proxies.testAll".l10n)
     }
@@ -1131,7 +1131,7 @@ struct ProxiesView: View {
                 .frame(width: 44, height: 44)
                 .background(ConcordTheme.cardBackground, in: Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamTintButtonStyle())
         .accessibilityLabel("common.more".l10n)
     }
 
@@ -1158,7 +1158,7 @@ struct ProxiesView: View {
                     .frame(width: 44, height: 44)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamTintButtonStyle())
         .disabled(group == nil || testing)
         .accessibilityLabel("proxies.testSpeed".l10n)
     }
@@ -1236,7 +1236,7 @@ struct ProxiesView: View {
                         .padding(.vertical, 12)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     Divider()
                         .padding(.vertical, 4)
                     submenuOptions(for: section)
@@ -1263,7 +1263,7 @@ struct ProxiesView: View {
                             .padding(.vertical, 12)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         .disabled(!canScrollToSelected)
                         Divider()
                             .padding(.vertical, 4)
@@ -1319,7 +1319,7 @@ struct ProxiesView: View {
                         .padding(.vertical, 12)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
             // v0.2.74: maxWidth 200 (was 280) — the menu expanded
@@ -1411,7 +1411,7 @@ struct ProxiesView: View {
                 .padding(.vertical, 12)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
         }
 
         private func menuOptionRow(label: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -1431,7 +1431,7 @@ struct ProxiesView: View {
                 .padding(.vertical, 12)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
         }
     }
 
@@ -1496,7 +1496,7 @@ struct ProxiesView: View {
                                     .padding(.vertical, 8)
                                     .background(selectedVisibleGroup?.id == group.id ? ConcordTheme.accent : ConcordTheme.softFill, in: Capsule())
                                     .foregroundStyle(selectedVisibleGroup?.id == group.id ? .white : .secondary)
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(UpstreamTintButtonStyle())
                                 }
                             }
                             .padding(.horizontal)
@@ -1526,7 +1526,7 @@ struct ProxiesView: View {
                                 .imageScale(.medium)
                                 .frame(width: 44, height: 44)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamTintButtonStyle())
                         .accessibilityLabel("proxies.allGroups".l10n)
                         .background(ConcordTheme.cardBackground, in: Circle())
                         .popover(isPresented: $showGroupPicker, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
@@ -1612,7 +1612,7 @@ struct ProxiesView: View {
                         .padding(.vertical, 12)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
         }
@@ -1839,7 +1839,7 @@ struct ProxiesView: View {
                     .background(selected ? ConcordTheme.accent : ConcordTheme.cardBackground, in: Capsule())
                     .foregroundStyle(selected ? .white : .secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
             }
         }
         .padding(.horizontal, 16)
@@ -2581,7 +2581,7 @@ private struct IconGroupCard: View {
             Button(action: { tapAction() }) {
                 cardContent(m: m)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
         }
     }
 
@@ -2611,7 +2611,7 @@ private struct IconGroupCard: View {
                         // glyphs collapse the card.
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
             } else {
                 nameRow(m: m)
             }
@@ -2727,7 +2727,7 @@ private struct IconGroupCard: View {
                             .font(.system(size: 14))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("proxies.search.clear".l10n)
                 }
                 .padding(.horizontal, 8)
@@ -2741,7 +2741,7 @@ private struct IconGroupCard: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("proxies.search.thisGroup".l10n)
             }
         }
@@ -2786,7 +2786,7 @@ private struct IconGroupCard: View {
             .padding(.vertical, 2)
             .background(color.opacity(0.15), in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
         .disabled(testing)
     }
 }
@@ -2893,7 +2893,7 @@ private struct ListGroupHeader: View {
                         leftContent
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     // The middle gap collapses too (v0.2.123: the
                     // whole header used to be one Button, and the
                     // old split left the centre dead). It cannot be
@@ -2915,7 +2915,7 @@ private struct ListGroupHeader: View {
                     .padding(6)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
             }
         }
         .background(
@@ -2999,14 +2999,14 @@ private struct ListGroupHeader: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.primary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("proxies.scrollToSelected".l10n)
                 Button(action: onTestAll) {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.primary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("proxies.testGroup".l10n)
                 groupSearchControl
             }
@@ -3020,7 +3020,7 @@ private struct ListGroupHeader: View {
                     .frame(width: 36, height: 36)
                     .background(Color(.systemGray4), in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
             .accessibilityLabel("proxies.collapse".l10n)
         }
     }
@@ -3051,7 +3051,7 @@ private struct ListGroupHeader: View {
                             .font(.system(size: 14))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("proxies.search.clear".l10n)
                 }
                 .padding(.horizontal, 8)
@@ -3065,7 +3065,7 @@ private struct ListGroupHeader: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("proxies.search.thisGroup".l10n)
             }
         }
@@ -3265,7 +3265,7 @@ private struct ProxyNodeCard: View, Equatable {
                     Button(action: onTest) {
                         DelayText(latencyMs: latencyMs, testing: testing, queued: queued)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             } else {
                 HStack {
@@ -3277,7 +3277,7 @@ private struct ProxyNodeCard: View, Equatable {
                     Button(action: onTest) {
                         DelayText(latencyMs: latencyMs, testing: testing, queued: queued)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
         }

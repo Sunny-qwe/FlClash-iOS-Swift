@@ -238,7 +238,7 @@ private struct SheetActionButton: View {
                     .contentShape(Circle())
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
         .disabled(disabled)
         .opacity(disabled ? 0.4 : 1)
         .accessibilityLabel(label)
@@ -344,7 +344,7 @@ struct DashboardBottomSheet<Content: View, Actions: View>: View {
                             .frame(width: 36, height: 36)
                             .background(ConcordTheme.cardBackground, in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("关闭")
                     Spacer()
                     if singleAction {
@@ -621,7 +621,7 @@ struct ServiceStatusSheet: View {
                             Text(ip)
                                 .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamTintButtonStyle())
                     } else {
                         Text(nodeLine(for: service))
                             .lineLimit(1)
@@ -1193,7 +1193,7 @@ struct ProfileDetailSheet: View {
                                     .background(ConcordTheme.cardBackground, in: Circle())
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamTintButtonStyle())
                         .disabled(isRefreshing || isSyncingProviders)
                         .opacity(isRefreshing || isSyncingProviders ? 0.4 : 1)
                         .accessibilityLabel("更新全部提供方")
@@ -1702,7 +1702,7 @@ private struct PillSegmentedControl: View {
                         .padding(.vertical, 8)
                         .background(selection == index ? ConcordTheme.accent : Color.clear, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
             }
         }
         .padding(4)
@@ -1828,7 +1828,7 @@ struct TrafficStatsSheet: View {
                     .foregroundStyle(offset >= range.maxOffset ? Color.gray : ConcordTheme.accent)
                     .frame(width: 40, height: 40)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
             .disabled(offset >= range.maxOffset)
             .opacity(offset >= range.maxOffset ? 0.3 : 1)
             .accessibilityLabel("上一范围")
@@ -1842,7 +1842,7 @@ struct TrafficStatsSheet: View {
                     .foregroundStyle(Color.gray)
                     .frame(width: 40, height: 40)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
             .disabled(offset == 0)
             .opacity(offset == 0 ? 0.3 : 1)
             .accessibilityLabel("下一范围")
@@ -2247,7 +2247,7 @@ struct MemoryDetailSheet: View {
                         .frame(width: 34, height: 34)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
                 .disabled(isReleasing || coreBytes == nil || !canRelease)
                 .opacity(isReleasing || coreBytes == nil || !canRelease ? 0.4 : 1)
                 .accessibilityLabel("释放核心内存")

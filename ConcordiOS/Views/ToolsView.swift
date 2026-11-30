@@ -264,7 +264,7 @@ private struct ToolGlyphRow<Icon: View>: View {
             .frame(minHeight: 56)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 }
 

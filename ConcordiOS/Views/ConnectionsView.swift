@@ -212,7 +212,7 @@ struct ConnectionsView: View {
                             .frame(width: 36, height: 36)
                             .background(ConcordTheme.cardBackground, in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("关闭")
                     Spacer()
                     HStack(spacing: 8) {
@@ -224,7 +224,7 @@ struct ConnectionsView: View {
                                     .frame(width: 36, height: 36)
                                     .background(ConcordTheme.cardBackground, in: Circle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                             .accessibilityLabel("关闭全部活动连接")
                             .disabled(connectionStore.connections.isEmpty)
                         }
@@ -572,7 +572,7 @@ struct ConnectionsView: View {
                             Button { httpDetail = exchange } label: {
                                 httpExchangeRow(exchange)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                             .listRowBackground(ConcordTheme.cardBackground)
                         }
                         if mitmStore.queryNext != nil {
@@ -615,7 +615,7 @@ struct ConnectionsView: View {
                                     in: Capsule()
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamTintButtonStyle())
                     }
                 }
             }
@@ -909,7 +909,7 @@ struct ConnectionsView: View {
                 Image(systemName: "xmark.circle.fill")
                     .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
         }
         .font(.footnote)
         .padding(.horizontal, 10)
@@ -966,7 +966,7 @@ struct ConnectionsView: View {
                     in: Capsule()
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamTintButtonStyle())
     }
 
     /// Thousands-grouped count (upstream `_grouped`).
@@ -1041,7 +1041,7 @@ struct ConnectionsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
         .contextMenu { rowContextMenu(connection, isLive: isLive) }
     }
 
@@ -1318,7 +1318,7 @@ private struct ConnectionConditionEditor: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                         }
                     }
                 }
@@ -1506,7 +1506,7 @@ struct ConnectionDetailView: View {
                         .font(.title3)
                         .foregroundStyle(.red)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("断开连接")
             }
             // v0.2.192 (C-12): the ⋯ menu lives in the sheet's
@@ -1999,7 +1999,7 @@ private struct ConnectionFloatingSearchBar: View {
                         .font(.system(size: 15))
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("清除搜索")
             }
         }

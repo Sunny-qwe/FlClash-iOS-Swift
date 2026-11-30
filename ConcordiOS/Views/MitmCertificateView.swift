@@ -518,7 +518,7 @@ private struct HostnameRowView: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
             .accessibilityLabel(isSelected ? "取消选择 \(hostnames[index])" : "选择 \(hostnames[index])")
         } else {
             Button(action: { onEdit?() }) {
@@ -539,7 +539,7 @@ private struct HostnameRowView: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamInkButtonStyle())
             .contextMenu {
                 Button {
                     onSelectMode?()
@@ -694,7 +694,7 @@ struct MitmOptionsView: View {
                 Button("检测信任状态") {
                     Task { await checkTrust() }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
                 .foregroundStyle(Color(.label))
                 .disabled(isCheckingTrust || !settingsStore.mitmAvailable || settingsStore.mitmCertificate == nil)
             )
@@ -723,7 +723,7 @@ struct MitmOptionsView: View {
                             .foregroundStyle(ConcordTheme.onSurfaceVariant)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
                 .disabled(!settingsStore.mitmAvailable)
             )
             UpstreamDivider(leading: 16)
@@ -746,7 +746,7 @@ struct MitmOptionsView: View {
                 Button(isRestartingVpn ? "重启中…" : "重启隧道") {
                     Task { await restartVpn() }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
                 .foregroundStyle(Color(.label))
                 .disabled(isRestartingVpn)
             )
@@ -855,7 +855,7 @@ struct MitmOptionsView: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     .contextMenu {
                         Button {
                             showCertificateDetail = true
@@ -907,7 +907,7 @@ struct MitmOptionsView: View {
                                 .foregroundStyle(Color(.label))
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     .disabled(isInstallingProfile)
                 )
                 if isInstallingProfile {
@@ -949,7 +949,7 @@ struct MitmOptionsView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     .foregroundStyle(Color(.label))
                 )
             }
@@ -962,7 +962,7 @@ struct MitmOptionsView: View {
                 Button("重新生成证书", role: .destructive) {
                     showRegenerateConfirm = true
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
                 .foregroundStyle(Color.red)
                 .disabled(!settingsStore.mitmAvailable || settingsStore.mitmCertificate == nil)
                 .alert("重新生成证书吗？", isPresented: $showRegenerateConfirm) {

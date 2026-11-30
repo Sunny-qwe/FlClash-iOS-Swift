@@ -117,7 +117,7 @@ struct OnDemandView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                         Spacer()
                     }
                     // B-54: no visible ⋯ menu, no swipe actions —
@@ -244,12 +244,12 @@ struct OnDemandView: View {
                     Image(systemName: "trash")
                         .foregroundStyle(.red)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .disabled(selectedSSIDs.isEmpty)
                 Button(selectedSSIDs.count == store.excludedSSIDs.count ? "取消全选" : "全选") {
                     toggleSelectAllSSIDs()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
                 .font(.subheadline)
             } else {
                 Button {
@@ -258,7 +258,7 @@ struct OnDemandView: View {
                     Image(systemName: "plus.circle")
                         .foregroundStyle(ConcordTheme.accent)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("添加 SSID")
             }
         }

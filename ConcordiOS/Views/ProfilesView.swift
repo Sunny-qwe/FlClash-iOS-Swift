@@ -624,7 +624,7 @@ struct ProfilesView: View {
             .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: ConcordTheme.cardRadius))
             .shadow(color: ConcordTheme.cardShadow, radius: 6, x: 0, y: 2)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamTintButtonStyle())
         .disabled(activatingSubscriptionID != nil)
         .contextMenu {
             Button { navPath.append(.customSubscription(sub.id)) } label: {
@@ -712,7 +712,7 @@ struct ProfilesView: View {
             .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: ConcordTheme.cardRadius))
             .shadow(color: ConcordTheme.cardShadow, radius: 6, x: 0, y: 2)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
         .contextMenu {
             if !updatingIDs.contains(profile.id) && !isUpdatingAll {
                 Button { navPath.append(.edit(profile.id)) } label: {
@@ -1488,7 +1488,7 @@ struct ProfilePreviewView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
             }
         }
         .font(.footnote.weight(.semibold))

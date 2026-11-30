@@ -105,7 +105,7 @@ struct HostsView: View {
                             .padding(.vertical, 10)
                             .frame(minHeight: 56)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                     if hosts.contains(where: { !Self.isValidIP($0.ip) }) {
                         if !hosts.isEmpty { UpstreamDivider(leading: 16) }

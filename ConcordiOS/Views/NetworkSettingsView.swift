@@ -105,7 +105,7 @@ struct NetworkSettingsView: View {
                                 UpstreamChevron()
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                     UpstreamDivider(leading: 16)
                     UpstreamSettingRow(title: "拥塞控制") {
@@ -144,7 +144,7 @@ struct NetworkSettingsView: View {
                     } label: {
                         UpstreamNavRowContent(icon: "list.bullet", title: "路由地址", value: "\(routeAddresses.count) 条")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     UpstreamDivider(leading: 16)
                     NavigationLink {
                         NetworkRouteListPage(
@@ -161,7 +161,7 @@ struct NetworkSettingsView: View {
                     } label: {
                         UpstreamNavRowContent(icon: "list.bullet", title: "排除路由地址", value: "\(settingsStore.routeExcludeAddress.count) 条")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
                 UpstreamCardSection(header: "TUN 基础") {
                     UpstreamSettingRow(title: "启用 TUN") {
@@ -266,7 +266,7 @@ struct NetworkSettingsView: View {
                     } label: {
                         UpstreamNavRowContent(icon: "slider.horizontal.3", title: "TUN 覆盖（拥塞控制、路由、劫持…）")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
                 UpstreamCardSection(header: "系统隧道网络") {
                     UpstreamSettingRow(title: "包含所有网络") {
@@ -429,7 +429,7 @@ private struct NetworkRouteListPage: View {
                         .font(.system(.body, design: .monospaced))
                         .foregroundStyle(Color(.label))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
             }
             .onDelete { offsets in
                 items.remove(atOffsets: offsets)
@@ -579,7 +579,7 @@ struct BypassDomainEditorView: View {
                         Image(systemName: "minus.circle")
                             .foregroundStyle(.red)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)

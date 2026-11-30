@@ -126,7 +126,7 @@ struct ScriptNotificationBannerHost: View {
                     .foregroundStyle(Color(.tertiaryLabel))
                     .frame(width: 24, height: 24)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(UpstreamTintButtonStyle())
         }
         .padding(12)
         .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))

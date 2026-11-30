@@ -127,7 +127,7 @@ struct BackupView: View {
                                 .padding(.vertical, 10)
                                 .frame(minHeight: 44)
                                 .background(ConcordTheme.tonalFill, in: Capsule())
-                                .buttonStyle(.plain)
+                                .buttonStyle(UpstreamInkButtonStyle())
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
@@ -190,7 +190,7 @@ struct BackupView: View {
                                 .padding(.vertical, 10)
                                 .frame(minHeight: 44)
                                 .background(ConcordTheme.tonalFill, in: Capsule())
-                                .buttonStyle(.plain)
+                                .buttonStyle(UpstreamInkButtonStyle())
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
@@ -406,7 +406,7 @@ struct BackupView: View {
             .frame(minHeight: 56)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 
     /// v0.2.186: the picked backup file, read through

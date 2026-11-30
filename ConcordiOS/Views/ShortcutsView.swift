@@ -105,7 +105,7 @@ struct ShortcutsView: View {
                             .padding(.vertical, 10)
                             .frame(minHeight: 56)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                 }
             }

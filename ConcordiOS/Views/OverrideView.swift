@@ -96,7 +96,7 @@ struct OverrideView: View {
                                 value: "\(store.state(scope: scope, section: section).count) 项已启用"
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                 }
                 // B-131: no YAML preview section (upstream
@@ -813,7 +813,7 @@ struct OverrideSectionEditorCard: View {
                     .padding(.vertical, 10)
                     .frame(minHeight: 56)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamInkButtonStyle())
                 .disabled(remainingSpecs.isEmpty)
             }
         }
@@ -998,7 +998,7 @@ private struct OverrideAddSheet: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
             .navigationTitle("添加\(section.label)覆盖项")
@@ -1038,7 +1038,7 @@ private struct OverrideKeyRow: View {
                     Image(systemName: "minus.circle")
                         .foregroundStyle(.red)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(UpstreamTintButtonStyle())
                 Text(spec.label)
                 if spec.kind != .sniff {
                     Spacer()
@@ -1324,7 +1324,7 @@ private struct OverrideNumberListPage: View {
                                 Image(systemName: "minus.circle")
                                     .foregroundStyle(.red)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamTintButtonStyle())
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)

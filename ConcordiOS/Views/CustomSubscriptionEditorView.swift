@@ -373,7 +373,7 @@ struct CustomSubscriptionEditorView: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
                 .onDelete { offsets in
                     var copy = sub
@@ -402,7 +402,7 @@ struct CustomSubscriptionEditorView: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
                 .onDelete { offsets in
                     var copy = sub
@@ -428,7 +428,7 @@ struct CustomSubscriptionEditorView: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
                 .onDelete { offsets in
                     requestDeleteProviders(kind: "proxy", providers: offsets.map { sub.proxyProviders[$0] })
@@ -452,7 +452,7 @@ struct CustomSubscriptionEditorView: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
                 .onDelete { offsets in
                     requestDeleteProviders(kind: "rule", providers: offsets.map { sub.ruleProviders[$0] })
@@ -482,7 +482,7 @@ struct CustomSubscriptionEditorView: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                     .swipeActions(edge: .trailing) {
                         Button("复制一份") {
                             var copy = sub
@@ -2094,7 +2094,7 @@ private struct CustomProviderPickerView: View {
                                 .lineLimit(1)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
         }
@@ -2309,7 +2309,7 @@ private struct CustomSniffProtocolRow: View {
                         Image(systemName: "minus.circle")
                             .foregroundStyle(.red)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
             HStack {
