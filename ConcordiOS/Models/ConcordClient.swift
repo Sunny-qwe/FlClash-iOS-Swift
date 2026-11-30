@@ -315,18 +315,25 @@ struct ConcordConfigPatchParams: Encodable {
     /// case conversion) — so configPatch repairs this object
     /// to camelCase, like unifiedDelay. nil = leave unchanged.
     var externalControllerCors: ControllerCorsPatch?
-}
 
-/// CORS for the external controller (v0.2.189, G32). ON =
-/// allowOrigins ["*"] + allowPrivateNetwork true; OFF =
-/// allowOrigins [] + allowPrivateNetwork false (upstream
-/// FlClash general.dart:303 external-controller-cors switch).
-struct ControllerCorsPatch: Encodable {
-    var allowOrigins: [String]
-    var allowPrivateNetwork: Bool
+    /// CORS for the external controller (v0.2.189, G32). ON =
+    /// allowOrigins ["*"] + allowPrivateNetwork true; OFF =
+    /// allowOrigins [] + allowPrivateNetwork false (upstream
+    /// FlClash general.dart:303 external-controller-cors
+    /// switch). Nested (not file-scope): the CI step
+    /// tools/test_unified_delay.py extracts ONLY the
+    /// ConcordConfigPatchParams block and compiles it
+    /// standalone — a file-scope helper type is out of scope
+    /// there and breaks the build (CI round 1, run
+    /// 46338801045: "cannot find type 'ControllerCorsPatch'
+    /// in scope").
+    struct ControllerCorsPatch: Encodable {
+        var allowOrigins: [String]
+        var allowPrivateNetwork: Bool
 
-    static let on = ControllerCorsPatch(allowOrigins: ["*"], allowPrivateNetwork: true)
-    static let off = ControllerCorsPatch(allowOrigins: [], allowPrivateNetwork: false)
+        static let on = ControllerCorsPatch(allowOrigins: ["*"], allowPrivateNetwork: true)
+        static let off = ControllerCorsPatch(allowOrigins: [], allowPrivateNetwork: false)
+    }
 }
 
 struct ConcordGeneralState: Codable {
