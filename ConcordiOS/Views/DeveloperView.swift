@@ -34,9 +34,14 @@ struct DeveloperView: View {
     /// (upstream developer.dart loops BannerLevel.values). The
     /// levels come from prism_ui, which is absent from both
     /// reference checkouts, so the four conventional levels are
-    /// used; they auto-dismiss after 4 s.
-    @State private var testBanners: [DevBanner] = []
-    @State private var bannerTask: Task<Void, Never>?
+    /// used.
+    /// v0.2.192 (Dv6): the test shows each level as a transient
+    /// top TOAST (upstream dialogs.showBanner), one at a time —
+    /// the same toast shape AboutView uses for the developer-mode
+    /// notice (top overlay card, auto-hide). The old in-page
+    /// "消息测试" card section is gone.
+    @State private var toastBanner: DevBanner?
+    @State private var toastBannerToken = 0
     @State private var isDownloadTesting = false
 
     private var version: String {
@@ -46,41 +51,17 @@ struct DeveloperView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 12) {
-                    UpstreamCardSection(header: "开发者模式") {
-                        devToggleRow("开发者模式", isOn: $settingsStore.developerMode)
-                            .onChange(of: settingsStore.developerMode) { _, _ in
-                                settingsStore.save()
-                            }
-                    }
-                    Text("开启后工具页显示本页入口；关闭后本页从工具页消失。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                }
-                if !testBanners.isEmpty {
-                    UpstreamCardSection(header: "消息测试") {
-                        ForEach(Array(testBanners.enumerated()), id: \.element.id) { index, banner in
-                            HStack(spacing: 16) {
-                                Image(systemName: banner.level.icon)
-                                    .font(.system(size: 22, weight: .regular))
-                                    .foregroundStyle(banner.level.color)
-                                    .frame(width: 24, height: 24)
-                                Text("\(banner.level.rawValue)：这是一条开发者测试消息")
-                                    .font(.body)
-                                    .foregroundStyle(Color(.label))
-                                Spacer()
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .frame(minHeight: 56)
-                            if index < testBanners.count - 1 {
-                                UpstreamDivider(leading: 16)
-                            }
+                // v0.2.192 (Dv2): upstream developer.dart:108-134
+                // — two sections: an untitled toggle section, then
+                // one "选项" section. No header, no explanation
+                // text on the toggle.
+                UpstreamCardSection(header: nil) {
+                    devToggleRow("开发者模式", isOn: $settingsStore.developerMode)
+                        .onChange(of: settingsStore.developerMode) { _, _ in
+                            settingsStore.save()
                         }
-                    }
                 }
-                UpstreamCardSection(header: "测试") {
+                UpstreamCardSection(header: "选项") {
                     devButtonRow("消息测试") {
                         runMessageTest()
                     }
@@ -140,6 +121,18 @@ struct DeveloperView: View {
                             }
                         }
                     }
+                    // v0.2.192 (Dv2): the data rows belong to the
+                    // same upstream "选项" section (developer.dart
+                    // :108-134), in upstream order — 清除全部数据
+                    // then 清理缓存 — directly after the test rows.
+                    UpstreamDivider(leading: 16)
+                    devButtonRow("清除全部数据", role: .destructive) {
+                        showingClearConfirm = true
+                    }
+                    UpstreamDivider(leading: 16)
+                    devButtonRow("清理缓存") {
+                        Task { await pruneCache() }
+                    }
                 }
                 // v0.2.153: the MITM memory-pressure control is back
                 // (cut in v0.2.141 with the Settings developer
@@ -183,23 +176,18 @@ struct DeveloperView: View {
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                 }
-                // Upstream order (developer.dart:20-100): 清除全部数据
-                // before 清理缓存.
-                VStack(alignment: .leading, spacing: 12) {
-                    UpstreamCardSection(header: "数据") {
-                        devButtonRow("清除全部数据", role: .destructive) {
-                            showingClearConfirm = true
-                        }
-                        UpstreamDivider(leading: 16)
-                        devButtonRow("清理缓存") {
-                            Task { await pruneCache() }
-                        }
-                    }
-                    Text("将删除所有配置、设置和本地数据，随后关闭应用。重新打开即可从头开始。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                }
+                // v0.2.192 (Dv2): the 数据 rows moved up into the
+                // "选项" section above, so this VStack is gone;
+                // the MITM pressure section (ours-only, Dv5) now
+                // follows the options card instead of sitting
+                // between the test and data rows. The old 数据
+                // footnote is kept here, with the rows it
+                // describes: clearing all data deletes everything
+                // and then exits the app.
+                Text("清除全部数据将删除所有配置、设置和本地数据，随后关闭应用。重新打开即可从头开始。")
+                    .font(.footnote)
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    .padding(.horizontal, 16)
                 if let message {
                     Text(message)
                         .font(.footnote)
@@ -213,6 +201,26 @@ struct DeveloperView: View {
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
+        // v0.2.192 (Dv6): the message-test toast — same transient
+        // top toast as AboutView's developer-mode notice (icon +
+        // text on a card, auto-hidden by runMessageTest).
+        .overlay(alignment: .top) {
+            if let banner = toastBanner {
+                HStack(spacing: 8) {
+                    Image(systemName: banner.level.icon)
+                        .foregroundStyle(banner.level.color)
+                    Text("\(banner.level.rawValue)：这是一条开发者测试消息")
+                        .font(.footnote)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
+                .shadow(radius: 8)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: toastBanner?.id)
         .upstreamNavBar(title: "开发者模式")
         .onAppear { pressureSelection = settingsStore.pressureLevel }
         .alert("确定要让核心崩溃吗？", isPresented: $showCrashConfirm) {
@@ -268,15 +276,21 @@ struct DeveloperView: View {
             .contentShape(Rectangle())
             .buttonStyle(.plain)
     }
-    /// V-D1: one banner per banner level, like upstream's loop
-    /// over BannerLevel.values.
+    /// V-D1: one toast per banner level, like upstream's loop
+    /// over BannerLevel.values (developer.dart:33-40). Each toast
+    /// shows ~1 s; a re-tap supersedes the running sequence via
+    /// the token, so a stale hide can never clear a newer toast.
     private func runMessageTest() {
-        testBanners = DevBannerLevel.allCases.map { DevBanner(level: $0) }
-        bannerTask?.cancel()
-        bannerTask = Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            testBanners = []
+        toastBannerToken += 1
+        let token = toastBannerToken
+        Task {
+            for level in DevBannerLevel.allCases {
+                guard token == toastBannerToken else { return }
+                toastBanner = DevBanner(level: level)
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard token == toastBannerToken else { return }
+            toastBanner = nil
         }
     }
 

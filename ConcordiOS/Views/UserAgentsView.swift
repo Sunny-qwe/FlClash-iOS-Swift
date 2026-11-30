@@ -24,6 +24,10 @@ struct UserAgentsView: View {
     /// sheet): the value being edited (nil = add) + the text.
     @State private var uaDraft: UserAgentDraft?
     @State private var showDeleteConfirm: String?
+    /// Sort mode (B-104, upstream user_agents.dart:202-206 canSort):
+    /// the drag handles show only while sorting — the always-on
+    /// editMode (drag handles + red delete circles) is gone.
+    @State private var isSorting = false
 
     private struct UserAgentDraft: Identifiable {
         let id = UUID()
@@ -86,16 +90,13 @@ struct UserAgentsView: View {
                     settingsStore.save()
                 }
             }
-            Section {
-                Button("添加 User-Agent") {
-                    showDeleteConfirm = nil
-                    uaDraft = UserAgentDraft(original: nil, text: "")
-                }
-            }
             // FlClash user_agents.dart: changing the selection only
             // saves it; the core picks it up at the next VPN start.
             // This button re-applies the general settings to the
             // running core now, so the new UA takes effect at once.
+            // B-105: the duplicate "添加 User-Agent" row button is
+            // gone (the top bar + is the add entry); the 应用
+            // button stays — it is the iOS immediate-apply entry.
             Section {
                 Button("应用（重新应用配置）") {
                     settingsStore.save()
@@ -113,11 +114,10 @@ struct UserAgentsView: View {
         }
         // v0.2.66: tab-bar clearance for pushed pages
         // v0.2.165 (D): no EditButton (upstream user_agents.dart
-        // has no bar button besides +). Reorder / delete do not
-        // depend on it any more: editMode is always on, so the
-        // drag handles + delete affordance stay; edit / delete are
-        // also on every row's … menu (upstream: row check + edit).
-        .environment(\.editMode, .constant(.active))
+        // has no bar button besides +). B-104: the always-on
+        // editMode is gone — reorder shows only in sort mode
+        // (>1 item, top bar sort glyph), via the drag handles.
+        .environment(\.editMode, .constant(isSorting ? .active : .inactive))
         .contentMargins(.top, 16)
         .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
         .scrollContentBackground(.hidden)
@@ -126,10 +126,27 @@ struct UserAgentsView: View {
         .upstreamNavBar(title: "User-Agent")
         .concordNavBarBackground()
         .toolbar {
+            // B-104: >1 item → the + add and the sort glyph share
+            // one tonal capsule (upstream scaffold folding rule);
+            // a lone + stays a bare icon.
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "plus.circle", label: "添加 User-Agent") {
-                    showDeleteConfirm = nil
-                    uaDraft = UserAgentDraft(original: nil, text: "")
+                if settingsStore.userAgents.count > 1 {
+                    UpstreamBarButtonGroup(
+                        firstSystemName: "plus.circle",
+                        firstLabel: "添加 User-Agent",
+                        firstAction: {
+                            showDeleteConfirm = nil
+                            uaDraft = UserAgentDraft(original: nil, text: "")
+                        },
+                        secondSystemName: "line.3.horizontal.decrease",
+                        secondLabel: "排序",
+                        secondAction: { isSorting.toggle() }
+                    )
+                } else {
+                    UpstreamBarButton(systemName: "plus.circle", label: "添加 User-Agent") {
+                        showDeleteConfirm = nil
+                        uaDraft = UserAgentDraft(original: nil, text: "")
+                    }
                 }
             }
         }
@@ -180,8 +197,14 @@ struct UserAgentsView: View {
                 settingsStore.save()
             } label: {
                 HStack {
-                    Image(systemName: selected == value ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected == value ? .blue : .secondary)
+                    // B-106: upstream SelectionCheck — a 24pt
+                    // checkmark, accent colour, no filled circle.
+                    // Unselected rows keep a transparent checkmark
+                    // so the labels stay aligned.
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 24))
+                        .foregroundStyle(ConcordTheme.accent)
+                        .opacity(selected == value ? 1 : 0)
                     Text(label)
                         .font(.body)
                         .foregroundStyle(.primary)
@@ -191,20 +214,34 @@ struct UserAgentsView: View {
             .buttonStyle(.plain)
             Spacer()
             if !value.isEmpty {
-                Menu {
-                    Button("编辑") {
-                        showDeleteConfirm = nil
-                        uaDraft = UserAgentDraft(original: value, text: value)
-                    }
-                    Button("删除", role: .destructive) {
-                        uaDraft = nil
-                        showDeleteConfirm = value
-                    }
+                // B-103: a visible pencil edit button (upstream
+                // user_agents.dart DetailButton) plus a long-press
+                // menu — the visible ⋯ menu is gone.
+                Button {
+                    showDeleteConfirm = nil
+                    uaDraft = UserAgentDraft(original: value, text: value)
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "pencil")
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("编辑 \(label)")
+            }
+        }
+        .contextMenu {
+            if !value.isEmpty {
+                Button {
+                    showDeleteConfirm = nil
+                    uaDraft = UserAgentDraft(original: value, text: value)
+                } label: {
+                    Label("编辑", systemImage: "square.and.pencil")
+                }
+                Button(role: .destructive) {
+                    uaDraft = nil
+                    showDeleteConfirm = value
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
             }
         }
     }

@@ -138,6 +138,42 @@ enum ConcordTheme {
         if isDefaultBlueTheme { return Color.white }
         return Color.white.mixed(with: accent, amount: 0.08)
     }
+    /// Tonal fill for a grouped pair of top-bar buttons (v0.2.192):
+    /// upstream's `TonalButtonGroup` pill is `raisedSurfaceLevel`
+    /// (light mode: `surfaceContainer` — a light gray distinctly
+    /// darker than the white page, never white). Our page is
+    /// already #F2F2F7, so the equivalent is a light gray one step
+    /// darker than the page under the default blue theme
+    /// (`systemGray5`); under other themes white mixed 8% toward
+    /// the accent (same rule as `softFill`); dark mode keeps the
+    /// system fill. This is what `UpstreamBarButtonGroup` paints —
+    /// the pill keeps upstream's shape but never the white
+    /// cardBackground the user asked to remove.
+    static var tonalFill: Color {
+        if ThemeStore.shared.isDark {
+            return Color(.secondarySystemFill)
+        }
+        if isDefaultBlueTheme { return Color(.systemGray5) }
+        return Color.white.mixed(with: accent, amount: 0.08)
+    }
+    /// Success container pair (v0.2.192, D4): upstream's
+    /// `successContainer` / `onSuccessContainer` are tones 90/30
+    /// (light) and 30/90 (dark) of a fixed green palette seeded
+    /// from #4CAF50 (`color.dart:227,329-331`) — NOT the theme
+    /// accent. Used by the Dashboard only-core-running button
+    /// (`_RunningCoreButton`).
+    static var successContainer: Color {
+        if ThemeStore.shared.isDark {
+            return Color(red: 0.11, green: 0.37, blue: 0.13)
+        }
+        return Color(red: 0.85, green: 0.95, blue: 0.87)
+    }
+    static var onSuccessContainer: Color {
+        if ThemeStore.shared.isDark {
+            return Color(red: 0.85, green: 0.95, blue: 0.87)
+        }
+        return Color(red: 0.11, green: 0.37, blue: 0.13)
+    }
     /// v0.2.82: true when the theme is the DEFAULT blue (the blue
     /// the user starts on) with no custom accent hex. The MuYu
     /// light-tint designs (upload curve) apply to every OTHER
@@ -377,16 +413,17 @@ struct UpstreamBackButton: View {
     }
 }
 
-/// Upstream-style top-right bar button (v0.2.165, C): 44pt circle on
-/// the card surface, no shadow, 16pt SF Symbol glyph, plain style —
-/// the same treatment as UpstreamBackButton, for the trailing slot.
-/// v0.2.166: the glyph was 24pt and rendered ~30pt visual (IMG_1422:
-/// our + measured 30.3pt, MuYu's 19.7pt) — upstream's GlyphIcon at
-/// icon 24 has internal padding and renders ~20pt visual, so the SF
-/// font must be 16 to match. The 44pt circle is unchanged (it matches
-/// MuYu's measured 43.7pt exactly).
-/// Glyphs: `ellipsis` for ⋯ menus (never `ellipsis.circle`), `plus.circle`
-/// for ⊕ add, `square.and.pencil` for ✎ quick-edit.
+/// Upstream-style top-right bar button (v0.2.192): a BARE icon —
+/// 16pt SF Symbol glyph, plain style, 44pt tap frame, no
+/// background. Upstream's `AppBarActionButton` is a bare
+/// `IconButton`; the Scaffold groups the first two shown actions
+/// into a `TonalButtonGroup` pill and renders the rest bare
+/// (`scaffold.dart:626-640`, `scaffold_actions.dart:35-36`:
+/// `_maxBarButtons = 3`, `_maxGroupedActions = 2`). The 44pt
+/// white circle this used to paint (v0.2.165–191) is our own
+/// invention — upstream has no such thing — so it is gone.
+/// Glyphs: `ellipsis` for ⋯ menus (never `ellipsis.circle`),
+/// `plus.circle` for ⊕ add, `square.and.pencil` for ✎ quick-edit.
 struct UpstreamBarButton: View {
     let systemName: String
     let label: String
@@ -406,15 +443,15 @@ struct UpstreamBarButton: View {
                 .font(.system(size: 16))
                 .foregroundStyle(Color(.label))
                 .frame(width: 44, height: 44)
-                .background(ConcordTheme.cardBackground, in: Circle())
                 .accessibilityLabel(label)
         }
         .buttonStyle(.plain)
     }
 }
 
-/// Menu variant of UpstreamBarButton: the same 44pt circle, whose
-/// label is the button and whose content supplies the menu items.
+/// Menu variant of UpstreamBarButton: the same bare 16pt icon
+/// whose label is the button and whose content supplies the menu
+/// items. (v0.2.192: white circle removed, same as above.)
 struct UpstreamBarButtonMenu<Content: View>: View {
     let systemName: String
     let label: String
@@ -428,23 +465,47 @@ struct UpstreamBarButtonMenu<Content: View>: View {
                 .font(.system(size: 16))
                 .foregroundStyle(Color(.label))
                 .frame(width: 44, height: 44)
-                .background(ConcordTheme.cardBackground, in: Circle())
                 .accessibilityLabel(label)
         }
     }
 }
 
-/// Shared-pill variant of UpstreamBarButton (v0.2.165, C): two glyphs
-/// in one capsule on the card surface, no shadow. Only for a pair
-/// that is already grouped in our app or grouped upstream; default to
-/// single UpstreamBarButton circles everywhere else.
+/// Shared-pill variant (v0.2.192): two glyphs in one tonal pill —
+/// upstream's `TonalButtonGroup`, the shape the Scaffold gives the
+/// first two shown actions when more than one is shown. Fill is
+/// `ConcordTheme.tonalFill` (light gray, never white). Use ONLY
+/// for a pair upstream actually groups (e.g. Profiles sync+sort,
+/// Proxies search+test-all, Logs search+filter); a lone action is
+/// a bare `UpstreamBarButton`, never a one-item pill.
 struct UpstreamBarButtonGroup: View {
     let firstSystemName: String
     let firstLabel: String
     let firstAction: () -> Void
+    let firstDisabled: Bool
     let secondSystemName: String
     let secondLabel: String
     let secondAction: () -> Void
+    let secondDisabled: Bool
+
+    init(
+        firstSystemName: String,
+        firstLabel: String,
+        firstAction: @escaping () -> Void,
+        firstDisabled: Bool = false,
+        secondSystemName: String,
+        secondLabel: String,
+        secondAction: @escaping () -> Void,
+        secondDisabled: Bool = false
+    ) {
+        self.firstSystemName = firstSystemName
+        self.firstLabel = firstLabel
+        self.firstAction = firstAction
+        self.firstDisabled = firstDisabled
+        self.secondSystemName = secondSystemName
+        self.secondLabel = secondLabel
+        self.secondAction = secondAction
+        self.secondDisabled = secondDisabled
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -456,6 +517,7 @@ struct UpstreamBarButtonGroup: View {
                     .accessibilityLabel(firstLabel)
             }
             .buttonStyle(.plain)
+            .disabled(firstDisabled)
             Button(action: secondAction) {
                 Image(systemName: secondSystemName)
                     .font(.system(size: 16))
@@ -464,8 +526,9 @@ struct UpstreamBarButtonGroup: View {
                     .accessibilityLabel(secondLabel)
             }
             .buttonStyle(.plain)
+            .disabled(secondDisabled)
         }
-        .background(ConcordTheme.cardBackground, in: Capsule())
+        .background(ConcordTheme.tonalFill, in: Capsule())
     }
 }
 

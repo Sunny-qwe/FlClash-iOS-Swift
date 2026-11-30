@@ -16,10 +16,12 @@ import SwiftUI
 struct NetworkSettingsView: View {
     @EnvironmentObject private var settingsStore: SettingsStore
     @ObservedObject private var overrideStore = OverrideStore.shared
-    @State private var newExclude = ""
-    @State private var excludeError: String?
-    @State private var newRouteAddress = ""
-    @State private var routeAddressError: String?
+    /// MTU input dialog state (B-50: upstream network.dart:296-340
+    /// — MTU is a tap-to-edit number row with a value subtitle
+    /// and a reset value, not a Stepper).
+    @State private var showMtuDialog = false
+    @State private var mtuText = ""
+    @State private var mtuError: String?
 
     /// The global TUN override's route-address list (FlClash
     /// network.dart:254-271 RouteAddressItem; tun.route-address).
@@ -34,6 +36,42 @@ struct NetworkSettingsView: View {
         overrideStore.setValue(scope: nil, section: .tun, key: "route-address", value: .array(addresses.map(JSONValue.string)))
     }
 
+    /// The congestion-controller override (global TUN override key,
+    /// upstream network.dart:330-388 — the TUN card's options row).
+    /// Absent = the spec default "cubic".
+    private var congestionValue: String {
+        guard case .string(let value) = overrideStore.state(scope: nil, section: .tun)["congestion-controller"] else { return "cubic" }
+        return value
+    }
+
+    /// The congestion options the core reports (nil = never queried
+    /// — fall back to the two known values); the current value is
+    /// always offered so an already-enabled key stays editable.
+    private var congestionOptions: [String] {
+        var options = overrideStore.congestionControllers ?? ["cubic", "bbr"]
+        if !options.contains(congestionValue) {
+            options.append(congestionValue)
+        }
+        return options
+    }
+
+    /// Saves the MTU dialog (1280–65535, upstream
+    /// network.dart:350-356 minTunMtu/maxTunMtu). A bad value
+    /// re-opens the dialog with the error as its message (the
+    /// established reopen pattern — setting isPresented
+    /// synchronously inside the dismissing action is swallowed).
+    private func saveMtu() {
+        let raw = mtuText.trimmingCharacters(in: .whitespaces)
+        guard let value = Int(raw), (1280...65535).contains(value) else {
+            mtuError = "MTU 应为 1280–65535 的数字"
+            DispatchQueue.main.async { showMtuDialog = true }
+            return
+        }
+        mtuError = nil
+        settingsStore.tunMtu = value
+        settingsStore.save()
+    }
+
     /// FlClash's local-network-protection defaults (moved here
     /// from LocalNetworkView in v0.2.136 — M4: the Tools →
     /// 本地网络设置 row moves to Advanced → 网络）: these three
@@ -44,12 +82,94 @@ struct NetworkSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                // B-43 (v0.2.192): the TUN card is upstream's 5 iOS
+                // rows (network.dart:330-388) — MTU (tap-to-edit
+                // number row, B-50) / congestion control (options)
+                // / bypass-private-route toggle / route addresses
+                // (list edit page, B-48) / excluded route addresses
+                // (list edit page, B-48). The iOS-only extension
+                // rows (enable / stack / DNS server) moved to the
+                // "TUN 基础" card below — they have no other UI, so
+                // removing them from the page would strand the
+                // switches.
                 UpstreamCardSection(header: "TUN") {
+                    UpstreamSettingRow(title: "MTU") {
+                        Button {
+                            mtuText = "\(settingsStore.tunMtu)"
+                            mtuError = nil
+                            showMtuDialog = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("\(settingsStore.tunMtu)")
+                                    .foregroundStyle(Color(.label))
+                                UpstreamChevron()
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    UpstreamDivider(leading: 16)
+                    UpstreamSettingRow(title: "拥塞控制") {
+                        Picker("拥塞控制", selection: Binding(
+                            get: { congestionValue },
+                            set: { overrideStore.setValue(scope: nil, section: .tun, key: "congestion-controller", value: .string($0)) }
+                        )) {
+                            ForEach(congestionOptions, id: \.self) { option in
+                                Text(option).tag(option)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        // Silent gate (tun.dart:30-35): when the core
+                        // reports no congestion controller, the
+                        // option is unavailable rather than offering
+                        // a choice that cannot take effect.
+                        .disabled(overrideStore.congestionControllers?.isEmpty == true)
+                    }
+                    UpstreamDivider(leading: 16)
+                    UpstreamSettingRow(title: "绕过私有路由") {
+                        Toggle("绕过私有路由", isOn: $settingsStore.bypassPrivateRoute)
+                            .labelsHidden()
+                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
+                    }
+                    .onChange(of: settingsStore.bypassPrivateRoute) { _, _ in settingsStore.save() }
+                    UpstreamDivider(leading: 16)
+                    NavigationLink {
+                        NetworkRouteListPage(
+                            title: "路由地址",
+                            items: Binding(
+                                get: { routeAddresses },
+                                set: { setRouteAddresses($0) }
+                            ),
+                            placeholder: "路由地址，如 0.0.0.0/0"
+                        )
+                    } label: {
+                        UpstreamNavRowContent(icon: "list.bullet", title: "路由地址", value: "\(routeAddresses.count) 条")
+                    }
+                    .buttonStyle(.plain)
+                    UpstreamDivider(leading: 16)
+                    NavigationLink {
+                        NetworkRouteListPage(
+                            title: "排除路由地址",
+                            items: Binding(
+                                get: { settingsStore.routeExcludeAddress },
+                                set: {
+                                    settingsStore.routeExcludeAddress = $0
+                                    settingsStore.save()
+                                }
+                            ),
+                            placeholder: "排除地址，如 192.168.1.0/24"
+                        )
+                    } label: {
+                        UpstreamNavRowContent(icon: "list.bullet", title: "排除路由地址", value: "\(settingsStore.routeExcludeAddress.count) 条")
+                    }
+                    .buttonStyle(.plain)
+                }
+                UpstreamCardSection(header: "TUN 基础") {
                     UpstreamSettingRow(title: "启用 TUN") {
                         Toggle("启用 TUN", isOn: $settingsStore.tunEnabled)
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
+                    .onChange(of: settingsStore.tunEnabled) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     UpstreamSettingRow(title: "协议栈") {
                         Picker("协议栈", selection: $settingsStore.tunStack) {
@@ -59,23 +179,13 @@ struct NetworkSettingsView: View {
                         }
                         .pickerStyle(.menu)
                     }
-                    UpstreamDivider(leading: 16)
-                    HStack(spacing: 16) {
-                        // FlClash network.dart:350-356: MTU is a number item
-                        // bounded by minTunMtu/maxTunMtu (1280–65535). The
-                        // Settings TUN page uses the same Stepper range, so
-                        // both pages now agree (they disagreed before:
-                        // stepper 1280–9000 there, free field here).
-                        Stepper("MTU：\(settingsStore.tunMtu)", value: $settingsStore.tunMtu, in: 1280...65535, step: 100)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 56)
+                    .onChange(of: settingsStore.tunStack) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     HStack(spacing: 16) {
                         TextField("DNS 服务器，逗号分隔", text: $settingsStore.tunDns)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
+                            .onSubmit { settingsStore.save() }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
@@ -93,6 +203,7 @@ struct NetworkSettingsView: View {
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
+                    .onChange(of: settingsStore.systemProxy) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     BypassDomainEditorView()
                     UpstreamDivider(leading: 16)
@@ -107,12 +218,14 @@ struct NetworkSettingsView: View {
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
+                    .onChange(of: settingsStore.ipv6) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     UpstreamSettingRow(title: "DNS 劫持") {
                         Toggle("DNS 劫持", isOn: $settingsStore.dnsHijack)
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
+                    .onChange(of: settingsStore.dnsHijack) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     Text("关闭后隧道不再设置 DNS 服务器，系统 DNS 保持原样，DNS 请求不走代理。")
                         .font(.footnote)
@@ -128,12 +241,14 @@ struct NetworkSettingsView: View {
                         }
                         .pickerStyle(.menu)
                     }
+                    .onChange(of: settingsStore.interfaceNameMode) { _, _ in settingsStore.save() }
                     if settingsStore.interfaceNameMode == "custom" {
                         UpstreamDivider(leading: 16)
                         HStack(spacing: 16) {
                             TextField("网卡名，如 en0", text: $settingsStore.interfaceName)
                                 .autocapitalization(.none)
                                 .disableAutocorrection(true)
+                                .onSubmit { settingsStore.save() }
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
@@ -159,36 +274,42 @@ struct NetworkSettingsView: View {
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
+                    .onChange(of: settingsStore.includeAllNetworks) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     UpstreamSettingRow(title: "排除本地网络") {
                         Toggle("排除本地网络", isOn: $settingsStore.excludeLocalNetworks)
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
+                    .onChange(of: settingsStore.excludeLocalNetworks) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     UpstreamSettingRow(title: "排除 APN") {
                         Toggle("排除 APN", isOn: $settingsStore.excludeAPNs)
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
+                    .onChange(of: settingsStore.excludeAPNs) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     UpstreamSettingRow(title: "排除蜂窝服务") {
                         Toggle("排除蜂窝服务", isOn: $settingsStore.excludeCellularServices)
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
+                    .onChange(of: settingsStore.excludeCellularServices) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     UpstreamSettingRow(title: "强制路由") {
                         Toggle("强制路由", isOn: $settingsStore.enforceRoutes)
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
+                    .onChange(of: settingsStore.enforceRoutes) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     UpstreamSettingRow(title: "排除设备间通信") {
                         Toggle("排除设备间通信", isOn: $settingsStore.excludeDeviceCommunication)
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
+                    .onChange(of: settingsStore.excludeDeviceCommunication) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     Text("iOS 隧道开关，下次启动 VPN 时生效；默认值与系统默认一致。包含所有网络会把全部流量送进隧道；其余几项把本地网络、运营商配置、蜂窝服务和设备间通信排除在外。")
                         .font(.footnote)
@@ -219,103 +340,7 @@ struct NetworkSettingsView: View {
                         .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
                     UpstreamDivider(leading: 16)
-                    Text("开启后 127.0.0.0/8、10.7.0.0/24、::1/128 不走隧道，本地服务（隔空投送、局域网设备等）不受影响。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                    UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "绕过私有路由") {
-                        Toggle("绕过私有路由", isOn: $settingsStore.bypassPrivateRoute)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    UpstreamDivider(leading: 16)
-                    Text("开启后 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、169.254.0.0/16 不走隧道。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                    UpstreamDivider(leading: 16)
-                    Text("路由地址")
-                        .font(.body)
-                        .foregroundStyle(Color(.label))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                    UpstreamDivider(leading: 16)
-                    Text("走隧道的地址段（tun.route-address），与「TUN 覆盖」里的路由地址是同一项。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                    ForEach(routeAddresses, id: \.self) { cidr in
-                        UpstreamDivider(leading: 16)
-                        cidrRow(cidr) {
-                            setRouteAddresses(routeAddresses.filter { $0 != cidr })
-                        }
-                    }
-                    UpstreamDivider(leading: 16)
-                    HStack {
-                        TextField("路由地址，如 0.0.0.0/0", text: $newRouteAddress)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Button("添加") {
-                            addRouteAddress()
-                        }
-                        .disabled(newRouteAddress.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 56)
-                    if let routeAddressError {
-                        Text(routeAddressError)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                    }
-                    ForEach(settingsStore.routeExcludeAddress, id: \.self) { cidr in
-                        UpstreamDivider(leading: 16)
-                        cidrRow(cidr) {
-                            settingsStore.routeExcludeAddress.removeAll { $0 == cidr }
-                            settingsStore.save()
-                        }
-                    }
-                    UpstreamDivider(leading: 16)
-                    HStack {
-                        TextField("排除地址，如 192.168.1.0/24", text: $newExclude)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Button("添加") {
-                            addExclude()
-                        }
-                        .disabled(newExclude.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 56)
-                    if let excludeError {
-                        Text(excludeError)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                    }
-                }
-                UpstreamCardSection(header: nil) {
-                    HStack {
-                        Spacer()
-                        Button("保存") {
-                            settingsStore.save()
-                        }
-                        .foregroundStyle(ConcordTheme.accent)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 56)
-                    UpstreamDivider(leading: 16)
-                    Text("保存后写入 tunnel.json，下次启动 VPN 时生效。")
+                    Text("开启后 127.0.0.0/8、10.7.0.0/24、::1/128 不走隧道，本地服务（隔空投送、局域网设备等）不受影响。路由地址与排除路由地址在上面的 TUN 卡里编辑。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 16)
@@ -328,56 +353,35 @@ struct NetworkSettingsView: View {
         }
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "网络")
-    }
-
-    /// One CIDR row: mono address + a delete button (v0.2.159:
-    /// the card layout has no swipe-to-delete, so deletion is the
-    /// same minus button StringListEditor uses).
-    private func cidrRow(_ cidr: String, onDelete: @escaping () -> Void) -> some View {
-        HStack {
-            Text(cidr)
-                .font(.system(.body, design: .monospaced))
-            Spacer()
-            Button(action: onDelete) {
-                Image(systemName: "minus.circle")
-                    .foregroundStyle(.red)
+        // B-49 (P2): no save button — every discrete control saves
+        // in its own onChange (above), text fields save on submit,
+        // and leaving the page saves once more as a backstop
+        // (settingsStore.save is idempotent).
+        .onDisappear {
+            settingsStore.save()
+        }
+        // B-50: MTU is a tap-to-edit number row (upstream
+        // network.dart:296-340) with a value subtitle and a reset
+        // value (1500).
+        .alert("MTU", isPresented: $showMtuDialog) {
+            TextField("MTU（1280–65535）", text: $mtuText)
+                .keyboardType(.numberPad)
+            Button("取消", role: .cancel) {}
+            Button("重置为 1500") {
+                settingsStore.tunMtu = 1500
+                settingsStore.save()
             }
-            .buttonStyle(.plain)
+            Button("保存") { saveMtu() }
+        } message: {
+            Text(mtuError ?? "MTU 取值 1280–65535，默认 1500，下次启动 VPN 时生效。")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(minHeight: 56)
-    }
-
-    private func addRouteAddress() {
-        let cidr = newRouteAddress.trimmingCharacters(in: .whitespaces)
-        guard Self.isValidCIDR(cidr) else {
-            routeAddressError = "格式不对，应为 a.b.c.d/n 或 IPv6 地址/n"
-            return
+        .task {
+            // The congestion gate needs the capability before the
+            // user opens the picker (same refresh as TunOverrideView).
+            if overrideStore.congestionControllers == nil {
+                await overrideStore.refreshCongestionCapability()
+            }
         }
-        guard !routeAddresses.contains(cidr) else {
-            routeAddressError = "这条已存在"
-            return
-        }
-        routeAddressError = nil
-        setRouteAddresses(routeAddresses + [cidr])
-        newRouteAddress = ""
-    }
-
-    private func addExclude() {
-        let cidr = newExclude.trimmingCharacters(in: .whitespaces)
-        guard Self.isValidCIDR(cidr) else {
-            excludeError = "格式不对，应为 a.b.c.d/n 或 IPv6 地址/n"
-            return
-        }
-        guard !settingsStore.routeExcludeAddress.contains(cidr) else {
-            excludeError = "这条已存在"
-            return
-        }
-        excludeError = nil
-        settingsStore.routeExcludeAddress.append(cidr)
-        settingsStore.save()
-        newExclude = ""
     }
 
     static func isValidCIDR(_ value: String) -> Bool {
@@ -387,6 +391,125 @@ struct NetworkSettingsView: View {
             return !parts[0].isEmpty
         }
         return SettingsStore.isValidIPv4CIDR(value)
+    }
+}
+
+/// One route list as its own edit page (FlClash network.dart:360-388
+/// ConfigListEditItem → list edit page, B-48): rows tap to edit in
+/// a dialog, swipe to delete, ⊕ in the top bar to add. Writes are
+/// live — the binding's setter persists (override setValue for
+/// route-address, settings save for route-exclude-address).
+private struct NetworkRouteListPage: View {
+    let title: String
+    @Binding var items: [String]
+    let placeholder: String
+    @State private var showAddDialog = false
+    @State private var addText = ""
+    @State private var addError: String?
+    @State private var editingIndex: Int?
+    @State private var editText = ""
+    @State private var editError: String?
+
+    var body: some View {
+        List {
+            if items.isEmpty {
+                ContentUnavailableView(
+                    "暂无地址",
+                    systemImage: "list.bullet",
+                    description: Text("点右上角 ⊕ 添加一条。")
+                )
+            }
+            ForEach(items.indices, id: \.self) { index in
+                Button {
+                    editingIndex = index
+                    editText = items[index]
+                    editError = nil
+                } label: {
+                    Text(items[index])
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(Color(.label))
+                }
+                .buttonStyle(.plain)
+            }
+            .onDelete { offsets in
+                items.remove(atOffsets: offsets)
+            }
+        }
+        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
+        .contentMargins(.top, 16)
+        .scrollContentBackground(.hidden)
+        .background(ConcordTheme.pageBackground)
+        .listStyle(.insetGrouped)
+        .upstreamNavBar(title: title)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "plus.circle", label: "添加") {
+                    addText = ""
+                    addError = nil
+                    showAddDialog = true
+                }
+            }
+        }
+        .alert("添加", isPresented: $showAddDialog) {
+            TextField(placeholder, text: $addText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("取消", role: .cancel) {}
+            Button("添加") { addItem() }
+        } message: {
+            Text(addError ?? "CIDR 格式，如 0.0.0.0/0。")
+        }
+        .alert("编辑", isPresented: Binding(
+            get: { editingIndex != nil },
+            set: { if !$0 { editingIndex = nil } }
+        )) {
+            TextField(placeholder, text: $editText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("取消", role: .cancel) { editingIndex = nil }
+            Button("保存") { saveEditedItem() }
+        } message: {
+            Text(editError ?? "CIDR 格式，如 0.0.0.0/0。")
+        }
+    }
+
+    private func addItem() {
+        let value = addText.trimmingCharacters(in: .whitespaces)
+        guard NetworkSettingsView.isValidCIDR(value) else {
+            addError = "格式不对，应为 a.b.c.d/n 或 IPv6 地址/n"
+            DispatchQueue.main.async { showAddDialog = true }
+            return
+        }
+        guard !items.contains(value) else {
+            addError = "这条已存在"
+            DispatchQueue.main.async { showAddDialog = true }
+            return
+        }
+        addError = nil
+        items.append(value)
+        addText = ""
+    }
+
+    private func saveEditedItem() {
+        guard let index = editingIndex, items.indices.contains(index) else { return }
+        let value = editText.trimmingCharacters(in: .whitespaces)
+        guard value != items[index] else {
+            editingIndex = nil
+            return
+        }
+        guard NetworkSettingsView.isValidCIDR(value) else {
+            editError = "格式不对，应为 a.b.c.d/n 或 IPv6 地址/n"
+            DispatchQueue.main.async { editingIndex = index }
+            return
+        }
+        guard !items.contains(value) else {
+            editError = "这条已存在"
+            DispatchQueue.main.async { editingIndex = index }
+            return
+        }
+        editError = nil
+        items[index] = value
+        editingIndex = nil
     }
 }
 

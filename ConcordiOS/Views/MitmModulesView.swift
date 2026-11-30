@@ -24,7 +24,6 @@ private func isMitmModuleURL(_ text: String) -> Bool {
 
 struct MitmModulesView: View {
     @EnvironmentObject private var moduleStore: MitmModuleStore
-    @EnvironmentObject private var client: ConcordClient
     @EnvironmentObject private var settingsStore: SettingsStore
     @EnvironmentObject private var tunnelManager: TunnelManager
 
@@ -40,18 +39,13 @@ struct MitmModulesView: View {
     @State private var showConsentAlert = false
     @State private var deleteModule: MitmModule?
     @State private var showDeleteConfirm = false
-    /// Live per-module status from the core (mitm.moduleStatus),
-    /// keyed by module name. Refreshed on appear, on pull-to-refresh
-    /// and when the VPN comes up.
-    @State private var statusByName: [String: ConcordMitmModuleStatus] = [:]
-    /// The last status-fetch failure, shown briefly inside an
-    /// expanded row — status is advisory, never a banner.
-    @State private var statusError: String?
-    @State private var isLoadingStatus = false
-    /// Detail page target: the row tap now expands the row in place,
-    /// so detail navigation is programmatic instead of a
-    /// NavigationLink inside the row.
+    /// Detail page target: a row tap pushes the detail page
+    /// (upstream mitm_modules.dart:280-320), so detail navigation
+    /// is programmatic instead of a NavigationLink inside the row.
     @State private var detailModule: MitmModule?
+    /// Sort mode (B-63, upstream canSort): the drag handles show
+    /// only while sorting — no ↑↓ buttons in the row any more.
+    @State private var isSorting = false
     /// MuYu's restart tip (showMitmRestartTip): a module was
     /// switched while the VPN runs with MITM on — the change is
     /// re-applied live, but restarting the tunnel is the sure path.
@@ -91,12 +85,19 @@ struct MitmModulesView: View {
         List {
             restartTipSection
             if moduleStore.modules.isEmpty {
-                Text("暂无模块")
-                    .font(.body)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                // B-67: upstream NullStatus illustration + label,
+                // not a plain footnote.
+                ContentUnavailableView(
+                    "暂无模块",
+                    systemImage: "puzzlepiece.extension",
+                    description: Text("点右上角 ⊕ 新建或导入模块。")
+                )
             }
             ForEach(moduleStore.modules) { module in
                 moduleRow(for: module)
+            }
+            .onMove { from, to in
+                moveModule(from: from, to: to)
             }
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
@@ -105,31 +106,11 @@ struct MitmModulesView: View {
         .scrollContentBackground(.hidden)
         .background(ConcordTheme.pageBackground)
         .listStyle(.insetGrouped)
+        .environment(\.editMode, .constant(isSorting ? .active : .inactive))
         .upstreamNavBar(title: "模块")
         .concordNavBarBackground()
         .toolbar {
             modulesToolbar
-        }
-        .task { await refreshStatus() }
-        .refreshable { await refreshStatus() }
-        .onChange(of: tunnelManager.isRunning) { _, running in
-            if running {
-                Task { await refreshStatus() }
-            } else {
-                // The status belongs to the running core — once the
-                // VPN stops it is stale, so drop it (the expanded
-                // row falls back to "暂无状态").
-                statusByName = [:]
-                statusError = nil
-            }
-        }
-        .onChange(of: settingsStore.mitmEnabled) { _, enabled in
-            if enabled {
-                Task { await refreshStatus() }
-            } else {
-                statusByName = [:]
-                statusError = nil
-            }
         }
         .navigationDestination(item: $detailModule) { module in
             MitmModuleDetailView(moduleId: module.id)
@@ -292,18 +273,12 @@ struct MitmModulesView: View {
     private func moduleRow(for module: MitmModule) -> some View {
         MitmModuleRow(
             module: module,
-            status: statusByName[module.name],
-            statusError: statusError,
-            isLoadingStatus: isLoadingStatus,
             onToggle: { on in toggle(module, on: on) },
-            onMoveUp: { Task { await moduleStore.moveUp(module) } },
-            onMoveDown: { Task { await moduleStore.moveDown(module) } },
             onDelete: {
                 deleteModule = module
                 showDeleteConfirm = true
             },
             onShowDetail: { detailModule = module },
-            onExpand: { Task { await refreshStatusIfNeeded() } },
             onUpdate: { Task { await updateModule(module) } },
             onEditUrl: {
                 urlEditModule = module
@@ -313,6 +288,27 @@ struct MitmModulesView: View {
             },
             onEdit: { editTarget = EditTarget(module: module) }
         )
+    }
+
+    /// Drag reorder (B-63): the store only exposes moveUp/moveDown
+    /// (one step each), so a drag walks the module to its target
+    /// one step at a time. `to` is the post-removal insertion
+    /// index — the module's final index — so the loop just compares
+    /// the module's current index with it.
+    private func moveModule(from source: IndexSet, to destination: Int) {
+        guard let from = source.first, source.count == 1,
+              moduleStore.modules.indices.contains(from) else { return }
+        let module = moduleStore.modules[from]
+        let target = min(max(destination, 0), moduleStore.modules.count - 1)
+        Task {
+            while let current = moduleStore.modules.firstIndex(where: { $0.id == module.id }), current != target {
+                if current < target {
+                    await moduleStore.moveDown(module)
+                } else {
+                    await moduleStore.moveUp(module)
+                }
+            }
+        }
     }
 
     /// The row menu's 更新 (upstream _updateModule): re-downloads
@@ -383,16 +379,38 @@ struct MitmModulesView: View {
     @ToolbarContentBuilder
     private var modulesToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
+            // B-62: the + menu's 3 items carry icons (upstream
+            // mitm_modules.dart:246-274 — compose / cloudDownload /
+            // importFile); the white circle is gone with the shared
+            // component. B-63: >1 module → sort glyph (canSort);
+            // the + menu is a Menu, so it cannot share the tonal
+            // capsule (UpstreamBarButtonGroup takes plain actions
+            // only) — both stay bare icons.
             UpstreamBarButtonMenu(systemName: "plus.circle", label: "导入模块") {
-                Button("新建模块") { showBlankEditorPage = true }
-                Button("通过URL导入") {
+                Button {
+                    showBlankEditorPage = true
+                } label: {
+                    Label("新建模块", systemImage: "square.and.pencil")
+                }
+                Button {
                     urlText = ""
                     showImportURLDialog = true
+                } label: {
+                    Label("通过URL导入", systemImage: "cloud.download")
                 }
-                Button("通过文件导入") {
+                Button {
                     FileImportPresenter.shared.present { url in
                         handleModulePickedFile(.success(url))
                     }
+                } label: {
+                    Label("通过文件导入", systemImage: "doc.badge.plus")
+                }
+            }
+        }
+        if moduleStore.modules.count > 1 {
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "line.3.horizontal.decrease", label: "排序") {
+                    isSorting.toggle()
                 }
             }
         }
@@ -452,50 +470,6 @@ struct MitmModulesView: View {
         } catch {
             moduleStore.lastError = "重启 VPN 失败：\(error.localizedDescription)"
         }
-    }
-
-    /// Reads the core's per-module status (mitm.moduleStatus). The
-    /// handler is gated by mitm_enabled() in the core, and the sample
-    /// transport would answer with sample data — so this only calls
-    /// when the client is live, the VPN is up and MITM is on.
-    /// Otherwise it clears the status (the expanded row falls back
-    /// to "暂无状态") instead of failing loudly.
-    private func refreshStatus() async {
-        guard client.mode == .live else {
-            statusByName = [:]
-            statusError = nil
-            return
-        }
-        guard tunnelManager.isRunning else {
-            statusByName = [:]
-            statusError = nil
-            return
-        }
-        guard settingsStore.mitmEnabled else {
-            statusByName = [:]
-            statusError = nil
-            return
-        }
-        isLoadingStatus = true
-        defer { isLoadingStatus = false }
-        do {
-            let list = try await client.mitmModuleStatus()
-            statusByName = Dictionary(
-                list.modules.map { ($0.name, $0) },
-                uniquingKeysWith: { first, _ in first }
-            )
-            statusError = nil
-        } catch {
-            statusError = error.localizedDescription
-        }
-    }
-
-    /// A row expanding re-reads the status only when nothing is
-    /// loaded yet — expanding a row that already has status must
-    /// not hit the core again.
-    private func refreshStatusIfNeeded() async {
-        guard statusByName.isEmpty, !isLoadingStatus else { return }
-        await refreshStatus()
     }
 
     /// Imports every URL on its own line, skipping ones already
@@ -567,22 +541,12 @@ struct MitmModulesView: View {
 
 private struct MitmModuleRow: View {
     let module: MitmModule
-    /// Live status for this module from mitm.moduleStatus, matched
-    /// by name; nil when the core has no entry for it.
-    let status: ConcordMitmModuleStatus?
-    /// The last status-fetch failure, shown briefly in the row.
-    let statusError: String?
-    let isLoadingStatus: Bool
     let onToggle: (Bool) -> Void
-    let onMoveUp: () -> Void
-    let onMoveDown: () -> Void
     let onDelete: () -> Void
-    /// Opens the module detail page (the row tap itself now expands
-    /// the row in place instead of navigating).
+    /// Opens the module detail page (B-64: a row tap pushes the
+    /// detail page, upstream mitm_modules.dart:280-320 — the
+    /// in-place expansion is gone).
     let onShowDetail: () -> Void
-    /// Called when the row expands, so the list can load the status
-    /// if it has none yet.
-    let onExpand: () -> Void
     /// The long-press menu's 更新: re-downloads the module.
     let onUpdate: () -> Void
     /// The long-press menu's URL: edits the subscription URL.
@@ -590,52 +554,32 @@ private struct MitmModuleRow: View {
     /// The long-press menu's 编辑: opens the text editor.
     let onEdit: () -> Void
 
-    @EnvironmentObject private var moduleStore: MitmModuleStore
-    /// Tapping the row expands it in place to show the core's live
-    /// status for this module.
-    @State private var isExpanded = false
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // v0.2.68 (MuYu): collapsed row = name + "远程"/"本地"
-            // subtitle + toggle on the RIGHT. Sort arrows,
-            // description and update time move into the expanded
-            // detail below.
-            HStack(spacing: 10) {
-                Button(action: toggleExpand) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(module.name)
-                            .font(.body)
-                            .foregroundStyle(Color(.label))
-                            .lineLimit(1)
-                        Text(module.url != nil ? "远程" : "本地")
-                            .font(.subheadline)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    }
+        // v0.2.68 (MuYu): collapsed row = name + "远程"/"本地"
+        // subtitle + toggle on the RIGHT.
+        HStack(spacing: 10) {
+            Button(action: onShowDetail) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(module.name)
+                        .font(.body)
+                        .foregroundStyle(Color(.label))
+                        .lineLimit(1)
+                    Text(module.url != nil ? "远程" : "本地")
+                        .font(.subheadline)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
-                .buttonStyle(.plain)
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { module.enabled },
-                    set: { onToggle($0) }
-                ))
-                .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                .labelsHidden()
             }
-            if isExpanded {
-                Rectangle()
-                    .fill(Color(.label).opacity(0.14))
-                    .frame(height: 1 / UIScreen.main.scale)
-                    .padding(.top, 8)
-                expandedDetail
-                    .padding(.top, 8)
-            }
+            .buttonStyle(.plain)
+            Spacer()
+            Toggle("", isOn: Binding(
+                get: { module.enabled },
+                set: { onToggle($0) }
+            ))
+            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
+            .labelsHidden()
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive, action: onDelete) {
-                Label("删除", systemImage: "trash")
-            }
-        }
+        // B-65: no swipe-to-delete — deletion lives in the
+        // long-press menu only.
         .contextMenu {
             rowContextMenu
         }
@@ -643,188 +587,23 @@ private struct MitmModuleRow: View {
 
     /// The long-press menu (upstream _MitmModuleRow
     /// ContextMenuRegion): remote modules 更新 / URL / 删除, local
-    /// modules 编辑 / 删除.
+    /// modules 编辑 / 删除 — with icons (B-66).
     @ViewBuilder
     private var rowContextMenu: some View {
         if module.url != nil {
-            Button("更新", action: onUpdate)
-            Button("URL", action: onEditUrl)
+            Button(action: onUpdate) {
+                Label("更新", systemImage: "arrow.clockwise")
+            }
+            Button(action: onEditUrl) {
+                Label("URL", systemImage: "link")
+            }
         } else {
-            Button("编辑", action: onEdit)
-        }
-        Button("删除", role: .destructive, action: onDelete)
-    }
-
-    /// The expanded detail: the sort arrows, the description /
-    /// update time, and the core's live status (kept per the
-    /// 2026-11-20 user decision).
-    private var expandedDetail: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                // v0.2.137: the badges are gone (链接 / N 脚本 /
-                // 待确认 / N 跳过 — ours-only; upstream's row shows
-                // only the sort arrows here). Consent is not
-                // stranded: enabling via the toggle asks first, and
-                // offerConsent fires after import / update / URL
-                // change.
-                Spacer()
-                Button(action: onMoveUp) {
-                    Image(systemName: "chevron.up")
-                }
-                .disabled(moduleStore.modules.first?.id == module.id)
-                Button(action: onMoveDown) {
-                    Image(systemName: "chevron.down")
-                }
-                .disabled(moduleStore.modules.last?.id == module.id)
-            }
-            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-            if !module.description.isEmpty {
-                Text(module.description)
-                    .font(.subheadline)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .lineLimit(2)
-            }
-            Text("更新于 \(ConcordRelativeTime.string(since: module.lastUpdateTime))")
-                .font(.subheadline)
-                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-            statusArea
-        }
-    }
-
-    private func toggleExpand() {
-        isExpanded.toggle()
-        if isExpanded { onExpand() }
-    }
-
-    /// The expanded area: the core's live status for this module,
-    /// or an honest note when there is none. The detail action
-    /// lives here too — the row tap is expansion now, so the detail
-    /// page is one tap away from the expanded row.
-    private var statusArea: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let status {
-                statusContent(status)
-            } else if isLoadingStatus {
-                ProgressView()
-                    .controlSize(.small)
-            } else if let statusError {
-                Text("拉取状态失败：\(statusError)")
-                    .font(.footnote).foregroundStyle(.red)
-            } else {
-                Text("暂无状态")
-                    .font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
-            }
-            HStack(spacing: 16) {
-                Button("详情", action: onShowDetail)
-            }
-            .font(.footnote)
-        }
-    }
-
-    /// Enabled / in force, the problem that keeps the module out
-    /// entirely, the requirement that turns it off, each remote
-    /// resource's state, and the rules the core refused.
-    private func statusContent(_ status: ConcordMitmModuleStatus) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(status.enabled
-                 ? (status.inForce ? "已启用 · 生效中" : "已启用 · 未生效")
-                 : "未启用")
-                .font(.footnote)
-                .foregroundStyle(status.inForce ? Color.green : ConcordTheme.onSurfaceVariant)
-            if let problem = status.problem {
-                Text(problemText(problem))
-                    .font(.footnote).foregroundStyle(.orange)
-            }
-            if let off = status.off {
-                Text(off.reason == "requirement"
-                     ? "整体不生效：前置条件不满足"
-                     : "整体不生效：前置条件无法读取")
-                    .font(.footnote).foregroundStyle(.orange)
-            }
-            if !status.resources.isEmpty {
-                Text("远程资源（\(status.resources.count)）")
-                    .font(.footnote).fontWeight(.semibold)
-                ForEach(Array(status.resources.enumerated()), id: \.offset) { _, resource in
-                    resourceRow(resource)
-                }
-            }
-            if !status.refusedRules.isEmpty {
-                Text("被拒绝的规则（\(status.refusedRules.count)）")
-                    .font(.footnote).fontWeight(.semibold)
-                ForEach(Array(status.refusedRules.enumerated()), id: \.offset) { _, rule in
-                    Text("第 \(rule.line) 行：\(rule.detail)")
-                        .font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
-                }
+            Button(action: onEdit) {
+                Label("编辑", systemImage: "square.and.pencil")
             }
         }
-    }
-
-    private func problemText(_ problem: ConcordMitmModuleProblem) -> String {
-        switch problem.reason {
-        case "unreadable":
-            if let detail = problem.detail, !detail.isEmpty {
-                return "无法读取：\(detail)"
-            }
-            return "模块文件无法读取"
-        case "duplicate":
-            return "与另一模块重名，未生效"
-        default:
-            return "未生效：\(problem.reason)"
-        }
-    }
-
-    private func resourceRow(_ resource: ConcordMitmModuleResourceStatus) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text(resourceKindLabel(resource.kind))
-                    .font(.footnote).fontWeight(.semibold)
-                Text(resourceStateLabel(resource.state))
-                    .font(.footnote)
-                    .foregroundStyle(resourceStateColor(resource.state))
-                if !resource.lines.isEmpty {
-                    Text("行 \(resource.lines.map(String.init).joined(separator: "、"))")
-                        .font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
-                }
-            }
-            Text(resource.url)
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                .lineLimit(2)
-            if let file = resource.file, !file.isEmpty {
-                Text("已存为 \(file)")
-                    .font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
-            }
-            if let error = resource.error {
-                Text("拉取失败（\(error.reason)\(error.status.map { " \($0)" } ?? "")）：\(error.detail)")
-                    .font(.footnote).foregroundStyle(.orange)
-            }
-        }
-    }
-
-    private func resourceKindLabel(_ kind: String) -> String {
-        switch kind {
-        case "script": return "脚本"
-        case "map-local": return "本地映射"
-        case "jq": return "jq"
-        default: return kind
-        }
-    }
-
-    private func resourceStateLabel(_ state: String) -> String {
-        switch state {
-        case "ok": return "已就绪"
-        case "fetching": return "拉取中…"
-        case "failed": return "失败"
-        case "missing": return "缺失"
-        default: return state
-        }
-    }
-
-    private func resourceStateColor(_ state: String) -> Color {
-        switch state {
-        case "ok": return Color.green
-        case "failed", "missing": return Color.orange
-        default: return Color.secondary
+        Button(role: .destructive, action: onDelete) {
+            Label("删除", systemImage: "trash")
         }
     }
 }
@@ -840,14 +619,15 @@ struct MitmModuleDetailView: View {
     @EnvironmentObject private var tunnelManager: TunnelManager
 
     @State private var showEditorPage = false
-    @State private var showDeleteConfirm = false
     @State private var showConsent = false
     @State private var runMessage: String?
     @State private var runResult: JSONValue?
     @State private var runningScript: String?
-    @State private var validateMessage: String?
-    @State private var validateIssues: [String: [ConcordMitmIssue]]?
-    @State private var isValidating = false
+    /// The core's live status for this module (mitm.moduleStatus,
+    /// B-71 resources section) — fetched with the core parse.
+    @State private var moduleStatus: ConcordMitmModuleStatus?
+    /// The 来源区 update row's spinner (B-73).
+    @State private var isUpdatingModule = false
     @State private var coreContent: MitmModuleContent?
     /// MuYu's restart tip (see the list view): shown after the
     /// module is switched while the VPN runs with MITM on.
@@ -893,7 +673,6 @@ struct MitmModuleDetailView: View {
             detailInfoSection
             localAttachmentsSection
             parsedContentSection
-            detailActionsSection
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
         .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
@@ -905,8 +684,17 @@ struct MitmModuleDetailView: View {
         .concordNavBarBackground()
         .task(id: moduleId) {
             coreContent = nil
+            moduleStatus = nil
             if let module, client.mode == .live, tunnelManager.isRunning {
                 coreContent = await moduleStore.coreParsedContent(for: module)
+                // B-71: the resources section reads the core's
+                // per-resource state; gated like every mitm.*
+                // call (live + VPN up + MITM on).
+                if settingsStore.mitmEnabled {
+                    if let list = try? await client.mitmModuleStatus() {
+                        moduleStatus = list.modules.first { $0.name == module.name }
+                    }
+                }
             }
         }
         // Upstream openMitmModuleEditor pushes EditorPage
@@ -956,16 +744,6 @@ struct MitmModuleDetailView: View {
             }
         } message: {
             Text("移除附件“\(detachAttachment ?? "")”？引用它的 Map Local 行会失效。")
-        }
-        .alert("删除模块", isPresented: $showDeleteConfirm) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
-                if let module {
-                    Task { await moduleStore.delete(module) }
-                }
-            }
-        } message: {
-            Text("删除“\(module?.name ?? "")”？它的文本和已下载的脚本都会删掉。")
         }
         // Same consent prompt as the list (fork `answerMitmModule`).
         // Cancelling records the decline, so the module stops
@@ -1092,64 +870,33 @@ struct MitmModuleDetailView: View {
                         LabeledContent("来源", value: url)
                     }
                     .buttonStyle(.plain)
-                } else {
-                    LabeledContent("来源", value: "本地")
-                }
-                LabeledContent("上次更新", value: ConcordRelativeTime.string(since: module.lastUpdateTime))
-            }
-        }
-    }
-
-    /// The actions section (update / edit / validate / delete), as
-    /// its own section so the detail body stays small enough to
-    /// type-check (see detailRestartTipSection).
-    @ViewBuilder
-    private var detailActionsSection: some View {
-        if let module {
-            Section("操作") {
-                if module.url != nil {
-                    Button("更新（重新下载）") {
-                        Task {
-                            // FlClash mitm_modules.dart:224:
-                            // consent right after an update that
-                            // brings new scripts — the module now
-                            // awaits consent persistently, so the
-                            // prompt is offered when it does.
-                            if let updated = await moduleStore.update(module) {
-                                if moduleStore.awaitsConsent(updated) {
-                                    showConsent = true
-                                }
-                            } else if let error = moduleStore.lastError {
-                                // A download failure surfaces here;
-                                // the core-down case also ticks
-                                // coreUnavailableCount, so the confirm
-                                // dialog fires from its onChange too
-                                // — same title and message, so the
-                                // double set is harmless.
-                                detailErrorTitle = module.name
-                                detailErrorMessage = error
-                                showDetailErrorAlert = true
+                    // B-73: the remote module's 更新 lives in the
+                    // 来源区 (upstream mitm_modules.dart:526-537),
+                    // with a trailing spinner while updating.
+                    Button {
+                        Task { await updateDetailModule() }
+                    } label: {
+                        HStack {
+                            Text("更新")
+                                .foregroundStyle(Color(.label))
+                            Spacer()
+                            if isUpdatingModule {
+                                ProgressView()
+                                    .controlSize(.small)
                             }
                         }
                     }
-                    .foregroundStyle(Color(.label))
+                    .buttonStyle(.plain)
                     .disabled(moduleStore.isBusy)
+                } else {
+                    LabeledContent("来源", value: "本地")
+                    // B-69: the edit row exists for local modules
+                    // only (upstream mitm_modules.dart:515-524) —
+                    // a remote module has no "编辑原文" entry.
+                    Button("编辑原文") { showEditorPage = true }
+                        .foregroundStyle(Color(.label))
                 }
-                Button("编辑原文") { showEditorPage = true }
-                    .foregroundStyle(Color(.label))
-                if client.mode == .live && tunnelManager.isRunning {
-                    Button("校验合并后的 MITM 配置") {
-                        Task { await validate() }
-                    }
-                    .foregroundStyle(Color(.label))
-                    .disabled(isValidating)
-                }
-                if isValidating { ProgressView() }
-                if let message = validateMessage {
-                    Text(message).font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
-                }
-                validationIssuesSection
-                Button("删除模块", role: .destructive) { showDeleteConfirm = true }
+                LabeledContent("上次更新", value: ConcordRelativeTime.string(since: module.lastUpdateTime))
             }
         }
     }
@@ -1172,15 +919,16 @@ struct MitmModuleDetailView: View {
                         Text(name)
                             .font(.system(.caption, design: .monospaced))
                         Spacer()
+                    }
+                    // B-74: attachment deletion is a long-press menu
+                    // — no visible red trash button per row.
+                    .contextMenu {
                         Button(role: .destructive) {
                             detachAttachment = name
                             showDetachConfirm = true
                         } label: {
-                            Image(systemName: "trash")
-                                .foregroundStyle(.red)
+                            Label("移除附件", systemImage: "trash")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("移除附件 \(name)")
                     }
                 }
                 Button("添加本地文件") {
@@ -1222,6 +970,8 @@ struct MitmModuleDetailView: View {
                     )
                 }
 
+                moduleResourcesSection(content: content)
+
                 // FlClash mitm_modules.dart:803: the network
                 // changes this module asks for (from its parsed
                 // content), with the upstream risk footer. A later
@@ -1262,7 +1012,6 @@ struct MitmModuleDetailView: View {
                     linesRow(title: "客户端地址", key: nil, section: "mitm", lines: content.clientSourceAddress, content: content)
                     linesRow(title: "脚本", key: "script", section: "script", lines: content.script, content: content)
                     linesRow(title: "分流规则", key: "rules", section: "rule", lines: content.rules, content: content, note: extendedMatchingNote(for: content))
-                    linesRow(title: "待下载资源", key: nil, section: "", lines: content.resourceUrls.sorted(), content: content)
                     if !content.skipped.isEmpty {
                         NavigationLink("忽略的行（\(content.skipped.count)）") {
                             MitmModuleSkippedView(skipped: content.skipped).concordNavBarBackground()
@@ -1276,38 +1025,12 @@ struct MitmModuleDetailView: View {
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
 
-                // FlClash mitm_modules.dart:55-76: run one script
-                // line when the module is enabled and MITM is on.
-                if !content.script.isEmpty {
-                    Section("脚本（mitm.runScript）") {
-                        ForEach(content.script, id: \.self) { line in
-                            let name = Self.scriptName(of: line)
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(name.isEmpty ? line : name)
-                                        .font(.body)
-                                        .lineLimit(1)
-                                    Text(line)
-                                        .font(.system(.caption, design: .monospaced))
-                                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                                        .lineLimit(2)
-                                }
-                                Spacer()
-                                Button(runningScript == name ? "运行中…" : "运行") {
-                                    Task { await runScriptLine(line) }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .disabled(runningScript != nil
-                                          || !module.enabled
-                                          || !settingsStore.mitmEnabled)
-                            }
-                        }
-                        if !module.enabled || !settingsStore.mitmEnabled {
-                            Text("先启用模块并打开 MITM，才能运行脚本。")
-                                .font(.footnote)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        }
+                // B-72: the standalone 脚本 section is gone (running
+                // moved to the lines view's long-press menu), but a
+                // run's feedback still needs somewhere to land —
+                // it shows here, only after a run.
+                if runMessage != nil || runResult != nil {
+                    Section("脚本运行结果") {
                         if let runMessage {
                             Text(runMessage)
                                 .font(.footnote)
@@ -1410,24 +1133,107 @@ struct MitmModuleDetailView: View {
         return rows
     }
 
-    /// The merged-config validation issues (grouped by list), as its
-    /// own view so the detail body stays small enough to type-check:
-    /// the nested ForEach with the `Text("第 \(issue.index + 1)...")`
-    /// line timed out the type-checker when inlined (v0.2.85 CI
-    /// run #241).
+    /// The resources section (B-71, upstream
+    /// mitm_modules.dart:672-712): one row per remote resource —
+    /// kind + state + URL (+ file / fetch error) from the core's
+    /// module status when the VPN is up, plain URL rows from the
+    /// parsed content otherwise. There is no "获取资源" row: the
+    /// store has no resources-only fetch (update() re-downloads
+    /// the whole module text), so it is skipped, not faked.
     @ViewBuilder
-    private var validationIssuesSection: some View {
-        if let issues = validateIssues, !issues.isEmpty {
-            ForEach(issues.keys.sorted(), id: \.self) { list in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(list).font(.footnote).fontWeight(.semibold)
-                    ForEach(issues[list] ?? [], id: \.index) { issue in
-                        Text("第 \(issue.index + 1) 行：\(issue.message)")
-                            .font(.footnote)
-                            .foregroundStyle(.red)
+    private func moduleResourcesSection(content: MitmModuleContent) -> some View {
+        let urls = content.resourceUrls.sorted()
+        let live = moduleStatus?.resources ?? []
+        if !urls.isEmpty || !live.isEmpty {
+            Section("资源") {
+                if !live.isEmpty {
+                    ForEach(Array(live.enumerated()), id: \.offset) { _, resource in
+                        resourceStatusRow(resource)
+                    }
+                } else {
+                    ForEach(urls, id: \.self) { url in
+                        Text(url)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
                     }
                 }
             }
+        }
+    }
+
+    private func resourceStatusRow(_ resource: ConcordMitmModuleResourceStatus) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(resourceKindLabel(resource.kind))
+                    .font(.footnote).fontWeight(.semibold)
+                Text(resourceStateLabel(resource.state))
+                    .font(.footnote)
+                    .foregroundStyle(resourceStateColor(resource.state))
+                if !resource.lines.isEmpty {
+                    Text("行 \(resource.lines.map(String.init).joined(separator: "、"))")
+                        .font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
+                }
+            }
+            Text(resource.url)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                .lineLimit(2)
+            if let file = resource.file, !file.isEmpty {
+                Text("已存为 \(file)")
+                    .font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
+            }
+            if let error = resource.error {
+                Text("拉取失败（\(error.reason)\(error.status.map { " \($0)" } ?? "")）：\(error.detail)")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private func resourceKindLabel(_ kind: String) -> String {
+        switch kind {
+        case "script": return "脚本"
+        case "map-local": return "本地映射"
+        case "jq": return "jq"
+        default: return kind
+        }
+    }
+
+    private func resourceStateLabel(_ state: String) -> String {
+        switch state {
+        case "ok": return "已就绪"
+        case "fetching": return "拉取中…"
+        case "failed": return "失败"
+        case "missing": return "缺失"
+        default: return state
+        }
+    }
+
+    private func resourceStateColor(_ state: String) -> Color {
+        switch state {
+        case "ok": return Color.green
+        case "failed", "missing": return Color.orange
+        default: return Color.secondary
+        }
+    }
+
+    /// The 来源区 update action (B-73, upstream
+    /// mitm_modules.dart:224): re-downloads the module, then offers
+    /// the consent prompt when it awaits it. A download failure
+    /// surfaces in the error dialog; the core-down case fires from
+    /// the store's coreUnavailableCount onChange too — same title
+    /// and message, so the double set is harmless.
+    private func updateDetailModule() async {
+        guard let module else { return }
+        isUpdatingModule = true
+        defer { isUpdatingModule = false }
+        if let updated = await moduleStore.update(module) {
+            if moduleStore.awaitsConsent(updated) {
+                showConsent = true
+            }
+        } else if let error = moduleStore.lastError {
+            detailErrorTitle = module.name
+            detailErrorMessage = error
+            showDetailErrorAlert = true
         }
     }
 
@@ -1712,21 +1518,6 @@ struct MitmModuleDetailView: View {
             }
         }
     }
-
-    private func validate() async {
-        isValidating = true
-        defer { isValidating = false }
-        do {
-            let config = await moduleStore.mergedConfigLive(userMitm: settingsStore.mitmConfig)
-            let result = try await client.mitmValidate(config: config)
-            validateIssues = result.issues
-            let total = result.issues.values.reduce(0) { $0 + $1.count }
-            validateMessage = total == 0 ? "校验通过：核心能读懂合并后的全部 MITM 行" : "校验发现 \(total) 个问题（见下）"
-        } catch {
-            validateIssues = nil
-            validateMessage = "校验失败：\(error.localizedDescription)"
-        }
-    }
 }
 
 // MARK: - Arguments editor
@@ -1830,10 +1621,10 @@ private struct MitmModuleArgumentsSection: View {
 // MARK: - One MITM list's lines
 
 /// One MITM list's lines, each with why the core or the parser
-/// flags it, and a run button on script lines (upstream
-/// _MitmModuleLinesView + _linesItem: `issues` keyed by line text,
-/// each value the issue lines in display order (the aggregated line
-/// message first, then per-item hostname reasons),
+/// flags it, and a long-press "运行脚本" item on script lines
+/// (upstream _MitmModuleLinesView + _linesItem: `issues` keyed by
+/// line text, each value the issue lines in display order (the
+/// aggregated line message first, then per-item hostname reasons),
 /// `MitmTaskRunning` spinner on the line being run).
 struct MitmModuleLinesView: View {
     let title: String
@@ -1861,14 +1652,13 @@ struct MitmModuleLinesView: View {
                             .font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
                         Spacer()
-                        if let onRun, canRun {
-                            let name = MitmModuleDetailView.scriptName(of: line)
-                            Button(runningScript == name ? "运行中…" : "运行") {
-                                onRun(line)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .disabled(runningScript != nil)
+                        // B-76: no visible 运行 button — running is
+                        // a long-press menu item (upstream
+                        // mitm_modules.dart:50-76); a running line
+                        // shows a spinner (MitmTaskRunning).
+                        if let onRun, canRun, runningScript == MitmModuleDetailView.scriptName(of: line) {
+                            ProgressView()
+                                .controlSize(.small)
                         }
                     }
                     if let issueLines = issues[line] {
@@ -1877,6 +1667,16 @@ struct MitmModuleLinesView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.red)
                         }
+                    }
+                }
+                .contextMenu {
+                    if let onRun, canRun {
+                        Button {
+                            onRun(line)
+                        } label: {
+                            Label("运行脚本", systemImage: "play.fill")
+                        }
+                        .disabled(runningScript != nil)
                     }
                 }
             }
@@ -1950,6 +1750,19 @@ struct MitmModuleTextEditorView: View {
     @EnvironmentObject private var moduleStore: MitmModuleStore
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
+    /// EditorPage top bar (B-77, upstream editor.dart:376-440 +
+    /// module_editor.dart:185): the title stays in the top bar
+    /// (not editable), with a search button, a ✓ save (dirty
+    /// only) and a ⋯ menu (undo / redo / font size / auto-wrap).
+    /// The in-body save button is gone; the save logic is unchanged.
+    @StateObject private var editorController = MitmEditorController()
+    @State private var showFind = false
+    @State private var findText = ""
+    @State private var findIndex = 0
+    @State private var editorFontSize: CGFloat = 14
+    @State private var editorWraps = true
+
+    private var isDirty: Bool { text != initialText }
 
     init(module: MitmModule?, initialText: String, onSaved: ((MitmModule?) -> Void)? = nil, pushed: Bool = false) {
         self.module = module
@@ -1971,7 +1784,7 @@ struct MitmModuleTextEditorView: View {
                     .navigationTitle(module?.name ?? "新建模块")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
+                        ToolbarItem(placement: .topBarLeading) {
                             Button("取消") { dismiss() }
                         }
                     }
@@ -1981,13 +1794,14 @@ struct MitmModuleTextEditorView: View {
 
     /// The editor page itself, shared by the sheet and pushed forms.
     private var editorContent: some View {
-        List {
+        VStack(spacing: 0) {
+            if showFind {
+                findBar
+            }
+            List {
                 Section {
-                    TextEditor(text: $text)
+                    MitmPlainEditorView(text: $text, fontSize: editorFontSize, wraps: editorWraps, controller: editorController)
                         .frame(minHeight: 420)
-                        .font(.system(.body, design: .monospaced))
-                        .autocapitalization(.none)
-                        .autocorrectionDisabled()
                     Text("支持 Surge、Loon、Quantumult X 和 Stash 覆写语法。保存后会重新解析、重新下载资源；带新脚本的模块会先暂停。")
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
@@ -1996,25 +1810,6 @@ struct MitmModuleTextEditorView: View {
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
-                }
-                Section {
-                    Button("保存") {
-                        Task {
-                            let saved: MitmModule?
-                            if let module {
-                                saved = await moduleStore.edit(module, text: text)
-                            } else {
-                                saved = await moduleStore.addFromText(text, fileName: nil)
-                            }
-                            if moduleStore.lastError == nil {
-                                dismiss()
-                                onSaved?(saved)
-                            }
-                        }
-                    }
-                    .foregroundStyle(Color(.label))
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                              || moduleStore.isBusy)
                     if let error = moduleStore.lastError {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
@@ -2022,5 +1817,246 @@ struct MitmModuleTextEditorView: View {
             }
             .scrollContentBackground(.hidden)
             .background(ConcordTheme.pageBackground)
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "magnifyingglass", label: "查找") {
+                    showFind.toggle()
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "checkmark", label: "保存") {
+                    Task { await saveEditor() }
+                }
+                .disabled(!isDirty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || moduleStore.isBusy)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                editorMoreMenu
+            }
+        }
+    }
+
+    /// The ⋯ menu (upstream editor.dart:376-440): undo / redo /
+    /// font size (标准·大·特大) / auto-wrap.
+    private var editorMoreMenu: some View {
+        Menu {
+            Button { editorController.undo() } label: {
+                Label("撤销", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(!editorController.canUndo)
+            Button { editorController.redo() } label: {
+                Label("重做", systemImage: "arrow.uturn.forward")
+            }
+            .disabled(!editorController.canRedo)
+            Menu("字号") {
+                ForEach([("标准", CGFloat(14)), ("大", CGFloat(17)), ("特大", CGFloat(20))], id: \.0) { name, size in
+                    Button {
+                        editorFontSize = size
+                    } label: {
+                        HStack {
+                            Text(name)
+                            if editorFontSize == size {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+            Toggle("自动换行", isOn: $editorWraps)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16))
+                .foregroundStyle(Color(.label))
+                .frame(width: 44, height: 44)
+                .accessibilityLabel("更多")
+        }
+    }
+
+    /// All matches of the find text (case-insensitive, literal) —
+    /// the same computation as ConfigEditorView's find bar.
+    private var findMatches: [NSRange] {
+        guard !findText.isEmpty else { return [] }
+        var out: [NSRange] = []
+        var searchFrom = text.startIndex
+        while searchFrom < text.endIndex,
+              let range = text.range(of: findText, options: [.caseInsensitive], range: searchFrom..<text.endIndex) {
+            out.append(NSRange(range, in: text))
+            searchFrom = range.upperBound
+        }
+        return out
+    }
+
+    private var findBar: some View {
+        HStack(spacing: 8) {
+            TextField("查找", text: $findText)
+                .font(.footnote.weight(.semibold))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onChange(of: findText) { _, _ in findIndex = 0; jumpToFindMatch() }
+            if !findText.isEmpty {
+                Text(findMatches.isEmpty ? "无匹配" : "\(findIndex + 1)/\(findMatches.count)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Button { stepFind(by: -1) } label: {
+                Image(systemName: "chevron.up")
+            }
+            .disabled(findMatches.isEmpty)
+            Button { stepFind(by: 1) } label: {
+                Image(systemName: "chevron.down")
+            }
+            .disabled(findMatches.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func jumpToFindMatch() {
+        guard !findMatches.isEmpty else { return }
+        editorController.select(findMatches[findIndex])
+    }
+
+    private func stepFind(by delta: Int) {
+        guard !findMatches.isEmpty else { return }
+        findIndex = (findIndex + delta + findMatches.count) % findMatches.count
+        jumpToFindMatch()
+    }
+
+    /// The old in-body 保存 button's logic, unchanged: save the
+    /// module (or create it from text), then dismiss and offer the
+    /// consent prompt via onSaved.
+    private func saveEditor() async {
+        let saved: MitmModule?
+        if let module {
+            saved = await moduleStore.edit(module, text: text)
+        } else {
+            saved = await moduleStore.addFromText(text, fileName: nil)
+        }
+        if moduleStore.lastError == nil {
+            dismiss()
+            onSaved?(saved)
+        }
+    }
+}
+
+// MARK: - Plain-text editor (EditorPage, editor.dart:376-440)
+
+/// Carries undo/redo + find-jump for MitmPlainEditorView through
+/// the text view's own undoManager (the same shape as
+/// YamlEditorController in ConfigEditorView, and as
+/// ScriptEditorController in ScriptsView).
+private final class MitmEditorController: ObservableObject {
+    var undoHandler: (() -> Void)?
+    var redoHandler: (() -> Void)?
+    var selectHandler: ((NSRange) -> Void)?
+    @Published var canUndo = false
+    @Published var canRedo = false
+
+    func undo() { undoHandler?() }
+    func redo() { redoHandler?() }
+
+    /// Select a range in the text view (find jumps) and scroll it
+    /// into view.
+    func select(_ range: NSRange) { selectHandler?(range) }
+}
+
+/// A monospace UITextView for module text (Surge/Loon/QX/Stash
+/// syntax, not YAML: YamlEditorView's highlighting is wrong here
+/// and its font is a fixed 14pt, so this file owns a plain
+/// variant). Font size and auto-wrap are parameters — the ⋯ menu
+/// drives them.
+private struct MitmPlainEditorView: UIViewRepresentable {
+    @Binding var text: String
+    var fontSize: CGFloat
+    var wraps: Bool
+    var controller: MitmEditorController
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        textView.autocorrectionType = .no
+        textView.autocapitalizationType = .none
+        textView.smartQuotesType = .no
+        textView.smartDashesType = .no
+        textView.smartInsertDeleteType = .no
+        textView.spellCheckingType = .no
+        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        textView.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        textView.delegate = context.coordinator
+        textView.text = text
+        context.coordinator.lastAppliedText = text
+        applyWrap(textView)
+        context.coordinator.lastAppliedWraps = wraps
+        controller.undoHandler = { [weak textView] in
+            guard let textView else { return }
+            textView.undoManager?.undo()
+            context.coordinator.refreshUndoState(textView)
+        }
+        controller.redoHandler = { [weak textView] in
+            guard let textView else { return }
+            textView.undoManager?.redo()
+            context.coordinator.refreshUndoState(textView)
+        }
+        controller.selectHandler = { [weak textView] range in
+            guard let textView else { return }
+            textView.selectedRange = range
+            textView.scrollRangeToVisible(range)
+        }
+        context.coordinator.refreshUndoState(textView)
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        if textView.font?.pointSize != fontSize {
+            textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        }
+        if context.coordinator.lastAppliedWraps != wraps {
+            applyWrap(textView)
+            context.coordinator.lastAppliedWraps = wraps
+        }
+        // External change (load): the binding moved without a user
+        // edit, so replace the text and keep the caret.
+        if context.coordinator.lastAppliedText != text {
+            let caret = textView.selectedRange
+            textView.text = text
+            textView.selectedRange = caret
+            context.coordinator.lastAppliedText = text
+        }
+    }
+
+    private func applyWrap(_ textView: UITextView) {
+        if wraps {
+            textView.textContainer.widthTracksTextView = true
+        } else {
+            textView.textContainer.widthTracksTextView = false
+            textView.textContainer.size = CGSize(width: .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: MitmPlainEditorView
+        var lastAppliedText = ""
+        var lastAppliedWraps: Bool?
+
+        init(_ parent: MitmPlainEditorView) {
+            self.parent = parent
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            let plain = textView.text ?? ""
+            lastAppliedText = plain
+            parent.text = plain
+            refreshUndoState(textView)
+        }
+
+        func refreshUndoState(_ textView: UITextView) {
+            parent.controller.canUndo = textView.undoManager?.canUndo ?? false
+            parent.controller.canRedo = textView.undoManager?.canRedo ?? false
+        }
     }
 }

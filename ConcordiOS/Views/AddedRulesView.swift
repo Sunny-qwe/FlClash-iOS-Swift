@@ -39,21 +39,19 @@ struct AddedRulesView: View {
     }
 
     var body: some View {
-        // v0.2.165 (B): the docked search pill lives in this
-        // ZStack, replacing the top .searchable field.
-        ZStack(alignment: .bottom) {
         List {
             Section {
-                Text("附加规则会排在订阅自带规则之前，优先匹配。保存后重启 VPN 生效。")
+                // v0.2.192 (C-59, upstream l10n_zh.dart:1818).
+                Text("在脚本之后插入，排在配置规则前面")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Section(header: sectionHeader("附加规则（\(rulesStore.rules.count) 条）")) {
+            Section(header: rulesSectionHeader) {
                 if rulesStore.rules.isEmpty {
                     ContentUnavailableView(
                         "暂无规则",
                         systemImage: "list.bullet",
-                        description: Text("点右上角的 + 添加一条规则，或用快捷操作批量添加常用规则")
+                        description: Text("点标题行的 + 添加一条规则，或用快捷操作批量添加常用规则")
                     )
                 } else if searchText.isEmpty {
                     ForEach(rulesStore.rules, id: \.self) { rule in
@@ -101,56 +99,30 @@ struct AddedRulesView: View {
                                 .font(.footnote.weight(.semibold))
                         }
                     }
-                    Text("已停用的规则不在生效列表里，可在「扩展配置 → 全局规则开关」里管理。")
+                    Text("已停用的规则不在生效列表里，可在「扩展配置 → 编辑全局规则」里管理。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
-        // v0.2.165 (B): 64 for the docked search pill (16 + 48).
         // v0.2.165 (D): no EditButton (upstream rules.dart has no
         // bar button besides + / quick actions). Reorder / delete
         // do not depend on it any more: editMode is always on, so
         // the drag handles + delete affordance stay; tapping a row
         // still opens the edit form.
         .environment(\.editMode, .constant(.active))
-        .contentMargins(.bottom, ConcordTheme.dockedSearchContentInset)
+        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
         .contentMargins(.top, 16)
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "附加规则")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if isSelecting {
-                    Button("全选") { selectAllVisible() }
-                } else {
-                    UpstreamBarButton(systemName: "bolt.circle", label: "快捷操作") {
-                        showPresets = true
-                    }
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                if isSelecting {
-                    UpstreamBarButton(systemName: "trash", label: "删除所选", role: .destructive) {
-                        showDeleteConfirm = true
-                    }
-                } else {
-                    UpstreamBarButton(systemName: "plus.circle", label: "添加规则") {
-                        editingRule = RuleFormDraft()
-                    }
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.165 (D): the EditButton is gone (upstream has
-                // none); the multi-select "取消" stays as its own
-                // slot, shown only while selecting.
-                if isSelecting {
-                    Button("取消") { selectedRules.removeAll() }
-                }
-            }
-        }
+        // v0.2.192 (C-57): no top-bar buttons — the actions live
+        // in the title row (rulesSectionHeader). Leaving the page
+        // clears the selection (upstream PopGuard, added_rules.dart:
+        // 147-154).
+        .onDisappear { selectedRules.removeAll() }
         .sheet(item: $editingRule) { draft in
             RuleFormSheet(draft: draft, ruleProviderNames: ruleProviderNames) { saved in
                 saveFormRule(saved, replacing: draft.originalText)
@@ -174,9 +146,48 @@ struct AddedRulesView: View {
             }
             Button("取消", role: .cancel) {}
         }
-        DockedSearchBar(text: $searchText, prompt: "搜索规则")
-            .padding(.horizontal, 16)
-            .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
+    }
+
+    /// v0.2.192 (C-57, upstream added_rules.dart:140-165): the
+    /// section's title row carries the actions — unselected:
+    /// quick-actions + add; selected: delete + select-all. All
+    /// bare icons; no "取消" button (leaving the page clears
+    /// the selection).
+    private var rulesSectionHeader: some View {
+        HStack(spacing: 16) {
+            sectionHeader("附加规则（\(rulesStore.rules.count) 条）")
+            Spacer()
+            if isSelecting {
+                Button { showDeleteConfirm = true } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除所选")
+                Button { selectAllVisible() } label: {
+                    Image(systemName: "checkmark.square")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("全选")
+            } else {
+                Button { showPresets = true } label: {
+                    Image(systemName: "bolt.circle")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("快捷操作")
+                Button { editingRule = RuleFormDraft() } label: {
+                    Image(systemName: "plus.circle")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("添加规则")
+            }
         }
     }
 

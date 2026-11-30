@@ -90,8 +90,21 @@ struct FiltersView: View {
     // Named-filter editing state.
     @State private var editingNamed: NamedFilter?
     @State private var namedSearch = ""
+    /// B-25 (P3): the docked search pill is hidden until the
+    /// toolbar search button opens it (upstream iOS: the search
+    /// field docks at the bottom only after tapping search).
+    @State private var showNamedSearch = false
     @State private var selectedNamed: Set<String> = []
     @State private var showNamedDeleteConfirm = false
+
+    /// B-26: select-all toggles the whole named-filter list.
+    private func toggleSelectAllNamed() {
+        if selectedNamed.count == namedStore.filters.count {
+            selectedNamed.removeAll()
+        } else {
+            selectedNamed = Set(namedStore.filters.map(\.id))
+        }
+    }
 
     private var visibleNamed: [NamedFilter] {
         guard !namedSearch.isEmpty else { return namedStore.filters }
@@ -121,7 +134,7 @@ struct FiltersView: View {
                 perGroupFiltersList
             }
         }
-        if tab == .named {
+        if tab == .named && showNamedSearch {
             DockedSearchBar(text: $namedSearch, prompt: "搜索名称或正则")
                 .padding(.horizontal, 16)
                 .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
@@ -138,24 +151,36 @@ struct FiltersView: View {
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "筛选")
         .toolbar {
+            // B-25/B-26 (list_editor_page.dart:193-208, 336-368):
+            // at most two actions, sharing one tonal capsule per
+            // the scaffold fold rule — search + ⊕ add normally,
+            // delete + select-all in selection mode. No "取消"
+            // text button (P6); tapping select-all again clears
+            // the selection, and deleting clears it too.
             ToolbarItem(placement: .topBarTrailing) {
                 if tab == .named {
                     if selectedNamed.isEmpty {
-                        Button { editingNamed = NamedFilter() } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel("添加过滤器")
+                        UpstreamBarButtonGroup(
+                            firstSystemName: "magnifyingglass",
+                            firstLabel: "搜索",
+                            firstAction: {
+                                showNamedSearch.toggle()
+                                if !showNamedSearch { namedSearch = "" }
+                            },
+                            secondSystemName: "plus.circle",
+                            secondLabel: "添加过滤器",
+                            secondAction: { editingNamed = NamedFilter() }
+                        )
                     } else {
-                        Button(role: .destructive) { showNamedDeleteConfirm = true } label: {
-                            Image(systemName: "trash")
-                        }
-                        .accessibilityLabel("删除所选")
+                        UpstreamBarButtonGroup(
+                            firstSystemName: "trash",
+                            firstLabel: "删除所选",
+                            firstAction: { showNamedDeleteConfirm = true },
+                            secondSystemName: "checkmark.circle",
+                            secondLabel: "全选",
+                            secondAction: { toggleSelectAllNamed() }
+                        )
                     }
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                if tab == .named && !selectedNamed.isEmpty {
-                    Button("取消") { selectedNamed.removeAll() }
                 }
             }
         }
@@ -200,10 +225,12 @@ struct FiltersView: View {
             }
             if namedStore.filters.isEmpty {
                 Section {
+                    // B-30: upstream NullStatus label is
+                    // nullTip(filters) = "暂无筛选" (l10n_zh:1692-1693
+                    // + filters:2800) — label only, no hint text.
                     ContentUnavailableView(
-                        "暂无过滤器",
-                        systemImage: "line.3.horizontal.decrease.circle",
-                        description: Text("点右上角的 + 添加一个命名过滤器")
+                        "暂无筛选",
+                        systemImage: "line.3.horizontal.decrease.circle"
                     )
                 }
             } else {
@@ -247,31 +274,40 @@ struct FiltersView: View {
     }
 
     private func namedFilterRow(_ filter: NamedFilter) -> some View {
-        Button {
-            if !selectedNamed.isEmpty {
+        // B-27 (filters.dart:120-128): the round checkbox is
+        // ALWAYS visible. Tapping it toggles selection (entering
+        // selection mode); tapping the text edits when nothing is
+        // selected, otherwise toggles selection too.
+        HStack(spacing: 8) {
+            Button {
                 if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
-            } else {
-                editingNamed = filter
+            } label: {
+                Image(systemName: selectedNamed.contains(filter.id) ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selectedNamed.contains(filter.id) ? ConcordTheme.accent : .secondary)
             }
-        } label: {
-            HStack(spacing: 8) {
+            .buttonStyle(.plain)
+            Button {
                 if !selectedNamed.isEmpty {
-                    Image(systemName: selectedNamed.contains(filter.id) ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selectedNamed.contains(filter.id) ? ConcordTheme.accent : .secondary)
+                    if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
+                } else {
+                    editingNamed = filter
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(filter.label)
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                    Text(filter.regex)
-                        .font(.system(.subheadline, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(filter.label)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        Text(filter.regex)
+                            .font(.system(.subheadline, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
                 }
-                Spacer()
             }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
         .onLongPressGesture {
             if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
         }
@@ -399,40 +435,47 @@ private struct NamedFilterFormView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section(header: Text("过滤器").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                    TextField("名称（唯一）", text: $filter.label)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    TextField("正则表达式", text: $filter.regex)
-                        .font(.system(.body, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    Text("名称在列表里唯一；正则匹配节点名，例如 (?i)港|hk。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
+            // B-28 (form_page.dart:33-40): a form sheet keeps ✓ out
+            // of the toolbar — bottom "取消 + 保存" text buttons.
+            VStack(spacing: 0) {
+                Form {
+                    Section(header: Text("过滤器").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+                        TextField("名称（唯一）", text: $filter.label)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        TextField("正则表达式", text: $filter.regex)
+                            .font(.system(.body, design: .monospaced))
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        Text("名称在列表里唯一；正则匹配节点名，例如 (?i)港|hk。")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let errorMessage {
+                        Section {
+                            Text(errorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
                     }
                 }
-            }
-            .navigationTitle(isNew ? "添加过滤器" : "编辑过滤器")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                HStack {
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
+                    .buttonStyle(.plain)
+                    Spacer()
                     Button("保存") { Task { await save() } }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(ConcordTheme.accent)
                         .disabled(isChecking || filter.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter.regex.isEmpty)
                 }
+                .font(.body)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
+            .navigationTitle(isNew ? "添加过滤器" : "编辑过滤器")
+            .navigationBarTitleDisplayMode(.inline)
         }
         .discardChangesGuard(isDirty: isDirty, showConfirm: $showDiscardConfirm) { dismiss() }
     }

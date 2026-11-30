@@ -61,6 +61,18 @@ struct BackupView: View {
     @AppStorage("ConcordiOS.webdav.password") private var webdavPassword = ""
     @AppStorage("ConcordiOS.webdav.fileName") private var webdavFileName = "backup.zip"
     @State private var webdavStatus: String?
+    /// v0.2.192 (B2): the WebDAV form page (upstream
+    /// _showAddWebDAV → WebDAVForm sheet).
+    @State private var showWebDAVForm = false
+    /// True once an address is saved (upstream `dav == null`
+    /// vs set): the account row + edit button + filename row
+    /// + remote backup/restore rows only render then; with no
+    /// account the section shows the bind row only (B3: no
+    /// grey "未配置" dot — upstream shows no indicator at all
+    /// without a saved account).
+    private var isWebDAVConfigured: Bool {
+        !webdavURL.trimmingCharacters(in: .whitespaces).isEmpty
+    }
     /// Live WebDAV connectivity (FlClash DAVConnectionController,
     /// a ValueNotifier<bool?>: null = testing spinner, true =
     /// green, false = red). The extra .unconfigured covers the
@@ -84,88 +96,135 @@ struct BackupView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                // 远程 (upstream first section): the WebDAV account
-                // inline (upstream: WebDAVForm sheet) + the remote
-                // backup / restore rows.
+                // 远程 (upstream first section,
+                // backup_and_restore.dart:162-229): unbound = a
+                // no-info row + a tonal 绑定 button opening the
+                // WebDAVForm sheet; bound = the account row
+                // (username + connection status + indicator) +
+                // a tonal 编辑 button + a filename input row
+                // (resettable to the default) + plain-text
+                // backup / restore rows. No inline fields, no
+                // "未配置" dot (B2/B3, v0.2.192).
                 UpstreamCardSection(header: "远程") {
-                    HStack(spacing: 8) {
-                        // Upstream _DavConnectionIndicator next to the
-                        // "连接状态" label: a 12pt spinner while testing,
-                        // a green dot when connected, a red dot on failure.
-                        switch webdavState {
-                        case .unconfigured:
-                            Circle()
-                                .fill(Color.gray)
-                                .frame(width: 12, height: 12)
-                            Text("未配置")
-                                .font(.body)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        case .testing:
-                            ProgressView()
-                                .controlSize(.small)
-                            Text("正在检测…")
-                                .font(.body)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        case .connected:
-                            Circle()
-                                .fill(Color.green)
-                                .frame(width: 12, height: 12)
-                            Text("已连接")
-                                .font(.body)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        case .failed:
-                            Circle()
-                                .fill(Color.red)
-                                .frame(width: 12, height: 12)
-                            Text("连接失败")
-                                .font(.body)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    if !isWebDAVConfigured {
+                        HStack(spacing: 16) {
+                            UpstreamRowIcon(systemName: "person.crop.circle")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("未绑定")
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
+                                Text("绑定 WebDAV 以使用远程备份")
+                                    .font(.subheadline)
+                                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                            }
+                            Spacer()
+                            // TonalButton (bar size): tonalFill
+                            // capsule, 44pt bar height.
+                            Button("绑定") { showWebDAVForm = true }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color(.label))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .frame(minHeight: 44)
+                                .background(ConcordTheme.tonalFill, in: Capsule())
+                                .buttonStyle(.plain)
                         }
-                        Spacer()
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 56)
+                    } else {
+                        HStack(spacing: 16) {
+                            UpstreamRowIcon(systemName: "person.crop.circle")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(webdavUsername.isEmpty ? webdavURL : webdavUsername)
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
+                                    .lineLimit(1)
+                                // Upstream _DavConnectionIndicator
+                                // next to the "连接状态" label: a
+                                // 12pt spinner while testing, a
+                                // green dot when connected, a red
+                                // dot on failure.
+                                HStack(spacing: 6) {
+                                    Text("连接状态")
+                                        .font(.subheadline)
+                                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                    switch webdavState {
+                                    case .unconfigured:
+                                        EmptyView()
+                                    case .testing:
+                                        ProgressView()
+                                            .controlSize(.small)
+                                    case .connected:
+                                        Circle()
+                                            .fill(Color.green)
+                                            .frame(width: 12, height: 12)
+                                    case .failed:
+                                        Circle()
+                                            .fill(Color.red)
+                                            .frame(width: 12, height: 12)
+                                    }
+                                    switch webdavState {
+                                    case .testing:
+                                        Text("正在检测…")
+                                            .font(.subheadline)
+                                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                    case .connected:
+                                        Text("已连接")
+                                            .font(.subheadline)
+                                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                    case .failed:
+                                        Text("连接失败")
+                                            .font(.subheadline)
+                                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                    case .unconfigured:
+                                        EmptyView()
+                                    }
+                                }
+                            }
+                            Spacer()
+                            Button("编辑") { showWebDAVForm = true }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color(.label))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .frame(minHeight: 44)
+                                .background(ConcordTheme.tonalFill, in: Capsule())
+                                .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 56)
+                        UpstreamDivider(leading: 16)
+                        // Filename input row (upstream
+                        // ListItem.input, resetValue =
+                        // defaultDavFileName = "backup.zip",
+                        // common.dart:433).
+                        HStack(spacing: 8) {
+                            TextField("备份文件名", text: $webdavFileName)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            if webdavFileName != "backup.zip" {
+                                Button("重置为默认") {
+                                    webdavFileName = "backup.zip"
+                                }
+                                .font(.footnote)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 56)
+                        UpstreamDivider(leading: 16)
+                        backupActionRow(title: "上传当前备份到 WebDAV") {
+                            Task { await uploadToWebDAV() }
+                        }
+                        .disabled(webdavURL.trimmingCharacters(in: .whitespaces).isEmpty || backupStore.isWorking)
+                        UpstreamDivider()
+                        backupActionRow(title: "从 WebDAV 下载并恢复") {
+                            Task { await downloadFromWebDAV() }
+                        }
+                        .disabled(webdavURL.trimmingCharacters(in: .whitespaces).isEmpty || backupStore.isWorking)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 56)
-                    UpstreamDivider(leading: 16)
-                    TextField("WebDAV 地址，如 https://dav.example.com/backup/", text: $webdavURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .onChange(of: webdavURL) { _, _ in scheduleWebDAVTest() }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                    UpstreamDivider(leading: 16)
-                    TextField("用户名", text: $webdavUsername)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onChange(of: webdavUsername) { _, _ in scheduleWebDAVTest() }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                    UpstreamDivider(leading: 16)
-                    SecureField("密码", text: $webdavPassword)
-                        .onChange(of: webdavPassword) { _, _ in scheduleWebDAVTest() }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                    UpstreamDivider(leading: 16)
-                    TextField("备份文件名", text: $webdavFileName)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                    UpstreamDivider(leading: 16)
-                    backupActionRow(icon: "square.and.arrow.up", title: "上传当前备份到 WebDAV") {
-                        Task { await uploadToWebDAV() }
-                    }
-                    .disabled(webdavURL.trimmingCharacters(in: .whitespaces).isEmpty || backupStore.isWorking)
-                    UpstreamDivider()
-                    backupActionRow(icon: "square.and.arrow.down", title: "从 WebDAV 下载并恢复") {
-                        Task { await downloadFromWebDAV() }
-                    }
-                    .disabled(webdavURL.trimmingCharacters(in: .whitespaces).isEmpty || backupStore.isWorking)
                     if let webdavStatus {
                         UpstreamDivider()
                         Text(webdavStatus)
@@ -176,11 +235,32 @@ struct BackupView: View {
                             .padding(.vertical, 10)
                     }
                 }
+                .sheet(isPresented: $showWebDAVForm) {
+                    WebDAVFormView(
+                        url: $webdavURL,
+                        username: $webdavUsername,
+                        password: $webdavPassword,
+                        isConfigured: isWebDAVConfigured,
+                        onSaved: { scheduleWebDAVTest() },
+                        onDeleted: {
+                            lastTestedWebDAVAccount = nil
+                            webdavState = .unconfigured
+                            webdavStatus = nil
+                        }
+                    )
+                    .formSheetChrome()
+                }
 
                 // 本地 (upstream second section): backup + restore.
                 VStack(alignment: .leading, spacing: 12) {
                     UpstreamCardSection(header: "本地") {
-                        backupActionRow(icon: "archivebox", title: "生成备份文件") {
+                        // v0.2.192 (B4): upstream local rows are
+                        // plain-text rows (backup_and_restore.dart
+                        // :230-246) — no leading icons. The
+                        // generate + share two-step stays (the iOS
+                        // equivalent of upstream's desktop
+                        // save-file picker).
+                        backupActionRow(title: "生成备份文件") {
                             Task { await createBackup() }
                         }
                         .disabled(backupStore.isWorking)
@@ -188,7 +268,6 @@ struct BackupView: View {
                             UpstreamDivider()
                             ShareLink(item: backupURL, preview: SharePreview("FlClash 备份", image: Image(systemName: "archivebox"))) {
                                 HStack(spacing: 16) {
-                                    UpstreamRowIcon(systemName: "square.and.arrow.up")
                                     Text("分享备份文件")
                                         .font(.body)
                                         .foregroundStyle(Color(.label))
@@ -208,7 +287,7 @@ struct BackupView: View {
                                 .padding(.vertical, 10)
                         }
                         UpstreamDivider(leading: 16)
-                        backupActionRow(icon: "square.and.arrow.down", title: "选择备份文件…") {
+                        backupActionRow(title: "选择备份文件…") {
                             pendingAfterScope = .pickFile
                             showScopeDialog = true
                         }
@@ -311,11 +390,12 @@ struct BackupView: View {
         }
     }
 
-    /// One action row: grey leading icon + 17pt title.
-    private func backupActionRow(icon: String, title: String, action: @escaping () -> Void) -> some View {
+    /// One action row: 17pt title, no leading icon (upstream
+    /// backup_and_restore.dart:215-246 — the backup / restore
+    /// rows are plain-text rows; v0.2.192 B2/B4).
+    private func backupActionRow(title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 16) {
-                UpstreamRowIcon(systemName: icon)
                 Text(title)
                     .font(.body)
                     .foregroundStyle(Color(.label))
@@ -579,6 +659,124 @@ struct BackupView: View {
             }
         } catch {
             errorMessage = "恢复失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - WebDAV form (v0.2.192 B2)
+
+/// Upstream WebDAVForm (backup_and_restore.dart:341+): a form
+/// sheet with the address / username / password fields only
+/// (the filename lives on the main page, not in the form).
+/// Validation mirrors upstream's _issue: the address must be a
+/// URL, username and password must be non-empty. Edits stay in
+/// local drafts until 保存, so 取消 discards them; 删除 clears
+/// the saved account (upstream _delete). Saving re-tests the
+/// connection through the caller's onSaved.
+private struct WebDAVFormView: View {
+    @Binding var url: String
+    @Binding var username: String
+    @Binding var password: String
+    let isConfigured: Bool
+    let onSaved: () -> Void
+    let onDeleted: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var draftURL: String
+    @State private var draftUsername: String
+    @State private var draftPassword: String
+    @State private var showDeleteConfirm = false
+    @State private var attempted = false
+
+    init(
+        url: Binding<String>,
+        username: Binding<String>,
+        password: Binding<String>,
+        isConfigured: Bool,
+        onSaved: @escaping () -> Void,
+        onDeleted: @escaping () -> Void
+    ) {
+        _url = url
+        _username = username
+        _password = password
+        self.isConfigured = isConfigured
+        self.onSaved = onSaved
+        self.onDeleted = onDeleted
+        _draftURL = State(initialValue: url.wrappedValue)
+        _draftUsername = State(initialValue: username.wrappedValue)
+        _draftPassword = State(initialValue: password.wrappedValue)
+    }
+
+    /// Upstream _issue: nil when the form is valid, otherwise
+    /// the message for the first bad field.
+    private var issue: String? {
+        let trimmedURL = draftURL.trimmingCharacters(in: .whitespaces)
+        guard !trimmedURL.isEmpty,
+              let parsed = URL(string: trimmedURL),
+              parsed.scheme != nil, parsed.host != nil else {
+            return "请输入有效的 WebDAV 地址，如 https://dav.example.com/backup/"
+        }
+        guard !draftUsername.isEmpty else { return "用户名不能为空" }
+        guard !draftPassword.isEmpty else { return "密码不能为空" }
+        return nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("WebDAV 地址，如 https://dav.example.com/backup/", text: $draftURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    TextField("用户名", text: $draftUsername)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("密码", text: $draftPassword)
+                } footer: {
+                    if attempted, let issue {
+                        Text(issue)
+                            .foregroundStyle(.red)
+                    }
+                }
+                if isConfigured {
+                    Section {
+                        Button("删除 WebDAV 账号", role: .destructive) {
+                            showDeleteConfirm = true
+                        }
+                    }
+                }
+            }
+            .navigationTitle("WebDAV 配置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("common.cancel".l10n) { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("common.save".l10n) {
+                        if issue != nil {
+                            attempted = true
+                            return
+                        }
+                        url = draftURL
+                        username = draftUsername
+                        password = draftPassword
+                        dismiss()
+                        onSaved()
+                    }
+                }
+            }
+            .alert("删除这个 WebDAV 账号吗？", isPresented: $showDeleteConfirm) {
+                Button("删除", role: .destructive) {
+                    url = ""
+                    username = ""
+                    password = ""
+                    dismiss()
+                    onDeleted()
+                }
+                Button("取消", role: .cancel) {}
+            }
         }
     }
 }

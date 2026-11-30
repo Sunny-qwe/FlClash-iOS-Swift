@@ -36,10 +36,22 @@ struct GeneralAuthView: View {
     @EnvironmentObject private var settingsStore: SettingsStore
     @State private var authMessage: String?
 
+    /// B-120 (P2): the removed save button's replacement — persist
+    /// and live-apply (save + config.patch + configApply, all
+    /// idempotent; applyGeneralToCore no-ops into a message while
+    /// the VPN is off or in sample mode).
+    private func saveAndApply() {
+        settingsStore.save()
+        Task {
+            await settingsStore.applyGeneralToCore()
+            authMessage = settingsStore.generalApplyMessage
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("本地入站鉴权：开启后，访问本机混合 / SOCKS 入站需要提供这里的账号密码。外部控制器密钥：外部工具（仪表盘等）连接核心控制器时用的密钥。两者都是配置字段，保存后随通用设置应用到核心。")
+                Text("本地入站鉴权：开启后，访问本机混合 / SOCKS 入站需要提供这里的账号密码。外部控制器密钥：外部工具（仪表盘等）连接核心控制器时用的密钥。两者都是配置字段，改动实时应用到核心。")
                     .font(.footnote)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
                     .padding(.horizontal, 16)
@@ -55,28 +67,41 @@ struct GeneralAuthView: View {
                                 if newValue, settingsStore.authUsername.isEmpty {
                                     settingsStore.authUsername = Self.randomSecret(length: 8)
                                     settingsStore.authPassword = Self.randomSecret(length: 16)
-                                    authMessage = "已自动生成鉴权账号密码，记得保存。"
+                                    authMessage = "已自动生成鉴权账号密码。"
                                 }
-                                settingsStore.save()
+                                saveAndApply()
                             }
                         ))
                         if settingsStore.authEnabled {
                             UpstreamDivider(leading: 16)
+                            // B-117 (general.dart:119-186 ConfigTextItem):
+                            // label + trailing field, not a bare
+                            // placeholder-only TextField.
                             HStack(spacing: 16) {
+                                Text("账号")
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
                                 TextField("账号", text: $settingsStore.authUsername)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .font(.body)
+                                    .multilineTextAlignment(.trailing)
+                                    .onSubmit { saveAndApply() }
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                             UpstreamDivider(leading: 16)
                             HStack(spacing: 16) {
+                                Text("密码")
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
                                 SecureField("密码", text: $settingsStore.authPassword)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .font(.body)
+                                    .multilineTextAlignment(.trailing)
+                                    .onSubmit { saveAndApply() }
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
@@ -106,19 +131,28 @@ struct GeneralAuthView: View {
                                 } else {
                                     settingsStore.externalControllerSecret = ""
                                 }
-                                settingsStore.save()
+                                saveAndApply()
                             }
                         ))
-                        UpstreamDivider(leading: 16)
-                        HStack(spacing: 16) {
-                            SecureField("控制器密钥", text: $settingsStore.externalControllerSecret)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.body)
+                        // B-119 (general.dart:306-312): the secret row
+                        // only shows while the controller is on.
+                        if settingsStore.externalControllerEnabled {
+                            UpstreamDivider(leading: 16)
+                            HStack(spacing: 16) {
+                                Text("控制器密钥")
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
+                                SecureField("控制器密钥", text: $settingsStore.externalControllerSecret)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .font(.body)
+                                    .multilineTextAlignment(.trailing)
+                                    .onSubmit { saveAndApply() }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                         // v0.2.189 (G32; upstream general.dart:303):
                         // the CORS switch lives inside the
                         // external-controller card and only shows
@@ -136,33 +170,19 @@ struct GeneralAuthView: View {
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: nil) {
-                        HStack(spacing: 16) {
-                            Button("保存并应用到核心（config.patch）") {
-                                Task {
-                                    settingsStore.save()
-                                    await settingsStore.applyGeneralToCore()
-                                    authMessage = settingsStore.generalApplyMessage
-                                }
-                            }
-                            .font(.body)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                    }
-                    if let authMessage {
-                        Text(authMessage)
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                            .padding(.horizontal, 16)
-                    }
-                    Text("密码存在 UserDefaults（明文），没有 Keychain 保护：不要用其它地方的重要密码。")
+                // B-120: no save button upstream (real-time apply);
+                // the message line is kept so apply results stay
+                // visible.
+                if let authMessage {
+                    Text(authMessage)
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                 }
+                Text("密码存在 UserDefaults（明文），没有 Keychain 保护：不要用其它地方的重要密码。")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 16)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -174,6 +194,8 @@ struct GeneralAuthView: View {
         .tint(ConcordTheme.accent)
         .upstreamNavBar(title: "鉴权与控制器")
         .concordNavBarBackground()
+        .onChange(of: settingsStore.externalControllerCors) { _, _ in saveAndApply() }
+        .onDisappear { saveAndApply() }
     }
 
     /// FlClash common/string.dart generateRandomSecret: [a-zA-Z0-9].

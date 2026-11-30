@@ -400,10 +400,12 @@ struct IPQualityView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     // Refresh (upstream _IpQualitySheet: the app-bar
                     // refresh action, with a loading state).
+                    // v0.2.192 (C-21): the refresh is a bare icon
+                    // (UpstreamBarButton) and the loading state is
+                    // a bare spinner — no white circle either way.
                     if isLoading {
                         ProgressView()
                             .frame(width: 44, height: 44)
-                            .background(ConcordTheme.cardBackground, in: Circle())
                     } else {
                         UpstreamBarButton(systemName: "arrow.clockwise", label: "重新查询") {
                             Task { await fetch(forceRefresh: true) }

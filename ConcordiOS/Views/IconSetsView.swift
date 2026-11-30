@@ -385,39 +385,56 @@ struct IconSetsView: View {
     /// Pushed searchable preview page (upstream _IconSetPreviewView):
     /// nil = no preview open.
     @State private var previewTarget: IconSetPreviewTarget?
+    /// URL import dialog (B-107: the + menu's link import is a
+    /// dialog, always enabled — it no longer depends on the inline
+    /// import section's fields).
+    @State private var showURLImportDialog = false
+    @State private var urlImportText = ""
 
     var body: some View {
         List {
             Section {
                 ForEach(IconSetStore.packs) { pack in
-                    Button {
-                        iconSetStore.selectedPackID = pack.id
-                    } label: {
-                        HStack(spacing: 12) {
-                            HStack(spacing: 6) {
-                                ForEach(["shadowsocks", "vmess", "trojan", "direct"], id: \.self) { type in
-                                    Image(systemName: pack.symbols[type] ?? "circle.fill")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(pack.colors?[type] ?? ConcordTheme.accent)
-                                        .frame(width: 22, height: 22)
+                    HStack(spacing: 12) {
+                        Button {
+                            iconSetStore.selectedPackID = pack.id
+                        } label: {
+                            HStack(spacing: 12) {
+                                HStack(spacing: 6) {
+                                    ForEach(["shadowsocks", "vmess", "trojan", "direct"], id: \.self) { type in
+                                        Image(systemName: pack.symbols[type] ?? "circle.fill")
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(pack.colors?[type] ?? ConcordTheme.accent)
+                                            .frame(width: 22, height: 22)
+                                    }
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(pack.name)
+                                        .font(.body)
+                                        .foregroundStyle(Color(.label))
+                                    Text(pack.description)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if iconSetStore.selectedPackID == pack.id {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(ConcordTheme.accent)
                                 }
                             }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(pack.name)
-                                    .font(.body)
-                                    .foregroundStyle(Color(.label))
-                                Text(pack.description)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if iconSetStore.selectedPackID == pack.id {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(ConcordTheme.accent)
-                            }
                         }
+                        .buttonStyle(.plain)
+                        // B-111/B-115: the chevron pushes the preview
+                        // (upstream: tap = preview); the pack name
+                        // still selects it (B-110, unchanged).
+                        Button {
+                            previewTarget = .builtin
+                        } label: {
+                            UpstreamChevron()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("预览 \(pack.name)")
                     }
-                    .buttonStyle(.plain)
                 }
             } footer: {
                 Text("图标集只影响本 App 内代理列表里节点类型旁的小图标。核心没有图标集接口，所以这里是纯客户端设置。")
@@ -482,12 +499,16 @@ struct IconSetsView: View {
                                             Text(pack.name)
                                                 .font(.body)
                                                 .foregroundStyle(Color(.label))
+                                            // B-112: the count chip is
+                                            // a grey TonalChip
+                                            // (chip_title.dart:95-103),
+                                            // not accent.
                                             Text("\(pack.icons.count)")
                                                 .font(.caption2.weight(.semibold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(ConcordTheme.accent.opacity(0.12), in: Capsule())
-                                                .foregroundStyle(ConcordTheme.accent)
+                                                .background(ConcordTheme.tonalFill, in: Capsule())
+                                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
                                         }
                                         Text(pack.isRemote ? "远程" : "本地")
                                             .font(.footnote)
@@ -504,58 +525,48 @@ struct IconSetsView: View {
                                 Image(systemName: "checkmark")
                                     .foregroundStyle(ConcordTheme.accent)
                             }
-                            Menu {
-                                Button("预览") {
-                                    previewTarget = .imported(pack)
+                            // B-111: the chevron pushes the preview
+                            // (upstream DisclosureIndicator); the
+                            // pack name still selects it (B-110).
+                            Button {
+                                previewTarget = .imported(pack)
+                            } label: {
+                                UpstreamChevron()
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("预览 \(pack.name)")
+                        }
+                        // B-111: no visible ⋯ menu — long-press
+                        // only (sync for remote / options / delete);
+                        // no 预览 item (the chevron previews).
+                        .contextMenu {
+                            if pack.isRemote {
+                                Button {
+                                    Task { await iconSetStore.syncPack(pack) }
+                                } label: {
+                                    Label("同步", systemImage: "arrow.clockwise")
                                 }
+                            }
+                            Button {
+                                deletingPack = nil
                                 if pack.isRemote {
-                                    Button("同步") {
-                                        Task { await iconSetStore.syncPack(pack) }
-                                    }
-                                }
-                                Button("选项…") {
-                                    deletingPack = nil
-                                    if pack.isRemote {
-                                        editingRemotePack = pack
-                                    } else {
-                                        renamingPack = pack
-                                    }
-                                }
-                                Button("删除", role: .destructive) {
-                                    renamingPack = nil
-                                    editingRemotePack = nil
-                                    deletingPack = pack
+                                    editingRemotePack = pack
+                                } else {
+                                    renamingPack = pack
                                 }
                             } label: {
-                                Image(systemName: "ellipsis.circle")
-                                    .foregroundStyle(.secondary)
+                                Label("选项…", systemImage: "slider.horizontal.3")
+                            }
+                            Button(role: .destructive) {
+                                renamingPack = nil
+                                editingRemotePack = nil
+                                deletingPack = pack
+                            } label: {
+                                Label("删除", systemImage: "trash")
                             }
                         }
                     }
                 }
-            }
-
-            // Upstream _IconSetPreviewView is a pushed page: the
-            // embedded first-18 grid is gone, replaced by this nav
-            // row (plus 预览 in each imported pack's menu).
-            Section(header: Text("预览").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                Button {
-                    if let imported = iconSetStore.selectedImportedPack {
-                        previewTarget = .imported(imported)
-                    } else {
-                        previewTarget = .builtin
-                    }
-                } label: {
-                    HStack {
-                        Text("预览：\(previewTitle)")
-                        Spacer()
-                        UpstreamChevron()
-                    }
-                }
-                .buttonStyle(.plain)
-                Text("导入的图标按名称匹配代理类型；代理列表暂仍用内置图标显示，待列表渲染接入远程图标。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
@@ -568,12 +579,15 @@ struct IconSetsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加") {
+                    // B-107: always enabled — the link import is a
+                    // dialog now, not gated on the inline section's
+                    // fields (that section stays: B-108 is deferred).
                     Button {
-                        Task { await iconSetStore.importFromURL(importURL, name: importName) }
+                        urlImportText = ""
+                        showURLImportDialog = true
                     } label: {
                         Label("从链接导入", systemImage: "link")
                     }
-                    .disabled(importURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button {
                         FileImportPresenter.shared.present { url in
                             handleIconSetPickedFile(.success([url]))
@@ -586,6 +600,20 @@ struct IconSetsView: View {
         }
         .navigationDestination(item: $previewTarget) { target in
             IconSetPreviewView(target: target)
+        }
+        // B-107: link import is an input dialog (upstream
+        // importUrl), not the inline section's fields.
+        .alert("从链接导入", isPresented: $showURLImportDialog) {
+            TextField("图标集链接（JSON）", text: $urlImportText)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("取消", role: .cancel) {}
+            Button("导入") {
+                Task { await iconSetStore.importFromURL(urlImportText) }
+            }
+        } message: {
+            Text("上游格式：Quantumult X / Loon 图标库 JSON。已导入过的链接会改为同步。")
         }
         // v0.2.186: the pack file is picked through
         // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
@@ -640,10 +668,6 @@ struct IconSetsView: View {
                 Text("将删除图标集「\(pack.name)」。")
             }
         }
-    }
-
-    private var previewTitle: String {
-        iconSetStore.selectedImportedPack?.name ?? iconSetStore.selectedPack.name
     }
 
     /// Icon-set file import (v0.2.186): the old .fileImporter
@@ -716,6 +740,10 @@ private struct IconSetPreviewView: View {
     let target: IconSetPreviewTarget
     @ObservedObject private var iconSetStore = IconSetStore.shared
     @State private var searchText = ""
+    /// B-113 (P3): the search pill is shown only while the top
+    /// bar search button is on — it is hidden by default, as
+    /// upstream's scaffold search (scaffold.dart:520-540).
+    @State private var showSearch = false
 
     private var importedIcons: [IconSetStore.ImportedIcon] {
         guard case .imported(let pack) = target else { return [] }
@@ -731,7 +759,8 @@ private struct IconSetPreviewView: View {
 
     var body: some View {
         // v0.2.165 (B): the docked search pill lives in this
-        // ZStack, replacing the top .searchable field.
+        // ZStack, replacing the top .searchable field — but only
+        // while showSearch (B-113); hidden by default.
         ZStack(alignment: .bottom) {
         ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 16) {
@@ -768,14 +797,27 @@ private struct IconSetPreviewView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 40)
-            // v0.2.165 (B): 64 for the docked search pill (16 + 48).
-            .padding(.bottom, ConcordTheme.dockedSearchContentInset)
+            // v0.2.165 (B): 64 for the docked search pill (16 + 48)
+            // while it shows; the pushed-page clearance otherwise.
+            .padding(.bottom, showSearch ? ConcordTheme.dockedSearchContentInset : ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "预览：\(target.title)")
-        DockedSearchBar(text: $searchText, prompt: "搜索图标")
-            .padding(.horizontal, 16)
-            .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "magnifyingglass", label: "搜索") {
+                    showSearch.toggle()
+                    if !showSearch {
+                        searchText = ""
+                    }
+                }
+            }
+        }
+        if showSearch {
+            DockedSearchBar(text: $searchText, prompt: "搜索图标")
+                .padding(.horizontal, 16)
+                .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
+        }
         }
     }
 }
@@ -850,8 +892,10 @@ private struct IconSetEditSheet: View {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
                 }
+                // B-114: FormPage — the save is a top bar ✓, not a
+                // "保存" text button.
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
+                    UpstreamBarButton(systemName: "checkmark", label: "保存") {
                         onSave(name, url)
                         dismiss()
                     }

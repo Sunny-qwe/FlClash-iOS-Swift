@@ -21,8 +21,6 @@ import SwiftUI
 struct ThemePickerView: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @EnvironmentObject private var fontStore: FontStore
-    @State private var newCustomColor = Color.blue
-    @State private var customColorMessage: String?
     @State private var showResetConfirm = false
     /// The custom colour awaiting delete confirmation (upstream
     /// _handleDelete asks first; the old long-press menu deleted
@@ -202,52 +200,55 @@ struct ThemePickerView: View {
                             }
                         }
                         .padding(16)
+                        // v0.2.192 (TH3): upstream theme.dart:279-290
+                        // — 配色风格 is an options row INSIDE the
+                        // 主题色彩 card, not its own card.
                         UpstreamDivider(leading: 16)
-                        HStack {
-                            ColorPicker("自定义颜色", selection: $newCustomColor)
-                            Button("添加") {
-                                guard let hex = Self.hexString(of: newCustomColor) else { return }
-                                if themeStore.customColors.contains(hex) {
-                                    customColorMessage = "这个颜色已经加过了"
-                                    return
-                                }
+                        Picker("配色风格", selection: $themeStore.colorStyle) {
+                            ForEach(ThemeColorStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: themeStore.colorStyle) { _, _ in themeStore.save() }
+                        .padding(16)
+                        // v0.2.192 (TH6): upstream theme.dart:375,
+                        // 1068-1135 — adding a colour opens the
+                        // custom-colour page (Scaffold + confirm ✓
+                        // bare icon), not an inline picker.
+                        UpstreamDivider(leading: 16)
+                        NavigationLink {
+                            CustomColorPage(initialColor: .blue) { hex in
+                                guard !themeStore.customColors.contains(hex) else { return false }
                                 themeStore.customColors.append(hex)
                                 themeStore.customAccentHex = hex
                                 themeStore.save()
-                                customColorMessage = nil
+                                return true
                             }
+                        } label: {
+                            HStack(spacing: 16) {
+                                UpstreamRowIcon(systemName: "plus.circle")
+                                Text("添加颜色")
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
+                                Spacer()
+                                UpstreamChevron()
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 56)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                        if let customColorMessage {
-                            Text(customColorMessage)
-                                .font(.footnote)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 10)
-                        }
+                        .buttonStyle(.plain)
                     }
                     .background(
                         ConcordTheme.cardBackground,
                         in: RoundedRectangle(cornerRadius: 24, style: .continuous)
                     )
-                    Text("主题色会用在按钮、开关、选中状态和进度条上。")
+                    Text("主题色会用在按钮、开关、选中状态和进度条上。生动：原样；柔和：降低饱和度；单色：灰色主题色。")
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
-                }
-
-                footerSection(header: "配色风格", footer: "生动：原样；柔和：降低饱和度；单色：灰色主题色。") {
-                    Picker("配色风格", selection: $themeStore.colorStyle) {
-                        ForEach(ThemeColorStyle.allCases) { style in
-                            Text(style.label).tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: themeStore.colorStyle) { _, _ in themeStore.save() }
-                    .padding(16)
                 }
 
                 footerSection(header: "底栏", footer: "悬浮：底部悬浮胶囊栏；停靠：系统自带底部标签栏。") {
@@ -296,48 +297,65 @@ struct ThemePickerView: View {
                 }
 
                 footerSection(header: "文本缩放", footer: nil) {
-                    toggleRow("自定义文字大小", isOn: $themeStore.textScaleEnabled)
-                        .onChange(of: themeStore.textScaleEnabled) { _, _ in themeStore.save() }
-                    if themeStore.textScaleEnabled {
-                        UpstreamDivider(leading: 16)
-                        HStack {
-                            Text("小")
-                                .font(.caption2)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                            Slider(value: $themeStore.textScale, in: 0.8...1.4, step: 0.05)
-                                .onChange(of: themeStore.textScale) { _, _ in themeStore.save() }
-                            Text("大")
-                                .font(.caption2)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                        UpstreamDivider(leading: 16)
-                        HStack {
-                            Text("当前 \(Int(themeStore.textScale * 100))%")
-                                .font(.footnote)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                            Spacer()
-                            if themeStore.textScale != 1.0 {
-                                Button("恢复") {
-                                    themeStore.textScale = 1.0
-                                    themeStore.save()
-                                }
-                                .font(.footnote)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                        UpstreamDivider(leading: 16)
-                        Text("预览 AaBbCc 1234")
-                            .font(.system(size: 17 * themeStore.textScale))
+                    // v0.2.192 (TH8): upstream theme.dart:863-960
+                    // _TextScaleFactorItem — a 跟随系统/自定义
+                    // segmented control, an Aa preview scaled by
+                    // the effective scale, a slider and a percent
+                    // pill. Range stays 0.8–1.4 (constant.dart
+                    // :50-51). In 跟随系统 mode the preview shows
+                    // the system scale (1.0 here — the root applies
+                    // no override) and the slider is disabled.
+                    Picker("文本缩放", selection: $themeStore.textScaleEnabled) {
+                        Text("跟随系统").tag(false)
+                        Text("自定义").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: themeStore.textScaleEnabled) { _, _ in themeStore.save() }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    UpstreamDivider(leading: 16)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Aa")
+                            .font(.system(size: 28 * effectiveTextScale, weight: .bold))
                             .foregroundStyle(Color(.label))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .frame(minHeight: 56)
+                        Text("预览 AaBbCc 1234")
+                            .font(.system(size: 17 * effectiveTextScale))
+                            .foregroundStyle(Color(.label))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    UpstreamDivider(leading: 16)
+                    HStack(spacing: 12) {
+                        Text("A")
+                            .font(.footnote)
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        Slider(value: $themeStore.textScale, in: 0.8...1.4, step: 0.05)
+                            .onChange(of: themeStore.textScale) { _, _ in themeStore.save() }
+                            .disabled(!themeStore.textScaleEnabled)
+                        Text("\(Int(effectiveTextScale * 100))%")
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(ConcordTheme.tonalFill, in: Capsule())
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 56)
+                    if themeStore.textScaleEnabled && themeStore.textScale != 1.0 {
+                        UpstreamDivider(leading: 16)
+                        HStack {
+                            Spacer()
+                            Button("恢复") {
+                                themeStore.textScale = 1.0
+                                themeStore.save()
+                            }
+                            .font(.footnote)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                     }
                 }
             }
@@ -431,17 +449,13 @@ struct ThemePickerView: View {
         .buttonStyle(.plain)
     }
 
-    /// One toggle row: 17pt title, upstream switch (the style
-    /// renders the label + the 52x32 track, and the whole row
-    /// toggles, as upstream's ListItem.toggle).
-    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(title, isOn: isOn)
-            .font(.body)
-            .foregroundStyle(Color(.label))
-            .toggleStyle(UpstreamToggleStyle())
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(minHeight: 56)
+    /// The scale the Aa preview renders at: the custom scale
+    /// when enabled, otherwise the system scale (the root applies
+    /// no override, so 1.0 here — upstream reads the live system
+    /// scale via systemTextScaleOf, which has no SwiftUI
+    /// equivalent on this page).
+    private var effectiveTextScale: Double {
+        themeStore.textScaleEnabled ? themeStore.textScale : 1.0
     }
 
     /// "#RRGGBB" for a picked colour.
@@ -451,5 +465,83 @@ struct ThemePickerView: View {
             return nil
         }
         return String(format: "#%02X%02X%02X", Int(red * 255), Int(green * 255), Int(blue * 255))
+    }
+}
+
+// MARK: - Custom colour page (v0.2.192 TH6)
+
+/// Upstream _CustomColorSheet (theme.dart:1068-1135): a pushed
+/// page titled 自定义颜色 with a confirm ✓ bare icon in the top
+/// bar; confirming adds the colour (via onConfirm, which returns
+/// false when the colour already exists) and pops. The colour
+/// itself is picked with the system ColorPicker — upstream's
+/// Palette has no SwiftUI equivalent on this page — plus a live
+/// swatch + hex preview.
+private struct CustomColorPage: View {
+    let initialColor: Color
+    /// Adds the hex; returns false when it already exists.
+    let onConfirm: (String) -> Bool
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedColor: Color
+    @State private var message: String?
+
+    init(initialColor: Color, onConfirm: @escaping (String) -> Bool) {
+        self.initialColor = initialColor
+        self.onConfirm = onConfirm
+        _selectedColor = State(initialValue: initialColor)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                UpstreamCardSection(header: "预览") {
+                    HStack(spacing: 16) {
+                        Circle()
+                            .fill(selectedColor)
+                            .frame(width: 56, height: 56)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("AaBbCc 1234")
+                                .font(.system(size: 20))
+                                .foregroundStyle(Color(.label))
+                            Text(ThemePickerView.hexString(of: selectedColor) ?? "")
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        }
+                        Spacer()
+                    }
+                    .padding(16)
+                }
+                UpstreamCardSection(header: "颜色") {
+                    ColorPicker("自定义颜色", selection: $selectedColor)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 56)
+                }
+                if let message {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        .padding(.horizontal, 16)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 28)
+            .padding(.bottom, ConcordTheme.pushedPageClearance)
+        }
+        .background(ConcordTheme.pageBackground)
+        .upstreamNavBar(title: "自定义颜色")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "checkmark", label: "common.confirm".l10n) {
+                    guard let hex = ThemePickerView.hexString(of: selectedColor) else { return }
+                    if onConfirm(hex) {
+                        dismiss()
+                    } else {
+                        message = "这个颜色已经加过了"
+                    }
+                }
+            }
+        }
     }
 }

@@ -130,6 +130,15 @@ struct MitmHostnameEditorView: View {
     @State private var showBulkEdit = false
     @State private var bulkText = ""
     @State private var searchText = ""
+    /// The bottom search pill is hidden by default (B-87/B-91):
+    /// the top-bar search button toggles it.
+    @State private var showSearch = false
+    /// The edit dialog's target (B-90): the row's index in
+    /// `hostnames`, with its text and validation error.
+    @State private var editIndex: Int?
+    @State private var editText = ""
+    @State private var editError: String?
+    @State private var showEditDialog = false
     /// Multi-select delete (upstream ListEditorPage): indices into
     /// `hostnames` of the rows currently selected.
     @State private var isSelecting = false
@@ -146,9 +155,9 @@ struct MitmHostnameEditorView: View {
         ZStack(alignment: .bottom) {
             List {
                 if hostnames.isEmpty {
-                    Text("暂无主机名")
-                        .font(.body)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    // B-92: empty state is an illustration view,
+                    // not an inline grey text row.
+                    ContentUnavailableView("暂无主机名", systemImage: "globe", description: Text("点右上角 ＋ 添加要解密的主机名"))
                 }
                 ForEach(visibleIndices, id: \.self) { index in
                     HostnameRowView(
@@ -156,7 +165,17 @@ struct MitmHostnameEditorView: View {
                         index: index,
                         isSelecting: isSelecting,
                         isSelected: selectedIndices.contains(index),
-                        onToggleSelect: { toggleSelection(index) }
+                        onToggleSelect: { toggleSelection(index) },
+                        onEdit: {
+                            editIndex = index
+                            editText = hostnames[index]
+                            editError = nil
+                            showEditDialog = true
+                        },
+                        onSelectMode: {
+                            isSelecting = true
+                            selectedIndices.insert(index)
+                        }
                     )
                 }
                 .onDelete { offsets in
@@ -182,39 +201,14 @@ struct MitmHostnameEditorView: View {
                         .font(.footnote)
                         .foregroundStyle(.red)
                 }
-                // Upstream onQuickEdit (mitm.dart:715): bulk edit
-                // is part of upstream's hostname editor, not an
-                // ours-only extra.
-                Section {
-                    Button("批量编辑（每行一个）") {
-                        bulkText = hostnames.joined(separator: "\n")
-                        showBulkEdit = true
-                    }
-                    .font(.body)
-                    .foregroundStyle(Color(.label))
-                    .disabled(isSelecting)
-                }
+                // B-88: the bottom "批量编辑" row button is gone —
+                // bulk edit lives in the top-bar ⊕ menu now.
             }
-            // v0.2.68 (MuYu): the search is a BOTTOM floating pill,
-            // not a top .searchable. While selecting (upstream
-            // ListEditorPage multi-select), the pill is replaced by
-            // the delete bar.
-            if isSelecting {
-                Button(role: .destructive) {
-                    deleteSelected()
-                } label: {
-                    HStack {
-                        Image(systemName: "trash")
-                        Text("删除所选 (\(selectedIndices.count))")
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .disabled(selectedIndices.isEmpty)
-                .padding(.horizontal, 16)
-                .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
-            } else {
+            // B-89: the bottom red full-width delete bar is gone —
+            // delete + 全选 are in the top-bar capsule while
+            // selecting. The bottom pill is the search pill only,
+            // shown on demand (B-87/B-91).
+            if showSearch, !isSelecting {
                 // v0.2.165 (B): the old bottomSearchPill is now the
                 // shared DockedSearchBar (48pt, 20pt magnifier,
                 // cancel button); placement / inset unchanged.
@@ -224,29 +218,52 @@ struct MitmHostnameEditorView: View {
             }
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
-        .contentMargins(.bottom, ConcordTheme.dockedSearchContentInset)
+        .contentMargins(.bottom, showSearch && !isSelecting ? ConcordTheme.dockedSearchContentInset : ConcordTheme.pushedPageClearance)
         .contentMargins(.top, 40)
         .upstreamNavBar(title: "主机名")
         .concordNavBarBackground()
         .toolbar {
+            // B-87: no "选择" / "完成" text buttons — the top bar
+            // is a search button + a ⊕ menu (添加 / 快速编辑).
+            // B-89: while selecting, the pair becomes one tonal
+            // capsule (delete + 全选), the upstream ListEditorPage
+            // grouping.
             ToolbarItem(placement: .topBarTrailing) {
-                Button(isSelecting ? "完成" : "选择") {
-                    if isSelecting {
-                        isSelecting = false
-                        selectedIndices.removeAll()
-                    } else {
-                        isSelecting = true
+                if isSelecting {
+                    UpstreamBarButtonGroup(
+                        firstSystemName: "trash",
+                        firstLabel: "删除所选",
+                        firstAction: { deleteSelected() },
+                        firstDisabled: selectedIndices.isEmpty,
+                        secondSystemName: "checkmark.circle",
+                        secondLabel: "全选",
+                        secondAction: { toggleSelectAll() }
+                    )
+                } else {
+                    UpstreamBarButton(systemName: "magnifyingglass", label: "搜索") {
+                        showSearch.toggle()
+                        if !showSearch { searchText = "" }
                     }
                 }
-                .disabled(hostnames.isEmpty)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "plus.circle", label: "添加主机名") {
-                    newHostname = ""
-                    addError = nil
-                    showAddSheet = true
+                if !isSelecting {
+                    UpstreamBarButtonMenu(systemName: "plus", label: "添加") {
+                        Button {
+                            newHostname = ""
+                            addError = nil
+                            showAddSheet = true
+                        } label: {
+                            Label("添加", systemImage: "square.and.pencil")
+                        }
+                        Button {
+                            bulkText = hostnames.joined(separator: "\n")
+                            showBulkEdit = true
+                        } label: {
+                            Label("快速编辑", systemImage: "list.bullet")
+                        }
+                    }
                 }
-                .disabled(isSelecting)
             }
         }
         .onAppear {
@@ -300,6 +317,23 @@ struct MitmHostnameEditorView: View {
             }
         } message: {
             Text("每行一个域名，空行会被忽略。")
+        }
+        // B-90: editing a hostname is a dialog (upstream
+        // _handleAddOrUpdate → showListEntryDialog, mitm.dart:692):
+        // the stored value as-is, with "- 前缀表示排除" in the
+        // message. A failed save re-opens the dialog with the
+        // error (the established reopen pattern).
+        .alert("编辑主机名", isPresented: $showEditDialog) {
+            TextField("域名，如 *.example.com", text: $editText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("取消", role: .cancel) {
+                editIndex = nil
+                editError = nil
+            }
+            Button("保存") { saveEditedHostname() }
+        } message: {
+            Text(editError ?? "以 - 开头表示排除该域名（不解密）。支持 *.example.com 这样的通配符。")
         }
     }
 
@@ -363,6 +397,45 @@ struct MitmHostnameEditorView: View {
         save()
     }
 
+    /// 全选 (B-89): selects every visible row; when everything
+    /// visible is already selected it clears the selection and
+    /// exits selection mode.
+    private func toggleSelectAll() {
+        if !visibleIndices.isEmpty, Set(visibleIndices).isSubset(of: selectedIndices) {
+            selectedIndices.removeAll()
+            isSelecting = false
+        } else {
+            selectedIndices = Set(visibleIndices)
+        }
+    }
+
+    /// Validates and saves the edit dialog's text (B-90): empty /
+    /// invalid / duplicate re-opens the dialog with the error,
+    /// the established reopen pattern.
+    private func saveEditedHostname() {
+        guard let index = editIndex, hostnames.indices.contains(index) else { return }
+        let value = editText.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else {
+            editError = "域名不能为空"
+            DispatchQueue.main.async { showEditDialog = true }
+            return
+        }
+        guard Self.isValidHostname(value) else {
+            editError = "格式不对，应为域名或 *.域名，如 *.example.com"
+            DispatchQueue.main.async { showEditDialog = true }
+            return
+        }
+        guard !hostnames.enumerated().contains(where: { $0.offset != index && $0.element == value }) else {
+            editError = "这个域名已存在"
+            DispatchQueue.main.async { showEditDialog = true }
+            return
+        }
+        editError = nil
+        hostnames[index] = value
+        editIndex = nil
+        save()
+    }
+
     private func save() {
         settingsStore.mitmHostnames = hostnames.joined(separator: ", ")
         settingsStore.save()
@@ -397,28 +470,23 @@ struct MitmHostnameEditorView: View {
 /// body stays trivial for the type checker (the inline row previously
 /// timed out type-checking).
 ///
-/// v0.2.68 (MuYu): a per-row radio — filled circle = selected
-/// (decrypt this host), hollow circle = unselected (excluded).
-/// The radio maps to the existing "-" prefix mechanism: tapping it
-/// adds/removes the "-" prefix on the stored entry. The text field
-/// shows the hostname without the prefix; editing keeps the
-/// prefix state.
+/// B-90 (upstream _MitmHostnameView, mitm.dart:665-669): a plain
+/// row — the stored value as-is (a leading "-" means excluded),
+/// with an invalid line's issue as a red subtitle. No exclude
+/// radio, no inline text field: tapping the row opens the edit
+/// dialog, and a long-press enters multi-select. While selecting,
+/// the row shows a checkmark and the whole row toggles selection.
 private struct HostnameRowView: View {
     @Binding var hostnames: [String]
     let index: Int
     /// Multi-select delete (upstream ListEditorPage): when
     /// selecting, the row shows a checkmark and the whole row
-    /// toggles selection — the exclude radio and the text field
-    /// are inert, so a tap can never edit while selecting.
+    /// toggles selection — a tap can never edit while selecting.
     var isSelecting = false
     var isSelected = false
     var onToggleSelect: (() -> Void)? = nil
-
-    private var isExcluded: Bool { hostnames[index].hasPrefix("-") }
-
-    private var displayName: String {
-        isExcluded ? String(hostnames[index].dropFirst()) : hostnames[index]
-    }
+    var onEdit: (() -> Void)? = nil
+    var onSelectMode: (() -> Void)? = nil
 
     var body: some View {
         // Upstream _MitmHostnameView (mitm.dart:665-669): an
@@ -431,7 +499,7 @@ private struct HostnameRowView: View {
                     HStack {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(isSelected ? ConcordTheme.accent : .secondary)
-                        Text(displayName)
+                        Text(hostnames[index])
                             .foregroundStyle(issue == nil ? Color.primary : Color.red)
                         Spacer()
                         if issue != nil {
@@ -447,38 +515,32 @@ private struct HostnameRowView: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isSelected ? "取消选择 \(displayName)" : "选择 \(displayName)")
+            .accessibilityLabel(isSelected ? "取消选择 \(hostnames[index])" : "选择 \(hostnames[index])")
         } else {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Button {
-                        if isExcluded {
-                            hostnames[index] = displayName
-                        } else {
-                            hostnames[index] = "-" + hostnames[index]
+            Button(action: { onEdit?() }) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(hostnames[index])
+                            .foregroundStyle(issue == nil ? Color.primary : Color.red)
+                        Spacer()
+                        if issue != nil {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .foregroundStyle(.red)
                         }
-                    } label: {
-                        Image(systemName: isExcluded ? "circle" : "circle.fill")
-                            .foregroundStyle(isExcluded ? .secondary : ConcordTheme.accent)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isExcluded ? "排除，不解密 \(displayName)" : "解密 \(displayName)")
-                    TextField("域名，如 *.example.com", text: Binding(
-                        get: { displayName },
-                        set: { hostnames[index] = isExcluded ? "-" + $0 : $0 }
-                    ))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .foregroundStyle(issue == nil ? Color.primary : Color.red)
-                    if issue != nil {
-                        Image(systemName: "exclamationmark.circle.fill")
+                    if let issue {
+                        Text(issue)
+                            .font(.subheadline)
                             .foregroundStyle(.red)
                     }
                 }
-                if let issue {
-                    Text(issue)
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button {
+                    onSelectMode?()
+                } label: {
+                    Label("选择", systemImage: "checkmark.circle")
                 }
             }
         }
@@ -514,7 +576,6 @@ struct MitmOptionsView: View {
     @State private var trustResult: MitmTrustResult?
     @State private var isCheckingTrust = false
     @State private var showRegenerateConfirm = false
-    @State private var showDeleteCAConfirm = false
     @State private var regenerateNote: String?
     @State private var showExportCAConfirm = false
     @State private var caExportMessage: String?
@@ -523,6 +584,9 @@ struct MitmOptionsView: View {
     @State private var installMessage: String?
     @State private var installFailed = false
     @State private var installHint: String?
+    /// The certificate detail sheet (B-79/B-82): fingerprint +
+    /// validity + removal live there, not in the CA section.
+    @State private var showCertificateDetail = false
 
     private var captureStatusText: String {
         settingsStore.mitmCapture ? "已开启" : "未开启"
@@ -542,9 +606,6 @@ struct MitmOptionsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("安装分两步：① 点下面的「安装描述文件」，系统会打开安装页面，按提示装好描述文件（装完后在「设置 → 通用 → VPN 与设备管理」里能看到它）；② 去「设置 → 通用 → 关于本机 → 证书信任设置」里打开 FlClash CA 的完全信任。应用本身装不了系统证书，这两步都要手动完成。")
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 caCertificateSection
                 trustCheckSection
                 captureSection
@@ -731,6 +792,20 @@ struct MitmOptionsView: View {
         }
     }
 
+    /// The CA glyph colour (B-83, upstream mitm.dart:376-389
+    /// _trustGlyph): green when the CA is installed and fully
+    /// trusted, red when a certificate exists and trust was
+    /// checked but is not ready (the error state), grey when
+    /// trust has not been checked yet. The glyph itself stays
+    /// `checkmark.seal` at 32pt — SF has no `certificate` symbol
+    /// (no such glyph anywhere in the tree), so the name cannot
+    /// be matched exactly.
+    private var certGlyphColor: Color {
+        if trustResult?.isReady == true { return .green }
+        if trustResult != nil { return .red }
+        return ConcordTheme.onSurfaceVariant
+    }
+
     /// The "CA 证书" section: CA details, install / export /
     /// regenerate / delete (with their nested confirm alerts) and
     /// the upstream engine-capability note, plus the trusted
@@ -740,35 +815,78 @@ struct MitmOptionsView: View {
     private var caCertificateSection: some View {
         UpstreamCardSection(header: "CA 证书") {
             if settingsStore.mitmAvailable, let info = settingsStore.mitmCertificate {
+                // B-78: the certificate row is tappable — when the
+                // CA is installed and fully trusted it opens the
+                // detail sheet (fingerprint / validity / removal);
+                // otherwise it runs the install flow. Export and
+                // 详情 live in the row's long-press menu (B-80).
                 cardRow(
-                    HStack(spacing: 12) {
-                        // The video's CA icon is a green certificate
-                        // with a ribbon seal; SF has no equivalent —
-                        // checkmark.seal is the closest honest
-                        // approximation. Upstream _trustGlyph is 32pt
-                        // (mitm.dart:376-389): green when trusted,
-                        // grey otherwise.
-                        Image(systemName: "checkmark.seal")
-                            .font(.system(size: 32, weight: .semibold))
-                            .foregroundStyle(trustResult?.isReady == true ? .green : ConcordTheme.onSurfaceVariant)
-                            .frame(width: 36, height: 36)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(info.subject)
-                                .font(.body)
-                                .foregroundStyle(Color(.label))
-                            Text(trustStatusText)
-                                .font(.subheadline)
-                                .foregroundStyle(trustResult?.isReady == true ? .green : ConcordTheme.onSurfaceVariant)
+                    Button {
+                        if trustResult?.isReady == true {
+                            showCertificateDetail = true
+                        } else {
+                            installProfile()
                         }
-                        Spacer()
+                    } label: {
+                        HStack(spacing: 12) {
+                            // Upstream _trustGlyph is 32pt
+                            // (mitm.dart:376-389); the video's CA
+                            // icon is a green certificate with a
+                            // ribbon seal and SF has no equivalent
+                            // — checkmark.seal is the closest honest
+                            // approximation (B-83, partial: colour
+                            // fixed, glyph name unmatched).
+                            Image(systemName: "checkmark.seal")
+                                .font(.system(size: 32, weight: .semibold))
+                                .foregroundStyle(certGlyphColor)
+                                .frame(width: 36, height: 36)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(info.subject)
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
+                                Text(trustStatusText)
+                                    .font(.subheadline)
+                                    .foregroundStyle(certGlyphColor)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button {
+                            showCertificateDetail = true
+                        } label: {
+                            Label("详情", systemImage: "info.circle")
+                        }
+                        Button {
+                            showExportCAConfirm = true
+                        } label: {
+                            Label("导出证书", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    .alert("导出证书？", isPresented: $showExportCAConfirm) {
+                        Button("导出") { exportCA(pem: info.pem) }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("CA 证书是解密流量的信任根，请只导出到自己的设备上使用。")
+                    }
+                    .alert("导出证书", isPresented: $showCAExportAlert) {
+                        Button("好", role: .cancel) {}
+                    } message: {
+                        Text(caExportMessage ?? "CA 证书已保存。")
+                    }
+                    .sheet(isPresented: $showCertificateDetail) {
+                        MitmCertificateDetailSheet(
+                            info: info,
+                            trustStatusText: trustStatusText,
+                            glyphColor: certGlyphColor,
+                            onRemove: {
+                                showCertificateDetail = false
+                                deleteCA()
+                            }
+                        )
                     }
                 )
-                UpstreamDivider(leading: 16)
-                labeled("指纹", info.fingerprint)
-                UpstreamDivider(leading: 16)
-                labeled("有效期自", info.notBefore)
-                UpstreamDivider(leading: 16)
-                labeled("有效期至", info.notAfter)
                 UpstreamDivider(leading: 16)
                 // Primary entry: the system install flow. The
                 // app builds a .mobileconfig with the CA and
@@ -808,27 +926,6 @@ struct MitmOptionsView: View {
                             .foregroundStyle(installFailed ? Color.red : ConcordTheme.onSurfaceVariant)
                     )
                 }
-                UpstreamDivider(leading: 16)
-                // CA 证书是解密流量的信任根：导出前先确认，
-                // 别随手发出去。
-                cardRow(
-                    Button("导出证书") {
-                        showExportCAConfirm = true
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color(.label))
-                    .alert("导出证书？", isPresented: $showExportCAConfirm) {
-                        Button("导出") { exportCA(pem: info.pem) }
-                        Button("取消", role: .cancel) {}
-                    } message: {
-                        Text("CA 证书是解密流量的信任根，请只导出到自己的设备上使用。")
-                    }
-                    .alert("导出证书", isPresented: $showCAExportAlert) {
-                        Button("好", role: .cancel) {}
-                    } message: {
-                        Text(caExportMessage ?? "CA 证书已保存。")
-                    }
-                )
             } else {
                 cardRow(
                     Text(settingsStore.mitmStatusMessage ?? "尚未读取 CA 状态")
@@ -836,18 +933,22 @@ struct MitmOptionsView: View {
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 )
             }
-            UpstreamDivider(leading: 16)
-            cardRow(
-                Button("生成证书") {
-                    Task {
-                        if await settingsStore.ensureMitmCertificate() {
-                            installHint = "CA 已生成：下一步点「安装描述文件」，按系统提示装好，再去「设置 → 通用 → 关于本机 → 证书信任设置」里打开完全信任。"
+            // B-81: 生成证书 only shows when there is no CA —
+            // with a certificate present the row is hidden.
+            if settingsStore.mitmCertificate == nil {
+                UpstreamDivider(leading: 16)
+                cardRow(
+                    Button("生成证书") {
+                        Task {
+                            if await settingsStore.ensureMitmCertificate() {
+                                installHint = "CA 已生成：下一步点「安装描述文件」，按系统提示装好，再去「设置 → 通用 → 关于本机 → 证书信任设置」里打开完全信任。"
+                            }
                         }
                     }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color(.label))
-            )
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color(.label))
+                )
+            }
             UpstreamDivider(leading: 16)
             // FlClash mitm.dart:253-340 _regenerate: confirm,
             // then generate a new CA. The old CA stays installed
@@ -874,28 +975,6 @@ struct MitmOptionsView: View {
                     Button("取消", role: .cancel) {}
                 } message: {
                     Text("旧 CA 会失效，所有用旧 CA 解密过的配置都要换新 CA。生成后需要重新安装并信任新 CA。")
-                }
-            )
-            UpstreamDivider(leading: 16)
-            // FlClash mitm.dart:125-150 (_remove): tapping the
-            // certificate offers deletion with a confirm; the
-            // installed profile must also be removed by hand in
-            // iOS Settings. The core has no remove-CA RPC, so this
-            // deletes the CA files from both homes (the proven
-            // AppCore.deleteOldCAFiles path) and clears the
-            // stored fingerprint / certificate state.
-            cardRow(
-                Button("移除证书", role: .destructive) {
-                    showDeleteCAConfirm = true
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.red)
-                .disabled(!settingsStore.mitmAvailable || settingsStore.mitmCertificate == nil)
-                .alert("移除证书吗？", isPresented: $showDeleteCAConfirm) {
-                    Button("移除", role: .destructive) { deleteCA() }
-                    Button("取消", role: .cancel) {}
-                } message: {
-                    Text("移除后，MITM 将无法解密 HTTPS，直到重新生成 CA 并安装信任。已装在 iPhone 里的旧描述文件也要手动删除（设置 → 通用 → VPN 与设备管理）。")
                 }
             )
             if let regenerateNote {
@@ -1047,21 +1126,6 @@ struct MitmOptionsView: View {
         }
     }
 
-    private func labeled(_ title: String, _ value: String) -> some View {
-        cardRow(
-            HStack {
-                Text(title)
-                    .font(.body)
-                    .foregroundStyle(Color(.label))
-                Spacer()
-                Text(value)
-                    .font(.subheadline)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .multilineTextAlignment(.trailing)
-            }
-        )
-    }
-
     /// Restarts the tunnel (stop, then start) so MITM changes
     /// take effect — same action as the restart tip elsewhere.
     private func restartVpn() async {
@@ -1074,6 +1138,79 @@ struct MitmOptionsView: View {
             restartMessage = "隧道已重启，MITM 改动已生效。"
         } catch {
             restartMessage = "重启隧道失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+/// The certificate detail sheet (B-79/B-82, upstream
+/// mitm.dart:125-150 _remove + the detail rows): fingerprint and
+/// validity live here, not in the CA section; removal lives here
+/// too, with its own confirm alert. Export is NOT here — it is in
+/// the certificate row's long-press menu.
+private struct MitmCertificateDetailSheet: View {
+    let info: ConcordCertificateInfo
+    let trustStatusText: String
+    let glyphColor: Color
+    var onRemove: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var showRemoveConfirm = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.seal")
+                            .font(.system(size: 32, weight: .semibold))
+                            .foregroundStyle(glyphColor)
+                            .frame(width: 36, height: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(info.subject)
+                                .font(.body)
+                            Text(trustStatusText)
+                                .font(.subheadline)
+                                .foregroundStyle(glyphColor)
+                        }
+                        Spacer()
+                    }
+                }
+                Section {
+                    detailRow("指纹", info.fingerprint)
+                    detailRow("有效期自", info.notBefore)
+                    detailRow("有效期至", info.notAfter)
+                }
+                Section {
+                    Button("移除证书", role: .destructive) {
+                        showRemoveConfirm = true
+                    }
+                }
+            }
+            .navigationTitle("证书详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .alert("移除证书吗？", isPresented: $showRemoveConfirm) {
+                Button("移除", role: .destructive) { onRemove() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("移除后，MITM 将无法解密 HTTPS，直到重新生成 CA 并安装信任。已装在 iPhone 里的旧描述文件也要手动删除（设置 → 通用 → VPN 与设备管理）。")
+            }
+        }
+    }
+
+    private func detailRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.body)
+                .foregroundStyle(Color(.label))
+            Spacer()
+            Text(value)
+                .font(.subheadline)
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                .multilineTextAlignment(.trailing)
         }
     }
 }

@@ -26,6 +26,12 @@ struct ScanImportView: View {
     /// code from a saved image instead of the camera.
     @State private var albumItem: PhotosPickerItem?
     @State private var albumError: String?
+    /// v0.2.192 (C-53, upstream scan.dart:586-626): the camera
+    /// failed to start (no device / input / output) — the error
+    /// state with a retry button. `cameraSessionID` remounts the
+    /// preview on retry.
+    @State private var cameraError = false
+    @State private var cameraSessionID = UUID()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -34,12 +40,18 @@ struct ScanImportView: View {
                 Color.black.ignoresSafeArea()
                 switch authorization {
                 case .authorized:
-                    QRScannerCameraView(
-                        torchOn: $torchOn,
-                        onCode: handleCode
-                    )
-                    .ignoresSafeArea()
-                    scanOverlay
+                    if cameraError {
+                        cameraErrorView
+                    } else {
+                        QRScannerCameraView(
+                            torchOn: $torchOn,
+                            onCode: handleCode,
+                            onError: { cameraError = true }
+                        )
+                        .id(cameraSessionID)
+                        .ignoresSafeArea()
+                        scanOverlay
+                    }
                 case .denied, .restricted:
                     permissionDeniedView
                 case .notDetermined:
@@ -49,16 +61,34 @@ struct ScanImportView: View {
                     permissionDeniedView
                 }
             }
-            .navigationTitle("扫码导入")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("取消") { dismiss() }
-                        .foregroundStyle(.white)
+            // v0.2.192 (C-50, upstream scan.dart:328-351): the top
+            // bar floats over the camera, with no title — close ×
+            // (bare icon) top-left, pick-from-album (C-51) top-right.
+            // The navigation bar is hidden entirely, so the bar
+            // sits over the camera below the status bar.
+            .safeAreaInset(edge: .top) {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭")
+                    Spacer()
+                    PhotosPicker(selection: $albumItem, matching: .images) {
+                        Image(systemName: "photo.on.rectangle")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("从相册选择")
                 }
+                .padding(.horizontal, 8)
             }
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
             .task {
                 if authorization == .notDetermined {
                     let granted = await AVCaptureDevice.requestAccess(for: .video)
@@ -91,7 +121,7 @@ struct ScanImportView: View {
                 .overlay(alignment: .topLeading) {
                     cornerMarks
                 }
-            Text(invalidHint ? "二维码不是订阅链接或节点链接" : "将订阅或节点二维码放入框内")
+            Text(invalidHint ? "该二维码不包含配置文件链接" : "扫描二维码获取配置文件")
                 .font(.footnote)
                 .foregroundStyle(invalidHint ? .red : .white)
                 .padding(.top, 20)
@@ -101,15 +131,10 @@ struct ScanImportView: View {
                     .foregroundStyle(.red)
             }
             Spacer()
+            // v0.2.192 (C-51): "从相册选择" moved to the floating
+            // top bar (top-right bare icon) — the bottom capsule
+            // is gone. Only the torch stays down here.
             HStack {
-                PhotosPicker(selection: $albumItem, matching: .images) {
-                    Label("从相册选择", systemImage: "photo.on.rectangle")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .background(Color.white.opacity(0.2), in: Capsule())
-                }
                 Spacer()
                 // FlClash scan.dart:454-456: torch is 64pt,
                 // bottom-right (beside the scan window on wide
@@ -129,6 +154,32 @@ struct ScanImportView: View {
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 32)
+        }
+    }
+
+    /// v0.2.192 (C-53, upstream scan.dart:586-626): the camera
+    /// error state — a retry button that remounts the preview.
+    /// (The no-permission page keeps its own 去设置 + 直接粘贴
+    /// 链接导入， per the 192 decision.)
+    private var cameraErrorView: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "camera.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(.white.opacity(0.7))
+            Text("相机启动失败")
+                .font(.headline)
+                .foregroundStyle(.white)
+            Text("无法打开相机，请重试。")
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.8))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            Button("重试") {
+                cameraError = false
+                cameraSessionID = UUID()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(ConcordTheme.accent)
         }
     }
 
@@ -221,9 +272,13 @@ struct ScanImportView: View {
 private struct QRScannerCameraView: UIViewRepresentable {
     @Binding var torchOn: Bool
     var onCode: (String) -> Void
+    /// v0.2.192 (C-53): reports a camera start failure (no
+    /// device / input / output) so the parent can show the
+    /// retry state instead of a black screen.
+    var onError: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onCode: onCode)
+        Coordinator(onCode: onCode, onError: onError)
     }
 
     func makeUIView(context: Context) -> QRScannerPreviewView {
@@ -242,24 +297,34 @@ private struct QRScannerCameraView: UIViewRepresentable {
 
     final class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate {
         private let onCode: (String) -> Void
+        private let onError: (() -> Void)?
         private let session = AVCaptureSession()
         private let queue = DispatchQueue(label: "concord.qr-scanner")
 
-        init(onCode: @escaping (String) -> Void) {
+        init(onCode: @escaping (String) -> Void, onError: (() -> Void)? = nil) {
             self.onCode = onCode
+            self.onError = onError
         }
 
         private var attached = false
+        private var didReportError = false
+
+        /// Reports a start failure once, on the main thread.
+        private func reportError() {
+            guard !didReportError else { return }
+            didReportError = true
+            Task { @MainActor in onError?() }
+        }
 
         func attach(to view: QRScannerPreviewView) {
             guard !attached else { return }
             attached = true
             guard let device = AVCaptureDevice.default(for: .video),
                   let input = try? AVCaptureDeviceInput(device: device),
-                  session.canAddInput(input) else { return }
+                  session.canAddInput(input) else { reportError(); return }
             session.addInput(input)
             let output = AVCaptureMetadataOutput()
-            guard session.canAddOutput(output) else { return }
+            guard session.canAddOutput(output) else { reportError(); return }
             session.addOutput(output)
             output.setMetadataObjectsDelegate(self, queue: queue)
             output.metadataObjectTypes = [.qr]

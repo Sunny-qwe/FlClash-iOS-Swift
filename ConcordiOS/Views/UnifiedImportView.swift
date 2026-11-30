@@ -26,6 +26,11 @@ struct UnifiedImportView: View {
     /// subscription imports in one step instead of needing a second
     /// visit to 编辑. Only used for subscription links.
     @State private var ageSecretKey = ""
+    /// v0.2.192 (C-46, upstream named_url_form.dart:236-260):
+    /// single-link vs batch mode. Batch (multi-line) is the
+    /// default — this page was batch-only before; single mode
+    /// takes one link in the same field.
+    @State private var isBatch = true
     @State private var clipboardNotice: String?
     /// Text handed in by the QR scanner (ProfilesView): filled into
     /// the field and imported automatically when `autoImport` is set.
@@ -111,9 +116,19 @@ struct UnifiedImportView: View {
                 .padding(16)
             }
             .concordPageBackground()
-            .navigationTitle("从链接导入")
+            // v0.2.192 (C-46, upstream named_url_form.dart:243-252):
+            // batch mode is titled "批量导入", single mode
+            // "从链接导入".
+            .navigationTitle(isBatch ? "批量导入" : "从链接导入")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // v0.2.192 (C-46): the single ⇄ batch switch
+                    // icon (upstream named_url_form.dart:236-260).
+                    UpstreamBarButton(systemName: isBatch ? "doc.text" : "list.bullet", label: isBatch ? "切换到单条导入" : "切换到批量导入") {
+                        isBatch.toggle()
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
@@ -128,7 +143,7 @@ struct UnifiedImportView: View {
                    !clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    UnifiedImporter.singleItemKind(clip) != .unknown {
                     importText = clip
-                    clipboardNotice = "已从剪贴板填入内容，检查后点「导入」"
+                    clipboardNotice = "已从剪贴板填入内容，检查后点「提交」"
                 }
             }
         }
@@ -149,7 +164,7 @@ struct UnifiedImportView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("导入订阅或节点")
                     .font(.body.weight(.bold))
-                Text("批量导入：每行一条订阅链接或节点链接，点导入就行；多条节点链接会合成一个「我的节点」配置。")
+                Text(isBatch ? "批量导入：每行一条订阅链接或节点链接，点提交就行；多条节点链接会合成一个「我的节点」配置。" : "从链接导入：粘贴一条订阅链接或节点链接，点提交就行。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -172,11 +187,11 @@ struct UnifiedImportView: View {
                 }
             }
             HStack(spacing: 8) {
-                TextField("粘贴订阅链接或节点链接（每行一条）", text: $importText, axis: .vertical)
+                TextField(isBatch ? "粘贴订阅链接或节点链接（每行一条）" : "粘贴订阅链接或节点链接", text: $importText, axis: .vertical)
                     .font(.footnote.weight(.semibold))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                    .lineLimit(3...6)
+                    .lineLimit(isBatch ? 3...6 : 1...1)
                 if !importText.isEmpty {
                     Button {
                         importText = ""
@@ -191,7 +206,7 @@ struct UnifiedImportView: View {
                        !clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                        UnifiedImporter.singleItemKind(clip) != .unknown {
                         importText = clip
-                        clipboardNotice = "已从剪贴板填入内容，检查后点「导入」"
+                        clipboardNotice = "已从剪贴板填入内容，检查后点「提交」"
                     } else {
                         clipboardNotice = "剪贴板里没有可导入的链接"
                     }
@@ -282,7 +297,7 @@ struct UnifiedImportView: View {
                 if importer.isImporting {
                     ProgressView().tint(.white)
                 } else {
-                    Text("导入").fontWeight(.semibold)
+                    Text("提交").fontWeight(.semibold)
                 }
             }
             .frame(maxWidth: .infinity)

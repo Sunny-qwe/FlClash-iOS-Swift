@@ -36,6 +36,10 @@ struct ScriptsView: View {
     @State private var editURLText = ""
     @State private var deleteScript: MitmScript?
     @State private var showDeleteConfirm = false
+    /// Sort mode (B-96, upstream scripts.dart canSort): the drag
+    /// handles show only while sorting — no EditButton, no
+    /// always-on edit mode.
+    @State private var isSorting = false
 
     var body: some View {
         List {
@@ -48,6 +52,7 @@ struct ScriptsView: View {
         .scrollContentBackground(.hidden)
         .listStyle(.insetGrouped)
         .background(ConcordTheme.pageBackground)
+        .environment(\.editMode, .constant(isSorting ? .active : .inactive))
         .upstreamNavBar(title: "脚本")
         .toolbar {
             toolbarContent
@@ -133,12 +138,7 @@ struct ScriptsView: View {
     /// own: the whole body as one expression timed out (v0.2.85
     /// CI runs #238–239).
     private var scriptsSection: some View {
-        Section(header: Text("脚本（\(scriptStore.scripts.count)）").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-            if scriptStore.scripts.isEmpty {
-                Text("还没有脚本。点右上角 + 新建一个，或从链接、文件导入。")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+        Section {
             ForEach(scriptStore.scripts) { script in
                 ScriptRow(
                     script: script,
@@ -165,20 +165,37 @@ struct ScriptsView: View {
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加脚本") {
-                Button("从零开始") { showNewEditor = true }
-                Button("通过URL导入") {
+                Button {
+                    showNewEditor = true
+                } label: {
+                    Label("从零开始", systemImage: "square.and.pencil")
+                }
+                Button {
                     importURLText = ""
                     showImportURLDialog = true
+                } label: {
+                    Label("通过URL导入", systemImage: "cloud.download")
                 }
-                Button("通过文件导入") {
+                Button {
                     FileImportPresenter.shared.present { url in
                         importFile(.success([url]))
                     }
+                } label: {
+                    Label("通过文件导入", systemImage: "doc.badge.plus")
                 }
             }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            EditButton()
+        // B-96: >1 script → sort glyph (upstream canSort,
+        // scripts.dart:370-400); no EditButton text button. The +
+        // menu is a Menu, so it cannot share the tonal capsule
+        // (UpstreamBarButtonGroup takes plain actions only) — both
+        // stay bare icons, as upstream's add IconButton does.
+        if scriptStore.scripts.count > 1 {
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "line.3.horizontal.decrease", label: "排序") {
+                    isSorting.toggle()
+                }
+            }
         }
     }
 
@@ -260,16 +277,31 @@ private struct ScriptRow: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Menu {
-                Button("编辑", action: onEdit)
-                if script.isRemote {
-                    Button("链接", action: onEditURL)
-                    Button("同步", action: onUpdate)
-                }
-                Button("删除", role: .destructive, action: onDelete)
+        }
+        // B-98: no visible ⋯ button — the row menu is long-press
+        // only (upstream scripts.dart), with the same items.
+        .contextMenu {
+            Button {
+                onEdit()
             } label: {
-                Image(systemName: "ellipsis.circle")
-                    .foregroundStyle(.secondary)
+                Label("编辑", systemImage: "square.and.pencil")
+            }
+            if script.isRemote {
+                Button {
+                    onEditURL()
+                } label: {
+                    Label("链接", systemImage: "link")
+                }
+                Button {
+                    onUpdate()
+                } label: {
+                    Label("同步", systemImage: "arrow.clockwise")
+                }
+            }
+            Button(role: .destructive) {
+                onDelete()
+            } label: {
+                Label("删除", systemImage: "trash")
             }
         }
     }
@@ -299,6 +331,15 @@ private struct ScriptEditorView: View {
     @State private var nameDialogText = ""
     @State private var nameDialogError: String?
     @State private var showUnsavedConfirm = false
+    /// EditorPage top bar (B-101, upstream editor.dart:376-440):
+    /// the plain-text editor's controller (undo/redo/find) plus
+    /// the find bar, font size and wrap state for the ⋯ menu.
+    @StateObject private var editorController = ScriptEditorController()
+    @State private var showFind = false
+    @State private var findText = ""
+    @State private var findIndex = 0
+    @State private var editorFontSize: CGFloat = 14
+    @State private var editorWraps = true
 
     init(script: MitmScript?, pushed: Bool = false) {
         self.script = script
@@ -327,29 +368,23 @@ private struct ScriptEditorView: View {
     }
 
     /// The editor page itself, shared by the sheet and pushed forms.
+    /// B-101 (EditorPage, editor.dart:376-440): the title is an
+    /// editable field in the top bar, with a search button, a ✓
+    /// save (dirty only) and a ⋯ menu (undo / redo / font size /
+    /// auto-wrap). The in-body name field and save button are gone;
+    /// the save logic (saveAndDismiss / save) is unchanged.
     private var editorContent: some View {
-        List {
+        VStack(spacing: 0) {
+            if showFind {
+                findBar
+            }
+            List {
                 Section {
-                    TextField("脚本名", text: $label)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                Section(header: Text("脚本内容").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                    TextEditor(text: $text)
+                    ScriptPlainEditorView(text: $text, fontSize: editorFontSize, wraps: editorWraps, controller: editorController)
                         .frame(minHeight: 420)
-                        .font(.system(.body, design: .monospaced))
-                        .autocapitalization(.none)
-                        .autocorrectionDisabled()
                     Text("脚本以 main(config) 的形式运行，返回改写后的配置。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                }
-                Section {
-                    Button("保存") {
-                        saveAndDismiss()
-                    }
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                              || scriptStore.isBusy)
                     if let error = scriptStore.lastError {
                         Text(error).font(.caption2).foregroundStyle(.red)
                     }
@@ -358,79 +393,184 @@ private struct ScriptEditorView: View {
             .scrollContentBackground(.hidden)
             .contentMargins(.top, pushed ? 40 : 0)
             .background(ConcordTheme.pageBackground)
-            .navigationTitle(pushed ? "" : (script?.label ?? "新建脚本"))
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
-            .toolbar {
-                if pushed {
-                    // v0.2.159: the upstream circular icon-only back
-                    // button (same custom-drawn "<" on a 44pt card
-                    // circle as UpstreamBackButton, no shadow), but
-                    // with this editor's unsaved-changes guard:
-                    // upstream _handleEditorPop asks before
-                    // discarding, so the plain dismiss in
-                    // UpstreamBackButton would lose the guard — the
-                    // button is restyled, not removed.
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        HStack(spacing: 16) {
-                            Button {
-                                if isDirty {
-                                    showUnsavedConfirm = true
-                                } else {
-                                    dismiss()
-                                }
-                            } label: {
-                                // Same custom-drawn "<" as
-                                // UpstreamBackButton (no shadow), with
-                                // this editor's unsaved-changes guard.
-                                Path { path in
-                                    path.move(to: CGPoint(x: 8, y: 0))
-                                    path.addLine(to: CGPoint(x: 0, y: 7.5))
-                                    path.addLine(to: CGPoint(x: 8, y: 15))
-                                }
-                                .stroke(Color(.label), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                                .frame(width: 8, height: 15)
-                                .frame(width: 44, height: 44)
-                                .background(ConcordTheme.cardBackground, in: Circle())
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .background(ConcordTheme.pageBackground)
+        .toolbar {
+            if pushed {
+                // v0.2.159: the upstream circular icon-only back
+                // button (same custom-drawn "<" on a 44pt card
+                // circle as UpstreamBackButton, no shadow), but
+                // with this editor's unsaved-changes guard:
+                // upstream _handleEditorPop asks before
+                // discarding, so the plain dismiss in
+                // UpstreamBackButton would lose the guard — the
+                // button is restyled, not removed.
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        if isDirty {
+                            showUnsavedConfirm = true
+                        } else {
+                            dismiss()
+                        }
+                    } label: {
+                        // Same custom-drawn "<" as
+                        // UpstreamBackButton (no shadow), with
+                        // this editor's unsaved-changes guard.
+                        Path { path in
+                            path.move(to: CGPoint(x: 8, y: 0))
+                            path.addLine(to: CGPoint(x: 0, y: 7.5))
+                            path.addLine(to: CGPoint(x: 8, y: 15))
+                        }
+                        .stroke(Color(.label), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                        .frame(width: 8, height: 15)
+                        .frame(width: 44, height: 44)
+                        .background(ConcordTheme.cardBackground, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            ToolbarItem(placement: .principal) {
+                TextField("脚本名", text: $label)
+                    .font(.headline)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 200)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "magnifyingglass", label: "查找") {
+                    showFind.toggle()
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "checkmark", label: "保存") {
+                    saveAndDismiss()
+                }
+                .disabled(!isDirty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || scriptStore.isBusy)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                editorMoreMenu
+            }
+        }
+        .confirmationDialog("保存更改？", isPresented: $showUnsavedConfirm) {
+            Button("保存") {
+                Task {
+                    if await save() { dismiss() }
+                }
+            }
+            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("取消", role: .cancel) {}
+        }
+        .alert("保存脚本", isPresented: $showNameDialog) {
+            TextField("请输入脚本名称", text: $nameDialogText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                confirmNameDialog()
+            }
+        } message: {
+            Text(nameDialogError ?? "给这个脚本起个名字。")
+        }
+        .task {
+            if let script {
+                text = scriptStore.content(of: script) ?? ""
+            } else {
+                text = MitmScriptStore.template
+            }
+            originalLabel = label
+            originalText = text
+        }
+    }
+
+    /// The ⋯ menu (upstream editor.dart:376-440): undo / redo /
+    /// font size (标准·大·特大) / auto-wrap.
+    private var editorMoreMenu: some View {
+        Menu {
+            Button { editorController.undo() } label: {
+                Label("撤销", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(!editorController.canUndo)
+            Button { editorController.redo() } label: {
+                Label("重做", systemImage: "arrow.uturn.forward")
+            }
+            .disabled(!editorController.canRedo)
+            Menu("字号") {
+                ForEach([("标准", CGFloat(14)), ("大", CGFloat(17)), ("特大", CGFloat(20))], id: \.0) { name, size in
+                    Button {
+                        editorFontSize = size
+                    } label: {
+                        HStack {
+                            Text(name)
+                            if editorFontSize == size {
+                                Image(systemName: "checkmark")
                             }
-                            .buttonStyle(.plain)
-                            Text(script?.label ?? "新建脚本")
-                                .font(.headline)
-                                .foregroundStyle(Color(.label))
                         }
                     }
                 }
             }
-            .confirmationDialog("保存更改？", isPresented: $showUnsavedConfirm) {
-                Button("保存") {
-                    Task {
-                        if await save() { dismiss() }
-                    }
-                }
-                Button("放弃更改", role: .destructive) { dismiss() }
-                Button("取消", role: .cancel) {}
-            }
-            .alert("保存脚本", isPresented: $showNameDialog) {
-                TextField("请输入脚本名称", text: $nameDialogText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("取消", role: .cancel) {}
-                Button("保存") {
-                    confirmNameDialog()
-                }
-            } message: {
-                Text(nameDialogError ?? "给这个脚本起个名字。")
-            }
-            .task {
-                if let script {
-                    text = scriptStore.content(of: script) ?? ""
-                } else {
-                    text = MitmScriptStore.template
-                }
-                originalLabel = label
-                originalText = text
-            }
+            Toggle("自动换行", isOn: $editorWraps)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16))
+                .foregroundStyle(Color(.label))
+                .frame(width: 44, height: 44)
+                .accessibilityLabel("更多")
         }
+    }
+
+    /// All matches of the find text (case-insensitive, literal) —
+    /// the same computation as ConfigEditorView's find bar.
+    private var findMatches: [NSRange] {
+        guard !findText.isEmpty else { return [] }
+        var out: [NSRange] = []
+        var searchFrom = text.startIndex
+        while searchFrom < text.endIndex,
+              let range = text.range(of: findText, options: [.caseInsensitive], range: searchFrom..<text.endIndex) {
+            out.append(NSRange(range, in: text))
+            searchFrom = range.upperBound
+        }
+        return out
+    }
+
+    private var findBar: some View {
+        HStack(spacing: 8) {
+            TextField("查找", text: $findText)
+                .font(.footnote.weight(.semibold))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onChange(of: findText) { _, _ in findIndex = 0; jumpToFindMatch() }
+            if !findText.isEmpty {
+                Text(findMatches.isEmpty ? "无匹配" : "\(findIndex + 1)/\(findMatches.count)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Button { stepFind(by: -1) } label: {
+                Image(systemName: "chevron.up")
+            }
+            .disabled(findMatches.isEmpty)
+            Button { stepFind(by: 1) } label: {
+                Image(systemName: "chevron.down")
+            }
+            .disabled(findMatches.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func jumpToFindMatch() {
+        guard !findMatches.isEmpty else { return }
+        editorController.select(findMatches[findIndex])
+    }
+
+    private func stepFind(by delta: Int) {
+        guard !findMatches.isEmpty else { return }
+        findIndex = (findIndex + delta + findMatches.count) % findMatches.count
+        jumpToFindMatch()
+    }
 
     /// Save entry point for the 保存 button: an empty title
     /// prompts for a name first (upstream _showNameDialog);
@@ -489,5 +629,125 @@ private struct ScriptEditorView: View {
             await scriptStore.create(label: name, url: nil, content: text)
         }
         return scriptStore.lastError == nil
+    }
+}
+
+// MARK: - Plain-text editor (EditorPage, editor.dart:376-440)
+
+/// Carries undo/redo + find-jump for ScriptPlainEditorView through
+/// the text view's own undoManager (the same shape as
+/// YamlEditorController in ConfigEditorView).
+private final class ScriptEditorController: ObservableObject {
+    var undoHandler: (() -> Void)?
+    var redoHandler: (() -> Void)?
+    var selectHandler: ((NSRange) -> Void)?
+    @Published var canUndo = false
+    @Published var canRedo = false
+
+    func undo() { undoHandler?() }
+    func redo() { redoHandler?() }
+
+    /// Select a range in the text view (find jumps) and scroll it
+    /// into view.
+    func select(_ range: NSRange) { selectHandler?(range) }
+}
+
+/// A monospace UITextView for plain text (scripts are JS, not YAML:
+/// YamlEditorView's highlighting is wrong here and its font is a
+/// fixed 14pt, so this file owns a plain variant). Font size and
+/// auto-wrap are parameters — the ⋯ menu drives them.
+private struct ScriptPlainEditorView: UIViewRepresentable {
+    @Binding var text: String
+    var fontSize: CGFloat
+    var wraps: Bool
+    var controller: ScriptEditorController
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        textView.autocorrectionType = .no
+        textView.autocapitalizationType = .none
+        textView.smartQuotesType = .no
+        textView.smartDashesType = .no
+        textView.smartInsertDeleteType = .no
+        textView.spellCheckingType = .no
+        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        textView.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        textView.delegate = context.coordinator
+        textView.text = text
+        context.coordinator.lastAppliedText = text
+        applyWrap(textView)
+        context.coordinator.lastAppliedWraps = wraps
+        controller.undoHandler = { [weak textView] in
+            guard let textView else { return }
+            textView.undoManager?.undo()
+            context.coordinator.refreshUndoState(textView)
+        }
+        controller.redoHandler = { [weak textView] in
+            guard let textView else { return }
+            textView.undoManager?.redo()
+            context.coordinator.refreshUndoState(textView)
+        }
+        controller.selectHandler = { [weak textView] range in
+            guard let textView else { return }
+            textView.selectedRange = range
+            textView.scrollRangeToVisible(range)
+        }
+        context.coordinator.refreshUndoState(textView)
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        if textView.font?.pointSize != fontSize {
+            textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        }
+        if context.coordinator.lastAppliedWraps != wraps {
+            applyWrap(textView)
+            context.coordinator.lastAppliedWraps = wraps
+        }
+        // External change (load): the binding moved without a user
+        // edit, so replace the text and keep the caret.
+        if context.coordinator.lastAppliedText != text {
+            let caret = textView.selectedRange
+            textView.text = text
+            textView.selectedRange = caret
+            context.coordinator.lastAppliedText = text
+        }
+    }
+
+    private func applyWrap(_ textView: UITextView) {
+        if wraps {
+            textView.textContainer.widthTracksTextView = true
+        } else {
+            textView.textContainer.widthTracksTextView = false
+            textView.textContainer.size = CGSize(width: .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: ScriptPlainEditorView
+        var lastAppliedText = ""
+        var lastAppliedWraps: Bool?
+
+        init(_ parent: ScriptPlainEditorView) {
+            self.parent = parent
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            let plain = textView.text ?? ""
+            lastAppliedText = plain
+            parent.text = plain
+            refreshUndoState(textView)
+        }
+
+        func refreshUndoState(_ textView: UITextView) {
+            parent.controller.canUndo = textView.undoManager?.canUndo ?? false
+            parent.controller.canRedo = textView.undoManager?.canRedo ?? false
+        }
     }
 }

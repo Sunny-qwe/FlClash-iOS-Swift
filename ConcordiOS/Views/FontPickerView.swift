@@ -15,11 +15,17 @@ import SwiftUI
 struct FontPickerView: View {
     @EnvironmentObject private var fontStore: FontStore
     @State private var searchText = ""
+    /// The installed families, loaded off the main thread
+    /// (v0.2.192 F3): nil while loading, so the page can show
+    /// upstream's loading state instead of an empty list
+    /// (font_family.dart:61-64 — NullStatus font illustration).
+    @State private var families: [String]?
 
     private var filteredFamilies: [String] {
+        let all = families ?? []
         let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return fontStore.availableFamilies }
-        return fontStore.availableFamilies.filter { $0.localizedCaseInsensitiveContains(query) }
+        guard !query.isEmpty else { return all }
+        return all.filter { $0.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
@@ -28,6 +34,7 @@ struct FontPickerView: View {
         // shows when there are at least 10 families (upstream
         // sheetSearchMinItemCount = 10).
         ZStack(alignment: .bottom) {
+        if let families {
         List {
             Section {
                 Button {
@@ -85,11 +92,33 @@ struct FontPickerView: View {
         .padding(.top, 16)
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "字体")
-        if fontStore.availableFamilies.count >= 10 {
+        } else {
+            // v0.2.192 (F3): loading state — upstream
+            // font_family.dart:61-64 shows a NullStatus font
+            // illustration while loading; ours is the same
+            // ContentUnavailableView + a spinner.
+            ContentUnavailableView {
+                Label("正在加载字体…", systemImage: "textformat")
+            } description: {
+                Text("正在读取已安装字体")
+            } actions: {
+                ProgressView()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ConcordTheme.pageBackground)
+            .upstreamNavBar(title: "字体")
+        }
+        if (families?.count ?? 0) >= 10 {
             DockedSearchBar(text: $searchText, prompt: "搜索字体")
                 .padding(.horizontal, 16)
                 .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
         }
+        }
+        .task {
+            guard families == nil else { return }
+            families = await Task.detached(priority: .userInitiated) {
+                UIFont.familyNames.sorted()
+            }.value
         }
     }
 }

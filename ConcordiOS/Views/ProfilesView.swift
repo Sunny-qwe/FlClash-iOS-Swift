@@ -48,6 +48,14 @@ enum ProfileNavDestination: Hashable {
     case nodeSources
     case visualConfig
     case customSubscription(UUID)
+    /// v0.2.192 (PF4): the custom card's 运行时配置 preview
+    /// (upstream profiles.dart:473-484). The editor's preview
+    /// page itself is private to CustomSubscriptionEditorView,
+    /// so this destination renders the file-local
+    /// CustomSubscriptionRuntimePreviewView below, which reuses
+    /// the same bake (CustomSubscriptionStore.bake, background
+    /// Task.detached) and the same UITextView surface.
+    case customSubscriptionPreview(UUID)
     case extend(UUID)
     case edit(UUID)
     case preview(UUID)
@@ -182,33 +190,31 @@ struct ProfilesView: View {
                         .font(.system(size: 24, weight: .bold))
                 }
                 if hasProfiles && !picker {
-                    // v0.2.191: bare icon buttons like upstream
-                    // (profiles.dart _buildActions: plain
-                    // IconButtonData, no capsule, no divider) —
-                    // 16pt glyphs, label colour, 44pt tap frames.
+                    // v0.2.192 (P0 — corrects 191): upstream's
+                    // Scaffold groups the first two shown actions
+                    // into ONE TonalButtonGroup pill
+                    // (`scaffold.dart:626-640`,
+                    // `scaffold_actions.dart:35-36`: max 3 bar
+                    // buttons, first 2 grouped). profiles.dart
+                    // declares iconActions = [sync, sort] and a
+                    // separate add IconButton, so sync+sort share
+                    // one tonal pill and + stays a bare icon. 191
+                    // read only the declarations and made all
+                    // three bare — that was wrong for sync+sort.
+                    // Fill is tonalFill (light gray), never white.
                     ToolbarItem(placement: .topBarTrailing) {
-                        HStack(spacing: 0) {
-                            Button { Task { await updateAll() } } label: {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(Color(.label))
-                                    .frame(width: 44, height: 44)
-                            }
-                            .accessibilityLabel("common.update".l10n)
-                            .buttonStyle(.plain)
-                            .disabled(isUpdatingAll)
-                            Button {
+                        UpstreamBarButtonGroup(
+                            firstSystemName: "arrow.clockwise",
+                            firstLabel: "common.update".l10n,
+                            firstAction: { Task { await updateAll() } },
+                            firstDisabled: isUpdatingAll,
+                            secondSystemName: "line.3.horizontal.decrease",
+                            secondLabel: "profiles.sort".l10n,
+                            secondAction: {
                                 reorderDraft = profileStore.profiles
                                 showReorder = true
-                            } label: {
-                                Image(systemName: "line.3.horizontal.decrease")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(Color(.label))
-                                    .frame(width: 44, height: 44)
                             }
-                            .accessibilityLabel("profiles.sort".l10n)
-                            .buttonStyle(.plain)
-                        }
+                        )
                     }
                     // v0.2.191: upstream's add button is a bare
                     // addCircle glyph (profiles.dart:110-114) — no
@@ -243,6 +249,12 @@ struct ProfilesView: View {
                     VisualConfigView()
                 case .customSubscription(let id):
                     CustomSubscriptionEditorView(subscriptionID: id)
+                case .customSubscriptionPreview(let id):
+                    if let sub = customStore.subscriptions.first(where: { $0.id == id }) {
+                        CustomSubscriptionRuntimePreviewView(subscription: sub)
+                    } else {
+                        ContentUnavailableView("profiles.deleted".l10n, systemImage: "trash")
+                    }
                 case .extend(let id):
                     if let profile = profileStore.profiles.first(where: { $0.id == id }) {
                         ExtendConfigView(profile: profile)
@@ -506,15 +518,20 @@ struct ProfilesView: View {
                 systemImage: "square.stack",
                 description: Text("profiles.empty.hint".l10n)
             )
+            // v0.2.192 (PF2): upstream profiles.dart:118-133 —
+            // NullStatus illustration + description + a
+            // TonalButton (bar size, addCircle + 添加配置):
+            // tonalFill capsule, not an accent solid button.
             Menu {
                 addProfileMenuItems
             } label: {
                 Label("profiles.add".l10n, systemImage: "plus.circle")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color(.label))
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
-                    .background(ConcordTheme.accent, in: RoundedRectangle(cornerRadius: 16))
+                    .frame(minHeight: 44)
+                    .background(ConcordTheme.tonalFill, in: Capsule())
             }
         }
         .frame(maxWidth: .infinity)
@@ -546,9 +563,13 @@ struct ProfilesView: View {
     }
 
     /// A custom subscription as a grid card (FlClash custom
-    /// ProfileItem): name, counts subtitle, and the groups-count
-    /// chip — the chip FlClash shows ONLY on custom cards
-    /// (profiles.dart:532-533, _GroupsCountChip). v0.2.191 P0
+    /// ProfileItem): name and the groups-count chip — the chip
+    /// FlClash shows ONLY on custom cards (profiles.dart:532-533,
+    /// _GroupsCountChip, profiles.dart:578-596: a tonal chip with
+    /// just the number, square corners). v0.2.192 (PF3): the
+    /// accent "N 个分组" capsule under the subtitle and the
+    /// "61 组 · 74 规则 · 49 提供方" counts line are gone; the
+    /// trailing chip carries the group count. v0.2.191 P0
     /// (upstream _ProfileItem: tap = onChanged = select): tap
     /// ACTIVATES the subscription (bakes it into the active
     /// profile, see activateSubscription); the editor lives in the
@@ -564,20 +585,17 @@ struct ProfilesView: View {
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(String(format: "profiles.summary.counts".l10n, "\(sub.groups.count)", "\(sub.rules.count)", "\(sub.proxyProviders.count + sub.ruleProviders.count)"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    if sub.groups.count > 0 {
-                        Text(String(format: "profiles.summary.groups".l10n, "\(sub.groups.count)"))
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(ConcordTheme.accent.opacity(0.12), in: Capsule())
-                            .foregroundStyle(ConcordTheme.accent)
-                    }
                 }
                 Spacer()
+                if sub.groups.count > 0 {
+                    Text("\(sub.groups.count)")
+                        .font(.footnote.weight(.semibold))
+                        .monospacedDigit()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(ConcordTheme.tonalFill, in: RoundedRectangle(cornerRadius: 8))
+                        .foregroundStyle(Color(.label))
+                }
                 if activatingSubscriptionID == sub.id {
                     ProgressView()
                 } else if let active = profileStore.activeProfile,
@@ -596,6 +614,13 @@ struct ProfilesView: View {
         .contextMenu {
             Button { navPath.append(.customSubscription(sub.id)) } label: {
                 Label("common.edit".l10n, systemImage: "square.and.pencil")
+                    .font(.subheadline)
+            }
+            // v0.2.192 (PF4): upstream profiles.dart:473-484 —
+            // the custom card's menu has a 运行时配置 (preview)
+            // item, like the profile card's more-menu entry.
+            Button { navPath.append(.customSubscriptionPreview(sub.id)) } label: {
+                Label("profiles.menu.runtimeConfig".l10n, systemImage: "eye")
                     .font(.subheadline)
             }
             Button {
@@ -743,9 +768,9 @@ struct ProfilesView: View {
             .navigationTitle("profiles.reorder.title".l10n)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("common.cancel".l10n) { showReorder = false }
-                }
+                // v0.2.192 (PF1): upstream profiles.dart:606-621
+                // ReorderableProfilesSheet has only the trailing
+                // confirm ✓ — no leading 取消 text button.
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { 
                         profileStore.reorderProfiles(reorderDraft)
@@ -1370,51 +1395,110 @@ struct ProfilePreviewView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var builtText: String?
     @State private var previewError: String?
-    /// Find + copy affordances (FlClash preview IS an EditorPage,
-    /// preview.dart:12-21 — read-only in practice, but with the
-    /// editor's find/selection/copy surface; ours was a bare Text).
+    /// v0.2.192 (C-40, upstream preview.dart: the preview IS an
+    /// EditorPage): find goes through the top-bar search icon,
+    /// not a permanent card; the ⋯ menu carries undo / redo /
+    /// font size / line wrap (editor.dart:397-440). Undo/redo are
+    /// disabled — the preview is read-only, there is nothing to
+    /// undo. The font size / wrap share the editor's settings
+    /// with ConfigEditorView (one upstream editorFontSize /
+    /// editorLineWrap).
+    @State private var showFind = false
     @State private var findText = ""
-    @State private var copied = false
+    @State private var findIndex = 0
+    @AppStorage("ConcordiOS.editorFontSize") private var fontSizeRaw = "standard"
+    @AppStorage("ConcordiOS.editorLineWrap") private var lineWrap = true
 
-    private var matchCount: Int {
-        guard let built = builtText, !findText.isEmpty else { return 0 }
-        return built.components(separatedBy: findText).count - 1
+    private var editorFontSize: EditorFontSize {
+        EditorFontSize(rawValue: fontSizeRaw) ?? .standard
+    }
+
+    /// Case-insensitive literal matches of the find text.
+    private var findMatches: [NSRange] {
+        guard let built = builtText, !findText.isEmpty else { return [] }
+        let ns = built as NSString
+        var out: [NSRange] = []
+        var from = 0
+        while from < ns.length {
+            let range = ns.range(of: findText, options: [.caseInsensitive], range: NSRange(location: from, length: ns.length - from))
+            guard range.location != NSNotFound else { break }
+            out.append(range)
+            from = range.location + max(range.length, 1)
+        }
+        return out
+    }
+
+    /// The built text with every find match highlighted (the
+    /// current match in the accent colour). No scroll-to-match:
+    /// the text is one Text view, so matches are highlighted in
+    /// place rather than scrolled to.
+    private var highlightedText: NSAttributedString {
+        guard let built = builtText else { return NSAttributedString(string: "") }
+        let result = NSMutableAttributedString(string: built)
+        for (index, range) in findMatches.enumerated() {
+            result.addAttribute(
+                .backgroundColor,
+                value: index == findIndex ? UIColor(ConcordTheme.accent).withAlphaComponent(0.35) : UIColor.systemGray4,
+                range: range)
+        }
+        return result
+    }
+
+    private func stepFind(by delta: Int) {
+        let matches = findMatches
+        guard !matches.isEmpty else { return }
+        findIndex = (findIndex + delta + matches.count) % matches.count
+    }
+
+    private var findBar: some View {
+        HStack(spacing: 8) {
+            TextField("profiles.editor.findPlaceholder".l10n, text: $findText)
+                .font(.footnote.weight(.semibold))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onChange(of: findText) { _, _ in findIndex = 0 }
+            if !findText.isEmpty {
+                Text(findMatches.isEmpty ? "profiles.editor.noMatch".l10n : "\(findIndex + 1)/\(findMatches.count)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button { stepFind(by: -1) } label: {
+                    Image(systemName: "chevron.up")
+                }
+                .disabled(findMatches.isEmpty)
+                Button { stepFind(by: 1) } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .disabled(findMatches.isEmpty)
+                Button { findText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .font(.footnote.weight(.semibold))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField("profiles.editor.findPlaceholder".l10n, text: $findText)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    if !findText.isEmpty {
-                        Text(matchCount > 0 ? "\(matchCount)\("profiles.editor.matchCountSuffix".l10n)" : "profiles.editor.noMatch".l10n)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        Button { findText = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                if showFind {
+                    findBar
                 }
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 10))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                ScrollView {
+                ScrollView(lineWrap ? .vertical : [.vertical, .horizontal]) {
                     if let error = previewError {
                         Text(error).font(.footnote).foregroundStyle(.red).padding()
-                    } else if let built = builtText {
-                        Text(built)
-                            .font(.system(.caption, design: .monospaced))
+                    } else if builtText != nil {
+                        Text(AttributedString(highlightedText))
+                            .font(.system(size: editorFontSize.value, design: .monospaced))
                             .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: !lineWrap, vertical: false)
+                            .frame(maxWidth: lineWrap ? .infinity : nil, alignment: .leading)
                             .padding()
                     } else {
                         ProgressView().padding()
@@ -1428,16 +1512,51 @@ struct ProfilePreviewView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(copied ? "common.copied".l10n : "common.copy".l10n) {
-                        if let built = builtText {
-                            UIPasteboard.general.string = built
-                            copied = true
-                        }
+                    Button { showFind.toggle() } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Color(.label))
+                            .frame(width: 44, height: 44)
                     }
+                    .accessibilityLabel("查找")
                     .disabled(builtText == nil)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("common.done".l10n) { dismiss() }
+                    Menu {
+                        // Read-only preview: no undo stack, so both
+                        // are disabled (upstream EditorPage still
+                        // lists them).
+                        Button {} label: {
+                            Label("撤销", systemImage: "arrow.uturn.backward")
+                        }
+                        .disabled(true)
+                        Button {} label: {
+                            Label("重做", systemImage: "arrow.uturn.forward")
+                        }
+                        .disabled(true)
+                        Menu("字体大小") {
+                            ForEach(EditorFontSize.allCases, id: \.self) { size in
+                                Button {
+                                    fontSizeRaw = size.rawValue
+                                } label: {
+                                    HStack {
+                                        Text(size.label)
+                                        Spacer()
+                                        if editorFontSize == size {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Toggle("自动换行", isOn: $lineWrap)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Color(.label))
+                            .frame(width: 44, height: 44)
+                            .accessibilityLabel("更多")
+                    }
                 }
             }
             .task {
@@ -1451,6 +1570,86 @@ struct ProfilePreviewView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+// MARK: - Custom subscription runtime-config preview (v0.2.192 PF4)
+
+/// The custom subscription baked into the active profile's YAML
+/// (or a minimal template when there is no active profile),
+/// read-only text with copy — the same preview surface the
+/// editor pushes (CustomSubscriptionEditorView's private
+/// CustomSubscriptionPreviewPage, custom.dart:215-221), reached
+/// here from the custom card's context menu (upstream
+/// profiles.dart:473-484: custom → 重命名 + 运行时配置).
+/// Baking runs off the main thread (v0.2.191 Bug A) and the text
+/// renders in a UITextView, so a large baked config neither
+/// freezes the push nor stalls layout.
+private struct CustomSubscriptionRuntimePreviewView: View {
+    let subscription: CustomSubscription
+    @EnvironmentObject private var profileStore: ProfileStore
+    @State private var copied = false
+    @State private var bakedText: String? = nil
+
+    var body: some View {
+        Group {
+            if let bakedText {
+                CustomSubscriptionPreviewTextView(text: bakedText)
+            } else {
+                ProgressView("正在生成运行时配置…")
+            }
+        }
+        .task {
+            let base = profileStore.activeProfileYAML()
+                ?? "mode: rule\nproxies: []\nproxy-groups: []\nproxy-providers: {}\nrule-providers: {}\nrules: []\n"
+            let subscription = subscription
+            let baked = await Task.detached(priority: .userInitiated) {
+                CustomSubscriptionStore.bake(subscription, into: base)
+            }.value
+            guard !Task.isCancelled else { return }
+            bakedText = baked
+        }
+        .background(ConcordTheme.pageBackground)
+        .navigationTitle("运行时配置")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(copied ? "common.copied".l10n : "common.copy".l10n) {
+                    if let bakedText {
+                        UIPasteboard.general.string = bakedText
+                        copied = true
+                    }
+                }
+                .disabled(bakedText == nil)
+            }
+        }
+    }
+}
+
+/// Read-only monospaced text view for the baked runtime config
+/// (same UITextView surface as the editor's BakedYamlTextView:
+/// large documents lay out incrementally instead of blocking the
+/// main thread like one SwiftUI Text would).
+private struct CustomSubscriptionPreviewTextView: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        view.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: ConcordTheme.pushedPageClearance, right: 0)
+        view.scrollIndicatorInsets = view.contentInset
+        view.text = text
+        return view
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
         }
     }
 }

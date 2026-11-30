@@ -112,13 +112,10 @@ struct MitmView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("MITM 拦截")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { Task { await mitmStore.loadExchanges(connection: connectionId, noHosts: httpCaptureNoHosts) } } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-            }
-        }
+        // v0.2.192 (C-25 / B-59, upstream
+        // mitm_exchanges.dart:17-60): MitmExchangesView has no top
+        // bar and no refresh button — the 2 s poll below is the
+        // refresh. The toolbar button is gone.
         .sheet(item: $detailSummary) { summary in
             MitmExchangeDetailView(summary: summary)
                 // Upstream tap → showInSheet(MitmExchangeView):
@@ -543,18 +540,10 @@ struct MitmExchangeDetailView: View {
                         LabeledContent("协议", value: proto)
                     }
                     LabeledContent("状态", value: statusText)
-                    // Upstream 9d1f485 (b678d79): what answered it
-                    // in place of its server; nil = went to the server.
-                    if let answer = summary.answer {
-                        LabeledContent("应答", value: answer.label)
-                    } else if !(summary.pending ?? false), summary.status != 0 {
-                        LabeledContent("应答", value: "服务器")
-                    }
-                    // Upstream 9d1f485 (b678d79): the kinds of the
-                    // actions that acted on it, each once.
-                    if let kinds = summary.actionKinds, !kinds.isEmpty {
-                        LabeledContent("处理动作", value: kinds.map { MitmExchangeAction.kindLabel(for: $0) }.joined(separator: "、"))
-                    }
+                    // v0.2.192 (C-34, upstream mitm_texts.dart:82-99):
+                    // the overview has no "应答" / "处理动作" rows —
+                    // the answer only marks the row subtitle and
+                    // the actions live in the "匹配的规则" section.
                     if summary.status != 0, let ttfb = detail?.ttfb {
                         LabeledContent("首字节时间", value: "\(ttfb) ms")
                     }
@@ -605,10 +594,18 @@ struct MitmExchangeDetailView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    Button("加载\(bodyKind.rawValue)") {
-                        Task { await mitmStore.loadBody(id: summary.exchangeId, response: bodyKind == .response) }
-                    }
-                    if let imageData = bodyDisplay.imageData, let image = UIImage(data: imageData) {
+                    // v0.2.192 (C-31, upstream
+                    // mitm_exchange_detail.dart:300-314): the body
+                    // loads automatically when the tab opens — no
+                    // "加载正文" button. See the .task below and
+                    // the .onChange(of: bodyKind). A failed load
+                    // leaves exchangeBody nil with detailMessage
+                    // set — then the placeholder text shows
+                    // instead of spinning forever.
+                    if mitmStore.exchangeBody == nil && mitmStore.detailMessage == nil {
+                        ProgressView("正在加载正文…")
+                            .font(.footnote)
+                    } else if let imageData = bodyDisplay.imageData, let image = UIImage(data: imageData) {
                         Image(uiImage: image)
                             .resizable()
                             .scaledToFit()
@@ -638,7 +635,7 @@ struct MitmExchangeDetailView: View {
             }
             .scrollContentBackground(.hidden)
             .background(ConcordTheme.pageBackground)
-            .navigationTitle("拦截详情")
+            .navigationTitle("请求详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -654,13 +651,24 @@ struct MitmExchangeDetailView: View {
             }
             .task {
                 await mitmStore.loadExchangeDetail(summary)
+                // v0.2.192 (C-31): the body loads with the detail
+                // — same call the old "加载正文" button made.
+                await mitmStore.loadBody(id: summary.exchangeId, response: bodyKind == .response)
                 // Upstream mitmExchange provider: re-fetch every 2 s
                 // while the exchange is still pending.
                 while !Task.isCancelled, mitmStore.exchangeDetailTyped?.pending == true {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                     guard !Task.isCancelled else { break }
                     await mitmStore.loadExchangeDetail(summary)
+                    // loadExchangeDetail clears exchangeBody, so the
+                    // body is re-loaded with it.
+                    await mitmStore.loadBody(id: summary.exchangeId, response: bodyKind == .response)
                 }
+            }
+            .onChange(of: bodyKind) { _, kind in
+                // v0.2.192 (C-31): switching 请求/响应正文 loads
+                // that side automatically.
+                Task { await mitmStore.loadBody(id: summary.exchangeId, response: kind == .response) }
             }
             .mitmExchangeMenuOverlays(menuModel, moduleStore: moduleStore)
         }

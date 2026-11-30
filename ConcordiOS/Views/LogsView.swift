@@ -213,16 +213,34 @@ struct LogsView: View {
             // upstream logs.dart:76-100.
             .upstreamNavBar(title: "日志")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    // Level filter (upstream: the filter lives in
-                    // the bar's overflow menu, not a permanent row;
-                    // a Picker inside a Menu renders checkmarks).
-                    UpstreamBarButtonMenu(systemName: "line.3.horizontal.decrease.circle", label: "筛选") {
-                        Picker("级别", selection: $logStore.levelFilter) {
-                            ForEach(LogLevelFilter.allCases) { level in
-                                Text(level.rawValue).tag(level)
+                // v0.2.192 (L1/L4): upstream logs.dart:148-172 —
+                // the filter icon appears ONLY when a filter
+                // option is active (here: a level filter is set;
+                // the row's level chip is how a filter gets set,
+                // logs.dart:256-259). It is a bare icon opening
+                // the level picker menu. No search lead: the
+                // v0.2.165 B docked search pill stays (parent
+                // ruling — L2 not done).
+                if logStore.levelFilter != .all {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        UpstreamBarButtonMenu(systemName: "line.3.horizontal.decrease.circle", label: "筛选") {
+                            Picker("级别", selection: $logStore.levelFilter) {
+                                ForEach(LogLevelFilter.allCases) { level in
+                                    Text(level.rawValue).tag(level)
+                                }
                             }
                         }
+                    }
+                }
+                // v0.2.192 (L1/L5): upstream logs.dart:76-85 —
+                // export is the ⋯ menu's first item and the core
+                // log level is its submenu (logs.dart:148-200);
+                // the ⋯ itself is a bare icon
+                // (scaffold_actions.dart:112-133).
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
+                        Button("导出日志文件") { exportLogFile() }
+                        Button("复制日志文本") { copyLogs() }
                         // v0.2.86 (item 9): upstream logs.dart
                         // _buildMenuItems puts the CORE log level
                         // in the same bar menu as a submenu
@@ -247,33 +265,17 @@ struct LogsView: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    // Export (v0.2.35): the share icon now offers
-                    // the full bundled export — one .txt file
-                    // (app log + core warnings + app-core boot /
-                    // GeoSeed diagnostic + VPN startup diagnostic)
-                    // written to Documents ("文件" App) with a
-                    // success dialog — or a copy of the same text
-                    // to the clipboard, so the user can paste it
-                    // straight into a message.
-                    UpstreamBarButtonMenu(systemName: "square.and.arrow.up", label: "导出") {
-                        Button("导出日志文件") { exportLogFile() }
-                        Button("复制日志文本") { copyLogs() }
-                    }
-                }
                 // No clear button: the old trash button only
                 // emptied the in-memory list and the rows came
                 // back on the next refresh from the extension
                 // snapshot (audit B27). FlClash has no clear
                 // button either — only export.
-                ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamBarButton(systemName: "arrow.clockwise", label: "刷新") {
-                        Task {
-                            loadPersistedReports()
-                            await logStore.refresh()
-                        }
-                    }
-                }
+                // v0.2.192 (L3): no refresh button either —
+                // upstream has none (the log is a live stream)
+                // and neither do we need one: the .task below
+                // polls LogStore.refresh() every 1 s while this
+                // page is visible, and pull-to-refresh
+                // (.refreshable) is the manual path.
             }
             // v0.2.86 (item 9): the log-level submenu above writes
             // SettingsStore.logLevel; persist it (UserDefaults +
@@ -725,34 +727,49 @@ private struct LogsFloatingScrollbar: View {
 /// fully readable here.
 private struct LogEntryDetailView: View {
     let entry: ConcordLogEntry
-    @Environment(\.dismiss) private var dismiss
     @State private var copied = false
 
     var body: some View {
         NavigationStack {
             List {
+                // v0.2.192 (L6): upstream logs.dart:343-399 —
+                // 基本信息 is two DetailRows (time, level), not
+                // one merged "时间 · LEVEL" line.
                 Section("基本信息") {
-                    Text("\(ConcordFormat.time(entry.time)) · \(entry.level.uppercased())")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("时间")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(ConcordFormat.time(entry.time))
+                    }
+                    .font(.caption)
+                    HStack {
+                        Text("等级")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(entry.level.uppercased())
+                    }
+                    .font(.caption)
                 }
                 Section("内容") {
                     Text(entry.text)
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                 }
-                Section {
-                    Button(copied ? "已复制" : "复制") {
-                        UIPasteboard.general.string = "[\(ConcordFormat.time(entry.time))] \(entry.level.uppercased()) \(entry.text)"
-                        copied = true
-                    }
-                }
             }
             .navigationTitle("日志详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // v0.2.192 (L6): upstream has no "完成" text
+                // button on the detail sheet and copy is a bare
+                // top-bar icon (_showLogDetail / _copyLog,
+                // logs.dart:343-399). The sheet dismisses by
+                // swipe / drag handle; copy shows 已复制 feedback.
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                    UpstreamBarButton(systemName: copied ? "checkmark" : "doc.on.doc", label: "common.copy".l10n) {
+                        UIPasteboard.general.string = "[\(ConcordFormat.time(entry.time))] \(entry.level.uppercased()) \(entry.text)"
+                        copied = true
+                    }
                 }
             }
         }

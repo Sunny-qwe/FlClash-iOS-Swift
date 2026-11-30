@@ -319,16 +319,20 @@ struct AboutView: View {
                             }
                         }
                     } label: {
-                        // A-M1: upstream hero logo is 96pt with a
-                        // 14pt inset — the real icon at 68pt inside
-                        // the 96pt frame; the globe placeholder only
-                        // when the bundle has no icon.
+                        // A-M1: upstream hero logo is the full 96pt
+                        // icon (about.dart:152-157, _logoSize = 96);
+                        // the globe placeholder only when the
+                        // bundle has no icon.
                         ZStack {
                             if let icon = appIconImage {
+                                // v0.2.192 (A4): upstream about.dart
+                                // :152-157 — the hero logo is the
+                                // full 96pt icon, not 68pt inside
+                                // a 96pt frame.
                                 Image(uiImage: icon)
                                     .resizable()
-                                    .frame(width: 68, height: 68)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                                    .frame(width: 96, height: 96)
+                                    .clipShape(RoundedRectangle(cornerRadius: 22))
                             } else {
                                 RoundedRectangle(cornerRadius: 22)
                                     .fill(ConcordTheme.accent)
@@ -370,12 +374,21 @@ struct AboutView: View {
                     // A-D1: the check-update button lives in the
                     // hero (upstream AboutView: a tonal button
                     // under the description), not in its own section.
-                    Button(isCheckingUpdate ? "检查中…" : "检查更新") {
+                    // v0.2.192 (A2): upstream about.dart:213-219 —
+                    // TonalButton size bar + sync glyph: tonalFill
+                    // capsule, 44pt bar height, arrow.clockwise.
+                    Button {
                         Task { await checkForUpdate() }
+                    } label: {
+                        Label(isCheckingUpdate ? "检查中…" : "检查更新", systemImage: "arrow.clockwise")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color(.label))
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 12)
+                            .frame(minHeight: 44)
+                            .background(ConcordTheme.tonalFill, in: Capsule())
                     }
-                    .buttonStyle(.bordered)
-                    .tint(ConcordTheme.accent)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                     .disabled(isCheckingUpdate)
                 }
                 .frame(maxWidth: .infinity)
@@ -500,15 +513,24 @@ struct AboutView: View {
         }
     }
 
-    /// A-M4: a link row with a grey leading icon, the URL (without
-    /// scheme, as upstream's label) as subtitle, and the
-    /// external-link glyph (upstream AboutView's link rows).
-    /// v0.2.159: upstream row geometry — 17pt title, 15pt grey
-    /// subtitle, 56pt row — instead of the old 40x40 badge tile.
+    /// A-M4: a link row with a 40x40 raised badge tile leading,
+    /// the URL (without scheme, as upstream's label) as subtitle,
+    /// and the external-link glyph (upstream AboutView's link
+    /// rows, about.dart:236-257 _LinkBadge: 40pt tile, raised
+    /// surface, 20pt glyph in onSurfaceVariant). v0.2.192 (A3)
+    /// restores the badge tile the v0.2.159 restyle replaced
+    /// with a plain row icon.
     private func aboutLink(title: String, urlString: String, icon: String) -> some View {
         Link(destination: URL(string: urlString)!) {
             HStack(spacing: 16) {
-                UpstreamRowIcon(systemName: icon)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(ConcordTheme.tonalFill)
+                    Image(systemName: icon)
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                }
+                .frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.body)

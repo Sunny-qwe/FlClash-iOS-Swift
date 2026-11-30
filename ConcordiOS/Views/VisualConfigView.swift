@@ -21,7 +21,7 @@ struct VisualConfigView: View {
                             .foregroundStyle(ConcordTheme.accent)
                             .frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("节点来源").font(.footnote.weight(.semibold))
+                            Text("节点来源").font(.body)
                             Text("看每个节点来自哪个订阅")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
@@ -42,7 +42,7 @@ struct VisualConfigView: View {
                             .foregroundStyle(ConcordTheme.accent)
                             .frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("添加自定义配置").font(.footnote.weight(.semibold))
+                            Text("添加自定义配置").font(.body)
                                 .foregroundStyle(.primary)
                             Text("新建一套分组 / 提供方 / 规则，可视化编辑")
                                 .font(.footnote)
@@ -62,7 +62,7 @@ struct VisualConfigView: View {
                             .foregroundStyle(ConcordTheme.accent)
                             .frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("代理").font(.footnote.weight(.semibold))
+                            Text("代理").font(.body)
                             Text("本地节点：加入哪个分组、改节点参数")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
@@ -82,9 +82,13 @@ struct VisualConfigView: View {
         }
         // v0.2.66: tab-bar clearance for pushed pages
         .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
-        .font(.footnote.weight(.semibold))
-        .navigationTitle("可视化配置")
-        .navigationBarTitleDisplayMode(.inline)
+        // v0.2.192 (V2/V3): the page-wide .font(.footnote) that
+        // shrank every row to 13pt is gone (row titles are 17pt
+        // body now), and the bar is .upstreamNavBar like the
+        // other Tools/Profiles sub-pages (circular icon-only
+        // back button + 17pt title) instead of the system
+        // blue "< 返回" text button.
+        .upstreamNavBar(title: "可视化配置")
         .navigationDestination(isPresented: $showCreatedEditor) {
             if let createdSubscriptionID {
                 CustomSubscriptionEditorView(subscriptionID: createdSubscriptionID).concordNavBarBackground()

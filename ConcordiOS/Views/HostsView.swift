@@ -16,25 +16,47 @@ import SwiftUI
 // v0.2.159: upstream MapEditView (general.dart:98-111) shows only
 // the user's own hosts map and saves on edit/close. Kept here:
 // the 订阅自带（只读） section (the merge that protects
-// subscription hosts depends on showing them) and the 保存 button
-// (our edits are staged — removing it would change save
-// semantics). Restyled to the upstream button (FilledButton
-// equivalent). Not added: upstream's per-key MITM-takeover note
-// (general.dart:104-110) — no such data is plumbed to this page.
+// subscription hosts depends on showing them). B-121/122/123:
+// edits are staged — ⊕ adds via dialog, rows edit via dialog,
+// the toolbar ✓ saves and ↺ resets to the last saved values
+// (list_edit_view.dart:140-230). Not added: upstream's per-key
+// MITM-takeover note (general.dart:104-110) — no such data is
+// plumbed to this page.
 
 struct HostsView: View {
     @EnvironmentObject private var profileStore: ProfileStore
     @State private var hosts: [(host: String, ip: String)] = []
     /// The active subscription's own hosts (read-only here).
     @State private var subscriptionHosts: [(host: String, ip: String)] = []
-    @State private var newHost = ""
-    @State private var newIp = ""
+    /// The last saved user entries (B-123): the ↺ toolbar button
+    /// restores to these; the ✓ button is enabled only while the
+    /// staged list differs from them.
+    @State private var savedHosts: [(host: String, ip: String)] = []
+    /// Add dialog drafts (B-121).
+    @State private var showAddDialog = false
+    @State private var addHostDraft = ""
+    @State private var addIpDraft = ""
+    /// Edit dialog state (B-122): the staged row being edited.
+    @State private var editingIndex: Int?
+    @State private var editHostDraft = ""
+    @State private var editIpDraft = ""
     @State private var message: String?
+
+    /// The staged list differs from the last saved one (tuple
+    /// arrays have no Equatable conformance, so compare by hand).
+    private var isDirty: Bool {
+        hosts.count != savedHosts.count
+            || zip(hosts, savedHosts).contains { $0.0.host != $0.1.host || $0.0.ip != $0.1.ip }
+    }
+
+    private var hasInvalid: Bool {
+        hosts.contains { $0.host.trimmingCharacters(in: .whitespaces).isEmpty || !Self.isValidIP($0.ip) }
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("把域名映射到固定 IP，核心在 DNS 查询前先查这张表。修改后重启 VPN 生效（或在 常规 页点「应用到核心」后重启）。")
+                Text("把域名映射到固定 IP，核心在 DNS 查询前先查这张表。修改后点顶栏 ✓ 保存，重启 VPN 后生效。")
                     .font(.footnote)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 if !subscriptionHosts.isEmpty {
@@ -60,18 +82,30 @@ struct HostsView: View {
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
                 UpstreamCardSection(header: "Hosts") {
-                    // FlClash MapEditView: values edit in place. Each
-                    // row is two text fields; leaving a field (submit)
-                    // or tapping 保存 writes hosts.json.
-                    ForEach(Array(hosts.enumerated()), id: \.offset) { index, _ in
+                    // B-122 (list_edit_view.dart:140-230): rows are
+                    // plain text; tapping one opens the edit dialog.
+                    // No inline TextFields, no minus.circle.
+                    ForEach(Array(hosts.enumerated()), id: \.offset) { index, entry in
                         if index > 0 { UpstreamDivider(leading: 16) }
-                        HostRowView(hosts: $hosts, index: index, onSubmit: save, onDelete: {
-                            hosts.remove(at: index)
-                            save()
-                        })
+                        Button {
+                            editingIndex = index
+                            editHostDraft = entry.host
+                            editIpDraft = entry.ip
+                        } label: {
+                            HStack {
+                                Text(entry.host)
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
+                                Spacer()
+                                Text(entry.ip)
+                                    .font(.system(.body, design: .monospaced))
+                                    .foregroundStyle(Self.isValidIP(entry.ip) ? ConcordTheme.onSurfaceVariant : Color.red)
+                            }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                             .frame(minHeight: 56)
+                        }
+                        .buttonStyle(.plain)
                     }
                     if hosts.contains(where: { !Self.isValidIP($0.ip) }) {
                         if !hosts.isEmpty { UpstreamDivider(leading: 16) }
@@ -81,37 +115,15 @@ struct HostsView: View {
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                     }
-                    if !hosts.isEmpty { UpstreamDivider(leading: 16) }
-                    HStack {
-                        TextField("域名，如 example.com", text: $newHost)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        TextField("IP", text: $newIp)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                            .frame(width: 120)
-                        Button("添加") {
-                            addHost()
-                        }
-                        .disabled(newHost.trimmingCharacters(in: .whitespaces).isEmpty || newIp.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 56)
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    Button("保存") {
-                        save()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(ConcordTheme.accent)
-                    .frame(maxWidth: .infinity)
-                    .disabled(hosts.contains(where: { $0.host.trimmingCharacters(in: .whitespaces).isEmpty || !Self.isValidIP($0.ip) }))
-                    if let message {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    }
+                // B-123: no inline add row and no bottom save button
+                // (P2) — add is the toolbar ⊕ dialog, save is the
+                // toolbar ✓, reset is the toolbar ↺. The message
+                // line is kept so save results stay visible.
+                if let message {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
             }
             .padding(.horizontal, 16)
@@ -121,13 +133,64 @@ struct HostsView: View {
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "Hosts")
         .toolbar {
+            // B-121/B-123 (list_edit_view.dart:140-230): ⊕ adds via
+            // dialog, ✓ saves (only while dirty and valid), ↺
+            // resets to the last saved values. Fold rule: the
+            // first two share one tonal capsule, ↺ is bare.
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "plus.circle", label: "添加 Hosts") {
-                    hosts.append((host: "", ip: ""))
+                UpstreamBarButtonGroup(
+                    firstSystemName: "plus.circle",
+                    firstLabel: "添加 Hosts",
+                    firstAction: {
+                        addHostDraft = ""
+                        addIpDraft = ""
+                        showAddDialog = true
+                    },
+                    secondSystemName: "checkmark",
+                    secondLabel: "保存",
+                    secondAction: { save() },
+                    secondDisabled: !isDirty || hasInvalid
+                )
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "arrow.counterclockwise", label: "重置") {
+                    hosts = savedHosts
+                    message = "已恢复到上次保存的值"
                 }
             }
         }
         .onAppear { load() }
+        .alert("添加 Hosts", isPresented: $showAddDialog) {
+            TextField("域名，如 example.com", text: $addHostDraft)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            TextField("IP", text: $addIpDraft)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            Button("添加") { addHost(host: addHostDraft, ip: addIpDraft) }
+            Button("取消", role: .cancel) {}
+        }
+        .alert("编辑 Hosts", isPresented: Binding(
+            get: { editingIndex != nil },
+            set: { if !$0 { editingIndex = nil } }
+        )) {
+            TextField("域名", text: $editHostDraft)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            TextField("IP", text: $editIpDraft)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            Button("保存") {
+                if let index = editingIndex { saveEditedHost(index: index) }
+            }
+            Button("删除", role: .destructive) {
+                if let index = editingIndex {
+                    hosts.remove(at: index)
+                    editingIndex = nil
+                }
+            }
+            Button("取消", role: .cancel) { editingIndex = nil }
+        }
     }
 
     static func isValidIP(_ value: String) -> Bool {
@@ -151,6 +214,7 @@ struct HostsView: View {
               let data = try? Data(contentsOf: url),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
             hosts = []
+            savedHosts = []
             return
         }
         // hosts.json may already hold a merged set (written by
@@ -162,6 +226,7 @@ struct HostsView: View {
         hosts = json.sorted { $0.key < $1.key }
             .filter { subByHost[$0.key] != $0.value }
             .map { (host: $0.key, ip: $0.value) }
+        savedHosts = hosts
     }
 
     private func save() {
@@ -184,6 +249,7 @@ struct HostsView: View {
         guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
+        savedHosts = hosts
         message = "已保存：\(dict.count) 条（你的 \(userCount) 条 + 订阅自带 \(subscriptionHosts.count) 条），重启 VPN 后生效"
     }
 
@@ -266,58 +332,41 @@ struct HostsView: View {
         return text
     }
 
-    private func addHost() {
-        let host = newHost.trimmingCharacters(in: .whitespaces)
-        let ip = newIp.trimmingCharacters(in: .whitespaces)
+    /// B-121: the add dialog's commit — validates, then stages
+    /// the entry (a same-host entry is updated in place). Nothing
+    /// is written to disk here; the toolbar ✓ saves.
+    private func addHost(host: String, ip: String) {
+        let host = host.trimmingCharacters(in: .whitespaces)
+        let ip = ip.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !ip.isEmpty else { return }
+        guard Self.isValidIP(ip) else {
+            message = "IP 格式不对：应为 IPv4（如 1.2.3.4）或 IPv6 地址"
+            return
+        }
         if let index = hosts.firstIndex(where: { $0.host == host }) {
             hosts[index].ip = ip
         } else {
             hosts.append((host: host, ip: ip))
             hosts.sort { $0.host < $1.host }
         }
-        newHost = ""
-        newIp = ""
-        save()
     }
-}
 
-/// One hosts row, extracted into its own view so the List body stays
-/// trivial for the type checker (the inline row with two Bindings
-/// previously defeated ForEach overload resolution and type-checking).
-/// The delete button is explicit: this page is a ScrollView card now
-/// (v0.2.159), so the List swipe-to-delete the old version used no
-/// longer applies.
-private struct HostRowView: View {
-    @Binding var hosts: [(host: String, ip: String)]
-    let index: Int
-    let onSubmit: () -> Void
-    let onDelete: () -> Void
-
-    var body: some View {
-        HStack {
-            TextField("域名", text: Binding(
-                get: { hosts[index].host },
-                set: { hosts[index].host = $0 }
-            ))
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .onSubmit { onSubmit() }
-            TextField("IP", text: Binding(
-                get: { hosts[index].ip },
-                set: { hosts[index].ip = $0 }
-            ))
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .frame(width: 120)
-            .font(.system(.body, design: .monospaced))
-            .foregroundStyle(HostsView.isValidIP(hosts[index].ip) ? Color.primary : Color.red)
-            .onSubmit { onSubmit() }
-            Button(action: onDelete) {
-                Image(systemName: "minus.circle")
-                    .foregroundStyle(.red)
-            }
-            .buttonStyle(.plain)
+    /// B-122: the edit dialog's commit — stages the edited row
+    /// (the toolbar ✓ saves; a duplicate host is left to save()'s
+    /// last-wins merge rather than trapping here).
+    private func saveEditedHost(index: Int) {
+        let host = editHostDraft.trimmingCharacters(in: .whitespaces)
+        let ip = editIpDraft.trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty, !ip.isEmpty else {
+            message = "域名和 IP 不能为空"
+            return
         }
+        guard Self.isValidIP(ip) else {
+            message = "IP 格式不对：应为 IPv4（如 1.2.3.4）或 IPv6 地址"
+            return
+        }
+        hosts[index] = (host: host, ip: ip)
+        hosts.sort { $0.host < $1.host }
+        editingIndex = nil
     }
 }

@@ -123,8 +123,9 @@ struct SettingsView: View {
     /// read + parsed once here (and refreshed on appear) instead
     /// of on every body evaluation.
     @State private var hostsSummaryCache: String = Self.readHostsSummary()
-    // FlClash general/port_form.dart: HTTP / redir / tproxy ports
+    // FlClash general/port_form.dart: HTTP / redir ports
     // (0 = disabled, otherwise 1024–49151, no conflicts).
+    // tproxy is linux/android-only (B-09) and has no field.
     // SettingsStore writes them into the shared general-overlay.json
     // (RawConfig kebab-case keys, as FlClash writes rawConfig) and
     // PacketTunnelProvider.buildApplyOverlay merges every key into
@@ -170,6 +171,27 @@ struct SettingsView: View {
         settingsStore.keepAliveInterval == 0 ? "common.default".l10n : String(format: "common.seconds".l10n, "\(settingsStore.keepAliveInterval)")
     }
 
+    /// B-02 (general.dart:303-321, same logic as
+    /// GeneralAuthView): enabling the controller with an empty
+    /// secret auto-generates a random 32-char one; disabling it
+    /// clears the secret. Persists on every flip.
+    private var externalControllerBinding: Binding<Bool> {
+        Binding(
+            get: { settingsStore.externalControllerEnabled },
+            set: { newValue in
+                settingsStore.externalControllerEnabled = newValue
+                if newValue {
+                    if settingsStore.externalControllerSecret.isEmpty {
+                        settingsStore.externalControllerSecret = GeneralAuthView.randomSecret(length: 32)
+                    }
+                } else {
+                    settingsStore.externalControllerSecret = ""
+                }
+                settingsStore.save()
+            }
+        )
+    }
+
     var body: some View {
         // No NavigationStack here on purpose: this page is pushed
         // from the Tools tab, whose stack provides the navigation
@@ -190,7 +212,7 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    Text("自动运行：打开应用后自动启动 VPN（需已有配置）。上游另有「退出时最小化到托盘」，iOS 没有系统托盘，退出应用即进入后台，故不设此开关。")
+                    Text("自动运行会在打开应用时启动代理。")
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
@@ -217,7 +239,7 @@ struct SettingsView: View {
                         UpstreamDivider()
                         UpstreamToggleRow(title: "settings.checkCertificate".l10n, isOn: $settingsStore.checkCertificate)
                     }
-                    Text("settings.checkCertificate.hint".l10n)
+                    Text("关闭证书校验后，订阅和备份可能遭中间人攻击。")
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
@@ -225,12 +247,10 @@ struct SettingsView: View {
 
                 // 入站 (upstream _inboundItems): 端口 row (subtitle
                 // = mixed-port number) → form sheet with the same
-                // five fields (general/port_form.dart:26-76);
-                // 局域网代理; 外部控制器密钥 link → GeneralAuthView
-                // (upstream has the controller toggle + secret +
-                // 允许跨域访问 inline — ours keeps the sub-page;
-                // the CORS toggle is BLOCKED: no SettingsStore /
-                // ConfigPatchParams field exists, see the report);
+                // fields (general/port_form.dart:26-76);
+                // 局域网代理; 外部控制器 toggle + 密钥行（仅开启
+                // 时）+ CORS toggle（仅开启时，general.dart:303-321）
+                // inline; 鉴权子页链接（保留，GeneralAuthView 不动）;
                 // 认证 toggle.
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: "settings.section.inbound".l10n) {
@@ -240,6 +260,33 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                         UpstreamDivider()
                         UpstreamToggleRow(title: "settings.allowLan".l10n, isOn: $settingsStore.allowLan)
+                        UpstreamDivider(leading: 16)
+                        // B-02 (general.dart:303-321): the external
+                        // controller toggle lives inline on this
+                        // page upstream, with the secret row and
+                        // the CORS toggle only while it is on.
+                        // The GeneralAuthView sub-page link below
+                        // is kept as well (it holds the auth rows).
+                        UpstreamToggleRow(title: "开启外部控制器", isOn: externalControllerBinding)
+                        if settingsStore.externalControllerEnabled {
+                            UpstreamDivider(leading: 16)
+                            HStack(spacing: 16) {
+                                Text("控制器密钥")
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
+                                SecureField("控制器密钥", text: $settingsStore.externalControllerSecret)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .font(.body)
+                                    .multilineTextAlignment(.trailing)
+                                    .onSubmit { settingsStore.save() }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            UpstreamDivider(leading: 16)
+                            UpstreamToggleRow(title: "允许跨域访问（CORS）", isOn: $settingsStore.externalControllerCors)
+                        }
                         UpstreamDivider(leading: 16)
                         NavigationLink {
                             GeneralAuthView()
@@ -254,7 +301,7 @@ struct SettingsView: View {
                         UpstreamDivider()
                         UpstreamToggleRow(title: "settings.auth".l10n, isOn: $settingsStore.authEnabled)
                     }
-                    Text("端口 0 表示停用；启用的端口须在 1024–49151 之间且互不冲突。HTTP / redir / tproxy 在 iOS 上一般用不到，FlClash 仍在 iOS 上提供这三项，这里同样提供。改动在下次启动 VPN 时生效；切换出站模式时也会立即应用。")
+                    Text("端口 0 表示停用；启用的端口须在 1024–49151 之间且互不冲突。HTTP / redir 在 iOS 上一般用不到，FlClash 仍在 iOS 上提供这两项，这里同样提供。改动在下次启动 VPN 时生效；切换出站模式时也会立即应用。")
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
@@ -286,14 +333,15 @@ struct SettingsView: View {
                         .padding(.horizontal, 16)
                 }
 
-                // 连接 (upstream _connectionItems): 延迟测试超时,
-                // 查找进程, 自动关闭连接, 仅统计代理流量. Plus the
-                // kept 域名嗅探 master toggle (upstream has no
-                // master toggle in General — sniffer enable is
-                // per-profile — but it is the only switch for the
-                // global master in our app), TCP 并发, 统一延迟
-                // (both are _generalOverrideSpec keys upstream;
-                // ours keeps them as direct toggles too).
+                // 连接 (upstream _connectionItems,
+                // general.dart:330-352): 延迟测试超时, 查找进程,
+                // 自动关闭连接, 仅统计代理流量. B-04: the 域名嗅探
+                // master toggle, TCP 并发 and 统一延迟 do NOT
+                // belong here upstream — TCP 并发 / 统一延迟 live
+                // only in the core-override spec (overrides.dart:
+                // 40-72) and stay in the 核心 override card below;
+                // the sniffer master is the per-profile sniffer
+                // page's own 状态 (SnifferSettingsView).
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: "settings.section.connection".l10n) {
                         UpstreamPickerRow(title: "settings.delayTestTimeout".l10n, selection: $settingsStore.delayTestTimeout) {
@@ -326,29 +374,12 @@ struct SettingsView: View {
                         UpstreamToggleRow(title: "settings.autoCloseConnections".l10n, isOn: $settingsStore.autoCloseConnections)
                         UpstreamDivider(leading: 16)
                         UpstreamToggleRow(title: "settings.onlyStatisticsProxy".l10n, isOn: $settingsStore.onlyStatisticsProxy)
-                        UpstreamDivider(leading: 16)
-                        UpstreamToggleRow(title: "域名嗅探", isOn: $settingsStore.sniffing)
-                            // B6: the master switch only takes effect
-                            // when sniffer.json is re-saved (effective
-                            // enable = master && page switch).
-                            // SettingsStore.save() also propagates it;
-                            // this makes the wiring explicit at the
-                            // switch itself.
-                            .onChange(of: settingsStore.sniffing) { _, _ in SnifferStore.shared.save() }
-                        UpstreamDivider(leading: 16)
-                        UpstreamToggleRow(title: "settings.tcpConcurrent".l10n, isOn: $settingsStore.tcpConcurrent)
-                        UpstreamDivider(leading: 16)
-                        UpstreamToggleRow(title: "settings.unifiedDelay".l10n, isOn: $settingsStore.unifiedDelay)
                     }
                     Text("\("settings.findProcess.explainerPrefix".l10n)\(settingsStore.findProcessMode ?? "common.unknown".l10n)\("settings.findProcess.explainerSuffix".l10n)")
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                     Text("仅统计代理流量：打开后流量统计只计代理流量，直连流量不计入（上游 getTraffic 参数）。切换后立即生效：扩展重新订阅流量流，今日统计按切换后的口径重新累计（切换瞬间不计入，避免跳变）。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                    Text("统一延迟测试：打开后测速只计量热连接上的第二次请求，拨号与 TLS 握手不再计入，延迟更接近真实往返耗时。VPN 开启时切换后立即生效；VPN 关闭时，隧道核心在下次启动时读取。")
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
@@ -551,6 +582,7 @@ struct SettingsView: View {
         .onChange(of: settingsStore.mode) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.logLevel) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.allowLan) { _, _ in settingsStore.save() }
+        .onChange(of: settingsStore.externalControllerCors) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.ipv6) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.tunEnabled) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.autoRun) { _, _ in settingsStore.save() }
@@ -598,12 +630,15 @@ struct SettingsView: View {
 // MARK: - Port form sheet (FlClash: general/port_form.dart:26-76)
 //
 // Upstream presentation: one 端口 row (subtitle = mixed-port
-// number) opening a form sheet with the same five fields
-// (mixed / HTTP / SOCKS / redir / tproxy), validation
+// number) opening a form sheet with the same fields
+// (mixed / HTTP / SOCKS / redir — tproxy is linux/android-only,
+// port_form.dart:135-138, so iOS hides it), validation
 // (port_form.dart:118-152: mixed required 1024–49151, the others
 // allow 0 = disabled, no two enabled ports may share a value)
-// and a reset (mixed 7890, the rest 0). The sheet keeps the
-// system default top padding (no 40pt).
+// and a reset (mixed 7890, the rest 0) behind a confirm dialog
+// that applies and pops (port_form.dart:100-118). B-08: the
+// title lives in the nav bar and ✓ saves from the toolbar
+// (FormPage); the old bottom 重置/取消/保存 row is gone.
 
 private struct PortFormSheet: View {
     @Binding var mixedPort: Int
@@ -618,6 +653,7 @@ private struct PortFormSheet: View {
     @State private var socksText: String
     @State private var redirText: String
     @State private var tproxyText: String
+    @State private var showResetConfirm = false
 
     init(mixedPort: Binding<Int>, socksPort: Binding<Int>, httpPort: Binding<Int>, redirPort: Binding<Int>, tproxyPort: Binding<Int>, onSave: @escaping () -> Void) {
         _mixedPort = mixedPort
@@ -633,10 +669,13 @@ private struct PortFormSheet: View {
         _tproxyText = State(initialValue: "\(tproxyPort.wrappedValue)")
     }
 
-    /// Upstream field order: mixed, HTTP, SOCKS, redir, tproxy.
-    private var fieldTexts: [String] { [mixedText, httpText, socksText, redirText, tproxyText] }
-    private var fieldLabels: [String] { ["settings.port.mixed".l10n, "HTTP", "SOCKS", "redir", "tproxy"] }
-    private var fieldAllowDisabled: [Bool] { [false, true, true, true, true] }
+    /// Upstream field order: mixed, HTTP, SOCKS, redir.
+    /// B-09: tproxy is linux/android-only (port_form.dart:135-138)
+    /// — no field, no validation; the stored value is carried
+    /// through untouched on save/reset.
+    private var fieldTexts: [String] { [mixedText, httpText, socksText, redirText] }
+    private var fieldLabels: [String] { ["settings.port.mixed".l10n, "HTTP", "SOCKS", "redir"] }
+    private var fieldAllowDisabled: [Bool] { [false, true, true, true] }
 
     private func fieldIssue(text: String, label: String, allowDisabled: Bool) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
@@ -668,62 +707,101 @@ private struct PortFormSheet: View {
         return nil
     }
 
+    /// Commits the four visible fields (plus the untouched
+    /// tproxy value) and persists. Shared by the toolbar ✓ and
+    /// the reset-confirm path.
+    private func commit() {
+        mixedPort = Int(mixedText.trimmingCharacters(in: .whitespaces)) ?? mixedPort
+        httpPort = Int(httpText.trimmingCharacters(in: .whitespaces)) ?? httpPort
+        socksPort = Int(socksText.trimmingCharacters(in: .whitespaces)) ?? socksPort
+        redirPort = Int(redirText.trimmingCharacters(in: .whitespaces)) ?? redirPort
+        tproxyPort = Int(tproxyText.trimmingCharacters(in: .whitespaces)) ?? tproxyPort
+        onSave()
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Text("端口")
-                    .font(.headline)
-                    .foregroundStyle(Color(.label))
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: nil) {
-                        portField(label: fieldLabels[0], text: $mixedText)
-                        UpstreamDivider(leading: 16)
-                        portField(label: fieldLabels[1], text: $httpText)
-                        UpstreamDivider(leading: 16)
-                        portField(label: fieldLabels[2], text: $socksText)
-                        UpstreamDivider(leading: 16)
-                        portField(label: fieldLabels[3], text: $redirText)
-                        UpstreamDivider(leading: 16)
-                        portField(label: fieldLabels[4], text: $tproxyText)
-                    }
-                    if let issue {
-                        Text(issue)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        UpstreamCardSection(header: nil) {
+                            portField(label: fieldLabels[0], text: $mixedText)
+                            UpstreamDivider(leading: 16)
+                            portField(label: fieldLabels[1], text: $httpText)
+                            UpstreamDivider(leading: 16)
+                            portField(label: fieldLabels[2], text: $socksText)
+                            UpstreamDivider(leading: 16)
+                            portField(label: fieldLabels[3], text: $redirText)
+                        }
+                        if let issue {
+                            Text(issue)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .padding(.horizontal, 16)
+                        }
+                        Text("端口 0 表示停用；启用的端口须在 1024–49151 之间且互不冲突。HTTP / redir 在 iOS 上一般用不到，FlClash 仍在 iOS 上提供这两项，这里同样提供。改动在下次启动 VPN 时生效；切换出站模式时也会立即应用。")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
                             .padding(.horizontal, 16)
                     }
-                    Text("端口 0 表示停用；启用的端口须在 1024–49151 之间且互不冲突。HTTP / redir / tproxy 在 iOS 上一般用不到，FlClash 仍在 iOS 上提供这三项，这里同样提供。改动在下次启动 VPN 时生效；切换出站模式时也会立即应用。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
+                    VStack(alignment: .leading, spacing: 8) {
+                        UpstreamCardSection(header: nil) {
+                            Button("重置为默认值") {
+                                showResetConfirm = true
+                            }
+                            .font(.body)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                        }
+                        Text("重置后恢复为混合端口 7890，其余端口停用。")
+                            .font(.footnote)
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                            .padding(.horizontal, 16)
+                    }
                 }
-                HStack {
-                    Button("重置") {
-                        mixedText = "7890"
-                        httpText = "0"
-                        socksText = "0"
-                        redirText = "0"
-                        tproxyText = "0"
-                    }
-                    Spacer()
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 16)
+            }
+            .background(ConcordTheme.pageBackground)
+            .navigationTitle("端口")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
                     Button("取消") { dismiss() }
-                    Button("保存") {
-                        mixedPort = Int(mixedText.trimmingCharacters(in: .whitespaces)) ?? mixedPort
-                        httpPort = Int(httpText.trimmingCharacters(in: .whitespaces)) ?? httpPort
-                        socksPort = Int(socksText.trimmingCharacters(in: .whitespaces)) ?? socksPort
-                        redirPort = Int(redirText.trimmingCharacters(in: .whitespaces)) ?? redirPort
-                        tproxyPort = Int(tproxyText.trimmingCharacters(in: .whitespaces)) ?? tproxyPort
-                        onSave()
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        commit()
                         dismiss()
+                    } label: {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Color(.label))
+                            .frame(width: 44, height: 44)
+                            .accessibilityLabel("保存")
                     }
+                    .buttonStyle(.plain)
                     .disabled(issue != nil)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 16)
+            .alert("重置端口？", isPresented: $showResetConfirm) {
+                Button("重置", role: .destructive) {
+                    mixedText = "7890"
+                    httpText = "0"
+                    socksText = "0"
+                    redirText = "0"
+                    tproxyText = "0"
+                    commit()
+                    dismiss()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("恢复为混合端口 7890，其余端口停用。")
+            }
         }
-        .background(ConcordTheme.pageBackground)
         .presentationDetents([.medium])
     }
 
@@ -750,8 +828,8 @@ private struct PortFormSheet: View {
 // v0.2.159: title 规则集 (upstream ruleProviders, l10n_zh:963);
 // rows per upstream providers.dart:329-348 — label + behavior chip,
 // subtitle 远程/本地, trailing last-update time. The long dynamic
-// list keeps its List structure (swipe actions, import/sideload
-// sections); only rows/fonts/nav-bar change. Import + sideload stay
+// list keeps its List structure (tap → edit/preview, long-press
+// menu, import/sideload sections); only rows/fonts/nav-bar change. Import + sideload stay
 // on the page (upstream: add menu; ours keeps the sections — the
 // paste box is the nearest equivalent of blank-create, and moving
 // them would orphan the sideload flow).
@@ -810,76 +888,46 @@ struct ProvidersView: View {
             // (upstream Advanced → 提供方, advanced.dart). Proxy
             // providers live in the profile-detail sheet
             // (dashboard profile card → ProfileDetailSheet).
+            // B-14 (providers.dart:226-280): tap opens the editor
+            // (editable) or the preview (otherwise); all row
+            // actions live in the long-press menu — 编辑 (editable
+            // only) / 预览 (non-text only) / 同步 (remote only) /
+            // 选项 / 删除 (owned only). No swipe actions.
             ForEach(ruleStore.ruleProviders) { provider in
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(provider.name)
-                                .font(.body)
-                                .foregroundStyle(Color(.label))
-                                .lineLimit(1)
-                            if let behavior = provider.behavior {
-                                Text(behavior)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Color(.systemGray5), in: Capsule())
+                Button {
+                    openProvider(provider)
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(provider.name)
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
+                                    .lineLimit(1)
+                                if let behavior = provider.behavior {
+                                    Text(behavior)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color(.systemGray5), in: Capsule())
+                                }
                             }
+                            Text(provider.vehicleType.lowercased() == "http" ? "common.remote".l10n : "common.local".l10n)
+                                .font(.subheadline)
+                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         }
-                        Text(provider.vehicleType.lowercased() == "http" ? "common.remote".l10n : "common.local".l10n)
-                            .font(.subheadline)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    }
-                    Spacer()
-                    if let updated = provider.updatedAt {
-                        Text(Date(timeIntervalSince1970: TimeInterval(updated)).formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        Spacer()
+                        if let updated = provider.updatedAt {
+                            Text(Date(timeIntervalSince1970: TimeInterval(updated)).formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        }
                     }
                 }
-                .swipeActions {
-                    Button("common.edit".l10n) {
-                        editingProvider = provider
-                    }
-                    .tint(.purple)
-                    Button("common.details".l10n) {
-                        Task {
-                            await ruleStore.loadProviderDetail(provider)
-                            if let detail = ruleStore.providerDetail {
-                                detailProvider = detail
-                                ruleStore.providerDetail = nil
-                                showDetailPage = true
-                            }
-                        }
-                    }
-                    .tint(.blue)
-                    Button("common.update".l10n) {
-                        Task {
-                            do {
-                                try await client.providerUpdate(name: provider.name)
-                                await ruleStore.refresh()
-                            } catch {
-                                ruleStore.lastError = error.localizedDescription
-                            }
-                        }
-                    }
-                    .tint(.orange)
-                    // v0.2.152 (C20-b3): delete, only for rows
-                    // this app owns — a rule provider baked from
-                    // a custom subscription via a confined file
-                    // (path <home>/providers/<subID>/rules/
-                    // <token>). All other rows are profile-defined
-                    // / http-cache providers with no delete here,
-                    // matching upstream (proxies/providers.dart
-                    // has no delete; config/providers.dart deletes
-                    // only its own ClashProvider records).
-                    if let owned = CustomSubscriptionStore.ownerOfConfinedRuleProvider(path: provider.path, in: customStore.subscriptions) {
-                        Button("common.delete".l10n) {
-                            requestDeleteRuleProvider(sub: owned.sub, provider: owned.provider)
-                        }
-                        .tint(.red)
-                    }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    providerMenu(provider)
                 }
             }
             Section("providers.section.importLink".l10n) {
@@ -958,20 +1006,36 @@ struct ProvidersView: View {
         .upstreamNavBar(title: "规则集")
         .concordNavBarBackground()
         .toolbar {
+            // B-11 (providers.dart:390-420): upstream's toolbar has
+            // a single bare addCircle; there is no refresh button
+            // (pull-to-refresh below covers refresh).
             ToolbarItem(placement: .topBarTrailing) {
                 UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加") {
+                    // B-12 (providers.dart:390-420): the three menu
+                    // items are always enabled upstream. The icons
+                    // were already present (Label glyphs); the
+                    // gates on the inline import/sideload fields
+                    // are removed. "新建" still saves through the
+                    // inline sideload fields — pushing a blank
+                    // editor needs new plumbing (EditProviderView
+                    // requires a ConcordProviderInfo; no blank
+                    // provider exists), so it is NOT done here:
+                    // with empty fields it now explains that
+                    // instead of being disabled (see impl-B1.md).
                     Button {
+                        if sideLoadName.trimmingCharacters(in: .whitespaces).isEmpty || sideLoadText.isEmpty {
+                            ruleStore.providerActionMessage = "请先在下方「侧载」区填写名称和内容，再点「新建」保存为提供方。"
+                            return
+                        }
                         Task { await ruleStore.sideLoadProvider(name: sideLoadName, data: sideLoadText) }
                     } label: {
                         Label("新建", systemImage: "plus")
                     }
-                    .disabled(sideLoadName.trimmingCharacters(in: .whitespaces).isEmpty || sideLoadText.isEmpty)
                     Button {
                         Task { await importProvidersFromURLs() }
                     } label: {
                         Label("从链接导入", systemImage: "link")
                     }
-                    .disabled(importURLs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button {
                         FileImportPresenter.shared.present { url in
                             handleProviderPickedFile(.success([url]))
@@ -979,11 +1043,6 @@ struct ProvidersView: View {
                     } label: {
                         Label("从文件导入", systemImage: "doc.badge.plus")
                     }
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "arrow.clockwise", label: "刷新") {
-                    Task { await ruleStore.refresh() }
                 }
             }
         }
@@ -1023,6 +1082,102 @@ struct ProvidersView: View {
         }
         .sheet(item: $editingProvider) { provider in
             EditProviderView(provider: provider)
+        }
+    }
+
+    // MARK: - B-14 row actions (providers.dart:226-280)
+
+    /// Upstream `_isEditable`: not remote and text content.
+    /// ConcordProviderInfo has no isRemote/isTextContent flags;
+    /// remote is vehicleType http, and binary (mrs) content is
+    /// the only non-text format the core reports — an
+    /// approximation, noted here rather than hidden.
+    private func isProviderEditable(_ provider: ConcordProviderInfo) -> Bool {
+        provider.vehicleType.lowercased() != "http"
+            && provider.format?.lowercased() != "mrs"
+    }
+
+    private func isProviderText(_ provider: ConcordProviderInfo) -> Bool {
+        provider.format?.lowercased() != "mrs"
+    }
+
+    /// Tap: editor when editable, preview otherwise
+    /// (providers.dart:226-250, 300-320).
+    private func openProvider(_ provider: ConcordProviderInfo) {
+        if isProviderEditable(provider) {
+            editingProvider = provider
+        } else {
+            openProviderPreview(provider)
+        }
+    }
+
+    /// Preview = the existing detail page push (ProviderDetailView).
+    private func openProviderPreview(_ provider: ConcordProviderInfo) {
+        Task {
+            await ruleStore.loadProviderDetail(provider)
+            if let detail = ruleStore.providerDetail {
+                detailProvider = detail
+                ruleStore.providerDetail = nil
+                showDetailPage = true
+            }
+        }
+    }
+
+    private func syncProvider(_ provider: ConcordProviderInfo) {
+        Task {
+            do {
+                try await client.providerUpdate(name: provider.name)
+                await ruleStore.refresh()
+            } catch {
+                ruleStore.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    /// Long-press menu (providers.dart:273-320): 编辑 (editable
+    /// only) / 预览 (non-text only) / 同步 (remote only) / 选项 /
+    /// 删除 (owned only). 选项 opens EditProviderView — our
+    /// provider form (name / link / rename), the equivalent of
+    /// upstream's _ProviderForm options sheet.
+    @ViewBuilder
+    private func providerMenu(_ provider: ConcordProviderInfo) -> some View {
+        if isProviderEditable(provider) {
+            Button {
+                editingProvider = provider
+            } label: {
+                Label("common.edit".l10n, systemImage: "square.and.pencil")
+            }
+        }
+        if !isProviderText(provider) {
+            Button {
+                openProviderPreview(provider)
+            } label: {
+                Label("预览", systemImage: "eye")
+            }
+        }
+        if provider.vehicleType.lowercased() == "http" {
+            Button {
+                syncProvider(provider)
+            } label: {
+                Label("common.update".l10n, systemImage: "arrow.clockwise")
+            }
+        }
+        Button {
+            editingProvider = provider
+        } label: {
+            Label("选项", systemImage: "gearshape")
+        }
+        // v0.2.152 (C20-b3): delete, only for rows this app owns —
+        // a rule provider baked from a custom subscription via a
+        // confined file (path <home>/providers/<subID>/rules/
+        // <token>). All other rows are profile-defined / http-cache
+        // providers with no delete here.
+        if let owned = CustomSubscriptionStore.ownerOfConfinedRuleProvider(path: provider.path, in: customStore.subscriptions) {
+            Button(role: .destructive) {
+                requestDeleteRuleProvider(sub: owned.sub, provider: owned.provider)
+            } label: {
+                Label("common.delete".l10n, systemImage: "trash")
+            }
         }
     }
 
@@ -1328,12 +1483,11 @@ struct ResourcesView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: "resources.section.iconSets".l10n) {
                         if iconSetStore.importedPacks.isEmpty {
-                            Text("暂无已导入的图标集。")
-                                .font(.footnote)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            // B-19: empty states use the NullStatus
+                            // shape (ContentUnavailableView), not a
+                            // footnote line.
+                            ContentUnavailableView("暂无已导入的图标集", systemImage: "square.stack.3d.up")
+                                .padding(.vertical, 8)
                         } else {
                             ForEach(Array(iconSetStore.importedPacks.enumerated()), id: \.element.id) { index, pack in
                                 if index > 0 { UpstreamDivider(leading: 16) }
@@ -1380,12 +1534,8 @@ struct ResourcesView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: "规则集") {
                         if ruleStore.ruleProviders.isEmpty {
-                            Text("resources.noRuleProviders".l10n)
-                                .font(.footnote)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            ContentUnavailableView("resources.noRuleProviders".l10n, systemImage: "list.bullet.rectangle")
+                                .padding(.vertical, 8)
                         } else {
                             ForEach(Array(ruleStore.ruleProviders.enumerated()), id: \.element.id) { index, provider in
                                 if index > 0 { UpstreamDivider(leading: 16) }
@@ -1426,12 +1576,8 @@ struct ResourcesView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: "脚本") {
                         if scriptStore.scripts.isEmpty {
-                            Text("暂无 MITM 脚本。")
-                                .font(.footnote)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            ContentUnavailableView("暂无 MITM 脚本", systemImage: "scroll")
+                                .padding(.vertical, 8)
                         } else {
                             ForEach(Array(scriptStore.scripts.enumerated()), id: \.element.id) { index, script in
                                 if index > 0 { UpstreamDivider(leading: 16) }
@@ -1466,12 +1612,8 @@ struct ResourcesView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: "resources.section.mitmModules".l10n) {
                         if mitmModuleStore.modules.isEmpty {
-                            Text("resources.noMitmModules".l10n)
-                                .font(.footnote)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            ContentUnavailableView("resources.noMitmModules".l10n, systemImage: "lock.shield")
+                                .padding(.vertical, 8)
                         } else {
                             ForEach(Array(mitmModuleStore.modules.enumerated()), id: \.element.id) { index, module in
                                 if index > 0 { UpstreamDivider(leading: 16) }
@@ -1517,9 +1659,12 @@ struct ResourcesView: View {
             // (resources.dart:184-193), not a button on the page.
             ToolbarItem(placement: .topBarTrailing) {
                 if isUpdatingAll {
+                    // v0.2.192 (B-16): upstream spins the sync
+                    // icon itself while updating — a bare spinner,
+                    // no white circle (matches the bare sync
+                    // button below).
                     ProgressView()
                         .frame(width: 44, height: 44)
-                        .background(ConcordTheme.cardBackground, in: Circle())
                 } else {
                     UpstreamBarButton(systemName: "arrow.clockwise", label: "全部更新") {
                         Task { await updateAllResources() }
@@ -1617,10 +1762,15 @@ struct ResourcesView: View {
                 urlEditText = url
                 urlEditKind = kind
             }
-            if !url.isEmpty {
-                Button("复制链接") {
-                    UIPasteboard.general.string = url
-                }
+            // B-18 (resources.dart:321-327): 复制链接 is offered
+            // whenever the resource has a URL. A custom URL is
+            // copied when set; otherwise the resolved core-default
+            // URL (SettingsStore.resolvedGeoURLs) is copied — the
+            // row always has an effective download URL.
+            Button("复制链接") {
+                UIPasteboard.general.string = url.isEmpty
+                    ? (SettingsStore.resolvedGeoURLs()[kind.rawValue.lowercased()] ?? url)
+                    : url
             }
         }
     }
@@ -1763,6 +1913,22 @@ private struct ResourceMenuRow<MenuContent: View>: View {
     @ViewBuilder let menuContent: () -> MenuContent
 
     var body: some View {
+        // B-17 (resources.dart:308-335): the row menu is long-press
+        // only — no visible ⋯ button (P4). Local rows (showMenu
+        // false) render plain with no menu at all.
+        Group {
+            if showMenu {
+                rowContent
+                    .contextMenu {
+                        menuContent()
+                    }
+            } else {
+                rowContent
+            }
+        }
+    }
+
+    private var rowContent: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -1777,25 +1943,13 @@ private struct ResourceMenuRow<MenuContent: View>: View {
             if isUpdating {
                 ProgressView()
                     .controlSize(.small)
-            } else {
-                if let chip {
-                    Text(chip)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(.systemGray5), in: Capsule())
-                }
-                if showMenu {
-                    Menu {
-                        menuContent()
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 22))
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    }
-                    .buttonStyle(.plain)
-                }
+            } else if let chip {
+                Text(chip)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color(.systemGray5), in: Capsule())
             }
         }
         .padding(.horizontal, 16)

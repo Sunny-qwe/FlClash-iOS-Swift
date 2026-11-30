@@ -28,7 +28,6 @@ struct OverrideView: View {
     @ObservedObject private var store = OverrideStore.shared
     @EnvironmentObject private var profileStore: ProfileStore
     @State private var scope: String? = nil
-    @State private var copied = false
     /// YAML at page entry, for the apply-on-leave check (FlClash
     /// edits update the target live; ours applies when leaving
     /// with changes, or on 应用覆盖）.
@@ -58,7 +57,7 @@ struct OverrideView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("覆盖只对启用的项生效：没启用的项用订阅自己的值。全局覆盖对所有订阅生效，单个订阅的覆盖优先于全局。改动在离开本页时自动应用（VPN 运行时立即生效，否则下次启动 VPN 时生效），也可以点「应用覆盖」立即应用。")
+                Text("覆盖只对启用的项生效：没启用的项用订阅自己的值。全局覆盖对所有订阅生效，单个订阅的覆盖优先于全局。改动在离开本页时自动应用（VPN 运行时立即生效，否则下次启动 VPN 时生效）。")
                     .font(.footnote)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 UpstreamCardSection(header: "作用范围") {
@@ -100,46 +99,24 @@ struct OverrideView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                UpstreamCardSection(header: "YAML 预览") {
-                    Text(store.yamlText(scope: scope))
-                        .font(.system(.footnote, design: .monospaced))
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                    UpstreamDivider(leading: 16)
-                    Button(copied ? "已复制" : "复制 YAML") {
-                        UIPasteboard.general.string = store.yamlText(scope: scope)
-                        copied = true
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(ConcordTheme.accent)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    UpstreamDivider(leading: 16)
-                    Text("点右上角 ✎ 可以直接编辑 YAML（解析校验通过后才保存）。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                }
+                // B-131: no YAML preview section (upstream
+                // override pages have none — quick-edit opens the
+                // editor directly). The ✎ bar button stays: it is
+                // the editor entry.
+                // B-135 (v0.2.192, P2): no "应用覆盖" button —
+                // upstream override pages apply live; leaving the
+                // page applies via .onDisappear below
+                // (applyOverrides is idempotent). The apply
+                // message still shows below when set.
                 // v0.2.165 (D): the inline YAML quick-edit card is
                 // gone — upstream override.dart opens the YAML
                 // editor from the ✎ bar button, so editing now
                 // lives in OverrideYamlQuickEditSheet (hub ✎ =
                 // whole scope, section-page ✎ = that section).
-                VStack(alignment: .leading, spacing: 8) {
-                    Button("应用覆盖") {
-                        Task { await store.applyOverrides() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(ConcordTheme.accent)
-                    .frame(maxWidth: .infinity)
-                    if let message = store.applyMessage {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    }
+                if let message = store.applyMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
             }
             .padding(.horizontal, 16)
@@ -362,12 +339,27 @@ private struct OverrideYamlQuickEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: String
     @State private var error: String?
+    /// EditorPage top bar (B-134, upstream editor.dart:376-440):
+    /// the plain-text editor's controller (undo/redo/find) plus
+    /// the find bar, font size and wrap state for the ⋯ menu.
+    @StateObject private var editorController = OverrideYamlEditorController()
+    @State private var showFind = false
+    @State private var findText = ""
+    @State private var findIndex = 0
+    @State private var editorFontSize: CGFloat = 14
+    @State private var editorWraps = true
+    /// The text as opened, for the dirty check on ✓.
+    private let originalText: String
 
     init(scope: String?, section: OverrideSection?) {
         self.scope = scope
         self.section = section
-        _draft = State(initialValue: Self.initialText(scope: scope, section: section))
+        let initial = Self.initialText(scope: scope, section: section)
+        self.originalText = initial
+        _draft = State(initialValue: initial)
     }
+
+    private var isDirty: Bool { draft != originalText }
 
     private var title: String {
         if let section { return "\(section.label) YAML" }
@@ -416,10 +408,11 @@ private struct OverrideYamlQuickEditSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 8) {
-                TextEditor(text: $draft)
-                    .font(.system(.footnote, design: .monospaced))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                if showFind {
+                    findBar
+                }
+                OverrideYamlEditorView(text: $draft, fontSize: editorFontSize, wraps: editorWraps, controller: editorController)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let error {
                     Text(error)
                         .font(.footnote)
@@ -430,17 +423,117 @@ private struct OverrideYamlQuickEditSheet: View {
                     .foregroundStyle(.secondary)
             }
             .padding(16)
-            .navigationTitle(title)
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(Color(.label))
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") { save() }
+                    UpstreamBarButton(systemName: "magnifyingglass", label: "查找") {
+                        showFind.toggle()
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamBarButton(systemName: "checkmark", label: "保存") {
+                        save()
+                    }
+                    .disabled(!isDirty)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    editorMoreMenu
                 }
             }
         }
+    }
+
+    /// The ⋯ menu (upstream editor.dart:376-440): undo / redo /
+    /// font size (标准·大·特大) / auto-wrap.
+    private var editorMoreMenu: some View {
+        Menu {
+            Button { editorController.undo() } label: {
+                Label("撤销", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(!editorController.canUndo)
+            Button { editorController.redo() } label: {
+                Label("重做", systemImage: "arrow.uturn.forward")
+            }
+            .disabled(!editorController.canRedo)
+            Menu("字号") {
+                ForEach([("标准", CGFloat(14)), ("大", CGFloat(17)), ("特大", CGFloat(20))], id: \.0) { name, size in
+                    Button {
+                        editorFontSize = size
+                    } label: {
+                        HStack {
+                            Text(name)
+                            if editorFontSize == size {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+            Toggle("自动换行", isOn: $editorWraps)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16))
+                .foregroundStyle(Color(.label))
+                .frame(width: 44, height: 44)
+                .accessibilityLabel("更多")
+        }
+    }
+
+    /// All matches of the find text (case-insensitive, literal) —
+    /// the same computation as ConfigEditorView's find bar.
+    private var findMatches: [NSRange] {
+        guard !findText.isEmpty else { return [] }
+        var out: [NSRange] = []
+        var searchFrom = draft.startIndex
+        while searchFrom < draft.endIndex,
+              let range = draft.range(of: findText, options: [.caseInsensitive], range: searchFrom..<draft.endIndex) {
+            out.append(NSRange(range, in: draft))
+            searchFrom = range.upperBound
+        }
+        return out
+    }
+
+    private var findBar: some View {
+        HStack(spacing: 8) {
+            TextField("查找", text: $findText)
+                .font(.footnote.weight(.semibold))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onChange(of: findText) { _, _ in findIndex = 0; jumpToFindMatch() }
+            if !findText.isEmpty {
+                Text(findMatches.isEmpty ? "无匹配" : "\(findIndex + 1)/\(findMatches.count)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Button { stepFind(by: -1) } label: {
+                Image(systemName: "chevron.up")
+            }
+            .disabled(findMatches.isEmpty)
+            Button { stepFind(by: 1) } label: {
+                Image(systemName: "chevron.down")
+            }
+            .disabled(findMatches.isEmpty)
+        }
+    }
+
+    private func jumpToFindMatch() {
+        guard !findMatches.isEmpty else { return }
+        editorController.select(findMatches[findIndex])
+    }
+
+    private func stepFind(by delta: Int) {
+        guard !findMatches.isEmpty else { return }
+        findIndex = (findIndex + delta + findMatches.count) % findMatches.count
+        jumpToFindMatch()
     }
 
     private func save() {
@@ -476,7 +569,13 @@ private struct OverrideSectionPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                OverrideSectionEditorCard(section: section, scope: $editableScope, showToolbarAdd: true, showToolbarQuickEdit: true)
+                // B-128: an independent section page has no inline
+                // "添加覆盖项" row — add lives in the top bar ⊕
+                // only (upstream override.dart:560-580). B-129:
+                // quick-edit ✎ exists only for NTP and Sniffer
+                // (the specs with the OverrideQuickEdit mixin);
+                // TUN / general / DNS-global have none.
+                OverrideSectionEditorCard(section: section, scope: $editableScope, showToolbarAdd: true, showToolbarQuickEdit: section == .ntp || section == .sniffer, showInlineAddRow: false)
             }
             .padding(.horizontal, 16)
             .padding(.top, 40)
@@ -502,15 +601,21 @@ struct OverrideSectionEditor: View {
     /// upstream OverrideView carries add + quick-edit together.
     /// Off by default, enabled at the same call sites as the +.
     let showToolbarQuickEdit: Bool
+    /// Show the inline "添加覆盖项" row (B-128): upstream's
+    /// independent OverrideView pages add from the top bar ⊕ only;
+    /// the inline row exists only in embedded OverrideSections
+    /// (override.dart:614-655).
+    let showInlineAddRow: Bool
     @ObservedObject private var store = OverrideStore.shared
     @State private var showAddSheet = false
     @State private var showYamlSheet = false
 
-    init(section: OverrideSection, scope: Binding<String?>, showToolbarAdd: Bool = false, showToolbarQuickEdit: Bool = false) {
+    init(section: OverrideSection, scope: Binding<String?>, showToolbarAdd: Bool = false, showToolbarQuickEdit: Bool = false, showInlineAddRow: Bool = true) {
         self.section = section
         self._scope = scope
         self.showToolbarAdd = showToolbarAdd
         self.showToolbarQuickEdit = showToolbarQuickEdit
+        self.showInlineAddRow = showInlineAddRow
     }
 
     private var enabledKeys: [String] {
@@ -540,24 +645,41 @@ struct OverrideSectionEditor: View {
 
     var body: some View {
         Section(section.label) {
-            // Upstream NullStatus: an empty section says so and
-            // points at the add action (the add row below stays).
+            // B-130: upstream NullStatus — an empty section shows
+            // an illustration + a tonal "添加…" button (upstream
+            // override.dart:581-596), not a footnote.
             if enabledKeys.isEmpty {
-                Text("暂无已启用的覆盖项：点下面的「添加覆盖项」启用一项。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                VStack(spacing: 12) {
+                    ContentUnavailableView(
+                        "暂无已启用的覆盖项",
+                        systemImage: "square.stack",
+                        description: Text(showInlineAddRow ? "点下面的「添加覆盖项」启用一项。" : "点右上角 ⊕ 添加一项。")
+                    )
+                    Button("添加…") {
+                        showAddSheet = true
+                    }
+                    .font(.headline)
+                    .foregroundStyle(Color(.label))
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(ConcordTheme.tonalFill, in: Capsule())
+                    .disabled(remainingSpecs.isEmpty)
+                }
+                .frame(maxWidth: .infinity)
             }
             ForEach(enabledKeys, id: \.self) { key in
                 if let spec = OverrideStore.specs(for: section).first(where: { $0.key == key }) {
                     OverrideKeyRow(section: section, scope: $scope, spec: spec)
                 }
             }
-            Button {
-                showAddSheet = true
-            } label: {
-                Label("添加覆盖项", systemImage: "plus.circle")
+            if showInlineAddRow {
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Label("添加覆盖项", systemImage: "plus.circle")
+                }
+                .disabled(remainingSpecs.isEmpty)
             }
-            .disabled(remainingSpecs.isEmpty)
         }
         .sheet(isPresented: $showAddSheet) {
             OverrideAddSheet(section: section, scope: $scope, specs: remainingSpecs) {
@@ -605,15 +727,21 @@ struct OverrideSectionEditorCard: View {
     /// upstream OverrideView carries add + quick-edit together.
     /// Off by default, enabled at the same call sites as the +.
     let showToolbarQuickEdit: Bool
+    /// Show the inline "添加覆盖项" row (B-128): upstream's
+    /// independent OverrideView pages add from the top bar ⊕ only;
+    /// the inline row exists only in embedded OverrideSections
+    /// (override.dart:614-655).
+    let showInlineAddRow: Bool
     @ObservedObject private var store = OverrideStore.shared
     @State private var showAddSheet = false
     @State private var showYamlSheet = false
 
-    init(section: OverrideSection, scope: Binding<String?>, showToolbarAdd: Bool = false, showToolbarQuickEdit: Bool = false) {
+    init(section: OverrideSection, scope: Binding<String?>, showToolbarAdd: Bool = false, showToolbarQuickEdit: Bool = false, showInlineAddRow: Bool = true) {
         self.section = section
         self._scope = scope
         self.showToolbarAdd = showToolbarAdd
         self.showToolbarQuickEdit = showToolbarQuickEdit
+        self.showInlineAddRow = showInlineAddRow
     }
 
     private var enabledKeys: [String] {
@@ -634,14 +762,29 @@ struct OverrideSectionEditorCard: View {
 
     var body: some View {
         UpstreamCardSection(header: section.label) {
-            // Upstream NullStatus: an empty section says so and
-            // points at the add action (the add row below stays).
+            // B-130: upstream NullStatus — an empty section shows
+            // an illustration + a tonal "添加…" button (upstream
+            // override.dart:581-596), not a footnote.
             if enabledKeys.isEmpty {
-                Text("暂无已启用的覆盖项：点下面的「添加覆盖项」启用一项。")
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .padding(.horizontal, 16)
+                VStack(spacing: 12) {
+                    ContentUnavailableView(
+                        "暂无已启用的覆盖项",
+                        systemImage: "square.stack",
+                        description: Text(showInlineAddRow ? "点下面的「添加覆盖项」启用一项。" : "点右上角 ⊕ 添加一项。")
+                    )
+                    Button("添加…") {
+                        showAddSheet = true
+                    }
+                    .font(.headline)
+                    .foregroundStyle(Color(.label))
+                    .padding(.horizontal, 20)
                     .padding(.vertical, 10)
+                    .background(ConcordTheme.tonalFill, in: Capsule())
+                    .disabled(remainingSpecs.isEmpty)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
             ForEach(Array(enabledKeys.enumerated()), id: \.element) { index, key in
                 if index > 0 { UpstreamDivider(leading: 16) }
@@ -651,23 +794,25 @@ struct OverrideSectionEditorCard: View {
                         .padding(.vertical, 10)
                 }
             }
-            if !enabledKeys.isEmpty { UpstreamDivider(leading: 16) }
-            Button {
-                showAddSheet = true
-            } label: {
-                HStack(spacing: 16) {
-                    UpstreamRowIcon(systemName: "plus.circle")
-                    Text("添加覆盖项")
-                        .font(.body)
-                        .foregroundStyle(remainingSpecs.isEmpty ? Color(.tertiaryLabel) : ConcordTheme.accent)
-                    Spacer()
+            if showInlineAddRow {
+                if !enabledKeys.isEmpty { UpstreamDivider(leading: 16) }
+                Button {
+                    showAddSheet = true
+                } label: {
+                    HStack(spacing: 16) {
+                        UpstreamRowIcon(systemName: "plus.circle")
+                        Text("添加覆盖项")
+                            .font(.body)
+                            .foregroundStyle(remainingSpecs.isEmpty ? Color(.tertiaryLabel) : ConcordTheme.accent)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 56)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(minHeight: 56)
+                .buttonStyle(.plain)
+                .disabled(remainingSpecs.isEmpty)
             }
-            .buttonStyle(.plain)
-            .disabled(remainingSpecs.isEmpty)
         }
         .sheet(isPresented: $showAddSheet) {
             OverrideAddSheet(section: section, scope: $scope, specs: remainingSpecs) {
@@ -708,8 +853,8 @@ struct OverrideSectionEditorCard: View {
 /// section edits ONE subscription's overrides in place, instead of
 /// linking out to the generic OverrideView. Pick a subscription to
 /// reveal its editor; the overrides save immediately (the store
-/// writes overrides.json on every edit) and the 应用覆盖 button
-/// re-applies them like the page's own save button does.
+/// writes overrides.json on every edit) and are applied when
+/// leaving the page (B-135: no "应用覆盖" button).
 struct InlineProfileOverrideSection: View {
     let section: OverrideSection
     @EnvironmentObject private var profileStore: ProfileStore
@@ -732,19 +877,20 @@ struct InlineProfileOverrideSection: View {
             }
         }
         if scope != nil {
-            OverrideSectionEditor(section: section, scope: $scope, showToolbarAdd: true, showToolbarQuickEdit: true)
-            Section {
-                Button("应用覆盖") {
-                    Task { await store.applyOverrides() }
-                }
-                if let message = store.applyMessage {
-                    Text(message)
+            Group {
+                OverrideSectionEditor(section: section, scope: $scope, showToolbarAdd: true, showToolbarQuickEdit: true)
+                Section {
+                    Text("覆盖只对该订阅生效；没有覆盖的项用上面的全局设置。VPN 运行时立即生效，否则下次启动 VPN 时生效。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Text("覆盖只对该订阅生效；没有覆盖的项用上面的全局设置。VPN 运行时立即生效，否则下次启动 VPN 时生效。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            }
+            // B-135 (P2): no "应用覆盖" button — edits persist
+            // live via setValue→save, and leaving the page applies
+            // them (applyOverrides is idempotent: save, then
+            // configApply when the VPN is running).
+            .onDisappear {
+                Task { await store.applyOverrides() }
             }
         }
     }
@@ -801,22 +947,18 @@ struct InlineProfileOverrideCard: View {
             }
         }
         if scope != nil {
-            OverrideSectionEditorCard(section: section, scope: $scope, showToolbarAdd: showToolbarAdd, showToolbarQuickEdit: showToolbarQuickEdit)
-            VStack(alignment: .leading, spacing: 8) {
-                Button("应用覆盖") {
-                    Task { await store.applyOverrides() }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(ConcordTheme.accent)
-                .frame(maxWidth: .infinity)
-                if let message = store.applyMessage {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                }
+            Group {
+                OverrideSectionEditorCard(section: section, scope: $scope, showToolbarAdd: showToolbarAdd, showToolbarQuickEdit: showToolbarQuickEdit)
                 Text("覆盖只对该订阅生效；没有覆盖的项用上面的全局设置。VPN 运行时立即生效，否则下次启动 VPN 时生效。")
                     .font(.footnote)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
+            }
+            // B-135 (P2): no "应用覆盖" button — edits persist
+            // live via setValue→save, and leaving the page applies
+            // them (applyOverrides is idempotent: save, then
+            // configApply when the VPN is running).
+            .onDisappear {
+                Task { await store.applyOverrides() }
             }
         }
     }
@@ -877,8 +1019,13 @@ private struct OverrideKeyRow: View {
     }
 
     var body: some View {
+        // B-132: upstream ConfigToggleItem/ConfigTextItem
+        // (override.dart:200-280) — title left, control right, one
+        // row. The sniff editor is a stacked control (segmented
+        // picker + port list) that cannot sit in one row, so it
+        // alone stays below the label.
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            HStack(spacing: 8) {
                 Button {
                     store.removeKey(scope: scope, section: section, key: spec.key)
                 } label: {
@@ -887,9 +1034,14 @@ private struct OverrideKeyRow: View {
                 }
                 .buttonStyle(.plain)
                 Text(spec.label)
-                Spacer()
+                if spec.kind != .sniff {
+                    Spacer()
+                    editor
+                }
             }
-            editor
+            if spec.kind == .sniff {
+                editor
+            }
             if let description = spec.description {
                 Text(description)
                     .font(.footnote)
@@ -910,6 +1062,7 @@ private struct OverrideKeyRow: View {
             TextField(spec.label, text: stringBinding())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .multilineTextAlignment(.trailing)
         case .number:
             HStack {
                 TextField(spec.label, value: intBinding(), format: .number)
@@ -1076,12 +1229,24 @@ private struct SniffOverrideEditor: View {
 private struct OverrideStringListPage: View {
     let title: String
     @Binding var items: [String]
+    /// Draft (B-133, upstream list_edit_view.dart:180-230): edits
+    /// land in the draft; ✓ writes it back, ↺ resets it, ⊕ adds
+    /// a blank row. Leaving without ✓ discards the draft.
+    @State private var draft: [String]
+
+    init(title: String, items: Binding<[String]>) {
+        self.title = title
+        self._items = items
+        _draft = State(initialValue: items.wrappedValue)
+    }
+
+    private var isDirty: Bool { draft != items.wrappedValue }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 UpstreamCardSection(header: nil) {
-                    StringListEditor(items: $items, placeholder: "添加一项", embeddedInCard: true)
+                    StringListEditor(items: $draft, placeholder: "添加一项", embeddedInCard: true)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                 }
@@ -1092,27 +1257,60 @@ private struct OverrideStringListPage: View {
         }
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: title)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButtonGroup(
+                    firstSystemName: "checkmark",
+                    firstLabel: "保存",
+                    firstAction: { items.wrappedValue = draft },
+                    firstDisabled: !isDirty,
+                    secondSystemName: "arrow.counterclockwise",
+                    secondLabel: "重置",
+                    secondAction: { draft = items.wrappedValue },
+                    secondDisabled: !isDirty
+                )
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "plus.circle", label: "新增") {
+                    draft.append("")
+                }
+            }
+        }
     }
 }
 
 private struct OverrideNumberListPage: View {
     let title: String
     @Binding var items: [Int]
+    /// Draft (B-133): see OverrideStringListPage.
+    @State private var draft: [Int]
     @State private var newItem = ""
     @State private var error: String?
+    /// The ⊕ add dialog (number rows are not editable inline, so
+    /// ⊕ asks for the number instead of appending a blank row).
+    @State private var showAddDialog = false
+    @State private var addDialogText = ""
+
+    init(title: String, items: Binding<[Int]>) {
+        self.title = title
+        self._items = items
+        _draft = State(initialValue: items.wrappedValue)
+    }
+
+    private var isDirty: Bool { draft != items.wrappedValue }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 UpstreamCardSection(header: nil) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { index, number in
+                    ForEach(Array(draft.enumerated()), id: \.offset) { index, number in
                         if index > 0 { UpstreamDivider(leading: 16) }
                         HStack {
                             Text("\(number)")
                                 .font(.system(.body, design: .monospaced))
                             Spacer()
                             Button {
-                                items.remove(at: index)
+                                draft.remove(at: index)
                             } label: {
                                 Image(systemName: "minus.circle")
                                     .foregroundStyle(.red)
@@ -1123,7 +1321,7 @@ private struct OverrideNumberListPage: View {
                         .padding(.vertical, 10)
                         .frame(minHeight: 56)
                     }
-                    if !items.isEmpty { UpstreamDivider(leading: 16) }
+                    if !draft.isEmpty { UpstreamDivider(leading: 16) }
                     HStack {
                         TextField("数字", text: $newItem)
                             .keyboardType(.numberPad)
@@ -1132,12 +1330,12 @@ private struct OverrideNumberListPage: View {
                                 error = "请输入数字"
                                 return
                             }
-                            guard !items.contains(number) else {
+                            guard !draft.contains(number) else {
                                 error = "这个数字已存在"
                                 return
                             }
                             error = nil
-                            items.append(number)
+                            draft.append(number)
                             newItem = ""
                         }
                         .disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -1161,18 +1359,70 @@ private struct OverrideNumberListPage: View {
         }
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: title)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButtonGroup(
+                    firstSystemName: "checkmark",
+                    firstLabel: "保存",
+                    firstAction: { items.wrappedValue = draft },
+                    firstDisabled: !isDirty,
+                    secondSystemName: "arrow.counterclockwise",
+                    secondLabel: "重置",
+                    secondAction: { draft = items.wrappedValue },
+                    secondDisabled: !isDirty
+                )
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "plus.circle", label: "新增") {
+                    addDialogText = ""
+                    showAddDialog = true
+                }
+            }
+        }
+        .alert("添加数字", isPresented: $showAddDialog) {
+            TextField("数字", text: $addDialogText)
+                .keyboardType(.numberPad)
+            Button("取消", role: .cancel) {}
+            Button("添加") {
+                guard let number = Int(addDialogText.trimmingCharacters(in: .whitespaces)) else {
+                    error = "请输入数字"
+                    DispatchQueue.main.async { showAddDialog = true }
+                    return
+                }
+                guard !draft.contains(number) else {
+                    error = "这个数字已存在"
+                    DispatchQueue.main.async { showAddDialog = true }
+                    return
+                }
+                error = nil
+                draft.append(number)
+                addDialogText = ""
+            }
+        } message: {
+            Text("输入一个整数。")
+        }
     }
 }
 
 private struct OverrideStringMapPage: View {
     let title: String
     @Binding var items: [String: String]
+    /// Draft (B-133): see OverrideStringListPage.
+    @State private var draft: [String: String]
+
+    init(title: String, items: Binding<[String: String]>) {
+        self.title = title
+        self._items = items
+        _draft = State(initialValue: items.wrappedValue)
+    }
+
+    private var isDirty: Bool { draft != items.wrappedValue }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 UpstreamCardSection(header: nil) {
-                    KeyValueListEditor(items: $items, keyPlaceholder: "匹配", valuePlaceholder: "服务器", embeddedInCard: true)
+                    KeyValueListEditor(items: $draft, keyPlaceholder: "匹配", valuePlaceholder: "服务器", embeddedInCard: true)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                 }
@@ -1183,5 +1433,145 @@ private struct OverrideStringMapPage: View {
         }
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: title)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButtonGroup(
+                    firstSystemName: "checkmark",
+                    firstLabel: "保存",
+                    firstAction: { items.wrappedValue = draft },
+                    firstDisabled: !isDirty,
+                    secondSystemName: "arrow.counterclockwise",
+                    secondLabel: "重置",
+                    secondAction: { draft = items.wrappedValue },
+                    secondDisabled: !isDirty
+                )
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "plus.circle", label: "新增") {
+                    draft[""] = ""
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Plain-text editor (EditorPage, editor.dart:376-440)
+
+/// Carries undo/redo + find-jump for OverrideYamlEditorView through
+/// the text view's own undoManager (the same shape as
+/// YamlEditorController in ConfigEditorView).
+private final class OverrideYamlEditorController: ObservableObject {
+    var undoHandler: (() -> Void)?
+    var redoHandler: (() -> Void)?
+    var selectHandler: ((NSRange) -> Void)?
+    @Published var canUndo = false
+    @Published var canRedo = false
+
+    func undo() { undoHandler?() }
+    func redo() { redoHandler?() }
+
+    /// Select a range in the text view (find jumps) and scroll it
+    /// into view.
+    func select(_ range: NSRange) { selectHandler?(range) }
+}
+
+/// A monospace UITextView for plain text. YamlEditorView
+/// (ConfigEditorView) is YAML-highlighted at a fixed 14pt and
+/// cannot change size or wrap, so this sheet owns a plain variant
+/// whose font size and auto-wrap are parameters — the ⋯ menu
+/// drives them.
+private struct OverrideYamlEditorView: UIViewRepresentable {
+    @Binding var text: String
+    var fontSize: CGFloat
+    var wraps: Bool
+    var controller: OverrideYamlEditorController
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        textView.autocorrectionType = .no
+        textView.autocapitalizationType = .none
+        textView.smartQuotesType = .no
+        textView.smartDashesType = .no
+        textView.smartInsertDeleteType = .no
+        textView.spellCheckingType = .no
+        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        textView.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        textView.delegate = context.coordinator
+        textView.text = text
+        context.coordinator.lastAppliedText = text
+        applyWrap(textView)
+        context.coordinator.lastAppliedWraps = wraps
+        controller.undoHandler = { [weak textView] in
+            guard let textView else { return }
+            textView.undoManager?.undo()
+            context.coordinator.refreshUndoState(textView)
+        }
+        controller.redoHandler = { [weak textView] in
+            guard let textView else { return }
+            textView.undoManager?.redo()
+            context.coordinator.refreshUndoState(textView)
+        }
+        controller.selectHandler = { [weak textView] range in
+            guard let textView else { return }
+            textView.selectedRange = range
+            textView.scrollRangeToVisible(range)
+        }
+        context.coordinator.refreshUndoState(textView)
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        if textView.font?.pointSize != fontSize {
+            textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        }
+        if context.coordinator.lastAppliedWraps != wraps {
+            applyWrap(textView)
+            context.coordinator.lastAppliedWraps = wraps
+        }
+        // External change: the binding moved without a user edit,
+        // so replace the text and keep the caret.
+        if context.coordinator.lastAppliedText != text {
+            let caret = textView.selectedRange
+            textView.text = text
+            textView.selectedRange = caret
+            context.coordinator.lastAppliedText = text
+        }
+    }
+
+    private func applyWrap(_ textView: UITextView) {
+        if wraps {
+            textView.textContainer.widthTracksTextView = true
+        } else {
+            textView.textContainer.widthTracksTextView = false
+            textView.textContainer.size = CGSize(width: .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: OverrideYamlEditorView
+        var lastAppliedText = ""
+        var lastAppliedWraps: Bool?
+
+        init(_ parent: OverrideYamlEditorView) {
+            self.parent = parent
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            let plain = textView.text ?? ""
+            lastAppliedText = plain
+            parent.text = plain
+            refreshUndoState(textView)
+        }
+
+        func refreshUndoState(_ textView: UITextView) {
+            parent.controller.canUndo = textView.undoManager?.canUndo ?? false
+            parent.controller.canRedo = textView.undoManager?.canRedo ?? false
+        }
     }
 }

@@ -32,6 +32,16 @@ private enum DnsRecordFilter: String, CaseIterable {
         }
     }
 
+    /// v0.2.192 (C-06): the segment row's labels, upstream
+    /// DnsStatus (dns_queries.dart:16-31): 全部 / 失败 / 缓存.
+    var segmentTitle: String {
+        switch self {
+        case .all: return "全部"
+        case .errors: return "失败"
+        case .cached: return "缓存"
+        }
+    }
+
     func matches(_ entry: ConcordDnsEntry) -> Bool {
         switch self {
         case .all: return true
@@ -313,6 +323,26 @@ struct DnsQueriesView: View {
         )
     }
 
+    /// v0.2.192 (C-16, upstream dns_queries.dart:186-209):
+    /// the row's long-press menu — 复制域名 / 复制应答 /
+    /// 只看此域名. "只看此域名" narrows the list by setting
+    /// the search text to the domain (upstream sets the
+    /// domain filter the same way).
+    @ViewBuilder
+    private func dnsRowContextMenu(_ entry: ConcordDnsEntry) -> some View {
+        Button("复制域名") {
+            UIPasteboard.general.string = entry.domain
+        }
+        if !entry.answers.isEmpty {
+            Button("复制应答") {
+                UIPasteboard.general.string = entry.answers.joined(separator: ", ")
+            }
+        }
+        Button("只看此域名") {
+            dnsStore.searchText = entry.domain
+        }
+    }
+
     /// The sheet's records-only list (v0.2.68; rebuilt v0.2.102):
     /// no manual query, no cache / Fake-IP buttons, no filter
     /// segment, no follow toggle + hint, no facet menus — just
@@ -375,6 +405,7 @@ struct DnsQueriesView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                             .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
+                            .contextMenu { dnsRowContextMenu(entry) }
                     }
                 }
             }
@@ -510,27 +541,22 @@ struct DnsQueriesView: View {
                         .upstreamNavBar(title: "DNS 查询")
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
-                                // Filter menu (v0.2.139, C19-c1 —
-                                // upstream dns_queries.dart
-                                // optionMenuItems): status + type +
-                                // initiator + rcode facets. The
-                                // active ones show as removable
-                                // chips above the list.
-                                UpstreamBarButtonMenu(systemName: "line.3.horizontal.decrease.circle", label: "筛选") {
-                                    dnsFilterMenuContent
-                                }
-                            }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                // ⋯ menu (v0.2.139, Q5 — upstream
-                                // requests.dart: the DNS segment's
-                                // app-bar menu has exactly one
-                                // item, clearDnsCache). v0.2.189
-                                // (G36) adds two more — Fake-IP flush
-                                // and a manual query — as new
-                                // capabilities (upstream never calls
-                                // dns.flushFakeIp / dns.query).
+                                // v0.2.192 (C-14, upstream
+                                // requests.dart:575-580): the DNS
+                                // segment's top bar has only the ⋯
+                                // menu — the filter button is gone;
+                                // status filtering moved to the
+                                // in-list row (C-06) and the facet
+                                // menu lives on the parent page.
+                                // v0.2.189 (G36) adds two more —
+                                // Fake-IP flush and a manual query
+                                // — as new capabilities (upstream
+                                // never calls dns.flushFakeIp /
+                                // dns.query).
                                 UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多操作") {
-                                    Button("清除 DNS 缓存") {
+                                    // v0.2.192 (X4, upstream
+                                    // l10n_zh.dart:3245): no space.
+                                    Button("清除DNS缓存") {
                                         Task { await dnsStore.clearCache() }
                                     }
                                     Button("释放 Fake-IP") {
@@ -538,6 +564,18 @@ struct DnsQueriesView: View {
                                     }
                                     Button("手动查询…") {
                                         showingManualQuery = true
+                                    }
+                                    // v0.2.192 (C-14): the facet
+                                    // menu (status + type +
+                                    // initiator + rcode) lost its
+                                    // top-bar button with the
+                                    // filter button — it lives on
+                                    // as a submenu of the ⋯ menu,
+                                    // so the facets stay reachable
+                                    // while the top bar keeps a
+                                    // single button.
+                                    Menu("筛选") {
+                                        dnsFilterMenuContent
                                     }
                                 }
                             }
@@ -623,17 +661,36 @@ struct DnsQueriesView: View {
     private var segmentList: some View {
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
-                HStack {
-                    Menu {
-                        dnsFilterMenuContent
-                    } label: {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Color(.label))
-                            .frame(width: 30, height: 30)
-                            .background(Color.secondary.opacity(0.15), in: Circle())
+                // v0.2.192 (C-06, upstream requests.dart:760-766
+                // + dns_queries.dart:16-31 DnsStatus): the DNS
+                // segment's status filter row — 全部 / 失败 / 缓存.
+                // It drives the existing DnsRecordFilter (all /
+                // errors / cached). The ＋ add-condition button is
+                // NOT here: the only condition editor in the tree
+                // (ConnectionConditionEditor) writes
+                // ConnectionStore.conditions, which filter only
+                // the connections list — there is no DNS condition
+                // infrastructure to wire it to. The facet menu
+                // stays on the standalone page's filter row.
+                HStack(spacing: 8) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(DnsRecordFilter.allCases, id: \.self) { filter in
+                                Button { recordFilter = filter } label: {
+                                    Text(filter.segmentTitle)
+                                        .font(.caption.weight(recordFilter == filter ? .semibold : .regular))
+                                        .foregroundStyle(recordFilter == filter ? ConcordTheme.accent : Color(.label))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            recordFilter == filter ? ConcordTheme.accent.opacity(0.15) : Color.secondary.opacity(0.15),
+                                            in: Capsule()
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
-                    .accessibilityLabel("筛选")
                     Spacer()
                     Text("\(visibleEntries.count) 条记录")
                         .font(.caption2)
@@ -770,6 +827,7 @@ struct DnsQueriesView: View {
                                 .padding(.vertical, 2)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu { dnsRowContextMenu(entry) }
                         }
                     }
                 }
@@ -835,64 +893,128 @@ private struct DnsErrorRow: View {
     }
 }
 
-/// One DNS query's full detail (FlClash: DnsQueriesView detail
-/// sheet): time, domain, type, initiator, upstream, cached,
-/// rcode, delay, answers, error, plus a copy button.
+/// One DNS query's full detail (v0.2.192, C-17 — upstream
+/// DnsQueryDetailSheet, dns_query_detail.dart:20-34, 85-180,
+/// 232-250): title "DNS详情" (upstream details('DNS')), header
+/// initiator · time · N ms), ⋯ menu in the sheet's top bar,
+/// body order 错误 / 应答 N / 相关的连接 N / 查询字段, answer
+/// rows copy on tap, no "复制详情" button. The fields section
+/// carries no time/delay rows (upstream's field list has
+/// neither — they live in the header subtitle).
 private struct DnsEntryDetailView: View {
     let entry: ConcordDnsEntry
+    @EnvironmentObject private var dnsStore: DnsStore
     @Environment(\.dismiss) private var dismiss
-    @State private var copied = false
+    @State private var copiedAnswer: String?
+
+    /// The header subtitle (upstream _DnsQueryHeader): initiator
+    /// · time · N ms.
+    private var headerSubtitle: String {
+        [entry.initiator, ConcordFormat.time(entry.time), "\(entry.delay) ms"]
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("查询") {
-                    detailRow("时间", ConcordFormat.time(entry.time))
-                    detailRow("域名", entry.domain)
-                    detailRow("类型", entry.type)
-                    detailRow("发起方", entry.initiator)
-                    detailRow("上游", entry.upstream)
-                    detailRow("缓存", entry.cached == true ? "命中" : "未命中")
-                    detailRow("返回码", entry.rcode ?? "—")
-                    detailRow("延迟", "\(entry.delay) ms")
-                }
-                Section("应答") {
-                    if entry.answers.isEmpty {
-                        Text("无应答记录")
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    UpstreamLabelWell(label: entry.type)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.domain)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text(headerSubtitle)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(entry.answers, id: \.self) { answer in
-                            Text(answer)
-                                .font(.system(.body, design: .monospaced))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                List {
+                    if DnsErrorRow.isFailed(entry) {
+                        Section("错误") {
+                            if let error = entry.error {
+                                DnsErrorRow(error: error)
+                            } else if let rcode = entry.rcode {
+                                DnsErrorRow(error: rcode)
+                            }
+                        }
+                    }
+                    Section("应答 \(entry.answers.count)") {
+                        if entry.answers.isEmpty {
+                            Text("无应答记录")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(entry.answers, id: \.self) { answer in
+                                Button {
+                                    UIPasteboard.general.string = answer
+                                    copiedAnswer = answer
+                                } label: {
+                                    HStack {
+                                        Text(answer)
+                                            .font(.system(.body, design: .monospaced))
+                                        Spacer()
+                                        if copiedAnswer == answer {
+                                            Text("已复制")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    // v0.2.86 (Item 3): the connections that used this
+                    // query (upstream dns_query_detail.dart, shown only
+                    // when non-empty — the sub-view hides itself).
+                    DnsRelatedConnectionsView(dnsId: entry.dnsId)
+                    Section("查询") {
+                        detailRow("记录类型", entry.type)
+                        detailRow("发起方", entry.initiator)
+                        detailRow("上游", entry.upstream)
+                        detailRow("缓存", entry.cached == true ? "是" : "否")
+                        HStack {
+                            Text("返回码")
+                            Spacer()
+                            Text(entry.rcode ?? "—")
+                                .foregroundStyle(DnsErrorRow.isFailed(entry) ? .red : .secondary)
+                                .multilineTextAlignment(.trailing)
                         }
                     }
                 }
-                // v0.2.86 (Item 3): the connections that used this
-                // query (upstream dns_query_detail.dart, shown only
-                // when non-empty — the sub-view hides itself).
-                DnsRelatedConnectionsView(dnsId: entry.dnsId)
-                if let error = entry.error {
-                    Section("错误") {
-                        DnsErrorRow(error: error)
-                    }
-                }
-                Section {
-                    Button(copied ? "已复制" : "复制详情") {
-                        UIPasteboard.general.string = """
-                        \(entry.domain) \(entry.type)
-                        上游：\(entry.upstream)
-                        返回码：\(entry.rcode ?? "—")
-                        延迟：\(entry.delay) ms
-                        应答：\(entry.answers.joined(separator: ", "))
-                        """
-                        copied = true
-                    }
-                }
+                .scrollContentBackground(.hidden)
             }
-            .navigationTitle("DNS 详情")
+            .background(ConcordTheme.pageBackground)
+            .navigationTitle("DNS详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("复制域名") {
+                            UIPasteboard.general.string = entry.domain
+                        }
+                        if !entry.answers.isEmpty {
+                            Button("复制应答") {
+                                UIPasteboard.general.string = entry.answers.joined(separator: ", ")
+                            }
+                        }
+                        Button("只看此域名") {
+                            dnsStore.searchText = entry.domain
+                            dismiss()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Color(.label))
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("更多操作")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }

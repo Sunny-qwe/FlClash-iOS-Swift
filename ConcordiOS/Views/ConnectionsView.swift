@@ -10,6 +10,41 @@ import SwiftUI
 // (mitm.query); the DNS segment is the dns.watch list. There is no
 // sort control and no grouping upstream (log order, newest first).
 
+// MARK: - HTTP segment status filter (v0.2.192, C-05)
+//
+// Upstream HttpRequestStatus (http_requests.dart:167-181): all /
+// failed / rewritten. `failed` is MitmExchangeSummaryExt.isFailed
+// (http_requests.dart:23-29); `rewritten` is the core's `rewritten`
+// flag (core.dart:217) — our MitmExchangeSummary does not carry
+// that field, so the observable equivalent is used instead: the
+// exchange was answered in place of its server (`answer`) or an
+// action acted on it (`actionKinds`).
+private enum HttpRequestStatus: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case failed = "失败"
+    case rewritten = "已改写"
+
+    var id: String { rawValue }
+
+    func holds(_ exchange: MitmExchangeSummary) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .failed:
+            switch exchange.statusClass ?? "" {
+            case "4xx", "5xx", "failed":
+                return true
+            case "":
+                return exchange.status >= 400 || (!(exchange.pending ?? false) && exchange.status == 0)
+            default:
+                return false
+            }
+        case .rewritten:
+            return exchange.answer != nil || !(exchange.actionKinds?.isEmpty ?? true)
+        }
+    }
+}
+
 struct ConnectionsView: View {
     @EnvironmentObject private var connectionStore: ConnectionStore
     @EnvironmentObject private var client: ConcordClient
@@ -31,6 +66,11 @@ struct ConnectionsView: View {
     @State private var showKillAllConfirm = false
     /// The HTTP segment's tapped exchange (opens its detail sheet).
     @State private var httpDetail: MitmExchangeSummary?
+    /// v0.2.192 (C-05, upstream http_requests.dart:167-181
+    /// HttpRequestStatus): the HTTP segment's status filter —
+    /// 全部 / 失败 / 已改写. Local only: the core query is
+    /// unfiltered, the filter applies to the loaded page.
+    @State private var httpStatusFilter: HttpRequestStatus = .all
 
     /// v0.2.119 (FIX 3): sheet list-drag coordination (MuYu
     /// parity) — same mechanism as DnsQueriesView. v0.2.118
@@ -185,7 +225,7 @@ struct ConnectionsView: View {
                                     .background(ConcordTheme.cardBackground, in: Circle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("断开全部连接")
+                            .accessibilityLabel("关闭全部活动连接")
                             .disabled(connectionStore.connections.isEmpty)
                         }
                         Menu {
@@ -306,14 +346,14 @@ struct ConnectionsView: View {
                 .presentationDetents([.fraction(0.5625), .fraction(0.9)])
                 .presentationDragIndicator(.visible)
         }
-        .alert("断开全部活动连接", isPresented: $showKillAllConfirm) {
-            Button("断开", role: .destructive) {
+        .alert("关闭全部活动连接", isPresented: $showKillAllConfirm) {
+            Button("关闭", role: .destructive) {
                 Task { await connectionStore.closeAll() }
             }
             Button("取消", role: .cancel) {}
         } message: {
             // Upstream _closeActiveConnections shows the count.
-            Text("将断开全部 \(connectionStore.connections.count) 个活动连接。")
+            Text("将关闭全部 \(connectionStore.connections.count) 个活动连接。")
         }
         .refreshable {
             switch segment {
@@ -509,6 +549,16 @@ struct ConnectionsView: View {
                 ContentUnavailableView("暂无拦截记录", systemImage: "eye.slash", description: Text(httpCaptureNoHosts ? "在“主机名”中添加主机后才会记录。" : (mitmStore.queryMessage ?? "开启抓包后，这里列出全部连接的拦截记录")))
             } else {
                 VStack(spacing: 0) {
+                    // v0.2.192 (C-05, upstream requests.dart:760-766
+                    // + http_requests.dart:167-181): the HTTP
+                    // segment's status filter row — 全部 / 失败 /
+                    // 已改写. The ＋ add-condition button is NOT
+                    // here: the only condition editor in the tree
+                    // (ConnectionConditionEditor) writes
+                    // ConnectionStore.conditions, which filter only
+                    // the connections list — there is no HTTP/DNS
+                    // condition infrastructure to wire it to.
+                    httpStatusFilterBar
                     if let matched = mitmStore.queryMatched, let held = mitmStore.queryHeld {
                         Text("共 \(matched) 条匹配（已保留 \(held) 条）· 已加载 \(mitmStore.queryResults.count) 条")
                             .font(.caption2)
@@ -518,7 +568,7 @@ struct ConnectionsView: View {
                             .padding(.vertical, 4)
                     }
                     List {
-                        ForEach(mitmStore.queryResults) { exchange in
+                        ForEach(filteredHttpExchanges) { exchange in
                             Button { httpDetail = exchange } label: {
                                 httpExchangeRow(exchange)
                             }
@@ -538,6 +588,40 @@ struct ConnectionsView: View {
                 }
             }
         }
+    }
+
+    /// The HTTP segment's exchanges under the current status
+    /// filter (v0.2.192, C-05).
+    private var filteredHttpExchanges: [MitmExchangeSummary] {
+        mitmStore.queryResults.filter { httpStatusFilter.holds($0) }
+    }
+
+    /// The HTTP segment's status filter row (v0.2.192, C-05):
+    /// 全部 / 失败 / 已改写 pills, same style as the connections
+    /// segment's status row. No ＋ button (see httpSegment).
+    private var httpStatusFilterBar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(HttpRequestStatus.allCases) { status in
+                        Button { httpStatusFilter = status } label: {
+                            Text(status.rawValue)
+                                .font(.caption.weight(httpStatusFilter == status ? .semibold : .regular))
+                                .foregroundStyle(httpStatusFilter == status ? ConcordTheme.accent : Color(.label))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    httpStatusFilter == status ? ConcordTheme.accent.opacity(0.15) : Color.secondary.opacity(0.15),
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 4)
     }
 
     /// One HTTP-segment row (upstream http_requests.dart): leading
@@ -669,46 +753,54 @@ struct ConnectionsView: View {
     /// clear-DNS-cache on the DNS segment.
     @ViewBuilder
     private var filterMenuContent: some View {
-        // Record-filter facets (upstream trackerInfoFacets:
-        // network, rule, MITM, app/process, proxy chains) —
-        // multi-value: tapping toggles one value, values on one
-        // field widen each other.
-        facetMultiMenu(title: "网络", values: connectionStore.offeredNetworks, selected: connectionStore.facetNetworks) { value in
-            if connectionStore.facetNetworks.contains(value) {
-                connectionStore.facetNetworks.remove(value)
-            } else {
-                connectionStore.facetNetworks.insert(value)
+        // v0.2.192 (C-02, upstream requests.dart:536-553): the
+        // record-filter facet submenus belong to the connections
+        // segment only — the HTTP segment's ⋯ has only the capture
+        // items and the DNS segment's only clear-DNS-cache (plus
+        // capture items while MITM is on). Facet values are picked
+        // on the HTTP/DNS segments via the condition row, not here.
+        if segment == .connections {
+            // Record-filter facets (upstream trackerInfoFacets:
+            // network, rule, MITM, app/process, proxy chains) —
+            // multi-value: tapping toggles one value, values on one
+            // field widen each other.
+            facetMultiMenu(title: "网络", values: connectionStore.offeredNetworks, selected: connectionStore.facetNetworks) { value in
+                if connectionStore.facetNetworks.contains(value) {
+                    connectionStore.facetNetworks.remove(value)
+                } else {
+                    connectionStore.facetNetworks.insert(value)
+                }
             }
-        }
-        facetMultiMenu(title: "规则", values: connectionStore.offeredRules, selected: connectionStore.facetRules) { value in
-            if connectionStore.facetRules.contains(value) {
-                connectionStore.facetRules.remove(value)
-            } else {
-                connectionStore.facetRules.insert(value)
+            facetMultiMenu(title: "规则", values: connectionStore.offeredRules, selected: connectionStore.facetRules) { value in
+                if connectionStore.facetRules.contains(value) {
+                    connectionStore.facetRules.remove(value)
+                } else {
+                    connectionStore.facetRules.insert(value)
+                }
             }
-        }
-        facetMultiMenu(title: "代理", values: connectionStore.offeredProxies, selected: connectionStore.facetProxies) { value in
-            if connectionStore.facetProxies.contains(value) {
-                connectionStore.facetProxies.remove(value)
-            } else {
-                connectionStore.facetProxies.insert(value)
+            facetMultiMenu(title: "代理", values: connectionStore.offeredProxies, selected: connectionStore.facetProxies) { value in
+                if connectionStore.facetProxies.contains(value) {
+                    connectionStore.facetProxies.remove(value)
+                } else {
+                    connectionStore.facetProxies.insert(value)
+                }
             }
-        }
-        facetMultiMenu(title: "进程", values: connectionStore.offeredProcesses, selected: connectionStore.facetProcesses) { value in
-            if connectionStore.facetProcesses.contains(value) {
-                connectionStore.facetProcesses.remove(value)
-            } else {
-                connectionStore.facetProcesses.insert(value)
+            facetMultiMenu(title: "进程", values: connectionStore.offeredProcesses, selected: connectionStore.facetProcesses) { value in
+                if connectionStore.facetProcesses.contains(value) {
+                    connectionStore.facetProcesses.remove(value)
+                } else {
+                    connectionStore.facetProcesses.insert(value)
+                }
             }
-        }
-        Toggle("仅 MITM", isOn: $connectionStore.facetMitmOnly)
-            .toggleStyle(UpstreamToggleStyle())
-        if connectionStore.hasActiveFacets {
-            Button("清除筛选") { connectionStore.clearFacets() }
+            Toggle("仅 MITM", isOn: $connectionStore.facetMitmOnly)
+                .toggleStyle(UpstreamToggleStyle())
+            if connectionStore.hasActiveFacets {
+                Button("清除筛选") { connectionStore.clearFacets() }
+            }
         }
         if settingsStore.mitmEnabled {
             // HTTP capture (upstream http_capture.dart): on/off
-            // ("仅保留在内存中") + the capture-limit picker.
+            // ("仅保存在内存中") + the capture-limit picker.
             // The toggle saves like the MITM options page's 抓包
             // row; it takes effect on the next apply / VPN restart.
             Section("HTTP 抓包") {
@@ -717,7 +809,15 @@ struct ConnectionsView: View {
                     settingsStore.save()
                 } label: {
                     HStack {
-                        Text("开启")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("开启")
+                            // v0.2.192 (C-03, upstream
+                            // http_capture.dart:28-61): the on-item
+                            // carries the "仅保存在内存中" subtitle.
+                            Text("仅保存在内存中")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
                         if settingsStore.mitmCapture {
                             Image(systemName: "checkmark")
@@ -736,7 +836,10 @@ struct ConnectionsView: View {
                         }
                     }
                 }
-                Picker("保留条数", selection: $settingsStore.mitmCaptureEntries) {
+                // v0.2.192 (C-03, upstream l10n_zh.dart:3285):
+                // "保留条数" is upstream's "最多记录条数". The
+                // Picker form is kept (audit allows it).
+                Picker("最多记录条数", selection: $settingsStore.mitmCaptureEntries) {
                     ForEach(captureLimitOptions, id: \.self) { value in
                         Text("\(value) 条").tag(value)
                     }
@@ -745,13 +848,14 @@ struct ConnectionsView: View {
             }
         }
         if segment == .connections {
-            Button("关闭活动连接", role: .destructive) {
+            Button("关闭全部活动连接", role: .destructive) {
                 showKillAllConfirm = true
             }
             .disabled(connectionStore.connections.isEmpty)
         }
         if segment == .dns {
-            Button("清除 DNS 缓存") {
+            // v0.2.192 (X4, upstream l10n_zh.dart:3245): no space.
+            Button("清除DNS缓存") {
                 Task { await dnsStore.clearCache() }
             }
         }
@@ -832,11 +936,13 @@ struct ConnectionsView: View {
             Button {
                 showConditionEditor = true
             } label: {
+                // v0.2.192 (C-08, upstream
+                // connection_filter_row.dart:52-66): the ＋
+                // add-condition button is a bare icon, no grey circle.
                 Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Color(.label))
                     .frame(width: 30, height: 30)
-                    .background(Color.secondary.opacity(0.15), in: Circle())
             }
             .accessibilityLabel("添加筛选条件")
         }
@@ -962,12 +1068,18 @@ struct ConnectionsView: View {
             Button("复制主机") {
                 UIPasteboard.general.string = host
             }
-        }
-        Button("复制目标") {
-            UIPasteboard.general.string = connection.destination
+        } else {
+            // v0.2.192 (C-04, upstream
+            // tracker_info_item.dart:40-52): copy-host and
+            // copy-destination are alternatives — host non-empty
+            // shows only 复制主机， empty shows only 复制目标地址.
+            Button("复制目标地址") {
+                UIPasteboard.general.string = connection.destination
+            }
         }
         if let process = connection.process, !process.isEmpty {
-            Button("仅看此应用") {
+            // v0.2.192 (X4, upstream l10n_zh.dart:762).
+            Button("只看此应用") {
                 connectionStore.facetProcesses = [process]
             }
         }
@@ -1367,7 +1479,7 @@ struct ConnectionDetailView: View {
     /// The detail header (upstream tracker_selection.dart
     /// TrackerInfoHeader): app well, headline (host; subtitle
     /// process · exit · lifetime), close button (active only, on
-    /// every tab) + ⋯ menu.
+    /// every tab). The ⋯ menu is in the sheet's top bar (C-12).
     private var detailHeader: some View {
         HStack(spacing: 12) {
             ConnectionAppWell(connection: liveConnection, isLive: liveIsLive)
@@ -1387,20 +1499,19 @@ struct ConnectionDetailView: View {
                         dismiss()
                     }
                 } label: {
-                    Image(systemName: "xmark.circle")
+                    // v0.2.192 (C-11, upstream
+                    // tracker_selection.dart:219-229): the close
+                    // button is a block ⌀ glyph, error red, bare.
+                    Image(systemName: "nosign")
                         .font(.title3)
                         .foregroundStyle(.red)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("断开连接")
             }
-            Menu {
-                detailMenuItems(liveConnection)
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
-            }
-            .accessibilityLabel("更多操作")
+            // v0.2.192 (C-12): the ⋯ menu lives in the sheet's
+            // top bar now (see the toolbar below), not in this
+            // header row.
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -1450,7 +1561,8 @@ struct ConnectionDetailView: View {
                 UIPasteboard.general.string = host
             }
         }
-        Button("复制目标") {
+        // v0.2.192 (X4, upstream l10n_zh.dart:3370).
+        Button("复制目标地址") {
             UIPasteboard.general.string = c.destination
         }
         Button("复制摘要") {
@@ -1531,9 +1643,26 @@ struct ConnectionDetailView: View {
                 }
             }
             .background(ConcordTheme.pageBackground)
-            .navigationTitle("连接详情")
+            // v0.2.192 (C-10, upstream
+            // tracker_selection.dart:52-56): the sheet title is
+            // the host (ConnectionsView.detailTitle), not "连接详情".
+            .navigationTitle(ConnectionsView.detailTitle(liveConnection))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // v0.2.192 (C-12, upstream
+                // tracker_selection.dart:53-62): the ⋯ menu is a
+                // bare icon in the sheet's top bar.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        detailMenuItems(liveConnection)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Color(.label))
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("更多操作")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }

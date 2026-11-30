@@ -68,6 +68,18 @@ struct ConfigEditorView: View {
     @State private var findText = ""
     @State private var replaceText = ""
     @State private var findIndex = 0
+    /// v0.2.192 (C-35, upstream editor.dart:397-440 + enum.dart:
+    /// 419-422): the editor's font size (标准 16 / 大 18 /
+    /// 特大 20) and line wrap, persisted in UserDefaults like
+    /// the other editor prefs. Upstream stores both in the app
+    /// settings (editorFontSize / editorLineWrap, config.dart:
+    /// 301-302); the FlClash backup key is "editorFontSize".
+    @AppStorage("ConcordiOS.editorFontSize") private var fontSizeRaw = "standard"
+    @AppStorage("ConcordiOS.editorLineWrap") private var lineWrap = true
+
+    private var editorFontSize: EditorFontSize {
+        EditorFontSize(rawValue: fontSizeRaw) ?? .standard
+    }
     /// Editable title (FlClash editor.dart:99-101,185 titleEditable):
     /// the profile name, edited here and saved with the file.
     @State private var editorTitle = ""
@@ -96,7 +108,7 @@ struct ConfigEditorView: View {
                 if showFind {
                     findBar
                 }
-                YamlEditorView(text: $text, selectedRange: $selectedRange, controller: yamlController)
+                YamlEditorView(text: $text, selectedRange: $selectedRange, controller: yamlController, fontSize: editorFontSize.value, lineWrap: lineWrap)
                     .onChange(of: text) { _, _ in saveDraft() }
                 if !completionSuggestions.isEmpty {
                     completionRow
@@ -158,6 +170,24 @@ struct ConfigEditorView: View {
                         Label("重做", systemImage: "arrow.uturn.forward")
                     }
                     .disabled(!yamlController.canRedo)
+                    // v0.2.192 (C-35, upstream editor.dart:397-440):
+                    // font-size submenu + line-wrap toggle.
+                    Menu("字体大小") {
+                        ForEach(EditorFontSize.allCases, id: \.self) { size in
+                            Button {
+                                fontSizeRaw = size.rawValue
+                            } label: {
+                                HStack {
+                                    Text(size.label)
+                                    Spacer()
+                                    if editorFontSize == size {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Toggle("自动换行", isOn: $lineWrap)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 16))
@@ -658,12 +688,38 @@ enum YamlClashKeys {
     ]
 }
 
+/// Editor font sizes (v0.2.192, C-35 — upstream
+/// EditorFontSize, enum.dart:419-422: standard 16 / large 18 /
+/// extraLarge 20). The labels are upstream l10n (标准 / 大 /
+/// 特大， editor.dart:415-417).
+enum EditorFontSize: String, CaseIterable {
+    case standard
+    case large
+    case extraLarge
+
+    var value: CGFloat {
+        switch self {
+        case .standard: return 16
+        case .large: return 18
+        case .extraLarge: return 20
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .standard: return "标准"
+        case .large: return "大"
+        case .extraLarge: return "特大"
+        }
+    }
+}
+
 enum YamlHighlighter {
-    static func highlighted(_ text: String) -> NSAttributedString {
+    static func highlighted(_ text: String, fontSize: CGFloat = 16) -> NSAttributedString {
         let result = NSMutableAttributedString(string: text)
         let nsText = text as NSString
         let full = NSRange(location: 0, length: nsText.length)
-        let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         result.addAttribute(.font, value: font, range: full)
         result.addAttribute(.foregroundColor, value: UIColor.label, range: full)
         guard nsText.length > 0 else { return result }
@@ -759,6 +815,10 @@ struct YamlEditorView: UIViewRepresentable {
     @Binding var text: String
     @Binding var selectedRange: NSRange
     var controller: YamlEditorController
+    /// v0.2.192 (C-35): the font size (pt) and line wrap from the
+    /// ⋯ menu. Defaults are upstream's (standard 16, wrap on).
+    var fontSize: CGFloat = 16
+    var lineWrap: Bool = true
     /// Theme changes re-invoke updateUIView so the editor background
     /// follows the page background (upstream editor.dart: the editor
     /// sits on colorScheme.surface, one surface for the whole page).
@@ -769,9 +829,21 @@ struct YamlEditorView: UIViewRepresentable {
         Coordinator(self)
     }
 
+    /// Applies line wrap to a text view (v0.2.192, C-35): wrapping
+    /// on = the container tracks the view's width; wrapping off =
+    /// the container is effectively unbounded in width, so long
+    /// lines extend past the edge and the view scrolls
+    /// horizontally instead of wrapping.
+    private static func applyWrap(_ textView: UITextView, lineWrap: Bool) {
+        textView.textContainer.widthTracksTextView = lineWrap
+        if !lineWrap {
+            textView.textContainer.size = CGSize(width: .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        }
+    }
+
     func makeUIView(context: Context) -> UITextView {
         let textView = UITextView()
-        textView.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+        textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
         textView.autocorrectionType = .no
         textView.autocapitalizationType = .none
         textView.smartQuotesType = .no
@@ -786,8 +858,11 @@ struct YamlEditorView: UIViewRepresentable {
         // are not hidden behind it on pushed pages.
         textView.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8 + ConcordTheme.pushedPageClearance, right: 8)
         textView.delegate = context.coordinator
-        textView.attributedText = YamlHighlighter.highlighted(text)
+        textView.attributedText = YamlHighlighter.highlighted(text, fontSize: fontSize)
         context.coordinator.lastAppliedText = text
+        context.coordinator.lastFontSize = fontSize
+        context.coordinator.lastLineWrap = lineWrap
+        Self.applyWrap(textView, lineWrap: lineWrap)
         controller.insertHandler = { [weak textView] range, replacement in
             guard let textView else { return }
             context.coordinator.replace(range: range, with: replacement, in: textView)
@@ -816,11 +891,23 @@ struct YamlEditorView: UIViewRepresentable {
         // Theme switch (accent / light-dark): re-apply the page
         // background so the editor keeps blending with the page.
         textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        // v0.2.192 (C-35): a font-size / wrap change re-highlights
+        // at the new size and re-applies the wrap mode.
+        if context.coordinator.lastFontSize != fontSize || context.coordinator.lastLineWrap != lineWrap {
+            context.coordinator.lastFontSize = fontSize
+            context.coordinator.lastLineWrap = lineWrap
+            textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+            Self.applyWrap(textView, lineWrap: lineWrap)
+            let caret = textView.selectedRange
+            textView.attributedText = YamlHighlighter.highlighted(text, fontSize: fontSize)
+            textView.selectedRange = caret
+            context.coordinator.lastAppliedText = text
+        }
         // External change (load / discard / draft restore): the
         // binding moved without a user edit, so re-highlight.
         if context.coordinator.lastAppliedText != text {
             let caret = textView.selectedRange
-            textView.attributedText = YamlHighlighter.highlighted(text)
+            textView.attributedText = YamlHighlighter.highlighted(text, fontSize: fontSize)
             textView.selectedRange = caret
             context.coordinator.lastAppliedText = text
         }
@@ -829,6 +916,10 @@ struct YamlEditorView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: YamlEditorView
         var lastAppliedText = ""
+        /// v0.2.192 (C-35): the font size / wrap last applied, so
+        /// updateUIView only re-highlights when they change.
+        var lastFontSize: CGFloat = 16
+        var lastLineWrap = true
         private var isApplying = false
 
         init(_ parent: YamlEditorView) {
@@ -861,7 +952,7 @@ struct YamlEditorView: UIViewRepresentable {
         private func rehighlight(_ textView: UITextView) {
             let caret = textView.selectedRange
             isApplying = true
-            textView.attributedText = YamlHighlighter.highlighted(textView.text ?? "")
+            textView.attributedText = YamlHighlighter.highlighted(textView.text ?? "", fontSize: parent.fontSize)
             textView.selectedRange = caret
             isApplying = false
         }
@@ -874,7 +965,7 @@ struct YamlEditorView: UIViewRepresentable {
             isApplying = true
             parent.text = newText
             lastAppliedText = newText
-            textView.attributedText = YamlHighlighter.highlighted(newText)
+            textView.attributedText = YamlHighlighter.highlighted(newText, fontSize: parent.fontSize)
             let newCaret = NSRange(location: range.location + (replacement as NSString).length, length: 0)
             textView.selectedRange = newCaret
             parent.selectedRange = newCaret

@@ -56,17 +56,6 @@ struct EditProfileView: View {
 
     private var isURLProfile: Bool { profile.kind == .url }
 
-    /// Unsaved changes (FlClash edit.dart PopGuard): edited fields
-    /// or a staged file.
-    private var isDirty: Bool {
-        name != profile.name
-            || urlString != (profile.urlString ?? "")
-            || ageSecretKey != (profile.ageSecretKey ?? "")
-            || autoUpdate != profile.autoUpdate
-            || (autoUpdate && intervalText != (profile.autoUpdateIntervalMinutes.map(String.init) ?? "1440"))
-            || pendingFileData != nil
-    }
-
     // MARK: Field-level validity (FlClash edit.dart:420-424:
     // ErrorBanner + per-field invalid flags)
     private var isNameInvalid: Bool {
@@ -246,7 +235,11 @@ struct EditProfileView: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 UpstreamBackButton {
-                    if isDirty {
+                    // v0.2.192 (C-37, upstream edit.dart:336-352
+                    // PopGuard): the back guard fires ONLY when a
+                    // file is staged — edited fields alone do not
+                    // ask (upstream's PopGuard watches _fileData).
+                    if pendingFileData != nil {
                         showDiscardAlert = true
                     } else {
                         dismiss()
@@ -273,29 +266,29 @@ struct EditProfileView: View {
         }
         // FlClash edit.dart:290-300: replacing the file while
         // auto-update is on asks whether to turn auto-update off.
-        .alert("手动替换了配置文件", isPresented: $showAutoUpdatePrompt) {
-            Button("关闭自动更新并保存") {
+        // v0.2.192 (C-38, upstream edit.dart:147-155): a confirm
+        // dialog — confirm turns auto-update OFF, cancel keeps
+        // everything as-is (no "keep auto-update and save" option).
+        .alert("提示", isPresented: $showAutoUpdatePrompt) {
+            Button("确认") {
                 Task { await saveConfirmed(turnOffAutoUpdate: true) }
-            }
-            Button("保持自动更新并保存") {
-                Task { await saveConfirmed(turnOffAutoUpdate: false) }
             }
             Button("取消", role: .cancel) {}
         } message: {
             Text("这个订阅开了自动更新，下次自动更新会把你手动换的文件覆盖掉。是否关闭自动更新？")
         }
         // FlClash edit.dart:336-352 PopGuard: backing out with a
-        // staged file asks first.
-        .alert("有未保存的修改", isPresented: $showDiscardAlert) {
-            Button("保存并返回") {
+        // staged file asks first. v0.2.192 (C-37): two buttons —
+        // 确认保存 / 取消返回.
+        .alert("提示", isPresented: $showDiscardAlert) {
+            Button("确认保存") {
                 Task { await save() }
             }
-            Button("放弃修改", role: .destructive) {
+            Button("取消返回", role: .cancel) {
                 dismiss()
             }
-            Button("继续编辑", role: .cancel) {}
         } message: {
-            Text("返回会丢弃还没保存的修改和已选择的文件。")
+            Text("已暂存了新配置文件，返回前是否保存？")
         }
         .task {
             fileInfo = profileStore.profileFileInfo(profile)

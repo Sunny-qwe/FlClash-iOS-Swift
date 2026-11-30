@@ -77,6 +77,17 @@ struct CustomProxiesView: View {
     /// Docked search (v0.2.165, B): this page had no search at
     /// all — the pill filters both node lists by name.
     @State private var searchText = ""
+    /// v0.2.192 (C-64, upstream custom_proxies.dart:471-486):
+    /// multi-select mode — row taps toggle, the top bar shows
+    /// delete + select-all, leaving the page clears the selection.
+    @State private var selectedProxyIDs: Set<String> = []
+    @State private var showDeleteSelectedConfirm = false
+    /// v0.2.192 (C-63): the quick-edit sheet's text (one share
+    /// link per line) and its presentation state.
+    @State private var showQuickEdit = false
+    @State private var quickEditText = ""
+
+    private var isSelecting: Bool { !selectedProxyIDs.isEmpty }
 
     /// The custom proxies matching the search, by name.
     private var visibleProxies: [CustomProxy] {
@@ -124,10 +135,24 @@ struct CustomProxiesView: View {
                 }
                 ForEach(visibleProxies) { proxy in
                     Button {
-                        importWarnings = []
-                        editing = proxy
+                        if isSelecting {
+                            // v0.2.192 (C-64): in multi-select mode
+                            // a row tap toggles the row.
+                            if selectedProxyIDs.contains(proxy.id) {
+                                selectedProxyIDs.remove(proxy.id)
+                            } else {
+                                selectedProxyIDs.insert(proxy.id)
+                            }
+                        } else {
+                            importWarnings = []
+                            editing = proxy
+                        }
                     } label: {
                         HStack {
+                            if isSelecting {
+                                Image(systemName: selectedProxyIDs.contains(proxy.id) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(selectedProxyIDs.contains(proxy.id) ? ConcordTheme.accent : .secondary)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(proxy.name)
                                 // Upstream _NodeItem (custom_proxies.dart):
@@ -249,30 +274,77 @@ struct CustomProxiesView: View {
         .scrollContentBackground(.hidden)
         .background(ConcordTheme.pageBackground)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加") {
-                    Button {
-                        importWarnings = []
-                        editing = CustomProxy()
-                    } label: {
-                        Label("添加代理", systemImage: "plus")
+            // v0.2.192 (C-64, upstream custom_proxies.dart:471-486):
+            // in multi-select mode the top bar is delete + select-all;
+            // otherwise it is the ⊕ menu (C-63).
+            if isSelecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showDeleteSelectedConfirm = true } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.red)
+                            .frame(width: 44, height: 44)
+                            .accessibilityLabel("删除所选")
                     }
-                    Button {
-                        showOpenVPNImportSheet = true
-                    } label: {
-                        Label("导入 OpenVPN 链接", systemImage: "link")
+                    .buttonStyle(.plain)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamBarButton(systemName: "checkmark.square", label: "全选") {
+                        let visible = Set(visibleProxies.map { $0.id })
+                        selectedProxyIDs = selectedProxyIDs.isSuperset(of: visible) ? selectedProxyIDs.subtracting(visible) : selectedProxyIDs.union(visible)
                     }
-                    Button {
-                        FileImportPresenter.shared.present { url in
-                            handleOvpnPickedFile(.success([url]))
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加") {
+                        Button {
+                            importWarnings = []
+                            editing = CustomProxy()
+                        } label: {
+                            Label("添加代理", systemImage: "plus")
                         }
-                    } label: {
-                        Label("导入 .ovpn 文件", systemImage: "doc.badge.plus")
+                        // v0.2.192 (C-63, upstream
+                        // custom_proxies.dart:289-333 _handleQuickEdit):
+                        // batch share-link text edit.
+                        Button {
+                            Task { await openQuickEdit() }
+                        } label: {
+                            Label("快速编辑", systemImage: "square.and.pencil")
+                        }
+                        Button {
+                            showOpenVPNImportSheet = true
+                        } label: {
+                            Label("导入 OpenVPN 链接", systemImage: "link")
+                        }
+                        Button {
+                            FileImportPresenter.shared.present { url in
+                                handleOvpnPickedFile(.success([url]))
+                            }
+                        } label: {
+                            Label("导入 .ovpn 文件", systemImage: "doc.badge.plus")
+                        }
                     }
                 }
             }
         }
         .upstreamNavBar(title: "代理")
+        .onDisappear { selectedProxyIDs.removeAll() }
+        .alert("删除所选的 \(selectedProxyIDs.count) 个代理？", isPresented: $showDeleteSelectedConfirm) {
+            Button("删除", role: .destructive) {
+                let ids = selectedProxyIDs
+                store.proxies.removeAll { ids.contains($0.id) }
+                store.save()
+                selectedProxyIDs.removeAll()
+                Task { await bakeIntoProfile() }
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .sheet(isPresented: $showQuickEdit) {
+            ProxyQuickEditSheetView(text: quickEditText) { edited in
+                await applyQuickEdit(edited)
+            }
+            .formSheetChrome()
+        }
         .sheet(item: $editing) { proxy in
             CustomProxyFormView(proxy: proxy, isNew: !store.proxies.contains(where: { $0.id == proxy.id }), importWarnings: importWarnings) { saved in
                 // The form only dismisses when this returns true:
@@ -442,6 +514,287 @@ struct CustomProxiesView: View {
         } catch {
             message = "生成分享链接失败：\(error.localizedDescription)"
         }
+    }
+
+    /// Opens the quick editor (v0.2.192, C-63): encodes the current
+    /// custom proxies as share links (same routing as
+    /// copyShareLinks) and opens them as editable text, one link
+    /// per line.
+    private func openQuickEdit() async {
+        guard !store.proxies.isEmpty else {
+            message = "没有可编辑的代理"
+            return
+        }
+        do {
+            let links: [String]
+            if TunnelManager.shared.isRunning || client.mode == .sample {
+                links = try await client.convertEncodeLinks(proxies: store.proxies.map { proxyJSONValue($0) })
+            } else {
+                try await AppCore.shared.ensureStarted()
+                links = try await AppCore.shared.convertEncodeLinks(proxies: store.proxies.map { proxyJSONValue($0) })
+            }
+            guard !links.isEmpty else {
+                message = "没有可分享的链接（核心未返回任何链接）"
+                return
+            }
+            quickEditText = links.joined(separator: "\n")
+            showQuickEdit = true
+        } catch {
+            message = "生成分享链接失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// Applies quick-edited share links (v0.2.192, C-63 —
+    /// upstream _handleQuickEdit + ShareLinkEdit): decodes the
+    /// lines, validates them against the core, and replaces the
+    /// custom proxies. Returns an error message to show in the
+    /// sheet, or nil on success (the sheet then dismisses). A
+    /// node whose name matches a current proxy keeps that
+    /// proxy's id, so group references to it survive the edit
+    /// (upstream ShareLinkEdit keeps ids the same way).
+    private func applyQuickEdit(_ text: String) async -> String? {
+        let lines = text.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return "请先粘贴至少一行分享链接" }
+        // Decoding runs in the tunnel core (ProfileStore.decodeLinks
+        // guards the same way); there is no AppCore decode path.
+        if client.mode == .live, !TunnelManager.shared.isRunning {
+            return "需先启动 VPN：链接解析由扩展内的核心执行"
+        }
+        let results: [[JSONValue]]
+        do {
+            results = try await client.convertDecodeLinks(lines: lines)
+        } catch {
+            return "解析链接失败：\(error.localizedDescription)"
+        }
+        for (index, decoded) in results.enumerated() where decoded.isEmpty {
+            return "第 \(index + 1) 行不是有效的分享链接"
+        }
+        let definitions = results.flatMap { $0 }
+        do {
+            let issues = try await profileStore.client.validateProxies(proxies: definitions)
+            if let first = issues.first {
+                return "节点校验未通过：\(first.message)"
+            }
+        } catch {
+            return "校验失败（核心未连接）：\(error.localizedDescription)"
+        }
+        var existingIDs: [String: String] = [:]
+        for proxy in store.proxies where existingIDs[proxy.name] == nil {
+            existingIDs[proxy.name] = proxy.id
+        }
+        var converted: [CustomProxy] = []
+        var rawDefinitions: [JSONValue] = []
+        var seenNames = Set<String>()
+        for definition in definitions {
+            guard let name = definition.objectValue?["name"]?.stringValue, !name.isEmpty else {
+                return "有节点缺少名称，请检查链接"
+            }
+            guard seenNames.insert(name).inserted else {
+                return "存在同名节点「\(name)」，请改名后重试"
+            }
+            if let proxy = Self.proxyFromDefinition(definition, id: existingIDs[name] ?? UUID().uuidString) {
+                converted.append(proxy)
+            } else {
+                // Keys the form cannot express: keep the definition
+                // verbatim on the raw track (the FlClash backup
+                // import's formKeys gate, same rule) instead of
+                // dropping it.
+                rawDefinitions.append(definition)
+            }
+        }
+        store.proxies = converted
+        for definition in rawDefinitions {
+            let name = definition.objectValue?["name"]?.stringValue ?? ""
+            store.rawProxies.removeAll { $0.objectValue?["name"]?.stringValue == name }
+            store.rawProxies.append(definition)
+        }
+        store.save()
+        await bakeIntoProfile()
+        if !rawDefinitions.isEmpty {
+            message = "已应用；\(rawDefinitions.count) 个节点含表单无法表达的字段，已原样保留在「本地添加的节点」里。"
+        }
+        return nil
+    }
+
+    /// The keys the node form can express (v0.2.192, C-63) — the
+    /// FlClash backup import's formKeys gate, same set: a decoded
+    /// definition carrying only these keys maps to a form proxy,
+    /// anything else stays verbatim on the raw track.
+    private static let quickEditFormKeys: Set<String> = [
+        "name", "type", "server", "port", "password", "username",
+        "ports", "port-range", "uuid", "cipher", "tls", "servername",
+        "sni", "network", "udp", "proto", "ca", "cert", "key",
+        "tls-auth", "tls-crypt", "tls-crypt-v2", "key-direction",
+        "data-ciphers", "data-ciphers-fallback", "auth", "comp-lzo",
+        "ping", "ping-restart", "tran-window", "handshake-timeout",
+        "mtu", "remote-dns-resolve", "dns", "dialer-proxy", "tfo",
+        "mptcp", "interface-name", "routing-mark", "ip-version",
+        "alterId", "flow", "encryption", "token", "obfs",
+        "obfs-password", "up", "down", "hop-interval", "auth-str",
+        "obfs-protocol", "protocol", "plugin", "plugin-opts",
+        "udp-over-tcp", "client-fingerprint", "skip-cert-verify",
+        "headers", "alpn", "fingerprint", "certificate",
+        "private-key", "name-cert-verify", "reality-opts", "ws-opts",
+        "grpc-opts", "h2-opts", "http-opts", "xhttp-opts",
+        "obfs-param", "protocol-param", "psk", "version", "reuse",
+        "obfs-opts", "transport", "multiplexing", "handshake-mode",
+        "traffic-pattern", "private-key-passphrase", "host-key",
+        "host-key-algorithms", "ip", "ipv6", "allowed-ips",
+        "persistent-keepalive", "refresh-server-ip-interval",
+        "quic-versions", "udp-over-stream", "congestion-controller",
+        "client-metadata", "disable-reuse",
+    ]
+
+    /// A decoded share-link definition back to a form proxy
+    /// (v0.2.192, C-63). Mirrors the FlClash backup import's
+    /// definition → CustomProxy mapping (FlClashBackup.swift)
+    /// field for field; returns nil when the definition carries
+    /// a key outside quickEditFormKeys.
+    private static func proxyFromDefinition(_ definition: JSONValue, id: String) -> CustomProxy? {
+        guard let dict = FlClashJSON.any(definition) as? [String: Any],
+              Set(dict.keys).isSubset(of: quickEditFormKeys) else { return nil }
+        let proxyType = FlClashJSON.string(dict["type"]) ?? "ss"
+        let isHy2 = proxyType == "hysteria2"
+        let isHy1 = proxyType == "hysteria"
+        let isSsr = proxyType == "ssr"
+        let tlsTypes: Set<String> = ["vmess", "vless", "trojan", "hysteria2", "tuic", "hysteria", "anytls"]
+        let wsOpts = FlClashJSON.dict(dict["ws-opts"]) ?? [:]
+        let wsHeaders = FlClashJSON.stringMap(wsOpts["headers"])
+        let grpcOpts = FlClashJSON.dict(dict["grpc-opts"]) ?? [:]
+        let h2Opts = FlClashJSON.dict(dict["h2-opts"]) ?? [:]
+        let httpOpts = FlClashJSON.dict(dict["http-opts"]) ?? [:]
+        let xhttpOpts = FlClashJSON.dict(dict["xhttp-opts"]) ?? [:]
+        let pluginOpts = FlClashJSON.dict(dict["plugin-opts"]) ?? [:]
+        let snellObfsOpts = FlClashJSON.dict(dict["obfs-opts"]) ?? [:]
+        let realityOpts = FlClashJSON.dict(dict["reality-opts"]) ?? [:]
+        let httpHeaders = FlClashJSON.stringMap(dict["headers"])
+            .map { "\($0.key): \($0.value)" }.sorted().joined(separator: "\n")
+        return CustomProxy(
+            id: id,
+            name: FlClashJSON.string(dict["name"]) ?? "",
+            type: proxyType,
+            server: FlClashJSON.string(dict["server"]) ?? "",
+            port: FlClashJSON.int(dict["port"]) ?? 0,
+            password: FlClashJSON.string(dict["password"]) ?? "",
+            username: proxyType == "openvpn" ? "" : (FlClashJSON.string(dict["username"]) ?? ""),
+            ports: FlClashJSON.string(dict["ports"]) ?? FlClashJSON.string(dict["port-range"]) ?? "",
+            uuid: FlClashJSON.string(dict["uuid"]) ?? "",
+            cipher: FlClashJSON.string(dict["cipher"]) ?? "",
+            tls: FlClashJSON.bool(dict["tls"]) ?? false,
+            sni: FlClashJSON.string(dict["servername"]) ?? FlClashJSON.string(dict["sni"]) ?? "",
+            network: FlClashJSON.string(dict["network"]) ?? "",
+            udp: FlClashJSON.bool(dict["udp"]) ?? false,
+            ovpnProto: ["tcp", "tcp-client", "tcp4", "tcp4-client"].contains((FlClashJSON.string(dict["proto"]) ?? "").lowercased()) ? "tcp" : "udp",
+            ovpnCa: FlClashJSON.string(dict["ca"]) ?? "",
+            ovpnCert: FlClashJSON.string(dict["cert"]) ?? "",
+            ovpnKey: FlClashJSON.string(dict["key"]) ?? "",
+            ovpnTlsAuth: FlClashJSON.string(dict["tls-auth"]) ?? "",
+            ovpnTlsCrypt: FlClashJSON.string(dict["tls-crypt"]) ?? "",
+            ovpnTlsCryptV2: FlClashJSON.string(dict["tls-crypt-v2"]) ?? "",
+            ovpnKeyDirection: FlClashJSON.string(dict["key-direction"]) ?? "",
+            ovpnUsername: proxyType == "openvpn" ? (FlClashJSON.string(dict["username"]) ?? "") : "",
+            ovpnDataCiphers: FlClashJSON.stringList(dict["data-ciphers"]).joined(separator: ", "),
+            ovpnDataCiphersFallback: FlClashJSON.string(dict["data-ciphers-fallback"]) ?? "",
+            ovpnAuth: FlClashJSON.string(dict["auth"]) ?? "",
+            ovpnCompLzo: FlClashJSON.bool(dict["comp-lzo"]) ?? ["yes", "adaptive", "true", "1"].contains((FlClashJSON.string(dict["comp-lzo"]) ?? "").lowercased()),
+            ovpnPing: FlClashJSON.int(dict["ping"]) ?? 0,
+            ovpnPingRestart: FlClashJSON.int(dict["ping-restart"]) ?? 0,
+            ovpnTranWindow: FlClashJSON.int(dict["tran-window"]) ?? 0,
+            ovpnHandshakeTimeout: FlClashJSON.int(dict["handshake-timeout"]) ?? 0,
+            ovpnMtu: FlClashJSON.int(dict["mtu"]) ?? 0,
+            ovpnRemoteDnsResolve: FlClashJSON.bool(dict["remote-dns-resolve"]) ?? false,
+            ovpnDns: FlClashJSON.stringList(dict["dns"]).joined(separator: ", "),
+            dialerProxy: FlClashJSON.string(dict["dialer-proxy"]) ?? "",
+            tfo: FlClashJSON.bool(dict["tfo"]) ?? false,
+            mptcp: FlClashJSON.bool(dict["mptcp"]) ?? false,
+            interfaceName: FlClashJSON.string(dict["interface-name"]) ?? "",
+            routingMark: FlClashJSON.int(dict["routing-mark"]),
+            ipVersion: FlClashJSON.string(dict["ip-version"]) ?? "",
+            alterId: FlClashJSON.int(dict["alterId"]),
+            flow: FlClashJSON.string(dict["flow"]) ?? "",
+            encryption: FlClashJSON.string(dict["encryption"]) ?? "",
+            token: FlClashJSON.string(dict["token"]) ?? "",
+            hyObfs: isHy2 ? (FlClashJSON.string(dict["obfs"]) ?? "") : "",
+            hyObfsPassword: FlClashJSON.string(dict["obfs-password"]) ?? "",
+            hyUp: isHy2 ? (FlClashJSON.string(dict["up"]) ?? "") : "",
+            hyDown: isHy2 ? (FlClashJSON.string(dict["down"]) ?? "") : "",
+            hyHopInterval: isHy2 ? (FlClashJSON.string(dict["hop-interval"]) ?? "") : "",
+            hysteriaUp: isHy1 ? (FlClashJSON.string(dict["up"]) ?? "") : "",
+            hysteriaDown: isHy1 ? (FlClashJSON.string(dict["down"]) ?? "") : "",
+            hysteriaAuth: isHy1 ? (FlClashJSON.string(dict["auth"]) ?? "") : "",
+            hysteriaAuthStr: FlClashJSON.string(dict["auth-str"]) ?? "",
+            hysteriaObfs: isHy1 ? (FlClashJSON.string(dict["obfs"]) ?? "") : "",
+            hysteriaObfsProtocol: FlClashJSON.string(dict["obfs-protocol"]) ?? "",
+            hysteriaProtocol: isHy1 ? (FlClashJSON.string(dict["protocol"]) ?? "") : "",
+            hysteriaHopInterval: isHy1 ? FlClashJSON.int(dict["hop-interval"]) : nil,
+            plugin: FlClashJSON.string(dict["plugin"]) ?? "",
+            pluginMode: FlClashJSON.string(pluginOpts["mode"]) ?? "",
+            pluginHost: FlClashJSON.string(pluginOpts["host"]) ?? "",
+            pluginPath: FlClashJSON.string(pluginOpts["path"]) ?? "",
+            pluginTls: FlClashJSON.bool(pluginOpts["tls"]) ?? false,
+            udpOverTcp: FlClashJSON.bool(dict["udp-over-tcp"]) ?? false,
+            ssClientFingerprint: proxyType == "ss" ? (FlClashJSON.string(dict["client-fingerprint"]) ?? "") : "",
+            tlsEnabled: (proxyType == "socks5" || proxyType == "http") ? (FlClashJSON.bool(dict["tls"]) ?? false) : false,
+            skipCertVerify: FlClashJSON.bool(dict["skip-cert-verify"]) ?? false,
+            httpHeaders: proxyType == "http" ? httpHeaders : "",
+            alpn: FlClashJSON.stringList(dict["alpn"]),
+            fingerprint: FlClashJSON.string(dict["fingerprint"]) ?? "",
+            clientFingerprint: (tlsTypes.contains(proxyType) || proxyType == "snell") ? (FlClashJSON.string(dict["client-fingerprint"]) ?? "") : "",
+            certificate: FlClashJSON.string(dict["certificate"]) ?? "",
+            privateKey: tlsTypes.contains(proxyType) || proxyType == "socks5" || proxyType == "http" ? (FlClashJSON.string(dict["private-key"]) ?? "") : "",
+            nameCertVerify: FlClashJSON.string(dict["name-cert-verify"]) ?? "",
+            realityPublicKey: FlClashJSON.string(realityOpts["public-key"]) ?? "",
+            realityShortId: FlClashJSON.string(realityOpts["short-id"]) ?? "",
+            realityMlkem: FlClashJSON.bool(realityOpts["support-x25519mlkem768"]) ?? false,
+            wsPath: FlClashJSON.string(wsOpts["path"]) ?? "",
+            wsHost: wsHeaders["Host"] ?? "",
+            wsMaxEarlyData: FlClashJSON.int(wsOpts["max-early-data"]),
+            wsEarlyDataHeaderName: FlClashJSON.string(wsOpts["early-data-header-name"]) ?? "",
+            httpMethod: FlClashJSON.string(httpOpts["method"]) ?? "",
+            httpPath: FlClashJSON.stringList(httpOpts["path"]),
+            h2Host: FlClashJSON.stringList(h2Opts["host"]),
+            h2Path: FlClashJSON.string(h2Opts["path"]) ?? "",
+            grpcServiceName: FlClashJSON.string(grpcOpts["grpc-service-name"]) ?? "",
+            xhttpPath: FlClashJSON.string(xhttpOpts["path"]) ?? "",
+            xhttpHost: FlClashJSON.string(xhttpOpts["host"]) ?? "",
+            ssrProtocol: isSsr ? (FlClashJSON.string(dict["protocol"]) ?? "") : "",
+            ssrObfs: isSsr ? (FlClashJSON.string(dict["obfs"]) ?? "") : "",
+            ssrProtocolParam: FlClashJSON.string(dict["protocol-param"]) ?? "",
+            ssrObfsParam: FlClashJSON.string(dict["obfs-param"]) ?? "",
+            snellPsk: FlClashJSON.string(dict["psk"]) ?? "",
+            snellVersion: FlClashJSON.int(dict["version"]),
+            snellReuse: FlClashJSON.bool(dict["reuse"]) ?? false,
+            snellObfsMode: FlClashJSON.string(snellObfsOpts["mode"]) ?? "",
+            snellObfsHost: FlClashJSON.string(snellObfsOpts["host"]) ?? "",
+            mieruTransport: FlClashJSON.string(dict["transport"]) ?? "",
+            mieruMultiplexing: FlClashJSON.string(dict["multiplexing"]) ?? "",
+            mieruHandshakeMode: FlClashJSON.string(dict["handshake-mode"]) ?? "",
+            mieruTrafficPattern: FlClashJSON.string(dict["traffic-pattern"]) ?? "",
+            sshPrivateKey: proxyType == "ssh" ? (FlClashJSON.string(dict["private-key"]) ?? "") : "",
+            sshPrivateKeyPassphrase: FlClashJSON.string(dict["private-key-passphrase"]) ?? "",
+            sshHostKey: FlClashJSON.stringList(dict["host-key"]),
+            sshHostKeyAlgorithms: FlClashJSON.stringList(dict["host-key-algorithms"]),
+            wgPrivateKey: proxyType == "wireguard" ? (FlClashJSON.string(dict["private-key"]) ?? "") : "",
+            wgPublicKey: FlClashJSON.string(dict["public-key"]) ?? "",
+            wgPreSharedKey: FlClashJSON.string(dict["pre-shared-key"]) ?? "",
+            wgIp: proxyType == "wireguard" ? (FlClashJSON.string(dict["ip"]) ?? "") : "",
+            wgIpv6: FlClashJSON.string(dict["ipv6"]) ?? "",
+            wgAllowedIps: FlClashJSON.stringList(dict["allowed-ips"]),
+            wgMtu: proxyType == "wireguard" ? FlClashJSON.int(dict["mtu"]) : nil,
+            wgDns: proxyType == "wireguard" ? FlClashJSON.stringList(dict["dns"]) : [],
+            wgPersistentKeepalive: FlClashJSON.int(dict["persistent-keepalive"]),
+            wgRefreshServerIpInterval: FlClashJSON.int(dict["refresh-server-ip-interval"]),
+            wgRemoteDnsResolve: proxyType == "wireguard" ? (FlClashJSON.bool(dict["remote-dns-resolve"]) ?? false) : false,
+            congestionController: FlClashJSON.string(dict["congestion-controller"]) ?? "",
+            sqQuicVersions: FlClashJSON.stringList(dict["quic-versions"]),
+            sqUp: proxyType == "shadowquic" ? (FlClashJSON.string(dict["up"]) ?? "") : "",
+            sqDown: proxyType == "shadowquic" ? (FlClashJSON.string(dict["down"]) ?? "") : "",
+            sqUdpOverStream: FlClashJSON.bool(dict["udp-over-stream"]) ?? false,
+            tuicIp: proxyType == "tuic" ? (FlClashJSON.string(dict["ip"]) ?? "") : "",
+            anytlsClientMetadata: FlClashJSON.string(dict["client-metadata"]) ?? "",
+            anytlsDisableReuse: FlClashJSON.bool(dict["disable-reuse"]) ?? false)
     }
 
     /// Write the current custom proxies into the active profile's
@@ -726,6 +1079,65 @@ struct CustomProxiesView: View {
             if !opts.isEmpty { dict["xhttp-opts"] = .object(opts) }
         default:
             break
+        }
+    }
+}
+
+/// Batch share-link text editor (v0.2.192, C-63 — upstream
+/// _handleQuickEdit / showQuickEdit, custom_proxies.dart:289-333):
+/// one link per line. Save decodes + validates + replaces the
+/// list; an error message keeps the sheet open so the text can
+/// be fixed instead of losing the edit.
+private struct ProxyQuickEditSheetView: View {
+    @State private var text: String
+    var onSave: (String) async -> String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var errorMessage: String?
+    @State private var isSaving = false
+
+    init(text: String, onSave: @escaping (String) async -> String?) {
+        _text = State(initialValue: text)
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 8) {
+                TextEditor(text: $text)
+                    .font(.system(.footnote, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+                Text("每行一条分享链接；删除一行即删除该节点，改名即新建节点。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(16)
+            .navigationTitle("快速编辑")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("保存") {
+                        Task {
+                            isSaving = true
+                            defer { isSaving = false }
+                            if let error = await onSave(text) {
+                                errorMessage = error
+                            } else {
+                                dismiss()
+                            }
+                        }
+                    }
+                    .disabled(isSaving)
+                }
+            }
         }
     }
 }

@@ -106,7 +106,9 @@ struct ExtendConfigView: View {
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("全局规则开关").font(.footnote.weight(.semibold))
+                                // v0.2.192 (C-61, upstream
+                                // l10n_zh.dart:1821): "编辑全局规则".
+                                Text("编辑全局规则").font(.footnote.weight(.semibold))
                                 Text("逐条启用 / 停用全局附加规则")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
@@ -232,37 +234,6 @@ struct ExtendConfigView: View {
                 }
             }
 
-            if hasUnappliedChanges || unappliedOnOpen {
-                Section {
-                    Button {
-                        Task { await applyNow() }
-                    } label: {
-                        HStack {
-                            if isApplying { ProgressView() }
-                            Text(settings.mode == .script ? "运行脚本并应用" : "立即应用")
-                        }
-                    }
-                    .disabled(isApplying || profile == nil)
-                    if let profile, !isTargetActive {
-                        Text("正在编辑「\(profile.name)」的扩展配置；立即应用只对当前已激活的订阅生效，切换到该订阅后才能立即应用。设置已保存。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    if profile == nil {
-                        Text("没有已激活的订阅：先导入并切换一个订阅。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    if unappliedOnOpen && !hasUnappliedChanges {
-                        Text("打开时发现已保存的扩展设置还没有应用到当前配置（上次可能没点「立即应用」）。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                } footer: {
-                    Text("应用后立即生效（VPN 运行时）或下次启动 VPN 时生效；标准模式的附加规则由扩展合并，不用改订阅文件。")
-                        .font(.footnote)
-                }
-            }
             if let message {
                 Section {
                     Text(message)
@@ -479,6 +450,14 @@ private struct GlobalRulesToggleView: View {
                     systemImage: "list.bullet",
                     description: Text("先在「附加规则」里添加全局规则")
                 )
+                // v0.2.192 (C-62, upstream
+                // added_rules.dart:540-551): the empty state has
+                // a "前往配置附加规则" action button.
+                NavigationLink {
+                    AddedRulesView().concordNavBarBackground()
+                } label: {
+                    Label("前往配置附加规则", systemImage: "list.bullet")
+                }
             } else {
                 Section("全局规则（\(allRules.count) 条）") {
                     ForEach(visibleRules, id: \.self) { rule in
@@ -515,7 +494,8 @@ private struct GlobalRulesToggleView: View {
         // v0.2.165 (B): 64 for the docked search pill (16 + 48).
         .contentMargins(.bottom, ConcordTheme.dockedSearchContentInset)
         .font(.footnote.weight(.semibold))
-        .navigationTitle("全局规则开关")
+        // v0.2.192 (C-61, upstream l10n_zh.dart:1857).
+        .navigationTitle("编辑全局规则")
         .navigationBarTitleDisplayMode(.inline)
         DockedSearchBar(text: $searchText, prompt: "搜索规则")
             .padding(.horizontal, 16)

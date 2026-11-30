@@ -10,9 +10,11 @@ import SwiftUI
 //   40-110): 风格/排序/布局/尺寸/图标样式 each open a SUBMENU with
 //   a checkmark on the current value, plus 隐藏超时代理 as a direct
 //   toggle row. No test-all and no refresh in the menu (FlClash
-//   has neither there). 滚动到已选 is a top-bar button in tab
-//   style (upstream iconActions, v0.2.123); re-tapping the
-//   active group pill scrolls to the selected node too. The page
+//   has neither there). 滚动到已选 is the ⋯ menu's first row in
+//   tab style — upstream folds the locate iconAction into the
+//   overflow menu (proxies.dart:91-99 + scaffold fold, v0.2.192
+//   P2/P3); re-tapping the active group pill scrolls to the
+//   selected node too. The page
 //   title is the 24pt pageTitle (FlClash
 //   scaffold: compactTitle is false on a tab page — only sheets and
 //   pushed pages use the 17pt headline), rendered as a leading
@@ -753,18 +755,13 @@ struct ProxiesView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         topBarPill
                     }
-                    // Upstream proxies.dart iconActions (v0.2.123):
-                    // in tab style the locate button sits in the
-                    // top bar next to the search/bolt pill — scroll
-                    // to the selected node of the current group.
-                    // It used to live as the ⋯ menu's first row
-                    // (MuYu video build); upstream has it here and
-                    // the menu has no such row, so it moves here.
-                    if styleStore.style == .tab {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            locateButton
-                        }
-                    }
+                    // v0.2.192 (P2): no locate button in the top
+                    // bar — upstream folds it into the ⋯ menu's
+                    // first row (proxies.dart:91-99 + scaffold
+                    // fold: only 1 action slot is left once the
+                    // search lead and the menu take theirs). The
+                    // old comment here claiming upstream puts it
+                    // in the top bar was wrong and is deleted.
                     ToolbarItem(placement: .topBarTrailing) {
                         moreButton
                     }
@@ -877,7 +874,9 @@ struct ProxiesView: View {
                                 .padding(.trailing, 18)
                                 .padding(.bottom, -1)
                             ProxiesMoreMenuView(
-                                isPresented: $showMoreMenu
+                                isPresented: $showMoreMenu,
+                                onScrollToSelected: { scrollToSelected(in: selectedGroup) },
+                                canScrollToSelected: selectedGroup?.selectedNodeName != nil
                             )
                             .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
                             .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
@@ -988,7 +987,7 @@ struct ProxiesView: View {
     /// ink measures ~19pt (58px @3x), so the SF glyphs use a 19pt
     /// font — and .imageScale(.medium), because the toolbar applies
     /// .large (1.25x), which blew the 24pt glyphs up to 30pt ink in
-    /// v0.2.27. barButtonGap = 8pt between the pill and the ⋯ circle;
+    /// v0.2.27. barButtonGap = 8pt between the pill and the ⋯ button;
     /// the fill is the raised surface (white in light mode) — NOT
     /// secondarySystemBackground, which is the same colour as the
     /// page and renders invisible. No dividers between the grouped
@@ -996,15 +995,12 @@ struct ProxiesView: View {
     /// ALL groups in list / card style (MuYu _delayTestAllGroups);
     /// the search is a magnifier button that presents the search
     /// field (a plain TextField while isSearching — see
-    /// searchField). Scroll-to-selected is a top-bar button in
-    /// tab style (upstream proxies.dart iconActions, v0.2.123 —
-    /// it used to be the ⋯ menu's first row, MuYu video build);
+    /// searchField). Scroll-to-selected is NOT a top-bar button:
+    /// upstream folds locate into the ⋯ menu's first row
+    /// (proxies.dart:91-99 + scaffold fold, v0.2.192 P2/P3);
     /// re-tapping the active group pill scrolls to the selected
     /// node too.
-    /// The pill and the ⋯ are TWO toolbar items, not one HStack:
-    /// with a single item SwiftUI anchors the ⋯ popover to the whole
-    /// 140pt bar, so its arrow pointed at the bolt (v0.2.28). The
-    /// ⋯ has its own item so the arrow points at the ⋯ circle.
+    /// the ⋯ has its own item so the arrow points at the ⋯ button.
     /// Declaration order is left-to-right for trailing items, so
     /// the pill is declared first and the ⋯ stays rightmost; the
     /// system spacing between trailing items is 8pt, matching
@@ -1115,6 +1111,8 @@ struct ProxiesView: View {
     /// hit-testing does not survive that container; an overlay
     /// inside the normal view hierarchy hit-tests normally.
     /// The overlay itself lives on the NavigationStack below.
+    /// v0.2.192 (P1): bare icon — upstream's ⋯ is a bare
+    /// IconButton (scaffold_actions.dart:112-133), no white circle.
     private var moreButton: some View {
         Button {
             // v0.2.123 discriminator, as on the search button
@@ -1130,7 +1128,6 @@ struct ProxiesView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("common.more".l10n)
-        .background(ConcordTheme.cardBackground, in: Circle())
     }
 
     /// The bolt: in tab style it tests the current group (FlClash
@@ -1159,24 +1156,6 @@ struct ProxiesView: View {
         .buttonStyle(.plain)
         .disabled(group == nil || testing)
         .accessibilityLabel("proxies.testSpeed".l10n)
-    }
-
-    /// The locate button (FlClash proxies.dart iconActions,
-    /// v0.2.123): tab style only, in the top bar next to the
-    /// search/bolt pill. Scrolls the current group's grid to its
-    /// selected node. Same 44pt circle as the ⋯ button; the
-    /// target glyph matches the per-header locate button below.
-    private var locateButton: some View {
-        Button { scrollToSelected(in: selectedGroup) } label: {
-            Image(systemName: "scope")
-                .font(.system(size: 19, weight: .semibold))
-                .imageScale(.medium)
-                .frame(width: 44, height: 44)
-        }
-        .buttonStyle(.plain)
-        .disabled(selectedGroup?.selectedNodeName == nil)
-        .accessibilityLabel("proxies.scrollToSelected".l10n)
-        .background(ConcordTheme.cardBackground, in: Circle())
     }
 
     // MARK: - ⋯ menu (FlClash PopupMenu, lib/views/proxies/proxies.dart)
@@ -1215,6 +1194,12 @@ struct ProxiesView: View {
     private struct ProxiesMoreMenuView: View {
         @EnvironmentObject private var styleStore: ProxyStyleStore
         @Binding var isPresented: Bool
+        /// v0.2.192 (P2/P3): the folded locate action — scrolls
+        /// the current tab-style group to its selected node.
+        /// Tab style only (upstream declares locate only for tab);
+        /// disabled when the group has no selected node.
+        let onScrollToSelected: () -> Void
+        let canScrollToSelected: Bool
 
         /// The section currently drilled into (v0.2.146 P-D2):
         /// rs.1's PopupMenu opens each section as a SUBMENU,
@@ -1251,9 +1236,33 @@ struct ProxiesView: View {
                         .padding(.vertical, 4)
                     submenuOptions(for: section)
                 } else {
-                    // Root: one row per section, each drilling into
-                    // its submenu (chevron.right); the hide-timeout
-                    // toggle stays a direct row, as in rs.1.
+                    // Root: the folded locate action first in tab
+                    // style (v0.2.192 P3: upstream proxies.dart
+                    // :91-99 + scaffold fold), then one row per
+                    // section, each drilling into its submenu
+                    // (chevron.right); the hide-timeout toggle
+                    // stays a direct row, as in rs.1.
+                    if styleStore.style == .tab {
+                        Button {
+                            isPresented = false
+                            onScrollToSelected()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "scope")
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .frame(width: 22)
+                                Text("proxies.scrollToSelected".l10n)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canScrollToSelected)
+                        Divider()
+                            .padding(.vertical, 4)
+                    }
                     menuSectionRow(
                         icon: Image(systemName: "list.bullet")
                             .font(.system(size: 19, weight: .semibold)),

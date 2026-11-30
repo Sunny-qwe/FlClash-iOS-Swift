@@ -360,18 +360,6 @@ struct CustomSubscriptionEditorView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Section {
-                TextField("订阅名称", text: Binding(
-                    get: { sub.name },
-                    set: { var copy = sub; copy.name = $0; draft = copy }
-                ))
-            } header: {
-                Text("自定义订阅")
-            } footer: {
-                Text("分组 / 提供方 / 规则保存在此自定义订阅中。")
-                    .font(.footnote)
-            }
-
             Section("代理组（\(sub.groups.count) 个）") {
                 ForEach(sub.groups) { group in
                     Button { editingGroup = group } label: {

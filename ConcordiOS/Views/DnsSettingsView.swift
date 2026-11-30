@@ -14,8 +14,8 @@ import SwiftUI
 // (restyled only) — each drives real core behaviour with no other
 // UI: 启用 DNS, Fake-IP toggle, 监听路由标记， IPv6 超时， 缓存上限，
 // Fake-IP 段/TTL, 解析策略， 备用懒查询， 代理节点解析策略，
-// 直连跟随解析策略， the whole Fallback过滤 section, 按订阅覆盖，
-// 保存并应用. The page stays a List: InlineProfileOverrideSection
+// 直连跟随解析策略， the whole Fallback过滤 section, 按订阅覆盖.
+// B-23: no save button — settings apply live (see applyDns). The page stays a List: InlineProfileOverrideSection
 // (OverrideView.swift, another agent's file) emits SwiftUI
 // Sections, which only render inside a List/Form — so the 24pt
 // UpstreamCardSection conversion is blocked here; the List uses
@@ -74,13 +74,17 @@ struct DnsSettingsView: View {
             .foregroundStyle(ConcordTheme.onSurfaceVariant)
     }
 
+    /// P2 (B-23): discrete controls apply live through
+    /// applyDnsSettings (save + configApply, idempotent); text
+    /// fields apply on submit / when the page disappears.
+    private func applyDns() {
+        Task { await settingsStore.applyDnsSettings() }
+    }
+
     var body: some View {
         List {
-            Section {
-                Text("DNS 设置写入共享 dns.json，扩展在 config.apply 时把它作为 overlay 合并进去。改动后点「保存并应用」，VPN 运行时立即生效，否则下次启动 VPN 时生效。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            // B-24: upstream dns.dart has no intro text at the top
+            // of the page.
             // FlClash dns.dart grouping: options first, then the
             // Fake-IP block, then the nameserver block. Option
             // order follows upstream (dns.dart:59-91): listen
@@ -92,6 +96,7 @@ struct DnsSettingsView: View {
                 TextField("监听地址，如 127.0.0.1:1053（留空为默认）", text: $settingsStore.dnsListen)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
+                    .onSubmit { applyDns() }
                 Stepper("监听路由标记：\(listenRoutingMark == 0 ? "默认" : "\(listenRoutingMark)")", value: $listenRoutingMark, in: 0...65535)
                     .onChange(of: listenRoutingMark) { _, _ in settingsStore.save() }
                 Text("监听路由标记（listen-routing-mark）：DNS 监听套接字用的路由标记，0 为默认。改动随 DNS 设置保存，下次启动 VPN 或重载配置后生效。")
@@ -125,13 +130,13 @@ struct DnsSettingsView: View {
                 }
                 .onChange(of: settingsStore.dnsEnhancedMode) { _, mode in
                     settingsStore.dnsFakeIpEnabled = (mode == "fake-ip")
-                    settingsStore.save()
+                    applyDns()
                 }
                 Toggle("Fake-IP", isOn: $settingsStore.dnsFakeIpEnabled)
                     .toggleStyle(UpstreamToggleStyle())
                     .onChange(of: settingsStore.dnsFakeIpEnabled) { _, value in
                         settingsStore.dnsEnhancedMode = value ? "fake-ip" : "normal"
-                        settingsStore.save()
+                        applyDns()
                     }
             }
             // Upstream Fake-IP block (dns.dart:59-91): the filter
@@ -147,9 +152,11 @@ struct DnsSettingsView: View {
                 TextField("Fake-IP 段，如 198.18.0.1/16", text: $settingsStore.dnsFakeIpRange)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
+                    .onSubmit { applyDns() }
                 TextField("Fake-IP 段（IPv6），如 2001:db8::/32", text: $settingsStore.dnsFakeIpRange6)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
+                    .onSubmit { applyDns() }
                 Stepper("Fake-IP TTL：\(settingsStore.dnsFakeIpTtl)", value: $settingsStore.dnsFakeIpTtl, in: 0...86400)
             }
             // FlClash dns.dart: the Nameserver section is one
@@ -167,6 +174,7 @@ struct DnsSettingsView: View {
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                     .keyboardType(.URL)
+                    .onSubmit { applyDns() }
                 StringListEditor(items: $settingsStore.dnsExtraNameservers, placeholder: "其它解析服务器，如 tls://1.1.1.1:853")
                 Text("主上游在上面；这里的会追加到 nameserver 列表里。")
                     .font(.footnote)
@@ -191,6 +199,7 @@ struct DnsSettingsView: View {
                 TextField("GeoIP 国家码，如 CN", text: $settingsStore.dnsFallbackFilterGeoipCode)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
+                    .onSubmit { applyDns() }
                 StringListEditor(items: $settingsStore.dnsFallbackFilterGeosite, placeholder: "GeoSite，如 gfw")
                 StringListEditor(items: $settingsStore.dnsFallbackFilterIpcidr, placeholder: "IP 段，如 1.2.3.0/24")
                 StringListEditor(items: $settingsStore.dnsFallbackFilterDomain, placeholder: "域名")
@@ -199,11 +208,10 @@ struct DnsSettingsView: View {
             // this page now (FlClash DnsView.profile), not behind a
             // link to the generic OverrideView.
             InlineProfileOverrideSection(section: .dns)
-            Section {
-                Button("保存并应用") {
-                    Task { await settingsStore.applyDnsSettings() }
-                }
-                if let message = settingsStore.dnsApplyMessage {
+            // B-23: no save button upstream (real-time apply); the
+            // apply message line is kept so failures stay visible.
+            if let message = settingsStore.dnsApplyMessage {
+                Section {
                     Text(message)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -217,5 +225,37 @@ struct DnsSettingsView: View {
         .scrollContentBackground(.hidden)
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "DNS")
+        // B-23: every discrete control (toggles, steppers, pickers,
+        // list editors) applies live. Text fields apply on submit
+        // (above) and once when leaving the page. The listen-routing
+        // mark stepper is excluded: it is @AppStorage-local and not
+        // yet wired into dns.json (see its comment), so applying
+        // would be a no-op for it.
+        .onChange(of: settingsStore.dnsEnabled) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsUseHosts) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsUseSystemHosts) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsIpv6) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsIpv6Timeout) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsRespectRules) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsPreferH3) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsCacheAlgorithm) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsCacheMaxSize) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsFakeIpFilter) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsFakeIpFilterMode) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsFakeIpTtl) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsDefaultNameserver) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsExtraNameservers) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsNameserverPolicy) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsFallback) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsFallbackLazyQuery) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsProxyServerNameserver) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsProxyServerNameserverPolicy) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsDirectNameserver) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsDirectNameserverFollowPolicy) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsFallbackFilterGeoip) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsFallbackFilterGeosite) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsFallbackFilterIpcidr) { _, _ in applyDns() }
+        .onChange(of: settingsStore.dnsFallbackFilterDomain) { _, _ in applyDns() }
+        .onDisappear { applyDns() }
     }
 }

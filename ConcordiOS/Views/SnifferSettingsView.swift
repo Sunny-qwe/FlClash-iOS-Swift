@@ -59,18 +59,32 @@ struct SnifferSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("嗅探设置写入共享 sniffer.json，扩展在 config.apply 时把它作为 overlay 合并进去。改动后点「保存并应用」，VPN 运行时立即生效，否则下次启动 VPN 时生效。")
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                // B-34: upstream sniffer.dart has no intro text at
+                // the top of the page.
                 UpstreamCardSection(header: "选项") {
                     Toggle("状态", isOn: $snifferStore.enable)
                         .toggleStyle(UpstreamToggleStyle())
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .frame(minHeight: 56)
+                    // B-04 follow-up: the master 流量嗅探 switch
+                    // left the General connection section (upstream
+                    // has no master toggle there), so its only
+                    // control now lives here, next to the page
+                    // switch it gates (effective enable = master
+                    // && 状态). Users who turned the master off
+                    // before this change would otherwise have no
+                    // way back — the saved value is preserved.
+                    UpstreamDivider(leading: 16)
+                    Toggle("流量嗅探总开关", isOn: $settingsStore.sniffing)
+                        .toggleStyle(UpstreamToggleStyle())
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 56)
+                        .onChange(of: settingsStore.sniffing) { _, _ in settingsStore.save() }
                     if !settingsStore.sniffing {
                         UpstreamDivider(leading: 16)
-                        Text("通用里的「流量嗅探」总开关是关着的，嗅探当前不会生效（这里的设置会保留）。")
+                        Text("总开关关着时嗅探不会生效（这里的设置会保留）。")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                             .padding(.horizontal, 16)
@@ -142,29 +156,21 @@ struct SnifferSettingsView: View {
                     SniffProtocolRow(title: "QUIC", config: $snifferStore.sniffQuic)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                    UpstreamDivider(leading: 16)
-                    Text("端口为空时按协议默认端口嗅探。覆盖目标地址选「跟随」时用上面总开关的值。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
                 }
                 // v0.2.141 (C12-c1): per-profile sniffer overrides live
                 // on this page now (FlClash SnifferView.profile), not
                 // behind a link to the generic OverrideView.
-                InlineProfileOverrideCard(section: .sniffer)
-                VStack(alignment: .leading, spacing: 8) {
-                    Button("保存并应用") {
-                        Task { await snifferStore.applySnifferSettings() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(ConcordTheme.accent)
-                    .frame(maxWidth: .infinity)
-                    if let message = snifferStore.applyMessage {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    }
+                // B-33 (sniffer.dart:66 quick-edit mixin +
+                // override.dart:560-580): the profile card gets the
+                // toolbar ⊕ add and ✎ quick-edit, like DNS/NTP.
+                InlineProfileOverrideCard(section: .sniffer, showToolbarAdd: true, showToolbarQuickEdit: true)
+                // B-31: no save button upstream (real-time apply);
+                // the apply message line is kept so failures stay
+                // visible.
+                if let message = snifferStore.applyMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
             }
             .padding(.horizontal, 16)
@@ -173,6 +179,25 @@ struct SnifferSettingsView: View {
         }
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "嗅探")
+        // B-31 (P2): every control applies live through
+        // applySnifferSettings (save + configApply, idempotent).
+        // SnifferStore already autosaves on change; the apply step
+        // is what the removed button used to trigger.
+        .onChange(of: snifferStore.enable) { _, _ in applySniffer() }
+        .onChange(of: snifferStore.overrideDest) { _, _ in applySniffer() }
+        .onChange(of: snifferStore.forceDnsMapping) { _, _ in applySniffer() }
+        .onChange(of: snifferStore.parsePureIp) { _, _ in applySniffer() }
+        .onChange(of: snifferStore.forceDomain) { _, _ in applySniffer() }
+        .onChange(of: snifferStore.skipDomain) { _, _ in applySniffer() }
+        .onChange(of: snifferStore.skipSrcAddress) { _, _ in applySniffer() }
+        .onChange(of: snifferStore.skipDstAddress) { _, _ in applySniffer() }
+        .onChange(of: snifferStore.sniffHttp) { _, _ in applySniffer() }
+        .onChange(of: snifferStore.sniffTls) { _, _ in applySniffer() }
+        .onChange(of: snifferStore.sniffQuic) { _, _ in applySniffer() }
+    }
+
+    private func applySniffer() {
+        Task { await snifferStore.applySnifferSettings() }
     }
 
     /// One list key inside the 选项 card: its label row, the
@@ -201,16 +226,18 @@ struct SnifferSettingsView: View {
     }
 }
 
-/// One sniffed protocol: its ports list plus the
-/// override-destination choice (inherit / on / off).
+/// One sniffed protocol: a navigation row (B-32,
+/// sniffer.dart:150-166, 230-282) — the ports list and the
+/// override-destination choice live on the pushed sub-page
+/// (SniffProtocolDetailView below), not inline.
 private struct SniffProtocolRow: View {
     let title: String
     @Binding var config: SniffProtocolConfig
-    @State private var newPort = ""
-    @State private var portError: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        NavigationLink {
+            SniffProtocolDetailView(title: title, config: $config)
+        } label: {
             HStack {
                 Text(title)
                     .font(.body)
@@ -219,57 +246,99 @@ private struct SniffProtocolRow: View {
                 Text(config.ports.isEmpty ? "默认" : "\(config.ports.count) 项")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                UpstreamChevron()
             }
-            Picker("覆盖目标地址", selection: Binding(
-                get: { config.overrideDest },
-                set: { config.overrideDest = $0 }
-            )) {
-                Text("跟随").tag(nil as Bool?)
-                Text("覆盖开").tag(true as Bool?)
-                Text("覆盖关").tag(false as Bool?)
-            }
-            .pickerStyle(.segmented)
-            ForEach(config.ports, id: \.self) { port in
-                HStack {
-                    Text(port)
-                        .font(.system(.body, design: .monospaced))
-                    Spacer()
-                    Button {
-                        config.ports.removeAll { $0 == port }
-                    } label: {
-                        Image(systemName: "minus.circle")
-                            .foregroundStyle(.red)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            HStack {
-                TextField("端口或范围，如 8080 或 8000-9000", text: $newPort)
-                    .keyboardType(.numbersAndPunctuation)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("添加") {
-                    let value = newPort.trimmingCharacters(in: .whitespaces)
-                    guard Self.isValidPortRange(value) else {
-                        portError = "格式不对，应为端口号或起止范围，如 8080 或 8000-9000"
-                        return
-                    }
-                    guard !config.ports.contains(value) else {
-                        portError = "这个端口已存在"
-                        return
-                    }
-                    portError = nil
-                    config.ports.append(value)
-                    newPort = ""
-                }
-                .disabled(newPort.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            if let portError {
-                Text(portError)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-            }
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         }
+        .buttonStyle(.plain)
+    }
+}
+
+/// One protocol's sub-page (sniffer.dart _SniffView): the ports
+/// list editor (ConfigListEditItem, ports + validatePortRange)
+/// and the override-destination three-way choice (跟随 / 启用 /
+/// 禁用). Edits flow through the Binding into SnifferStore, so
+/// the page-level live apply (B-31) picks them up.
+private struct SniffProtocolDetailView: View {
+    let title: String
+    @Binding var config: SniffProtocolConfig
+    @State private var newPort = ""
+    @State private var portError: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                UpstreamCardSection(header: "端口") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(config.ports, id: \.self) { port in
+                            HStack {
+                                Text(port)
+                                    .font(.system(.body, design: .monospaced))
+                                Spacer()
+                                Button {
+                                    config.ports.removeAll { $0 == port }
+                                } label: {
+                                    Image(systemName: "minus.circle")
+                                        .foregroundStyle(.red)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        HStack {
+                            TextField("端口或范围，如 8080 或 8000-9000", text: $newPort)
+                                .keyboardType(.numbersAndPunctuation)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            Button("添加") {
+                                let value = newPort.trimmingCharacters(in: .whitespaces)
+                                guard Self.isValidPortRange(value) else {
+                                    portError = "格式不对，应为端口号或起止范围，如 8080 或 8000-9000"
+                                    return
+                                }
+                                guard !config.ports.contains(value) else {
+                                    portError = "这个端口已存在"
+                                    return
+                                }
+                                portError = nil
+                                config.ports.append(value)
+                                newPort = ""
+                            }
+                            .disabled(newPort.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                        if let portError {
+                            Text(portError)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                }
+                UpstreamCardSection(header: "覆盖目标地址") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("覆盖目标地址", selection: Binding(
+                            get: { config.overrideDest },
+                            set: { config.overrideDest = $0 }
+                        )) {
+                            Text("跟随").tag(nil as Bool?)
+                            Text("覆盖开").tag(true as Bool?)
+                            Text("覆盖关").tag(false as Bool?)
+                        }
+                        .pickerStyle(.segmented)
+                        Text("端口为空时按协议默认端口嗅探。覆盖目标地址选「跟随」时用嗅探页总开关的值。")
+                            .font(.footnote)
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, ConcordTheme.pushedPageClearance)
+        }
+        .background(ConcordTheme.pageBackground)
+        .upstreamNavBar(title: title)
     }
 
     static func isValidPortRange(_ value: String) -> Bool {

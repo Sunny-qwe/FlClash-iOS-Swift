@@ -964,7 +964,9 @@ struct DashboardView: View {
             // FlClash pageTitle is 24pt semibold on a tab page
             // (scaffold.dart:780); the 18pt bold here was the
             // v0.2.50-era guess. Pushed pages keep 17pt inline.
-            Text("tab.dashboard".l10n)
+            // v0.2.192 (D2): upstream dashboard.dart:66-70 —
+            // the title becomes editDashboard while editing.
+            Text(isEditingDashboard ? "dashboard.edit.title".l10n : "tab.dashboard".l10n)
                 .font(.system(size: 24, weight: .bold))
             Spacer()
             // v0.2.86: upstream dashboard.dart statusActions —
@@ -987,44 +989,27 @@ struct DashboardView: View {
                     onCheckUpdate: { Task { await checkForUpdate() } }
                 )
             }
-            // v0.2.85: inline edit mode (upstream dashboard.dart
-            // `_editing`) — the pencil toggles editing on this
-            // page and becomes the check "done"; no sheet.
+            // v0.2.192 (D1): upstream dashboard.dart:88-103 —
+            // the edit pencil / done check is a single bare
+            // iconAction (AppBarActionButton = bare IconButton,
+            // scaffold.dart:404), not a 44pt white circle — and
+            // the running-state blue fill was our own invention.
+            // The pencil keeps its custom thick glyph; its band
+            // cutout now shows the page background, not a circle.
             Button { isEditingDashboard.toggle() } label: {
                 if isEditingDashboard {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(editButtonIconColor)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(.label))
                         .frame(width: 44, height: 44)
-                        .background(editButtonBackground, in: Circle())
-                        .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 2)
                 } else {
-                    ThickPencilIcon(iconColor: editButtonIconColor, bandColor: editButtonBackground)
+                    ThickPencilIcon(iconColor: Color(.label), bandColor: ConcordTheme.pageBackground)
                         .frame(width: 44, height: 44)
-                        .background(editButtonBackground, in: Circle())
-                        .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 2)
                 }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isEditingDashboard ? "dashboard.edit.done".l10n : "dashboard.edit.editCards".l10n)
         }
-    }
-
-    /// Top-right button state (user request): while the VPN/core is
-    /// running the button turns light blue in light mode and dark
-    /// blue in dark mode; when not running it keeps its default
-    /// white circle. Tied to proxyStore.isRunning — the same state
-    /// that drives the play button and the "运行中/未运行" pill.
-    private var editButtonBackground: Color {
-        guard proxyStore.isRunning else { return ConcordTheme.cardBackground }
-        return colorScheme == .dark
-            ? Color(red: 0.10, green: 0.28, blue: 0.60)
-            : Color(red: 0.83, green: 0.92, blue: 1.0)
-    }
-
-    private var editButtonIconColor: Color {
-        guard proxyStore.isRunning else { return Color(.label) }
-        return colorScheme == .dark ? .white : ConcordTheme.accent
     }
 
     // MARK: - Inline edit panel (v0.2.85, upstream `_editing`)
@@ -2461,14 +2446,18 @@ private struct DashboardLiveStatusPill: View {
 
     var body: some View {
         if statusCount == 0 {
-            // Only the core running: the small green check button.
+            // v0.2.192 (D4 — corrected in review): upstream
+            // live_status.dart:200-218 — only-core-running shrinks
+            // to _RunningCoreButton, an IconButton.filled with a
+            // check glyph on successContainer with an
+            // onSuccessContainer glyph (green pair, NOT the theme
+            // accent). 32pt filled circle.
             Button { showDeck = true } label: {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(Color.green.opacity(0.14), in: Capsule())
-                    .foregroundStyle(.green)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(ConcordTheme.onSuccessContainer)
+                    .frame(width: 32, height: 32)
+                    .background(ConcordTheme.successContainer, in: Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("实时状态")
