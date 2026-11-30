@@ -96,6 +96,7 @@ struct DnsSettingsView: View {
         Section(header: sectionHeader("选项")) {
             Toggle("启用 DNS", isOn: $settingsStore.dnsEnabled)
                 .toggleStyle(UpstreamToggleStyle())
+                .onChange(of: settingsStore.dnsEnabled) { _, _ in applyDns() }
             TextField("监听地址，如 127.0.0.1:1053（留空为默认）", text: $settingsStore.dnsListen)
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
@@ -107,23 +108,31 @@ struct DnsSettingsView: View {
                 .foregroundStyle(.secondary)
             Toggle("使用 Hosts", isOn: $settingsStore.dnsUseHosts)
                 .toggleStyle(UpstreamToggleStyle())
+                .onChange(of: settingsStore.dnsUseHosts) { _, _ in applyDns() }
             Toggle("使用系统 Hosts", isOn: $settingsStore.dnsUseSystemHosts)
                 .toggleStyle(UpstreamToggleStyle())
+                .onChange(of: settingsStore.dnsUseSystemHosts) { _, _ in applyDns() }
             Toggle("DNS 用 IPv6", isOn: $settingsStore.dnsIpv6)
                 .toggleStyle(UpstreamToggleStyle())
+                .onChange(of: settingsStore.dnsIpv6) { _, _ in applyDns() }
             Text("只控制 DNS 解析是否用 IPv6（核心 dns.ipv6，默认关），不影响通用里的 IPv6 开关。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Stepper("IPv6 超时：\(settingsStore.dnsIpv6Timeout) ms", value: $settingsStore.dnsIpv6Timeout, in: 0...10000, step: 10)
+                .onChange(of: settingsStore.dnsIpv6Timeout) { _, _ in applyDns() }
             Toggle("遵循规则", isOn: $settingsStore.dnsRespectRules)
                 .toggleStyle(UpstreamToggleStyle())
+                .onChange(of: settingsStore.dnsRespectRules) { _, _ in applyDns() }
             Toggle("优先 HTTP/3", isOn: $settingsStore.dnsPreferH3)
                 .toggleStyle(UpstreamToggleStyle())
+                .onChange(of: settingsStore.dnsPreferH3) { _, _ in applyDns() }
             Picker("缓存算法", selection: $settingsStore.dnsCacheAlgorithm) {
                 Text("LRU").tag("lru")
                 Text("ARC").tag("arc")
             }
+            .onChange(of: settingsStore.dnsCacheAlgorithm) { _, _ in applyDns() }
             Stepper("缓存上限：\(settingsStore.dnsCacheMaxSize) 条", value: $settingsStore.dnsCacheMaxSize, in: 0...65536, step: 256)
+                .onChange(of: settingsStore.dnsCacheMaxSize) { _, _ in applyDns() }
             Picker("增强模式", selection: $settingsStore.dnsEnhancedMode) {
                 Text("普通").tag("normal")
                 Text("Fake-IP").tag("fake-ip")
@@ -150,11 +159,13 @@ struct DnsSettingsView: View {
         // TTL fields follow.
         Section(header: sectionHeader("Fake-IP")) {
             StringListEditor(items: $settingsStore.dnsFakeIpFilter, placeholder: "域名，如 example.com")
+                .onChange(of: settingsStore.dnsFakeIpFilter) { _, _ in applyDns() }
             Picker("Fake-IP 过滤模式", selection: $settingsStore.dnsFakeIpFilterMode) {
                 Text("黑名单").tag("blacklist")
                 Text("白名单").tag("whitelist")
                 Text("规则").tag("rule")
             }
+            .onChange(of: settingsStore.dnsFakeIpFilterMode) { _, _ in applyDns() }
             TextField("Fake-IP 段，如 198.18.0.1/16", text: $settingsStore.dnsFakeIpRange)
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
@@ -164,6 +175,7 @@ struct DnsSettingsView: View {
                 .disableAutocorrection(true)
                 .onSubmit { applyDns() }
             Stepper("Fake-IP TTL：\(settingsStore.dnsFakeIpTtl)", value: $settingsStore.dnsFakeIpTtl, in: 0...86400)
+                .onChange(of: settingsStore.dnsFakeIpTtl) { _, _ in applyDns() }
         }
     }
     @ViewBuilder
@@ -176,6 +188,7 @@ struct DnsSettingsView: View {
         // as "Nameserver". Order follows upstream's key order.
         Section(header: sectionHeader("Nameserver")) {
             StringListEditor(items: $settingsStore.dnsDefaultNameserver, placeholder: "默认解析服务器 IP")
+                .onChange(of: settingsStore.dnsDefaultNameserver) { _, _ in applyDns() }
             Text("默认解析服务器：解析 Fake-IP 过滤域名和 nameserver 自身域名时用。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -185,21 +198,29 @@ struct DnsSettingsView: View {
                 .keyboardType(.URL)
                 .onSubmit { applyDns() }
             StringListEditor(items: $settingsStore.dnsExtraNameservers, placeholder: "其它解析服务器，如 tls://1.1.1.1:853")
+                .onChange(of: settingsStore.dnsExtraNameservers) { _, _ in applyDns() }
             Text("主上游在上面；这里的会追加到 nameserver 列表里。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             KeyValueListEditor(items: $settingsStore.dnsNameserverPolicy, keyPlaceholder: "域名 / 规则集", valuePlaceholder: "服务器")
+                .onChange(of: settingsStore.dnsNameserverPolicy) { _, _ in applyDns() }
             Text("解析策略：键是域名或规则集（如 geosite:cn），值是解析服务器。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             StringListEditor(items: $settingsStore.dnsFallback, placeholder: "备用解析服务器")
+                .onChange(of: settingsStore.dnsFallback) { _, _ in applyDns() }
             Toggle("备用懒查询", isOn: $settingsStore.dnsFallbackLazyQuery)
                 .toggleStyle(UpstreamToggleStyle())
+                .onChange(of: settingsStore.dnsFallbackLazyQuery) { _, _ in applyDns() }
             StringListEditor(items: $settingsStore.dnsProxyServerNameserver, placeholder: "代理节点解析服务器")
+                .onChange(of: settingsStore.dnsProxyServerNameserver) { _, _ in applyDns() }
             KeyValueListEditor(items: $settingsStore.dnsProxyServerNameserverPolicy, keyPlaceholder: "域名 / 规则集", valuePlaceholder: "服务器")
+                .onChange(of: settingsStore.dnsProxyServerNameserverPolicy) { _, _ in applyDns() }
             StringListEditor(items: $settingsStore.dnsDirectNameserver, placeholder: "直连解析服务器")
+                .onChange(of: settingsStore.dnsDirectNameserver) { _, _ in applyDns() }
             Toggle("直连跟随解析策略", isOn: $settingsStore.dnsDirectNameserverFollowPolicy)
                 .toggleStyle(UpstreamToggleStyle())
+                .onChange(of: settingsStore.dnsDirectNameserverFollowPolicy) { _, _ in applyDns() }
         }
     }
     @ViewBuilder
@@ -208,13 +229,17 @@ struct DnsSettingsView: View {
         Section(header: sectionHeader("Fallback过滤")) {
             Toggle("GeoIP 过滤", isOn: $settingsStore.dnsFallbackFilterGeoip)
                 .toggleStyle(UpstreamToggleStyle())
+                .onChange(of: settingsStore.dnsFallbackFilterGeoip) { _, _ in applyDns() }
             TextField("GeoIP 国家码，如 CN", text: $settingsStore.dnsFallbackFilterGeoipCode)
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
                 .onSubmit { applyDns() }
             StringListEditor(items: $settingsStore.dnsFallbackFilterGeosite, placeholder: "GeoSite，如 gfw")
+                .onChange(of: settingsStore.dnsFallbackFilterGeosite) { _, _ in applyDns() }
             StringListEditor(items: $settingsStore.dnsFallbackFilterIpcidr, placeholder: "IP 段，如 1.2.3.0/24")
+                .onChange(of: settingsStore.dnsFallbackFilterIpcidr) { _, _ in applyDns() }
             StringListEditor(items: $settingsStore.dnsFallbackFilterDomain, placeholder: "域名")
+                .onChange(of: settingsStore.dnsFallbackFilterDomain) { _, _ in applyDns() }
         }
     }
     @ViewBuilder
@@ -258,31 +283,6 @@ struct DnsSettingsView: View {
         // mark stepper is excluded: it is @AppStorage-local and not
         // yet wired into dns.json (see its comment), so applying
         // would be a no-op for it.
-        .onChange(of: settingsStore.dnsEnabled) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsUseHosts) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsUseSystemHosts) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsIpv6) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsIpv6Timeout) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsRespectRules) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsPreferH3) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsCacheAlgorithm) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsCacheMaxSize) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsFakeIpFilter) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsFakeIpFilterMode) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsFakeIpTtl) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsDefaultNameserver) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsExtraNameservers) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsNameserverPolicy) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsFallback) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsFallbackLazyQuery) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsProxyServerNameserver) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsProxyServerNameserverPolicy) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsDirectNameserver) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsDirectNameserverFollowPolicy) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsFallbackFilterGeoip) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsFallbackFilterGeosite) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsFallbackFilterIpcidr) { _, _ in applyDns() }
-        .onChange(of: settingsStore.dnsFallbackFilterDomain) { _, _ in applyDns() }
         .onDisappear { applyDns() }
     }
 }
