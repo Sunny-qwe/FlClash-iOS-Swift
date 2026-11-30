@@ -149,7 +149,11 @@ enum ConcordSampleData {
         case "profile.clearEffect":
             result = AnyEncodable(EmptyResultJSON())
         case "convert.encodeLinks":
-            result = AnyEncodable(ConcordLinkList())
+            result = AnyEncodable(ConcordLinkList(links: ["vless://00000000-0000-0000-0000-000000000000@hk.example.com:443?encryption=none&security=tls&sni=hk.example.com&type=ws&path=%2F#%E7%A4%BA%E4%BE%8B%E8%8A%82%E7%82%B9-%E9%A6%99%E6%B8%AF-01"]))
+        case "route.check":
+            result = AnyEncodable(ConcordRouteCheckResult(epoch: 1, version: 1, held: [true]))
+        case "route.watch":
+            result = AnyEncodable(ConcordRouteStamp(epoch: 1, version: 1, running: true))
         case "convert.decodeLinks":
             result = AnyEncodable(ConcordDecodedLinks(results: [
                 [.object(["name": .string("示例节点-香港-01"), "type": .string("vless"), "server": .string("hk.example.com"), "port": .int(443)])],
@@ -231,7 +235,10 @@ enum ConcordSampleData {
 
     static func sampleDnsQuery(paramsData: Data) -> ConcordDnsQueryResult {
         _ = paramsData
-        return ConcordDnsQueryResult()
+        return ConcordDnsQueryResult(
+            rcode: 0,
+            questions: [DnsQuestion(name: "www.google.com", qtype: 1, qclass: 1)],
+            answers: [DnsRecord(name: "www.google.com", rtype: 1, ttl: 300, data: "142.250.72.4")])
     }
 
     static var sampleServices: [ConcordServiceItem] {

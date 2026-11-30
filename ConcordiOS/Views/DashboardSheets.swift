@@ -811,6 +811,10 @@ struct ProfileDetailSheet: View {
     @State private var isSyncingProfile = false
     @State private var showPreview = false
     @State private var headerError: String?
+    /// Last provider health-check outcome (v0.2.189, G36):
+    /// shown under the header like headerError, but in the
+    /// secondary colour — a success is not an error.
+    @State private var healthCheckMessage: String?
     /// Update-all failures, one line per failed provider
     /// (upstream _updateProviders → dialogs.showFailures).
     @State private var providerFailures: String?
@@ -904,6 +908,11 @@ struct ProfileDetailSheet: View {
                 Text(headerError)
                     .font(.footnote)
                     .foregroundStyle(.red)
+            }
+            if let healthCheckMessage {
+                Text(healthCheckMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(16)
@@ -1024,6 +1033,23 @@ struct ProfileDetailSheet: View {
     private func updateProvider(_ provider: ConcordProviderInfo) async {
         await ruleStore.updateProvider(provider)
         await proxyStore.refresh(activeProfile: profileStore.activeProfile)
+    }
+
+    /// Runs one health-check probe round for a proxy provider
+    /// (provider.healthCheck, v0.2.189, G36): one probe round
+    /// at the provider's configured health-check URL — NOT a
+    /// subscription re-fetch. Proxy providers only (rule
+    /// providers would fail the core's provider lookup).
+    private func healthCheckProvider(_ provider: ConcordProviderInfo) async {
+        do {
+            try await client.providerHealthCheck(name: provider.name)
+            await ruleStore.loadProviderDetailIfNeeded(provider)
+            healthCheckMessage = "“\(provider.name)”健康检查完成"
+            headerError = nil
+        } catch {
+            healthCheckMessage = nil
+            headerError = "“\(provider.name)”健康检查失败：\(error.localizedDescription)"
+        }
     }
 
     /// Tap-to-preview (upstream ProviderItem._handlePreviewProvider):
@@ -1329,6 +1355,15 @@ struct ProfileDetailSheet: View {
             if syncable {
                 Button("更新提供方") {
                     Task { await updateProvider(provider) }
+                }
+            }
+            // v0.2.189 (G36): health check is proxy-provider
+            // only — a rule provider would fail the core's
+            // provider lookup (provider.healthCheck resolves
+            // proxy providers).
+            if provider.type == "proxy" {
+                Button("健康检查") {
+                    Task { await healthCheckProvider(provider) }
                 }
             }
             if let info, info.total > 0 {
@@ -2174,25 +2209,49 @@ struct TrafficStatsSheet: View {
 struct MemoryDetailSheet: View {
     let appBytes: UInt64
     let coreBytes: UInt64?
-    /// Extension (NetworkExtension process) RSS — the same GET /memory
-    /// number the card shows as its extension leg (v0.2.146 D-42).
-    /// Non-nil only while the tunnel runs; nil VPN-off / sample mode.
+    /// Extension (NetworkExtension process) RSS — the GET
+    /// /memory number the card shows as its extension leg
+    /// (v0.2.189: a DIFFERENT source from coreBytes — the
+    /// D-42 bug wrote the same number into both legs and
+    /// hardcoded the core row to 0). Non-nil only while the
+    /// tunnel runs; nil VPN-off / sample mode.
     let extensionBytes: UInt64?
     @Binding var isReleasing: Bool
     @Binding var releaseMessage: String?
     let onRelease: () async -> Void
-    /// v0.2.146 (D-43): release is enabled exactly where a route
-    /// exists — VPN-on the tunnel core answers core.releaseMemory
-    /// over the existing JSON-RPC route, sample mode keeps its mock
-    /// answer. VPN-off live stays disabled (no AppCore release RPC).
+    /// v0.2.189 (D-43): release is enabled exactly where a
+    /// route exists — VPN-on the tunnel core answers
+    /// core.releaseMemory over the existing JSON-RPC route,
+    /// sample mode keeps its mock answer, VPN-off live now
+    /// has a route too (AppCore.releaseMemory, the in-app
+    /// core — see MemoryDetailSheetHost).
     let canRelease: Bool
 
-    /// While the tunnel runs the /memory number belongs to the
-    /// extension leg, so the core leg is 0 (same split as the card);
-    /// otherwise the core leg is coreBytes (nil = core not running).
+    /// v0.2.189: the core leg is the core's self-reported
+    /// core.stats `rss`, always — never 0 while the tunnel
+    /// runs (the D-42 bug). Nil = no core answering.
     private var hasExtension: Bool { (extensionBytes ?? 0) > 0 }
-    private var coreLeg: UInt64 { hasExtension ? 0 : (coreBytes ?? 0) }
+    private var coreLeg: UInt64 { coreBytes ?? 0 }
     private var totalBytes: UInt64 { appBytes + coreLeg + (extensionBytes ?? 0) }
+
+    /// The honest note (v0.2.189): the old "两个进程，相加
+    /// 为总和" was wrong twice — VPN-off the core runs INSIDE
+    /// the app process (one process, not two), and VPN-on the
+    /// core runs inside the extension process, so its memory
+    /// is part of the extension's, not in addition to it.
+    /// The core's heap/stack breakdown MuYu shows does not
+    /// exist in this core's API (core.stats returns rss
+    /// only), so there are no core sub-rows — do not
+    /// fabricate them.
+    private var memoryNote: String {
+        if hasExtension {
+            return "核心运行在扩展进程里：内核内存是扩展内存的一部分，不是额外占用；总和按 MuYu 的三项相加（应用 + 内核 + 扩展）。"
+        }
+        if coreBytes != nil {
+            return "VPN 未连接时核心与应用在同一进程：内核自报的常驻内存就是应用进程的常驻内存，无法再分项（核心只返回 rss，没有堆/栈分项）。"
+        }
+        return "核心未运行：应用内核心只在需要时启动（延迟测试、DNS 查询等）。"
+    }
 
     var body: some View {
         DashboardBottomSheet(
@@ -2224,32 +2283,29 @@ struct MemoryDetailSheet: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    // Segmented bar: app + core + extension (v0.2.146
-                    // D-42 — the extension leg is the tunnel core's
-                    // /memory number; 0 while the tunnel is down).
+                    // Segmented bar: app + core + extension
+                    // (v0.2.189 — the core leg is the core.stats
+                    // rss, never 0 while the tunnel runs).
                     MemoryDetailBar(appBytes: appBytes, coreBytes: coreLeg, extensionBytes: extensionBytes ?? 0)
                     VStack(spacing: 0) {
                         memoryRow("总计", value: ConcordFormat.bytes(Int64(totalBytes)))
                         Divider()
                         memoryRow("应用及共享", value: ConcordFormat.bytes(Int64(appBytes)))
                         Divider()
-                        if hasExtension {
-                            memoryRow("内核", value: ConcordFormat.bytes(0))
-                            Divider()
-                            memoryRow("扩展", value: ConcordFormat.bytes(Int64(extensionBytes ?? 0)))
-                        } else if let core = coreBytes {
+                        if let core = coreBytes {
                             memoryRow("内核", value: ConcordFormat.bytes(Int64(core)))
                         } else {
                             memoryRow("内核", value: "核心未运行")
                         }
+                        if hasExtension {
+                            Divider()
+                            memoryRow("扩展", value: ConcordFormat.bytes(Int64(extensionBytes ?? 0)))
+                        }
                     }
                     .padding(16)
                     .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: ConcordTheme.panelRadius))
-                    // v0.2.68: short honest two-process note. The
-                    // Jetsam warning paragraph is gone (the video has
-                    // none), and the percent rows (常驻内存 100%, heap
-                    // use/free) are omitted — no data source for them.
-                    Text("应用与核心是两个进程（应用进程与 NetworkExtension 进程），分别占用内存，相加为总和。")
+                    // v0.2.189: the honest note — see memoryNote.
+                    Text(memoryNote)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     if let message = releaseMessage {

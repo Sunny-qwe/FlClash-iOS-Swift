@@ -186,6 +186,19 @@ final class TrafficStore: ObservableObject {
     /// error or unparseable body); the status card shows its
     /// failure state from this instead of guessing from a nil IP.
     @Published var outboundIpProbeFailed: Bool = false
+    /// The route stamp the last successful egress probe was
+    /// recorded against (v0.2.189, G36 — route re-validation):
+    /// probe.outboundIp carries epoch / version + the routing
+    /// decisions it recorded (hits / nodeHits). When the
+    /// route.watch stamp moves, those decisions may no longer
+    /// hold — revalidateRoutesIfNeeded() re-checks them with
+    /// route.check on the next probe cycle.
+    private var lastProbeRouteEpoch: UInt64?
+    private var lastProbeRouteVersion: UInt64?
+    /// One inner array per probe result (hits, nodeHits) —
+    /// the RouteHit[][] route.check expects. Empty arrays are
+    /// dropped at record time.
+    private var lastProbeHits: [[ConcordRouteHit]] = []
     /// v0.2.124 (IP "查询失败" flicker): the failure the status
     /// card / IP sheet actually show. The first probe on app
     /// entry fails fast while the in-app core session is still
@@ -227,17 +240,32 @@ final class TrafficStore: ObservableObject {
     /// runs, so there is no second core to ask while the tunnel
     /// is up — the extension probe itself is hardened instead.
     private var consecutiveExtensionProbeFailures = 0
+    /// The core's self-reported RSS (MuYu MemorySnapshot
+    /// coreTotal, v0.2.189 — was the D-42 forced 0): the
+    /// extension core's core.stats `rss` while the tunnel
+    /// runs, the in-app core's core.stats `rss` while the
+    /// VPN is off and AppCore is running, nil when no core
+    /// is running. NOTE: this core's core.stats returns ONLY
+    /// rss (no heap/stack breakdown), so this leg IS the rss
+    /// — never the 9090 number (that is the extension leg).
     @Published var coreMemoryBytes: UInt64?
     /// The extension process's memory (MuYu MemorySnapshot
-    /// extensionTotal): the tunnel controller's GET /memory `inuse`
-    /// — the extension core's RSS — while the tunnel runs, nil
-    /// otherwise. It is the same number coreMemoryBytes carries
-    /// VPN-on (one source, two legs: the card shows it as the
-    /// extension leg, the detail sheet as the core leg — see the
-    /// D-42 note on MemoryCardView); kept separate so the card
-    /// can label the legs honestly without changing what the
-    /// detail sheet reads.
+    /// extensionTotal): the tunnel controller's GET /memory
+    /// `inuse` — the extension process's RSS — while the
+    /// tunnel runs, nil otherwise. It is a DIFFERENT source
+    /// from coreMemoryBytes (v0.2.189: the D-42 bug wrote the
+    /// same /memory number into both legs). The two legs are
+    /// close because the core runs inside the extension
+    /// process — the core's memory is part of the
+    /// extension's, not in addition to it.
     @Published var extensionMemoryBytes: UInt64?
+    /// Ticks left to re-baseline the daily-history counters
+    /// after an onlyStatisticsProxy flip (v0.2.189, G33) —
+    /// see refresh().
+    private var pendingOnlyProxyRebaselineTicks = 0
+    /// The shared traffic.json onlyProxy value seen on the
+    /// last tick (v0.2.189, G33); nil until the first tick.
+    private var lastOnlyStatisticsProxyFlag: Bool?
     /// Unbounded finished-request count (D-39, upstream
     /// RequestCount: opened connections since core setup). The
     /// Dashboard's "最近请求" reads this, not the 200-capped
@@ -1036,6 +1064,35 @@ final class TrafficStore: ObservableObject {
         lastSeenDown = current.totalDown
     }
 
+    /// Reads the shared traffic.json onlyProxy flag
+    /// (v0.2.189, G33): written by SettingsStore.saveSharedFiles
+    /// whenever the user flips 仅统计代理流量. Missing file or
+    /// unreadable JSON means the extension never wrote it — the
+    /// core default is false (count everything).
+    private func readOnlyStatisticsProxyFlag() -> Bool {
+        guard let url = ConfigStore.sharedFileURL(name: ConfigStore.trafficFileName),
+              let data = try? Data(contentsOf: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return object["onlyProxy"] as? Bool ?? false
+    }
+
+    /// True when the shared onlyProxy flag changed since the
+    /// last tick (v0.2.189, G33). The first tick only seeds
+    /// the remembered value — a flip while the app was closed
+    /// is NOT treated as a change: the totals were already
+    /// counted with the new filter before this tick's
+    /// baseline, so there is no jump to absorb.
+    private func onlyStatisticsProxyFlagChanged() -> Bool {
+        let flag = readOnlyStatisticsProxyFlag()
+        guard let last = lastOnlyStatisticsProxyFlag else {
+            lastOnlyStatisticsProxyFlag = flag
+            return false
+        }
+        guard flag != last else { return false }
+        lastOnlyStatisticsProxyFlag = flag
+        return true
+    }
+
     /// Writes a day's final total, keyed by date, from the live
     /// accumulators (totals + split + rankings + rule hits).
     /// Idempotent: writing the same date again overwrites with
@@ -1656,6 +1713,30 @@ final class TrafficStore: ObservableObject {
                     totalDown: traffic.totalDown
                 )
             }
+            // v0.2.189 (G33): an onlyStatisticsProxy flip changes
+            // what the traffic.watch totals count (on→off adds the
+            // direct traffic accumulated since core start) — the
+            // jump is NOT real traffic and would inflate one day's
+            // history. Re-baseline lastSeen for this tick and the
+            // next two (the extension re-subscribes asynchronously,
+            // so the jump lands a tick or two after the flag file
+            // changes). Also tells the extension to re-subscribe
+            // traffic.watch with the new onlyProxy value — VPN-on
+            // only; VPN-off there is no stream, and the next
+            // tunnel start reads traffic.json. The resubscribe is
+            // fire-and-forget: a notRunning error (tunnel dropped
+            // between the check and the call) is swallowed.
+            if onlyStatisticsProxyFlagChanged() {
+                pendingOnlyProxyRebaselineTicks = 3
+                if TunnelManager.shared.isRunning {
+                    Task { try? await client.call(method: "host.resubscribeTraffic", resultType: EmptyResult.self) }
+                }
+            }
+            if pendingOnlyProxyRebaselineTicks > 0 {
+                pendingOnlyProxyRebaselineTicks -= 1
+                lastSeenUp = traffic.totalUp
+                lastSeenDown = traffic.totalDown
+            }
             // changesOnly (v0.2.119): the extension only forwards a
             // traffic event when the sample changed, and this 1 s
             // snapshot read returns the same value while idle —
@@ -1819,12 +1900,45 @@ final class TrafficStore: ObservableObject {
         outboundIpProbeAttempts = 0
     }
 
+    /// Re-validates the last probe's recorded routes against
+    /// the current route stamp (v0.2.189, G36 — minimal hook).
+    /// Runs at the start of each probe cycle: if the stamp
+    /// (epoch / version from route.watch) moved since the last
+    /// probe, route.check re-validates the stored hits; any
+    /// route the core no longer holds marks the outbound IP
+    /// stale, so the retry loop re-probes it. A failed stamp
+    /// read or check is ignored — the fresh probe in probe()
+    /// replaces the data anyway. The stored hits belong to the
+    /// old stamp either way, so they are cleared after the
+    /// check — a later cycle must not re-check stale routes
+    /// against a newer stamp.
+    @MainActor
+    private func revalidateRoutesIfNeeded() async {
+        guard let epoch = lastProbeRouteEpoch, let version = lastProbeRouteVersion,
+              !lastProbeHits.isEmpty else { return }
+        guard let stamp = try? await client.routeStampSnapshot() else { return }
+        guard stamp.epoch != epoch || stamp.version != version else { return }
+        guard let check = try? await client.routeCheck(routes: lastProbeHits) else { return }
+        if check.held.contains(false) {
+            outboundIpIsStale = true
+        }
+        lastProbeHits = []
+        lastProbeRouteEpoch = nil
+        lastProbeRouteVersion = nil
+    }
+
     @MainActor
     func probe() async {
         guard !isProbingOutboundIp else { return }
         isProbingOutboundIp = true
         defer { isProbingOutboundIp = false }
         lastOutboundIpProbeAt = Date()
+        // v0.2.189 (G36): re-validate the last probe's recorded
+        // routes first — if the route stamp moved since that
+        // probe, the IP it found may no longer leave where it
+        // did (see revalidateRoutesIfNeeded). The fresh probe
+        // below replaces the data either way.
+        await revalidateRoutesIfNeeded()
         // v0.2.118 (Job 5): which core this attempt asks — mirrors
         // probeOutboundIpThroughCore's branch, so the consecutive-
         // failure count only tracks the extension path (the longer
@@ -1875,6 +1989,15 @@ final class TrafficStore: ObservableObject {
             UserDefaults.standard.set(parsed.ip, forKey: Self.lastKnownIpKey)
             UserDefaults.standard.set(parsed.countryCode, forKey: Self.lastKnownIpCountryKey)
             outboundIpIsStale = false
+            // v0.2.189 (G36): record the stamp this probe was
+            // taken against + the routing decisions it recorded,
+            // so the next probe cycle can re-validate them with
+            // route.check when the stamp moves. Empty hit arrays
+            // are dropped — route.check with no routes to check
+            // is a no-op.
+            lastProbeRouteEpoch = result.epoch
+            lastProbeRouteVersion = result.version
+            lastProbeHits = [result.hits, result.nodeHits].compactMap { $0 }.filter { !$0.isEmpty }
             // v0.2.125 (Part A): the local-proxy fetch returns
             // chains: [] — only overwrite when the core actually
             // reported chains, so the value doesn't flap.
@@ -2060,57 +2183,73 @@ final class TrafficStore: ObservableObject {
 
     @MainActor
     func refreshMemory() async {
-        // VPN on: the in-app core is stopped, so core.stats has
-        // nothing to answer — the tunnel core's memory comes from
-        // its HTTP controller's /memory stream instead (v0.2.133).
-        // The stream's first frame is 0 by design; memoryRSS skips
-        // it and returns the next frame. A failed read keeps the
-        // previous value — a transient miss must not blank a number
-        // the card is showing (the 2 s poll retries it anyway).
+        // v0.2.189 (memory card, MuYu MemorySnapshot.resolve):
+        // the core leg is the core's SELF-REPORTED rss
+        // (core.stats), the extension leg is the extension
+        // process's RSS (GET /memory) — two different sources,
+        // never the same number in both legs. This replaces the
+        // D-42 bug: the /memory number was written to BOTH legs
+        // and the core leg forced to 0, so the card showed
+        // 核心 0 B / 扩展 40.3 MB. MuYu's rule when the core
+        // reading fails: a 9090-fallback number belongs to the
+        // extension split, not the core split — so a failed
+        // core.stats keeps the old core value (or nil), never
+        // copies the extension number in. A failed read keeps
+        // the previous value — a transient miss must not blank
+        // a number the card is showing (the 2 s poll retries
+        // it anyway). NOTE: core.stats returns ONLY rss
+        // (crates/api/src/control/lifecycle.rs core_stats) —
+        // the heap/stack breakdown MuYu reads does not exist
+        // in this core's API, so there is no runtimeTotal to
+        // carve out of the app's RSS (see DashboardView
+        // MemoryCardView); the core leg IS the rss.
         if TunnelManager.shared.isRunning {
+            // Extension leg: the extension process's RSS.
+            // The stream's first frame is 0 by design;
+            // memoryRSS skips it and returns the next frame.
             if let rss = await TunnelController.memoryRSS() {
-                // v0.2.179 (F3): change-only guard — the 2 s poll
-                // used to reassign both legs unconditionally, and
-                // RSS is never twice the same, so every poll
-                // published and re-rendered the Dashboard tree.
-                // Same S1 pattern as refreshEngineStatus.
-                if coreMemoryBytes != rss { coreMemoryBytes = rss }
-                // D-42: the same /memory number is the extension
-                // leg — the tunnel core runs in the extension
-                // process, and GET /memory reports that process's
-                // RSS (MuYu MemorySnapshot extensionTotal). The
-                // card and the detail sheet both split it as the
-                // extension leg, with the core leg 0.
+                // v0.2.179 (F3): change-only guard — the 2 s
+                // poll used to reassign both legs
+                // unconditionally, and RSS is never twice the
+                // same, so every poll published and re-rendered
+                // the Dashboard tree. Same S1 pattern as
+                // refreshEngineStatus.
                 if extensionMemoryBytes != rss { extensionMemoryBytes = rss }
+            }
+            // Core leg: the extension core's self-reported rss.
+            // Best-effort, no lastError pollution — a failed
+            // core.stats on one tick must not set the error
+            // banner (the 2 s poll retries it anyway).
+            if let rss = try? await client.coreStats().rss {
+                if coreMemoryBytes != rss { coreMemoryBytes = rss }
             }
             return
         }
-        // VPN off, live mode: the in-app core is running, but
-        // ConcordClient only talks to the tunnel core (Extension
-        // transport — there is no AppCore.coreStats), so core.stats
-        // throws on every 2 s tick, keeps a stale value and sets
-        // lastError (v0.2.145 B7). Don't poll a core that isn't
-        // there: clear the value so the card shows 核心 0 with its
-        // "核心未运行" note instead of a stale number. Sample mode
-        // keeps its mock answer below.
-        if client.mode != .sample {
-            // v0.2.179 (F3): same change-only guard — assigning
-            // nil to an already-nil @Published still fires, so
-            // the 2 s poll re-rendered the Dashboard even with
-            // the VPN off.
-            if coreMemoryBytes != nil { coreMemoryBytes = nil }
-            if extensionMemoryBytes != nil { extensionMemoryBytes = nil }
+        // VPN off: the extension process is gone.
+        if extensionMemoryBytes != nil { extensionMemoryBytes = nil }
+        if client.mode == .sample {
+            do {
+                let rss = try await client.coreStats().rss
+                // v0.2.179 (F3): change-only guard (see above).
+                if coreMemoryBytes != rss { coreMemoryBytes = rss }
+            } catch {
+                lastError = error.localizedDescription
+            }
             return
         }
-        do {
-            let rss = try await client.coreStats().rss
-            // v0.2.179 (F3): change-only guard (see above).
+        // VPN off, live mode: ask the in-app core — but ONLY if
+        // it is already running (v0.2.145 B7: ConcordClient has
+        // no AppCore transport). Never ensureStarted() inside
+        // the 2 s poll: booting the core just to read its
+        // memory would spin it up (and heat) for a number
+        // nobody asked for. Not running → nil, and the card
+        // shows 核心未运行 instead of a stale number.
+        guard AppCore.shared.isRunning else {
+            if coreMemoryBytes != nil { coreMemoryBytes = nil }
+            return
+        }
+        if let rss = try? await AppCore.shared.coreStats().rss {
             if coreMemoryBytes != rss { coreMemoryBytes = rss }
-            // Sample mode has no extension process — its mock core
-            // is in-process, so the extension leg stays nil.
-            if extensionMemoryBytes != nil { extensionMemoryBytes = nil }
-        } catch {
-            lastError = error.localizedDescription
         }
     }
 

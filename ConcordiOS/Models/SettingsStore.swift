@@ -136,10 +136,12 @@ final class SettingsStore: ObservableObject {
     @Published var autoCloseConnections: Bool = false
     /// FlClash general.dart:337 _connectionItems: only count proxy
     /// traffic in the traffic stats (FlClash passes it to
-    /// getTraffic / getTotalTraffic). Stored here; the traffic feed
-    /// itself (traffic.watch, ConcordClient/TrafficStore) takes no
-    /// such parameter yet, so the switch only records the preference
-    /// until that call is wired — the Settings footnote says so.
+    /// getTraffic / getTotalTraffic). Wired in v0.2.189 (G33):
+    /// SettingsStore.saveSharedFiles writes traffic.json
+    /// {"onlyProxy": bool}; the extension reads it in
+    /// trafficWatchParams() and re-subscribes traffic.watch;
+    /// TrafficStore re-baselines the daily history on a flip
+    /// so the totals jump does not inflate one day.
     @Published var onlyStatisticsProxy: Bool = false
     @Published var checkCertificate: Bool = true
     @Published var autoCheckUpdate: Bool = false
@@ -247,6 +249,13 @@ final class SettingsStore: ObservableObject {
     @Published var authPassword: String = ""
     @Published var externalControllerSecret: String = ""
     @Published var externalControllerEnabled: Bool = false
+    /// CORS for the external controller (v0.2.189, G32;
+    /// upstream FlClash general.dart:303): allow browser /
+    /// WebView clients on other origins to call the controller.
+    /// Default true (upstream default + FlClash backup
+    /// default). Wired via config.patch's camelCase repair
+    /// (ConcordConfigPatchParams.externalControllerCors).
+    @Published var externalControllerCors: Bool = true
 
     // MITM — live when the core reports features.mitm (see
     // refreshMitmStatus). Enable/hostnames/decrypt-TLS are written to
@@ -458,6 +467,7 @@ final class SettingsStore: ObservableObject {
         var authPassword: String
         var externalControllerSecret: String
         var externalControllerEnabled: Bool
+        var externalControllerCors: Bool
         var autoUpdateProfiles: Bool
         var developerMode: Bool
         var mitmEnabled: Bool
@@ -496,7 +506,7 @@ final class SettingsStore: ObservableObject {
 
         // The MITM fields are new: decode them leniently so settings
         // saved before they existed still load.
-        init(mode: String, logLevel: String, mixedPort: Int, socksPort: Int, allowLan: Bool, ipv6: Bool, tcpConcurrent: Bool, unifiedDelay: Bool, sniffing: Bool, globalUa: String, delayTestTimeout: Int, tunEnabled: Bool, tunStack: String, tunMtu: Int, tunDns: String, dnsEnabled: Bool, dnsNameserver: String, dnsFakeIpEnabled: Bool, dnsFakeIpRange: String, autoUpdateProfiles: Bool, developerMode: Bool, mitmEnabled: Bool, mitmHostnames: String, mitmCaFingerprint: String, autoRun: Bool = false, autoCloseConnections: Bool = false, checkCertificate: Bool = true, autoCheckUpdate: Bool = false, updateChannel: String = "stable", openLogs: Bool = false, routeExcludeAddress: [String] = [], bypassPrivateRoute: Bool = false, dnsHijack: Bool = true, dnsListen: String = "", dnsPreferH3: Bool = false, dnsUseHosts: Bool = true, dnsUseSystemHosts: Bool = true, dnsRespectRules: Bool = false, dnsIpv6Timeout: Int = 100, dnsCacheAlgorithm: String = "lru", dnsCacheMaxSize: Int = 4096, dnsEnhancedMode: String = "fake-ip", dnsFakeIpRange6: String = "", dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"], dnsFakeIpFilterMode: String = "blacklist", dnsFakeIpTtl: Int = 1, dnsDefaultNameserver: [String] = ["114.114.114.114", "223.5.5.5", "8.8.8.8", "1.0.0.1"], dnsNameserverPolicy: [String: String] = [:], dnsExtraNameservers: [String] = [], dnsFallback: [String] = [], dnsFallbackLazyQuery: Bool = false, dnsProxyServerNameserver: [String] = [], dnsProxyServerNameserverPolicy: [String: String] = [:], dnsDirectNameserver: [String] = [], dnsDirectNameserverFollowPolicy: Bool = false, dnsFallbackFilterGeoip: Bool = true, dnsFallbackFilterGeoipCode: String = "", dnsFallbackFilterGeosite: [String] = [], dnsFallbackFilterIpcidr: [String] = [], dnsFallbackFilterDomain: [String] = [], interfaceName: String = "", interfaceNameMode: String = "follow", userAgents: [String] = [], authEnabled: Bool = false, authUsername: String = "", authPassword: String = "", externalControllerSecret: String = "", externalControllerEnabled: Bool = false, mitmSkipServerCertVerify: Bool = false, mitmAutoQuicBlock: Bool = true, mitmTrustedFingerprint: String = "", mitmCapture: Bool = false, mitmCaptureEntries: Int = 2000, hideIp: Bool = false, dnsIpv6: Bool = false, findProcessModeSetting: String = "strict", keepAliveIdle: Int = 0, keepAliveInterval: Int = 0, disableKeepAlive: Bool = false, includeAllNetworks: Bool = false, excludeLocalNetworks: Bool = true, excludeAPNs: Bool = true, excludeCellularServices: Bool = true, enforceRoutes: Bool = false, excludeDeviceCommunication: Bool = true, onlyStatisticsProxy: Bool = false, appendSystemDns: Bool = false, systemProxy: Bool = false, bypassDomain: [String] = [], unifiedDelayMigrated: Bool = false) {
+        init(mode: String, logLevel: String, mixedPort: Int, socksPort: Int, allowLan: Bool, ipv6: Bool, tcpConcurrent: Bool, unifiedDelay: Bool, sniffing: Bool, globalUa: String, delayTestTimeout: Int, tunEnabled: Bool, tunStack: String, tunMtu: Int, tunDns: String, dnsEnabled: Bool, dnsNameserver: String, dnsFakeIpEnabled: Bool, dnsFakeIpRange: String, autoUpdateProfiles: Bool, developerMode: Bool, mitmEnabled: Bool, mitmHostnames: String, mitmCaFingerprint: String, autoRun: Bool = false, autoCloseConnections: Bool = false, checkCertificate: Bool = true, autoCheckUpdate: Bool = false, updateChannel: String = "stable", openLogs: Bool = false, routeExcludeAddress: [String] = [], bypassPrivateRoute: Bool = false, dnsHijack: Bool = true, dnsListen: String = "", dnsPreferH3: Bool = false, dnsUseHosts: Bool = true, dnsUseSystemHosts: Bool = true, dnsRespectRules: Bool = false, dnsIpv6Timeout: Int = 100, dnsCacheAlgorithm: String = "lru", dnsCacheMaxSize: Int = 4096, dnsEnhancedMode: String = "fake-ip", dnsFakeIpRange6: String = "", dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"], dnsFakeIpFilterMode: String = "blacklist", dnsFakeIpTtl: Int = 1, dnsDefaultNameserver: [String] = ["114.114.114.114", "223.5.5.5", "8.8.8.8", "1.0.0.1"], dnsNameserverPolicy: [String: String] = [:], dnsExtraNameservers: [String] = [], dnsFallback: [String] = [], dnsFallbackLazyQuery: Bool = false, dnsProxyServerNameserver: [String] = [], dnsProxyServerNameserverPolicy: [String: String] = [:], dnsDirectNameserver: [String] = [], dnsDirectNameserverFollowPolicy: Bool = false, dnsFallbackFilterGeoip: Bool = true, dnsFallbackFilterGeoipCode: String = "", dnsFallbackFilterGeosite: [String] = [], dnsFallbackFilterIpcidr: [String] = [], dnsFallbackFilterDomain: [String] = [], interfaceName: String = "", interfaceNameMode: String = "follow", userAgents: [String] = [], authEnabled: Bool = false, authUsername: String = "", authPassword: String = "", externalControllerSecret: String = "", externalControllerEnabled: Bool = false, mitmSkipServerCertVerify: Bool = false, mitmAutoQuicBlock: Bool = true, mitmTrustedFingerprint: String = "", mitmCapture: Bool = false, mitmCaptureEntries: Int = 2000, hideIp: Bool = false, dnsIpv6: Bool = false, findProcessModeSetting: String = "strict", keepAliveIdle: Int = 0, keepAliveInterval: Int = 0, disableKeepAlive: Bool = false, includeAllNetworks: Bool = false, excludeLocalNetworks: Bool = true, excludeAPNs: Bool = true, excludeCellularServices: Bool = true, enforceRoutes: Bool = false, excludeDeviceCommunication: Bool = true, onlyStatisticsProxy: Bool = false, appendSystemDns: Bool = false, systemProxy: Bool = false, bypassDomain: [String] = [], unifiedDelayMigrated: Bool = false, externalControllerCors: Bool = true) {
             self.mode = mode
             self.logLevel = logLevel
             self.mixedPort = mixedPort
@@ -587,6 +597,7 @@ final class SettingsStore: ObservableObject {
             self.authPassword = authPassword
             self.externalControllerSecret = externalControllerSecret
             self.externalControllerEnabled = externalControllerEnabled
+            self.externalControllerCors = externalControllerCors
         }
 
         init(from decoder: Decoder) throws {
@@ -672,6 +683,7 @@ final class SettingsStore: ObservableObject {
             authPassword = try c.decodeIfPresent(String.self, forKey: .authPassword) ?? ""
             externalControllerSecret = try c.decodeIfPresent(String.self, forKey: .externalControllerSecret) ?? ""
             externalControllerEnabled = try c.decodeIfPresent(Bool.self, forKey: .externalControllerEnabled) ?? false
+            externalControllerCors = try c.decodeIfPresent(Bool.self, forKey: .externalControllerCors) ?? true
             hideIp = try c.decodeIfPresent(Bool.self, forKey: .hideIp) ?? false
             dnsIpv6 = try c.decodeIfPresent(Bool.self, forKey: .dnsIpv6) ?? false
             keepAliveIdle = try c.decodeIfPresent(Int.self, forKey: .keepAliveIdle) ?? 0
@@ -699,7 +711,7 @@ final class SettingsStore: ObservableObject {
     }
 
     func save() {
-        let saved = Saved(mode: mode.rawValue, logLevel: logLevel.rawValue, mixedPort: mixedPort, socksPort: socksPort, allowLan: allowLan, ipv6: ipv6, tcpConcurrent: tcpConcurrent, unifiedDelay: unifiedDelay, sniffing: sniffing, globalUa: globalUa, delayTestTimeout: delayTestTimeout, tunEnabled: tunEnabled, tunStack: tunStack, tunMtu: tunMtu, tunDns: tunDns, dnsEnabled: dnsEnabled, dnsNameserver: dnsNameserver, dnsFakeIpEnabled: dnsFakeIpEnabled, dnsFakeIpRange: dnsFakeIpRange, autoUpdateProfiles: autoUpdateProfiles, developerMode: developerMode, mitmEnabled: mitmEnabled, mitmHostnames: mitmHostnames, mitmCaFingerprint: mitmCaFingerprint, autoRun: autoRun, autoCloseConnections: autoCloseConnections, checkCertificate: checkCertificate, autoCheckUpdate: autoCheckUpdate, updateChannel: updateChannel.rawValue, openLogs: openLogs, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, dnsListen: dnsListen, dnsPreferH3: dnsPreferH3, dnsUseHosts: dnsUseHosts, dnsUseSystemHosts: dnsUseSystemHosts, dnsRespectRules: dnsRespectRules, dnsIpv6Timeout: dnsIpv6Timeout, dnsCacheAlgorithm: dnsCacheAlgorithm, dnsCacheMaxSize: dnsCacheMaxSize, dnsEnhancedMode: dnsEnhancedMode, dnsFakeIpRange6: dnsFakeIpRange6, dnsFakeIpFilter: dnsFakeIpFilter, dnsFakeIpFilterMode: dnsFakeIpFilterMode, dnsFakeIpTtl: dnsFakeIpTtl, dnsDefaultNameserver: dnsDefaultNameserver, dnsNameserverPolicy: dnsNameserverPolicy, dnsExtraNameservers: dnsExtraNameservers, dnsFallback: dnsFallback, dnsFallbackLazyQuery: dnsFallbackLazyQuery, dnsProxyServerNameserver: dnsProxyServerNameserver, dnsProxyServerNameserverPolicy: dnsProxyServerNameserverPolicy, dnsDirectNameserver: dnsDirectNameserver, dnsDirectNameserverFollowPolicy: dnsDirectNameserverFollowPolicy, dnsFallbackFilterGeoip: dnsFallbackFilterGeoip, dnsFallbackFilterGeoipCode: dnsFallbackFilterGeoipCode, dnsFallbackFilterGeosite: dnsFallbackFilterGeosite, dnsFallbackFilterIpcidr: dnsFallbackFilterIpcidr, dnsFallbackFilterDomain: dnsFallbackFilterDomain, interfaceName: interfaceName, interfaceNameMode: interfaceNameMode, userAgents: userAgents, authEnabled: authEnabled, authUsername: authUsername, authPassword: authPassword, externalControllerSecret: externalControllerSecret, externalControllerEnabled: externalControllerEnabled, mitmSkipServerCertVerify: mitmSkipServerCertVerify, mitmAutoQuicBlock: mitmAutoQuicBlock, mitmTrustedFingerprint: mitmTrustedFingerprint, mitmCapture: mitmCapture, mitmCaptureEntries: mitmCaptureEntries, hideIp: hideIp, dnsIpv6: dnsIpv6, findProcessModeSetting: findProcessModeSetting, keepAliveIdle: keepAliveIdle, keepAliveInterval: keepAliveInterval, disableKeepAlive: disableKeepAlive, includeAllNetworks: includeAllNetworks, excludeLocalNetworks: excludeLocalNetworks, excludeAPNs: excludeAPNs, excludeCellularServices: excludeCellularServices, enforceRoutes: enforceRoutes, excludeDeviceCommunication: excludeDeviceCommunication, onlyStatisticsProxy: onlyStatisticsProxy, appendSystemDns: appendSystemDns, systemProxy: systemProxy, bypassDomain: bypassDomain, unifiedDelayMigrated: unifiedDelayMigrated)
+        let saved = Saved(mode: mode.rawValue, logLevel: logLevel.rawValue, mixedPort: mixedPort, socksPort: socksPort, allowLan: allowLan, ipv6: ipv6, tcpConcurrent: tcpConcurrent, unifiedDelay: unifiedDelay, sniffing: sniffing, globalUa: globalUa, delayTestTimeout: delayTestTimeout, tunEnabled: tunEnabled, tunStack: tunStack, tunMtu: tunMtu, tunDns: tunDns, dnsEnabled: dnsEnabled, dnsNameserver: dnsNameserver, dnsFakeIpEnabled: dnsFakeIpEnabled, dnsFakeIpRange: dnsFakeIpRange, autoUpdateProfiles: autoUpdateProfiles, developerMode: developerMode, mitmEnabled: mitmEnabled, mitmHostnames: mitmHostnames, mitmCaFingerprint: mitmCaFingerprint, autoRun: autoRun, autoCloseConnections: autoCloseConnections, checkCertificate: checkCertificate, autoCheckUpdate: autoCheckUpdate, updateChannel: updateChannel.rawValue, openLogs: openLogs, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, dnsListen: dnsListen, dnsPreferH3: dnsPreferH3, dnsUseHosts: dnsUseHosts, dnsUseSystemHosts: dnsUseSystemHosts, dnsRespectRules: dnsRespectRules, dnsIpv6Timeout: dnsIpv6Timeout, dnsCacheAlgorithm: dnsCacheAlgorithm, dnsCacheMaxSize: dnsCacheMaxSize, dnsEnhancedMode: dnsEnhancedMode, dnsFakeIpRange6: dnsFakeIpRange6, dnsFakeIpFilter: dnsFakeIpFilter, dnsFakeIpFilterMode: dnsFakeIpFilterMode, dnsFakeIpTtl: dnsFakeIpTtl, dnsDefaultNameserver: dnsDefaultNameserver, dnsNameserverPolicy: dnsNameserverPolicy, dnsExtraNameservers: dnsExtraNameservers, dnsFallback: dnsFallback, dnsFallbackLazyQuery: dnsFallbackLazyQuery, dnsProxyServerNameserver: dnsProxyServerNameserver, dnsProxyServerNameserverPolicy: dnsProxyServerNameserverPolicy, dnsDirectNameserver: dnsDirectNameserver, dnsDirectNameserverFollowPolicy: dnsDirectNameserverFollowPolicy, dnsFallbackFilterGeoip: dnsFallbackFilterGeoip, dnsFallbackFilterGeoipCode: dnsFallbackFilterGeoipCode, dnsFallbackFilterGeosite: dnsFallbackFilterGeosite, dnsFallbackFilterIpcidr: dnsFallbackFilterIpcidr, dnsFallbackFilterDomain: dnsFallbackFilterDomain, interfaceName: interfaceName, interfaceNameMode: interfaceNameMode, userAgents: userAgents, authEnabled: authEnabled, authUsername: authUsername, authPassword: authPassword, externalControllerSecret: externalControllerSecret, externalControllerEnabled: externalControllerEnabled, mitmSkipServerCertVerify: mitmSkipServerCertVerify, mitmAutoQuicBlock: mitmAutoQuicBlock, mitmTrustedFingerprint: mitmTrustedFingerprint, mitmCapture: mitmCapture, mitmCaptureEntries: mitmCaptureEntries, hideIp: hideIp, dnsIpv6: dnsIpv6, findProcessModeSetting: findProcessModeSetting, keepAliveIdle: keepAliveIdle, keepAliveInterval: keepAliveInterval, disableKeepAlive: disableKeepAlive, includeAllNetworks: includeAllNetworks, excludeLocalNetworks: excludeLocalNetworks, excludeAPNs: excludeAPNs, excludeCellularServices: excludeCellularServices, enforceRoutes: enforceRoutes, excludeDeviceCommunication: excludeDeviceCommunication, onlyStatisticsProxy: onlyStatisticsProxy, appendSystemDns: appendSystemDns, systemProxy: systemProxy, bypassDomain: bypassDomain, unifiedDelayMigrated: unifiedDelayMigrated, externalControllerCors: externalControllerCors)
         guard let data = try? JSONEncoder().encode(saved) else { return }
         UserDefaults.standard.set(data, forKey: storageKey)
         saveSharedFiles()
@@ -793,6 +805,7 @@ final class SettingsStore: ObservableObject {
         // new upstream default without waiting for an unrelated
         // settings save.
         backfillGeoOverlayKeys()
+        backfillGeneralCorsKey()
         if let url = ConfigStore.sharedFileURL(name: ConfigStore.snifferFileName),
            !FileManager.default.fileExists(atPath: url.path) {
             SnifferStore.shared.save()
@@ -838,6 +851,24 @@ final class SettingsStore: ObservableObject {
             changed = true
         }
         guard changed, let out = try? JSONSerialization.data(withJSONObject: dict) else { return }
+        try? out.write(to: url, options: .atomic)
+    }
+
+    /// v0.2.189 (G32): adds the externalControllerCors object to
+    /// a general.json written before v0.2.189 (without it). Only
+    /// ADDS the key when missing — a present object is never
+    /// changed. Same C3 pattern as backfillGeoOverlayKeys. Runs
+    /// on every launch and every VPN start, so an upgraded
+    /// install picks up the CORS setting without waiting for an
+    /// unrelated settings save.
+    private func backfillGeneralCorsKey() {
+        guard let url = ConfigStore.sharedFileURL(name: ConfigStore.generalSettingsFileName),
+              let data = try? Data(contentsOf: url),
+              var dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        guard dict["externalControllerCors"] == nil else { return }
+        let corsOrigins: [String] = externalControllerCors ? ["*"] : []
+        dict["externalControllerCors"] = ["allowOrigins": corsOrigins, "allowPrivateNetwork": externalControllerCors]
+        guard let out = try? JSONSerialization.data(withJSONObject: dict) else { return }
         try? out.write(to: url, options: .atomic)
     }
 
@@ -1022,7 +1053,26 @@ final class SettingsStore: ObservableObject {
         general["secret"] = externalControllerSecret
         general["authentication"] = authPatchLines
         general["external_controller"] = externalControllerAddress
+        // v0.2.189 (G32): the external-controller CORS object,
+        // camelCase (the core's config.patch HostSettings
+        // side-channel reads `externalControllerCors:
+        // {allowOrigins, allowPrivateNetwork}` — dto! rename_all
+        // = "camelCase"). The boot patch forwards general.json
+        // as config.patch, so the object rides along with no
+        // extension-side repair; the live path sends the same
+        // object via ConcordConfigPatchParams.externalControllerCors.
+        let corsOrigins: [String] = externalControllerCors ? ["*"] : []
+        general["externalControllerCors"] = ["allowOrigins": corsOrigins, "allowPrivateNetwork": externalControllerCors]
         writeSharedJSON(general, name: ConfigStore.generalSettingsFileName, onlyIfMissing: onlyIfMissing)
+        // v0.2.189 (G33): the traffic stream's onlyProxy flag —
+        // the extension reads it in trafficWatchParams() (and the
+        // app's TrafficStore watches the file for flips). A plain
+        // {"onlyProxy": bool} file, separate from general.json
+        // (the extension's boot patch forwards general.json as
+        // config.patch — a traffic key there would be silently
+        // dropped by the core, and the app must see the flag
+        // without parsing general.json).
+        writeSharedJSON(["onlyProxy": onlyStatisticsProxy], name: ConfigStore.trafficFileName, onlyIfMissing: false)
         // general-overlay.json: top-level RawConfig keys config.patch
         // cannot carry (global-ua, interface-name). The extension
         // merges them into config.apply's overlay. interface-name
@@ -1247,6 +1297,7 @@ final class SettingsStore: ObservableObject {
         authPassword = saved.authPassword
         externalControllerSecret = saved.externalControllerSecret
         externalControllerEnabled = saved.externalControllerEnabled
+        externalControllerCors = saved.externalControllerCors
         hideIp = saved.hideIp
         dnsIpv6 = saved.dnsIpv6
         findProcessModeSetting = saved.findProcessModeSetting
@@ -1405,7 +1456,8 @@ final class SettingsStore: ObservableObject {
                 secret: externalControllerSecret,
                 authentication: authPatchLines,
                 externalController: externalControllerAddress,
-                geoxUrl: Self.resolvedGeoURLs()))
+                geoxUrl: Self.resolvedGeoURLs(),
+                externalControllerCors: externalControllerCors ? .on : .off))
             // The patch cannot carry the RawConfig keys that live in
             // general-overlay.json / mitm.json / dns.json (extra
             // ports, h2, listen-routing-mark — ConfigPatchParams has

@@ -45,6 +45,15 @@ final class ConfigStore: ObservableObject {
     static let overridesFileName = "overrides.json"
     static let tunnelSettingsFileName = "tunnel.json"
     static let generalSettingsFileName = "general.json"
+    /// The onlyStatisticsProxy flag for the traffic stream
+    /// (v0.2.189, G33): {"onlyProxy": bool}. Written by
+    /// SettingsStore.saveSharedFiles, read by the extension's
+    /// trafficWatchParams() and by TrafficStore (flip
+    /// detection + daily-history re-baseline). Named after
+    /// the upstream traffic.json (traffic.watch's
+    /// onlyStatisticsProxy param), not after the snapshot
+    /// file snapshots/traffic.json.
+    static let trafficFileName = "traffic.json"
     static let addedRulesFileName = "added-rules.json"
     static let customProxiesFileName = "custom-proxies.json"
     static let rawProxiesFileName = "custom-proxies-raw.json"

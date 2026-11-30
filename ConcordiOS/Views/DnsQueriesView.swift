@@ -101,6 +101,8 @@ struct DnsQueriesView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var client: ConcordClient
     @State private var selectedEntry: ConcordDnsEntry?
+    /// Manual-query sheet (v0.2.189, G36 — see DnsStore.query).
+    @State private var showingManualQuery = false
     @State private var recordFilter: DnsRecordFilter = .all
     /// Record-type facet (FlClash dns_queries.dart: the type facet
     /// of dnsQueryFacets): the types present in the current list.
@@ -522,10 +524,20 @@ struct DnsQueriesView: View {
                                 // ⋯ menu (v0.2.139, Q5 — upstream
                                 // requests.dart: the DNS segment's
                                 // app-bar menu has exactly one
-                                // item, clearDnsCache).
+                                // item, clearDnsCache). v0.2.189
+                                // (G36) adds two more — Fake-IP flush
+                                // and a manual query — as new
+                                // capabilities (upstream never calls
+                                // dns.flushFakeIp / dns.query).
                                 UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多操作") {
                                     Button("清除 DNS 缓存") {
                                         Task { await dnsStore.clearCache() }
+                                    }
+                                    Button("释放 Fake-IP") {
+                                        Task { await dnsStore.flushFakeIp() }
+                                    }
+                                    Button("手动查询…") {
+                                        showingManualQuery = true
                                     }
                                 }
                             }
@@ -559,6 +571,11 @@ struct DnsQueriesView: View {
                                 // detents [9/16, 0.9], drag handle, scrim dismiss
                                 // (dns_queries.dart:233; MuYu: showNestedSheet).
                                 .presentationDetents([.fraction(0.5625), .fraction(0.9)])
+                                .presentationDragIndicator(.visible)
+                        }
+                        .sheet(isPresented: $showingManualQuery) {
+                            DnsManualQueryView()
+                                .presentationDetents([.medium, .large])
                                 .presentationDragIndicator(.visible)
                         }
                 }
@@ -1028,5 +1045,102 @@ private struct DnsFloatingSearchBar: View {
         .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
+    }
+}
+
+/// Manual DNS query sheet (v0.2.189, G36): a name + record-type
+/// picker (A / AAAA) that runs dns.query against the core's
+/// resolver and shows the rcode + answer records. New capability
+/// — upstream never calls dns.query (see DnsStore.query).
+private struct DnsManualQueryView: View {
+    @EnvironmentObject private var dnsStore: DnsStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var qtype = 1
+    @State private var result: ConcordDnsQueryResult?
+    @State private var isQuerying = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("域名，如 example.com", text: $name)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Picker("记录类型", selection: $qtype) {
+                        Text("A").tag(1)
+                        Text("AAAA").tag(28)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section {
+                    Button {
+                        Task {
+                            isQuerying = true
+                            errorMessage = nil
+                            result = nil
+                            do {
+                                result = try await dnsStore.query(name: name.trimmingCharacters(in: .whitespaces), qtype: qtype)
+                            } catch {
+                                errorMessage = error.localizedDescription
+                            }
+                            isQuerying = false
+                        }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isQuerying {
+                                ProgressView()
+                            } else {
+                                Text("查询")
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || isQuerying)
+                }
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+                if let result {
+                    Section("结果") {
+                        HStack {
+                            Text("返回码")
+                            Spacer()
+                            Text(result.rcode == 0 ? "NOERROR (0)" : "rcode \(result.rcode)")
+                                .foregroundStyle(.secondary)
+                        }
+                        if result.answers.isEmpty {
+                            Text("无应答记录")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(result.answers.indices, id: \.self) { idx in
+                                let record = result.answers[idx]
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(record.data)
+                                        .font(.body)
+                                    Text("\(record.name) · TTL \(record.ttl)s")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("手动查询")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
     }
 }

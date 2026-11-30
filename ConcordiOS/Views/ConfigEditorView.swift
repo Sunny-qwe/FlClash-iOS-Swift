@@ -634,7 +634,7 @@ enum YamlClashKeys {
         "profile": ["store-selected", "store-fake-ip"],
         "tls": ["certificate", "private-key"],
         "listeners": ["name", "type", "port", "listen", "proxy", "udp"],
-        "experimental": ["sniffer", "quic-go"],
+        "experimental": ["sniffer", "quic-go", "dialer-ip4p-convert"],
         // proxy-groups: upstream clash_schema.dart:1298-1352
         // (_proxyGroupFields + _proxyGroup's include-all-* +
         // _proxyGroupVariants). The union of all group-type variants

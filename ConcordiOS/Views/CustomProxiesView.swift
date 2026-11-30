@@ -60,6 +60,7 @@ extension View {
 
 struct CustomProxiesView: View {
     @EnvironmentObject private var profileStore: ProfileStore
+    @EnvironmentObject private var client: ConcordClient
     @StateObject private var store = CustomProxyStore()
     @StateObject private var customStore = CustomSubscriptionStore()
     @State private var editing: CustomProxy?
@@ -139,6 +140,14 @@ struct CustomProxiesView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    // v0.2.189 (G36): copy the node's share link —
+                    // the core encodes it as its standard URI
+                    // (ss://, vmess://, …).
+                    .contextMenu {
+                        Button("复制分享链接") {
+                            Task { await copyShareLinks(for: [proxy]) }
+                        }
+                    }
                 }
                 .onDelete { offsets in
                     // Offsets are positions in the visible
@@ -155,6 +164,14 @@ struct CustomProxiesView: View {
                 } label: {
                     Label("添加代理", systemImage: "plus")
                 }
+                // v0.2.189 (G36): bulk share links — all custom
+                // nodes, one link per line on the clipboard.
+                Button {
+                    Task { await copyShareLinks(for: store.proxies) }
+                } label: {
+                    Label("复制全部分享链接", systemImage: "link")
+                }
+                .disabled(store.proxies.isEmpty)
                 // OpenVPN import (v0.2.155): parses a .ovpn file
                 // or an openvpn:// link into a prefilled form —
                 // never a silent save (see OpenVPNImport).
@@ -399,6 +416,34 @@ struct CustomProxiesView: View {
         return nil
     }
 
+    /// Copies share links for the given custom proxies
+    /// (convert.encodeLinks, v0.2.189, G36): the core encodes
+    /// each node as its standard URI (ss://, vmess://, …).
+    /// One link per line on the clipboard. Routing follows
+    /// the DNS pattern: the tunnel core when the VPN is up
+    /// (or the sample mock), the in-app core — booted on
+    /// demand — when the VPN is off.
+    private func copyShareLinks(for proxies: [CustomProxy]) async {
+        guard !proxies.isEmpty else { return }
+        do {
+            let links: [String]
+            if TunnelManager.shared.isRunning || client.mode == .sample {
+                links = try await client.convertEncodeLinks(proxies: proxies.map { proxyJSONValue($0) })
+            } else {
+                try await AppCore.shared.ensureStarted()
+                links = try await AppCore.shared.convertEncodeLinks(proxies: proxies.map { proxyJSONValue($0) })
+            }
+            guard !links.isEmpty else {
+                message = "没有可分享的链接（核心未返回任何链接）"
+                return
+            }
+            UIPasteboard.general.string = links.joined(separator: "\n")
+            message = links.count == 1 ? "分享链接已复制" : "已复制 \(links.count) 个分享链接"
+        } catch {
+            message = "生成分享链接失败：\(error.localizedDescription)"
+        }
+    }
+
     /// Write the current custom proxies into the active profile's
     /// YAML and re-apply live when the tunnel runs.
     private func bakeIntoProfile() async {
@@ -414,14 +459,19 @@ struct CustomProxiesView: View {
     }
 
     /// The proxy as a JSON value, for validate.proxies. Per-type
-    /// keys only: an unknown key reaches the core parser as a
-    /// note, so a leaked `uuid` / `tls` / `sni` on an openvpn
-    /// node would muddy its validation.
+    /// keys only, in lockstep with CustomProxy.yamlLines (v0.2.189,
+    /// G28): an unknown key reaches the core parser as a note, so
+    /// a leaked `uuid` / `tls` / `sni` on an openvpn node would
+    /// muddy its validation.
     private func proxyJSONValue(_ proxy: CustomProxy) -> JSONValue {
         var dict: [String: JSONValue] = [
             "name": .string(proxy.name), "type": .string(proxy.type),
-            "server": .string(proxy.server), "port": .int(Int64(proxy.port)),
         ]
+        // direct/reject carry no server/port in the core.
+        if proxy.type != "direct" && proxy.type != "reject" {
+            dict["server"] = .string(proxy.server)
+            dict["port"] = .int(Int64(proxy.port))
+        }
         switch proxy.type {
         case "openvpn":
             if proxy.ovpnProto.lowercased() == "tcp" { dict["proto"] = .string("tcp") }
@@ -451,39 +501,232 @@ struct CustomProxiesView: View {
             let dns = CustomProxy.splitCommaList(proxy.ovpnDns)
             if !dns.isEmpty { dict["dns"] = .array(dns.map(JSONValue.string)) }
             dict["udp"] = .bool(true)
+        case "ss":
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if !proxy.cipher.isEmpty { dict["cipher"] = .string(proxy.cipher) }
+            if !proxy.plugin.isEmpty {
+                dict["plugin"] = .string(proxy.plugin)
+                var opts: [String: JSONValue] = [:]
+                if !proxy.pluginMode.isEmpty { opts["mode"] = .string(proxy.pluginMode) }
+                if !proxy.pluginHost.isEmpty { opts["host"] = .string(proxy.pluginHost) }
+                if !proxy.pluginPath.isEmpty { opts["path"] = .string(proxy.pluginPath) }
+                if proxy.pluginTls { opts["tls"] = .bool(true) }
+                if !opts.isEmpty { dict["plugin-opts"] = .object(opts) }
+            }
+            if proxy.udpOverTcp { dict["udp-over-tcp"] = .bool(true) }
+            if !proxy.ssClientFingerprint.isEmpty { dict["client-fingerprint"] = .string(proxy.ssClientFingerprint) }
+        case "vmess":
+            if !proxy.uuid.isEmpty { dict["uuid"] = .string(proxy.uuid) }
+            if let alterId = proxy.alterId { dict["alterId"] = .int(Int64(alterId)) }
+            if !proxy.cipher.isEmpty { dict["cipher"] = .string(proxy.cipher) }
+            if proxy.tls { dict["tls"] = .bool(true) }
+            if !proxy.sni.isEmpty { dict["servername"] = .string(proxy.sni) }
+            if !proxy.network.isEmpty { dict["network"] = .string(proxy.network) }
+            addTransportJSON(&dict, proxy)
+            addTlsJSON(&dict, proxy)
+        case "vless":
+            if !proxy.uuid.isEmpty { dict["uuid"] = .string(proxy.uuid) }
+            if !proxy.flow.isEmpty { dict["flow"] = .string(proxy.flow) }
+            if !proxy.encryption.isEmpty { dict["encryption"] = .string(proxy.encryption) }
+            if proxy.tls { dict["tls"] = .bool(true) }
+            if !proxy.sni.isEmpty { dict["servername"] = .string(proxy.sni) }
+            if !proxy.network.isEmpty { dict["network"] = .string(proxy.network) }
+            addTransportJSON(&dict, proxy)
+            addTlsJSON(&dict, proxy)
+        case "trojan":
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if !proxy.sni.isEmpty { dict["sni"] = .string(proxy.sni) }
+            if !proxy.network.isEmpty { dict["network"] = .string(proxy.network) }
+            addTransportJSON(&dict, proxy)
+            addTlsJSON(&dict, proxy)
+        case "socks5":
+            if !proxy.username.isEmpty { dict["username"] = .string(proxy.username) }
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if proxy.tlsEnabled { dict["tls"] = .bool(true) }
+            // socks5 does NOT read `sni` (parse.rs forces
+            // server_name empty) — no sni key here, unlike http.
+            addTlsJSON(&dict, proxy, plain: true)
+        case "http":
+            if !proxy.username.isEmpty { dict["username"] = .string(proxy.username) }
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if proxy.tlsEnabled { dict["tls"] = .bool(true) }
+            if !proxy.sni.isEmpty { dict["sni"] = .string(proxy.sni) }
+            addTlsJSON(&dict, proxy, plain: true)
+            let headers = CustomProxy.parseHeaderLines(proxy.httpHeaders)
+            if !headers.isEmpty {
+                dict["headers"] = .object(Dictionary(uniqueKeysWithValues: headers.map { ($0.0, JSONValue.string($0.1)) }))
+            }
+        case "hysteria2":
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if !proxy.sni.isEmpty { dict["sni"] = .string(proxy.sni) }
+            if !proxy.ports.isEmpty { dict["ports"] = .string(proxy.ports) }
+            if !proxy.hyObfs.isEmpty { dict["obfs"] = .string(proxy.hyObfs) }
+            if !proxy.hyObfsPassword.isEmpty { dict["obfs-password"] = .string(proxy.hyObfsPassword) }
+            if !proxy.hyUp.isEmpty { dict["up"] = .string(proxy.hyUp) }
+            if !proxy.hyDown.isEmpty { dict["down"] = .string(proxy.hyDown) }
+            if !proxy.hyHopInterval.isEmpty { dict["hop-interval"] = .string(proxy.hyHopInterval) }
+            addTlsJSON(&dict, proxy)
+        case "tuic":
+            if !proxy.token.isEmpty { dict["token"] = .string(proxy.token) }
+            if !proxy.uuid.isEmpty { dict["uuid"] = .string(proxy.uuid) }
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if !proxy.sni.isEmpty { dict["sni"] = .string(proxy.sni) }
+            if !proxy.tuicIp.isEmpty { dict["ip"] = .string(proxy.tuicIp) }
+            if !proxy.congestionController.isEmpty { dict["congestion-controller"] = .string(proxy.congestionController) }
+            addTlsJSON(&dict, proxy)
+        case "wireguard":
+            if !proxy.wgPrivateKey.isEmpty { dict["private-key"] = .string(proxy.wgPrivateKey) }
+            if !proxy.wgPublicKey.isEmpty { dict["public-key"] = .string(proxy.wgPublicKey) }
+            if !proxy.wgPreSharedKey.isEmpty { dict["pre-shared-key"] = .string(proxy.wgPreSharedKey) }
+            if !proxy.wgIp.isEmpty { dict["ip"] = .string(proxy.wgIp) }
+            if !proxy.wgIpv6.isEmpty { dict["ipv6"] = .string(proxy.wgIpv6) }
+            if !proxy.wgAllowedIps.isEmpty { dict["allowed-ips"] = .array(proxy.wgAllowedIps.map(JSONValue.string)) }
+            if let wgMtu = proxy.wgMtu { dict["mtu"] = .int(Int64(wgMtu)) }
+            if !proxy.wgDns.isEmpty { dict["dns"] = .array(proxy.wgDns.map(JSONValue.string)) }
+            if let v = proxy.wgPersistentKeepalive { dict["persistent-keepalive"] = .int(Int64(v)) }
+            if let v = proxy.wgRefreshServerIpInterval { dict["refresh-server-ip-interval"] = .int(Int64(v)) }
+            if proxy.wgRemoteDnsResolve { dict["remote-dns-resolve"] = .bool(true) }
+        case "hysteria":
+            if !proxy.ports.isEmpty { dict["ports"] = .string(proxy.ports) }
+            if !proxy.hysteriaProtocol.isEmpty { dict["protocol"] = .string(proxy.hysteriaProtocol) }
+            if !proxy.hysteriaObfsProtocol.isEmpty { dict["obfs-protocol"] = .string(proxy.hysteriaObfsProtocol) }
+            if !proxy.hysteriaUp.isEmpty { dict["up"] = .string(proxy.hysteriaUp) }
+            if !proxy.hysteriaDown.isEmpty { dict["down"] = .string(proxy.hysteriaDown) }
+            if !proxy.hysteriaAuth.isEmpty { dict["auth"] = .string(proxy.hysteriaAuth) }
+            if !proxy.hysteriaAuthStr.isEmpty { dict["auth-str"] = .string(proxy.hysteriaAuthStr) }
+            if !proxy.hysteriaObfs.isEmpty { dict["obfs"] = .string(proxy.hysteriaObfs) }
+            if !proxy.sni.isEmpty { dict["sni"] = .string(proxy.sni) }
+            addTlsJSON(&dict, proxy)
+        case "ssr":
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if !proxy.cipher.isEmpty { dict["cipher"] = .string(proxy.cipher) }
+            if !proxy.ssrObfs.isEmpty { dict["obfs"] = .string(proxy.ssrObfs) }
+            if !proxy.ssrObfsParam.isEmpty { dict["obfs-param"] = .string(proxy.ssrObfsParam) }
+            if !proxy.ssrProtocol.isEmpty { dict["protocol"] = .string(proxy.ssrProtocol) }
+            if !proxy.ssrProtocolParam.isEmpty { dict["protocol-param"] = .string(proxy.ssrProtocolParam) }
+        case "snell":
+            if !proxy.snellPsk.isEmpty { dict["psk"] = .string(proxy.snellPsk) }
+            if let v = proxy.snellVersion { dict["version"] = .int(Int64(v)) }
+            if proxy.snellReuse { dict["reuse"] = .bool(true) }
+            if !proxy.clientFingerprint.isEmpty { dict["client-fingerprint"] = .string(proxy.clientFingerprint) }
+            if !proxy.snellObfsMode.isEmpty || !proxy.snellObfsHost.isEmpty {
+                var opts: [String: JSONValue] = [:]
+                if !proxy.snellObfsMode.isEmpty { opts["mode"] = .string(proxy.snellObfsMode) }
+                if !proxy.snellObfsHost.isEmpty { opts["host"] = .string(proxy.snellObfsHost) }
+                dict["obfs-opts"] = .object(opts)
+            }
+        case "mieru":
+            if !proxy.mieruTransport.isEmpty { dict["transport"] = .string(proxy.mieruTransport) }
+            if !proxy.username.isEmpty { dict["username"] = .string(proxy.username) }
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if !proxy.ports.isEmpty { dict["port-range"] = .string(proxy.ports) }
+            if !proxy.mieruMultiplexing.isEmpty { dict["multiplexing"] = .string(proxy.mieruMultiplexing) }
+            if !proxy.mieruHandshakeMode.isEmpty { dict["handshake-mode"] = .string(proxy.mieruHandshakeMode) }
+            if !proxy.mieruTrafficPattern.isEmpty { dict["traffic-pattern"] = .string(proxy.mieruTrafficPattern) }
+        case "ssh":
+            if !proxy.username.isEmpty { dict["username"] = .string(proxy.username) }
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if !proxy.sshPrivateKey.isEmpty { dict["private-key"] = .string(proxy.sshPrivateKey) }
+            if !proxy.sshPrivateKeyPassphrase.isEmpty { dict["private-key-passphrase"] = .string(proxy.sshPrivateKeyPassphrase) }
+            if !proxy.sshHostKey.isEmpty { dict["host-key"] = .array(proxy.sshHostKey.map(JSONValue.string)) }
+            if !proxy.sshHostKeyAlgorithms.isEmpty { dict["host-key-algorithms"] = .array(proxy.sshHostKeyAlgorithms.map(JSONValue.string)) }
+        case "shadowquic":
+            if !proxy.username.isEmpty { dict["username"] = .string(proxy.username) }
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if !proxy.sni.isEmpty { dict["sni"] = .string(proxy.sni) }
+            if !proxy.alpn.isEmpty { dict["alpn"] = .array(proxy.alpn.map(JSONValue.string)) }
+            if !proxy.sqQuicVersions.isEmpty { dict["quic-versions"] = .array(proxy.sqQuicVersions.map(JSONValue.string)) }
+            if proxy.sqUdpOverStream { dict["udp-over-stream"] = .bool(true) }
+            if !proxy.congestionController.isEmpty { dict["congestion-controller"] = .string(proxy.congestionController) }
+            if !proxy.sqUp.isEmpty { dict["up"] = .string(proxy.sqUp) }
+            if !proxy.sqDown.isEmpty { dict["down"] = .string(proxy.sqDown) }
+        case "anytls":
+            if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
+            if !proxy.sni.isEmpty { dict["sni"] = .string(proxy.sni) }
+            if !proxy.anytlsClientMetadata.isEmpty { dict["client-metadata"] = .string(proxy.anytlsClientMetadata) }
+            if proxy.anytlsDisableReuse { dict["disable-reuse"] = .bool(true) }
+            addTlsJSON(&dict, proxy)
+        case "direct", "reject":
+            break
         default:
             if !proxy.password.isEmpty { dict["password"] = .string(proxy.password) }
             if !proxy.uuid.isEmpty { dict["uuid"] = .string(proxy.uuid) }
             if !proxy.cipher.isEmpty { dict["cipher"] = .string(proxy.cipher) }
             if proxy.tls { dict["tls"] = .bool(true) }
-            // SNI key name (v0.2.188, G22): the core reads
-            // `servername` for vmess / vless (tls_opts) and
-            // `sni` for trojan / hysteria2 / tuic. The old code
-            // wrote `servername` for every type, so the SNI of a
-            // trojan / hysteria2 / tuic node never reached the
-            // core's validator (and the bake — yamlLines already
-            // used the right keys). ss / socks5 / http have no
-            // SNI key at all.
-            if !proxy.sni.isEmpty {
-                switch proxy.type {
-                case "vmess", "vless": dict["servername"] = .string(proxy.sni)
-                case "trojan", "hysteria2", "tuic": dict["sni"] = .string(proxy.sni)
-                default: break
-                }
-            }
-            // username (v0.2.188, G25): socks5 / http read
-            // `username` (core parse.rs).
-            if (proxy.type == "socks5" || proxy.type == "http") && !proxy.username.isEmpty {
-                dict["username"] = .string(proxy.username)
-            }
-            // ports (v0.2.188, G24): hysteria2 port list / range.
-            if proxy.type == "hysteria2" && !proxy.ports.isEmpty {
-                dict["ports"] = .string(proxy.ports)
-            }
+            if !proxy.sni.isEmpty { dict["sni"] = .string(proxy.sni) }
             if !proxy.network.isEmpty { dict["network"] = .string(proxy.network) }
-            if proxy.udp { dict["udp"] = .bool(true) }
         }
+        // CommonOpts (parse.rs common_opts) — every real proxy
+        // type reads these; direct/reject do not.
+        if proxy.type != "direct" && proxy.type != "reject" {
+            if proxy.tfo { dict["tfo"] = .bool(true) }
+            if proxy.mptcp { dict["mptcp"] = .bool(true) }
+            if !proxy.interfaceName.isEmpty { dict["interface-name"] = .string(proxy.interfaceName) }
+            if let routingMark = proxy.routingMark { dict["routing-mark"] = .int(Int64(routingMark)) }
+            if !proxy.ipVersion.isEmpty { dict["ip-version"] = .string(proxy.ipVersion) }
+            if !proxy.dialerProxy.isEmpty { dict["dialer-proxy"] = .string(proxy.dialerProxy) }
+        }
+        if proxy.udp { dict["udp"] = .bool(true) }
         return .object(dict)
+    }
+
+    /// TlsOpts keys for validate.proxies (parse/tls.rs).
+    /// `plain` is the socks5/http shape (plain_tls): no alpn /
+    /// client-fingerprint / reality-opts — the core IGNORES
+    /// those keys there.
+    private func addTlsJSON(_ dict: inout [String: JSONValue], _ proxy: CustomProxy, plain: Bool = false) {
+        if !plain, !proxy.alpn.isEmpty { dict["alpn"] = .array(proxy.alpn.map(JSONValue.string)) }
+        if proxy.skipCertVerify { dict["skip-cert-verify"] = .bool(true) }
+        if !proxy.fingerprint.isEmpty { dict["fingerprint"] = .string(proxy.fingerprint) }
+        if !proxy.certificate.isEmpty { dict["certificate"] = .string(proxy.certificate) }
+        if !proxy.privateKey.isEmpty { dict["private-key"] = .string(proxy.privateKey) }
+        if !proxy.nameCertVerify.isEmpty { dict["name-cert-verify"] = .string(proxy.nameCertVerify) }
+        if !plain {
+            if !proxy.clientFingerprint.isEmpty { dict["client-fingerprint"] = .string(proxy.clientFingerprint) }
+            if !proxy.realityPublicKey.isEmpty {
+                var reality: [String: JSONValue] = ["public-key": .string(proxy.realityPublicKey)]
+                if !proxy.realityShortId.isEmpty { reality["short-id"] = .string(proxy.realityShortId) }
+                if proxy.realityMlkem { reality["support-x25519mlkem768"] = .bool(true) }
+                dict["reality-opts"] = .object(reality)
+            }
+        }
+    }
+
+    /// Transport sub-option blocks for validate.proxies
+    /// (parse.rs transport): nested ws-opts / grpc-opts /
+    /// h2-opts / http-opts / xhttp-opts, never top-level
+    /// ws-path / ws-headers (the core ignores those).
+    private func addTransportJSON(_ dict: inout [String: JSONValue], _ proxy: CustomProxy) {
+        switch proxy.network.lowercased() {
+        case "ws", "httpupgrade":
+            var opts: [String: JSONValue] = [:]
+            if !proxy.wsPath.isEmpty { opts["path"] = .string(proxy.wsPath) }
+            if !proxy.wsHost.isEmpty { opts["headers"] = .object(["Host": .string(proxy.wsHost)]) }
+            if let v = proxy.wsMaxEarlyData { opts["max-early-data"] = .int(Int64(v)) }
+            if !proxy.wsEarlyDataHeaderName.isEmpty { opts["early-data-header-name"] = .string(proxy.wsEarlyDataHeaderName) }
+            if !opts.isEmpty { dict["ws-opts"] = .object(opts) }
+        case "grpc":
+            if !proxy.grpcServiceName.isEmpty {
+                dict["grpc-opts"] = .object(["grpc-service-name": .string(proxy.grpcServiceName)])
+            }
+        case "h2":
+            var opts: [String: JSONValue] = [:]
+            if !proxy.h2Host.isEmpty { opts["host"] = .array(proxy.h2Host.map(JSONValue.string)) }
+            if !proxy.h2Path.isEmpty { opts["path"] = .string(proxy.h2Path) }
+            if !opts.isEmpty { dict["h2-opts"] = .object(opts) }
+        case "http":
+            var opts: [String: JSONValue] = [:]
+            if !proxy.httpMethod.isEmpty { opts["method"] = .string(proxy.httpMethod) }
+            if !proxy.httpPath.isEmpty { opts["path"] = .array(proxy.httpPath.map(JSONValue.string)) }
+            if !opts.isEmpty { dict["http-opts"] = .object(opts) }
+        case "xhttp":
+            var opts: [String: JSONValue] = [:]
+            if !proxy.xhttpPath.isEmpty { opts["path"] = .string(proxy.xhttpPath) }
+            if !proxy.xhttpHost.isEmpty { opts["host"] = .string(proxy.xhttpHost) }
+            if !opts.isEmpty { dict["xhttp-opts"] = .object(opts) }
+        default:
+            break
+        }
     }
 }
 
@@ -1219,6 +1462,35 @@ struct CustomProxyFormView: View {
 
     private var isDirty: Bool { proxy != original }
 
+    /// "添加选项" (G29): option ids the user added for this
+    /// node. Reset when the type changes (withType clears the
+    /// values, so a stale shown option would edit nothing).
+    @State private var shownOptions: Set<String> = []
+
+    /// Port field label: hysteria / hysteria2 / mieru accept a
+    /// port list / range instead of a single port.
+    private var portLabel: String {
+        switch proxy.type {
+        case "hysteria", "hysteria2": "端口（可空，用端口列表代替）"
+        case "mieru": "端口（可空，用端口范围代替）"
+        default: "端口"
+        }
+    }
+
+    /// Comma-separated text editing for a `[String]` field.
+    private func listBinding(_ keyPath: WritableKeyPath<CustomProxy, [String]>) -> Binding<String> {
+        Binding(
+            get: { proxy[keyPath: keyPath].joined(separator: ", ") },
+            set: { proxy[keyPath: keyPath] = $0.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } })
+    }
+
+    /// Text editing for an `Int?` field (empty = unset).
+    private func optionalIntBinding(_ keyPath: WritableKeyPath<CustomProxy, Int?>) -> Binding<String> {
+        Binding(
+            get: { proxy[keyPath: keyPath].map(String.init) ?? "" },
+            set: { proxy[keyPath: keyPath] = Int($0.trimmingCharacters(in: .whitespaces)) })
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -1254,58 +1526,32 @@ struct CustomProxyFormView: View {
                             Text(type).tag(type)
                         }
                     }
-                    TextField("服务器", text: $proxy.server)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                    TextField("端口", value: $proxy.port, format: .number)
-                        .keyboardType(.numberPad)
-                }
-                Section(header: Text("认证").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                    if proxy.type == "openvpn" {
-                        TextField("用户名", text: $proxy.ovpnUsername)
+                    .onChange(of: proxy.type) { _, newType in
+                        // G29: switching type clears values the new
+                        // type does not read and fills its defaults
+                        // (vmess cipher=auto, mieru transport=TCP).
+                        proxy = proxy.withType(newType)
+                        shownOptions.removeAll()
+                    }
+                    if proxy.type != "direct" && proxy.type != "reject" {
+                        TextField("服务器", text: $proxy.server)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
-                        TextField("密码", text: $proxy.password)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Text("证书认证和用户名认证二选一：填了证书 + 密钥就不用用户名；只用用户名也可以（密码可空）。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    } else if proxy.type == "vmess" || proxy.type == "vless" {
-                        TextField("UUID", text: $proxy.uuid)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                    } else if proxy.type == "tuic" {
-                        // tuic authenticates with a token OR
-                        // (uuid + password) (core) — both fields
-                        // are offered (v0.2.188, G13); the old
-                        // form had no UUID field for tuic at all.
-                        TextField("UUID", text: $proxy.uuid)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        TextField("密码（token 或与 UUID 配对）", text: $proxy.password)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                    } else if proxy.type == "socks5" || proxy.type == "http" {
-                        // username (v0.2.188, G25): the core reads
-                        // `username` for socks5 / http.
-                        TextField("用户名", text: $proxy.username)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        TextField("密码", text: $proxy.password)
+                        TextField(portLabel, value: $proxy.port, format: .number)
+                            .keyboardType(.numberPad)
+                        // G26: node-level dialer-proxy (CommonOpts)
+                        // — a proxy/group name (or DIRECT) this
+                        // node dials through.
+                        TextField("前置代理（节点/分组名，或 DIRECT）", text: $proxy.dialerProxy)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                     } else {
-                        TextField("密码", text: $proxy.password)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                    }
-                    if proxy.type == "ss" || proxy.type == "vmess" {
-                        TextField("加密方式，如 aes-128-gcm", text: $proxy.cipher)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
+                        Text("直连 / 拒绝节点无需服务器与端口。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
+                authSection
                 if proxy.type == "openvpn" {
                     Section(header: Text("证书").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
                         Text("CA 证书（必填，PEM 文本）")
@@ -1400,44 +1646,10 @@ struct CustomProxyFormView: View {
                             .disableAutocorrection(true)
                     }
                 }
-                if proxy.type != "openvpn" {
-                    Section(header: Text("传输").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                        if proxy.type == "vmess" || proxy.type == "vless" || proxy.type == "trojan" {
-                            Toggle("TLS", isOn: $proxy.tls)
-                            .toggleStyle(UpstreamToggleStyle())
-                            TextField("SNI / servername", text: $proxy.sni)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                        } else if proxy.type == "hysteria2" || proxy.type == "tuic" {
-                            // SNI (v0.2.188, G23): hysteria2 / tuic
-                            // always use TLS (no toggle) and read
-                            // `sni` (core) — the old form had no
-                            // SNI field for them at all, so the
-                            // bake branch in yamlLines was
-                            // unreachable from the form.
-                            TextField("SNI", text: $proxy.sni)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                        }
-                        if proxy.type == "hysteria2" {
-                            // ports (v0.2.188, G24): a port list /
-                            // range like "20000-30000" or
-                            // "8080,8081" — when set, the port
-                            // above may be 0 (the save gate below
-                            // allows it).
-                            TextField("端口列表，如 20000-30000 或 8080,8081", text: $proxy.ports)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                        }
-                        if proxy.type == "vmess" || proxy.type == "vless" {
-                            TextField("网络，如 ws / grpc", text: $proxy.network)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                        }
-                        Toggle("UDP", isOn: $proxy.udp)
-                            .toggleStyle(UpstreamToggleStyle())
-                    }
+                if proxy.type != "openvpn" && proxy.type != "direct" && proxy.type != "reject" {
+                    transportSection
                 }
+                optionsSection
             }
             .navigationTitle(proxy.id.isEmpty || isNew ? "添加代理" : "编辑代理")
             .navigationBarTitleDisplayMode(.inline)
@@ -1450,6 +1662,15 @@ struct CustomProxyFormView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         Task {
+                            // G29: per-type required fields (core
+                            // req_string / quarantine gates) — the
+                            // button stays enabled and names the
+                            // missing field instead of silently
+                            // disabling.
+                            if let missing = proxy.missingRequiredField() {
+                                saveError = "请先填写\(missing)。"
+                                return
+                            }
                             if let error = await onSave(proxy) {
                                 saveError = error
                             } else {
@@ -1457,17 +1678,724 @@ struct CustomProxyFormView: View {
                             }
                         }
                     }
-                    .disabled(proxy.name.trimmingCharacters(in: .whitespaces).isEmpty
-                        || proxy.server.trimmingCharacters(in: .whitespaces).isEmpty
-                        // hysteria2 may use `ports:` alone (core:
-                        // port==0 && ports empty is the error) —
-                        // the old gate forced port > 0 for every
-                        // type (v0.2.188, G24).
-                        || (proxy.port <= 0 && !(proxy.type == "hysteria2" && !proxy.ports.trimmingCharacters(in: .whitespaces).isEmpty)))
                 }
             }
         }
         .discardChangesGuard(isDirty: isDirty, showConfirm: $showDiscardConfirm) { dismiss() }
+    }
+
+    // MARK: - G27/G28/G29 section builders
+
+    @ViewBuilder
+    private var authSection: some View {
+        Section(header: Text("认证").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+            switch proxy.type {
+            case "openvpn":
+                TextField("用户名", text: $proxy.ovpnUsername)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Text("证书认证和用户名认证二选一：填了证书 + 密钥就不用用户名；只用用户名也可以（密码可空）。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            case "vmess":
+                TextField("UUID", text: $proxy.uuid)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("加密方式，如 auto", text: $proxy.cipher)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("alterId（数字，默认 0）", text: optionalIntBinding(\.alterId))
+                    .keyboardType(.numberPad)
+            case "vless":
+                TextField("UUID", text: $proxy.uuid)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("flow，如 xtls-rprx-vision", text: $proxy.flow)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("encryption，默认 none", text: $proxy.encryption)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            case "ss":
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("加密方式，如 aes-128-gcm", text: $proxy.cipher)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Picker("插件", selection: $proxy.plugin) {
+                    Text("无").tag("")
+                    Text("obfs").tag("obfs")
+                    Text("v2ray-plugin").tag("v2ray-plugin")
+                    Text("gost-plugin").tag("gost-plugin")
+                    Text("shadow-tls").tag("shadow-tls")
+                    Text("jls").tag("jls")
+                }
+                if !proxy.plugin.isEmpty {
+                    TextField("插件模式，如 tls / http / websocket", text: $proxy.pluginMode)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    TextField("插件 Host", text: $proxy.pluginHost)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    TextField("插件路径", text: $proxy.pluginPath)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Toggle("插件 TLS", isOn: $proxy.pluginTls)
+                        .toggleStyle(UpstreamToggleStyle())
+                }
+            case "tuic":
+                // Token OR (uuid + password) — the core
+                // quarantines a node that has neither.
+                TextField("Token", text: $proxy.token)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("UUID（与密码配对时填）", text: $proxy.uuid)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            case "socks5", "http":
+                TextField("用户名", text: $proxy.username)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            case "hysteria2":
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("混淆，如 salamander", text: $proxy.hyObfs)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("混淆密码", text: $proxy.hyObfsPassword)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("上行带宽，如 10 Mbps", text: $proxy.hyUp)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("下行带宽，如 100 Mbps", text: $proxy.hyDown)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("跳端口间隔，如 30s", text: $proxy.hyHopInterval)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            case "hysteria":
+                TextField("上行带宽，如 10 Mbps", text: $proxy.hysteriaUp)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("下行带宽，如 100 Mbps", text: $proxy.hysteriaDown)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("auth", text: $proxy.hysteriaAuth)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("auth-str", text: $proxy.hysteriaAuthStr)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("混淆，如 salamander", text: $proxy.hysteriaObfs)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("混淆协议", text: $proxy.hysteriaObfsProtocol)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Picker("协议", selection: $proxy.hysteriaProtocol) {
+                    Text("默认（udp）").tag("")
+                    Text("udp").tag("udp")
+                    Text("wechat-video").tag("wechat-video")
+                    Text("faketcp").tag("faketcp")
+                }
+                TextField("跳端口间隔（秒）", text: optionalIntBinding(\.hysteriaHopInterval))
+                    .keyboardType(.numberPad)
+            case "ssr":
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("加密方式", text: $proxy.cipher)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("协议，如 origin / auth_sha1_v4", text: $proxy.ssrProtocol)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("协议参数", text: $proxy.ssrProtocolParam)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("混淆，如 plain / tls1.2_ticket_auth", text: $proxy.ssrObfs)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("混淆参数", text: $proxy.ssrObfsParam)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            case "snell":
+                TextField("PSK", text: $proxy.snellPsk)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Picker("版本", selection: $proxy.snellVersion) {
+                    Text("默认").tag(nil as Int?)
+                    Text("1").tag(1 as Int?)
+                    Text("2").tag(2 as Int?)
+                    Text("3").tag(3 as Int?)
+                    Text("4").tag(4 as Int?)
+                    Text("6").tag(6 as Int?)
+                }
+                TextField("混淆模式，如 http / tls", text: $proxy.snellObfsMode)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("混淆 Host", text: $proxy.snellObfsHost)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            case "mieru":
+                TextField("用户名", text: $proxy.username)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Picker("传输协议", selection: $proxy.mieruTransport) {
+                    Text("TCP").tag("TCP")
+                    Text("UDP").tag("UDP")
+                }
+            case "ssh":
+                TextField("用户名", text: $proxy.username)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Text("私钥（PEM 文本，可空）")
+                TextEditor(text: $proxy.sshPrivateKey)
+                    .font(.system(.footnote, design: .monospaced))
+                    .frame(minHeight: 64)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("私钥口令", text: $proxy.sshPrivateKeyPassphrase)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            case "wireguard":
+                Text("私钥（必填）")
+                TextEditor(text: $proxy.wgPrivateKey)
+                    .font(.system(.footnote, design: .monospaced))
+                    .frame(minHeight: 64)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("公钥", text: $proxy.wgPublicKey)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("预共享密钥", text: $proxy.wgPreSharedKey)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("IP，如 10.0.0.2/32", text: $proxy.wgIp)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("IPv6", text: $proxy.wgIpv6)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("允许的 IP，多个用逗号隔开", text: listBinding(\.wgAllowedIps))
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            case "shadowquic":
+                TextField("用户名", text: $proxy.username)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            case "anytls":
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("客户端元数据", text: $proxy.anytlsClientMetadata)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Toggle("禁用复用", isOn: $proxy.anytlsDisableReuse)
+                    .toggleStyle(UpstreamToggleStyle())
+            case "direct", "reject":
+                Text("无需配置。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            default:
+                TextField("密码", text: $proxy.password)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var transportSection: some View {
+        Section(header: Text("传输").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+            if proxy.type == "vmess" || proxy.type == "vless" {
+                Toggle("TLS", isOn: $proxy.tls)
+                    .toggleStyle(UpstreamToggleStyle())
+                TextField("SNI / servername", text: $proxy.sni)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Picker("网络", selection: $proxy.network) {
+                    Text("TCP").tag("")
+                    ForEach(["ws", "h2", "http", "grpc", "xhttp", "httpupgrade"], id: \.self) { network in
+                        Text(network).tag(network)
+                    }
+                }
+                transportSubFields
+            } else if proxy.type == "trojan" {
+                // trojan always uses TLS (core forces it) — no
+                // toggle; network is tcp/ws/grpc (core forces
+                // h2/http back to plain TCP).
+                TextField("SNI", text: $proxy.sni)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Picker("网络", selection: $proxy.network) {
+                    Text("TCP").tag("")
+                    ForEach(["ws", "grpc"], id: \.self) { network in
+                        Text(network).tag(network)
+                    }
+                }
+                transportSubFields
+            } else if proxy.type == "hysteria2" || proxy.type == "tuic"
+                        || proxy.type == "hysteria" || proxy.type == "anytls"
+                        || proxy.type == "shadowquic" {
+                // SNI (v0.2.188, G23): these always use TLS (no
+                // toggle) and read `sni` (core).
+                TextField("SNI", text: $proxy.sni)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            } else if proxy.type == "socks5" || proxy.type == "http" {
+                Toggle("TLS", isOn: $proxy.tlsEnabled)
+                    .toggleStyle(UpstreamToggleStyle())
+                if proxy.type == "http" {
+                    // http reads `sni` via plain_tls; socks5
+                    // forces server_name empty (core parse.rs),
+                    // so it has no SNI field.
+                    TextField("SNI", text: $proxy.sni)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                }
+            }
+            if proxy.type == "hysteria2" || proxy.type == "hysteria" {
+                // ports (v0.2.188, G24): a port list / range like
+                // "20000-30000" or "8080,8081" — when set, the
+                // port above may be 0.
+                TextField("端口列表，如 20000-30000 或 8080,8081", text: $proxy.ports)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            } else if proxy.type == "mieru" {
+                TextField("端口范围，如 20000-30000", text: $proxy.ports)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+            Toggle("UDP", isOn: $proxy.udp)
+                .toggleStyle(UpstreamToggleStyle())
+        }
+    }
+
+    /// Transport sub-option fields for the selected `network`
+    /// (vmess / vless / trojan only). The core reads the nested
+    /// blocks (ws-opts / grpc-opts / h2-opts / http-opts /
+    /// xhttp-opts) — top-level ws-path / ws-headers are ignored.
+    @ViewBuilder
+    private var transportSubFields: some View {
+        switch proxy.network.lowercased() {
+        case "ws", "httpupgrade":
+            TextField("WS 路径，如 /path", text: $proxy.wsPath)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            TextField("WS Host", text: $proxy.wsHost)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            TextField("max-early-data（数字）", text: optionalIntBinding(\.wsMaxEarlyData))
+                .keyboardType(.numberPad)
+            TextField("early-data-header-name", text: $proxy.wsEarlyDataHeaderName)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+        case "grpc":
+            TextField("grpc-service-name", text: $proxy.grpcServiceName)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+        case "h2":
+            TextField("Host，多个用逗号隔开", text: listBinding(\.h2Host))
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            TextField("路径", text: $proxy.h2Path)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+        case "http":
+            TextField("方法，如 GET", text: $proxy.httpMethod)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            TextField("路径，多个用逗号隔开", text: listBinding(\.httpPath))
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+        case "xhttp":
+            TextField("路径", text: $proxy.xhttpPath)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            TextField("Host", text: $proxy.xhttpHost)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+        default:
+            EmptyView()
+        }
+    }
+
+    // MARK: - G29 "添加选项" dynamic form
+
+    private struct ProxyOption: Identifiable {
+        let id: String
+        let title: String
+    }
+
+    /// Options offered for the current type that are not already
+    /// shown. Upstream's `emptyOptions` / `_offers` / `_shown`
+    /// pattern (custom_proxies.dart): the pool is per-type, and
+    /// an option leaves the pool once added.
+    private var offeredOptionsList: [ProxyOption] {
+        let t = proxy.type
+        var options: [ProxyOption] = [
+            ProxyOption(id: "tfo", title: "TCP Fast Open (tfo)"),
+            ProxyOption(id: "mptcp", title: "MPTCP"),
+            ProxyOption(id: "interfaceName", title: "出口网卡 (interface-name)"),
+            ProxyOption(id: "routingMark", title: "路由标记 (routing-mark)"),
+            ProxyOption(id: "ipVersion", title: "IP 版本 (ip-version)"),
+        ]
+        if ["vmess", "vless", "trojan", "hysteria2", "tuic", "hysteria", "anytls"].contains(t) {
+            options += [
+                ProxyOption(id: "alpn", title: "ALPN"),
+                ProxyOption(id: "skipCertVerify", title: "跳过证书校验"),
+                ProxyOption(id: "fingerprint", title: "TLS 指纹 (fingerprint)"),
+                ProxyOption(id: "clientFingerprint", title: "客户端指纹 (client-fingerprint)"),
+                ProxyOption(id: "certificate", title: "证书 (certificate)"),
+                ProxyOption(id: "privateKey", title: "私钥 (private-key)"),
+                ProxyOption(id: "nameCertVerify", title: "证书名校验 (name-cert-verify)"),
+            ]
+            if ["vmess", "vless", "trojan"].contains(t) {
+                // reality-opts is only parsed for vmess/vless/
+                // trojan (tls_opts); other types IGNORE it.
+                options += [
+                    ProxyOption(id: "realityPublicKey", title: "REALITY 公钥"),
+                    ProxyOption(id: "realityShortId", title: "REALITY short-id"),
+                    ProxyOption(id: "realityMlkem", title: "REALITY ML-KEM768"),
+                ]
+            }
+        }
+        if t == "socks5" || t == "http" {
+            // plain_tls: no alpn / client-fingerprint / reality.
+            options += [
+                ProxyOption(id: "skipCertVerify", title: "跳过证书校验"),
+                ProxyOption(id: "fingerprint", title: "TLS 指纹 (fingerprint)"),
+                ProxyOption(id: "certificate", title: "证书 (certificate)"),
+                ProxyOption(id: "privateKey", title: "私钥 (private-key)"),
+                ProxyOption(id: "nameCertVerify", title: "证书名校验 (name-cert-verify)"),
+            ]
+        }
+        if t == "ss" {
+            options += [
+                ProxyOption(id: "udpOverTcp", title: "UDP over TCP"),
+                ProxyOption(id: "ssClientFingerprint", title: "客户端指纹 (client-fingerprint)"),
+            ]
+        }
+        if t == "snell" {
+            options += [
+                ProxyOption(id: "snellReuse", title: "复用连接 (reuse)"),
+                ProxyOption(id: "clientFingerprint", title: "客户端指纹 (client-fingerprint)"),
+            ]
+        }
+        if t == "wireguard" {
+            options += [
+                ProxyOption(id: "wgMtu", title: "MTU"),
+                ProxyOption(id: "wgDns", title: "DNS"),
+                ProxyOption(id: "wgPersistentKeepalive", title: "持续保活 (persistent-keepalive)"),
+                ProxyOption(id: "wgRefreshServerIpInterval", title: "刷新服务器 IP 间隔"),
+                ProxyOption(id: "wgRemoteDnsResolve", title: "远程解析 DNS"),
+            ]
+        }
+        if t == "mieru" {
+            options += [
+                ProxyOption(id: "mieruMultiplexing", title: "多路复用 (multiplexing)"),
+                ProxyOption(id: "mieruHandshakeMode", title: "握手模式 (handshake-mode)"),
+                ProxyOption(id: "mieruTrafficPattern", title: "流量模式 (traffic-pattern)"),
+            ]
+        }
+        if t == "ssh" {
+            options += [
+                ProxyOption(id: "sshHostKey", title: "主机密钥 (host-key)"),
+                ProxyOption(id: "sshHostKeyAlgorithms", title: "主机密钥算法 (host-key-algorithms)"),
+            ]
+        }
+        if t == "shadowquic" {
+            options += [
+                ProxyOption(id: "sqQuicVersions", title: "QUIC 版本 (quic-versions)"),
+                ProxyOption(id: "sqUp", title: "上行带宽"),
+                ProxyOption(id: "sqDown", title: "下行带宽"),
+                ProxyOption(id: "sqUdpOverStream", title: "UDP over Stream"),
+                ProxyOption(id: "congestionController", title: "拥塞控制算法"),
+            ]
+        }
+        if t == "tuic" {
+            options += [
+                ProxyOption(id: "tuicIp", title: "绑定 IP"),
+                ProxyOption(id: "congestionController", title: "拥塞控制算法"),
+            ]
+        }
+        if t == "http" {
+            options += [ProxyOption(id: "httpHeaders", title: "请求头 (headers)")]
+        }
+        return options.filter { !shownOptions.contains($0.id) }
+    }
+
+    @ViewBuilder
+    private var optionsSection: some View {
+        if proxy.type != "direct" && proxy.type != "reject" && proxy.type != "openvpn" {
+            Section(header: Text("添加选项").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+                ForEach(Array(shownOptions).sorted(), id: \.self) { id in
+                    optionEditor(id)
+                }
+                if !offeredOptionsList.isEmpty {
+                    Menu("添加选项") {
+                        ForEach(offeredOptionsList) { option in
+                            Button(option.title) { shownOptions.insert(option.id) }
+                        }
+                    }
+                } else if shownOptions.isEmpty {
+                    Text("没有可添加的选项。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// One shown option: its editor + a remove button.
+    private func optionRow(_ id: String, title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            content()
+            Button("移除「\(title)」") { shownOptions.remove(id) }
+                .font(.footnote)
+                .foregroundStyle(.red)
+        }
+    }
+
+    @ViewBuilder
+    private func optionEditor(_ id: String) -> some View {
+        switch id {
+        case "tfo":
+            optionRow(id, title: "TCP Fast Open") {
+                Toggle("TCP Fast Open", isOn: $proxy.tfo)
+                    .toggleStyle(UpstreamToggleStyle())
+            }
+        case "mptcp":
+            optionRow(id, title: "MPTCP") {
+                Toggle("MPTCP", isOn: $proxy.mptcp)
+                    .toggleStyle(UpstreamToggleStyle())
+            }
+        case "interfaceName":
+            optionRow(id, title: "出口网卡") {
+                TextField("出口网卡，如 en0", text: $proxy.interfaceName)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "routingMark":
+            optionRow(id, title: "路由标记") {
+                TextField("路由标记（数字）", text: optionalIntBinding(\.routingMark))
+                    .keyboardType(.numberPad)
+            }
+        case "ipVersion":
+            optionRow(id, title: "IP 版本") {
+                Picker("IP 版本", selection: $proxy.ipVersion) {
+                    Text("默认").tag("")
+                    Text("IPv4").tag("ipv4")
+                    Text("IPv6").tag("ipv6")
+                    Text("IPv4 优先").tag("ipv4-prefer")
+                    Text("IPv6 优先").tag("ipv6-prefer")
+                }
+            }
+        case "alpn":
+            optionRow(id, title: "ALPN") {
+                TextField("ALPN，多个用逗号隔开", text: listBinding(\.alpn))
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "skipCertVerify":
+            optionRow(id, title: "跳过证书校验") {
+                Toggle("跳过证书校验", isOn: $proxy.skipCertVerify)
+                    .toggleStyle(UpstreamToggleStyle())
+            }
+        case "fingerprint":
+            optionRow(id, title: "TLS 指纹") {
+                TextField("TLS 指纹，如 chrome", text: $proxy.fingerprint)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "clientFingerprint":
+            optionRow(id, title: "客户端指纹") {
+                TextField("客户端指纹", text: $proxy.clientFingerprint)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "certificate":
+            optionRow(id, title: "证书") {
+                Text("证书（PEM 文本）")
+                TextEditor(text: $proxy.certificate)
+                    .font(.system(.footnote, design: .monospaced))
+                    .frame(minHeight: 64)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "privateKey":
+            optionRow(id, title: "私钥") {
+                Text("私钥（PEM 文本）")
+                TextEditor(text: $proxy.privateKey)
+                    .font(.system(.footnote, design: .monospaced))
+                    .frame(minHeight: 64)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "nameCertVerify":
+            optionRow(id, title: "证书名校验") {
+                TextField("证书名校验（true/false 或指定名称）", text: $proxy.nameCertVerify)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "realityPublicKey":
+            optionRow(id, title: "REALITY 公钥") {
+                TextField("REALITY 公钥", text: $proxy.realityPublicKey)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "realityShortId":
+            optionRow(id, title: "REALITY short-id") {
+                TextField("REALITY short-id", text: $proxy.realityShortId)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "realityMlkem":
+            optionRow(id, title: "REALITY ML-KEM768") {
+                Toggle("REALITY ML-KEM768", isOn: $proxy.realityMlkem)
+                    .toggleStyle(UpstreamToggleStyle())
+            }
+        case "udpOverTcp":
+            optionRow(id, title: "UDP over TCP") {
+                Toggle("UDP over TCP", isOn: $proxy.udpOverTcp)
+                    .toggleStyle(UpstreamToggleStyle())
+            }
+        case "ssClientFingerprint":
+            optionRow(id, title: "客户端指纹") {
+                TextField("客户端指纹", text: $proxy.ssClientFingerprint)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "snellReuse":
+            optionRow(id, title: "复用连接") {
+                Toggle("复用连接 (reuse)", isOn: $proxy.snellReuse)
+                    .toggleStyle(UpstreamToggleStyle())
+            }
+        case "wgMtu":
+            optionRow(id, title: "MTU") {
+                TextField("MTU（数字）", text: optionalIntBinding(\.wgMtu))
+                    .keyboardType(.numberPad)
+            }
+        case "wgDns":
+            optionRow(id, title: "DNS") {
+                TextField("DNS，多个用逗号隔开", text: listBinding(\.wgDns))
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "wgPersistentKeepalive":
+            optionRow(id, title: "持续保活") {
+                TextField("持续保活（秒）", text: optionalIntBinding(\.wgPersistentKeepalive))
+                    .keyboardType(.numberPad)
+            }
+        case "wgRefreshServerIpInterval":
+            optionRow(id, title: "刷新服务器 IP 间隔") {
+                TextField("刷新服务器 IP 间隔（秒）", text: optionalIntBinding(\.wgRefreshServerIpInterval))
+                    .keyboardType(.numberPad)
+            }
+        case "wgRemoteDnsResolve":
+            optionRow(id, title: "远程解析 DNS") {
+                Toggle("远程解析 DNS", isOn: $proxy.wgRemoteDnsResolve)
+                    .toggleStyle(UpstreamToggleStyle())
+            }
+        case "mieruMultiplexing":
+            optionRow(id, title: "多路复用") {
+                TextField("多路复用，如 multiplex", text: $proxy.mieruMultiplexing)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "mieruHandshakeMode":
+            optionRow(id, title: "握手模式") {
+                TextField("握手模式", text: $proxy.mieruHandshakeMode)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "mieruTrafficPattern":
+            optionRow(id, title: "流量模式") {
+                TextField("流量模式", text: $proxy.mieruTrafficPattern)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "sshHostKey":
+            optionRow(id, title: "主机密钥") {
+                TextField("主机密钥，多个用逗号隔开", text: listBinding(\.sshHostKey))
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "sshHostKeyAlgorithms":
+            optionRow(id, title: "主机密钥算法") {
+                TextField("主机密钥算法，多个用逗号隔开", text: listBinding(\.sshHostKeyAlgorithms))
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "sqQuicVersions":
+            optionRow(id, title: "QUIC 版本") {
+                TextField("QUIC 版本，多个用逗号隔开", text: listBinding(\.sqQuicVersions))
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "sqUp":
+            optionRow(id, title: "上行带宽") {
+                TextField("上行带宽，如 10 Mbps", text: $proxy.sqUp)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "sqDown":
+            optionRow(id, title: "下行带宽") {
+                TextField("下行带宽，如 100 Mbps", text: $proxy.sqDown)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "sqUdpOverStream":
+            optionRow(id, title: "UDP over Stream") {
+                Toggle("UDP over Stream", isOn: $proxy.sqUdpOverStream)
+                    .toggleStyle(UpstreamToggleStyle())
+            }
+        case "tuicIp":
+            optionRow(id, title: "绑定 IP") {
+                TextField("绑定 IP", text: $proxy.tuicIp)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "congestionController":
+            optionRow(id, title: "拥塞控制算法") {
+                TextField("拥塞控制算法，如 bbr", text: $proxy.congestionController)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        case "httpHeaders":
+            optionRow(id, title: "请求头") {
+                Text("请求头，每行一个 Key: value")
+                TextEditor(text: $proxy.httpHeaders)
+                    .font(.system(.footnote, design: .monospaced))
+                    .frame(minHeight: 64)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        default:
+            EmptyView()
+        }
     }
 }
 
@@ -1480,13 +2408,13 @@ private struct RawProxyEditItem: Identifiable {
     var id: Int { index }
 }
 
-/// Edits one raw node definition losslessly for the fields the
-/// form can express (name / server / port); every other key
-/// (ws-opts, grpc-opts, reality-opts, flow, alpn, …) is kept
-/// verbatim in the JSON object. The full definition is shown
-/// below so the user can see what is preserved. Delete removes
-/// the node from the store (and, via the caller's re-bake, from
-/// the profile) for real.
+/// Edits one raw node definition: quick fields (name / server /
+/// port) plus the full definition as editable YAML (G30) — any
+/// key (ws-opts, grpc-opts, reality-opts, flow, alpn, …) can be
+/// changed there. The YAML is parsed on save; a parse error is
+/// shown inline and blocks the save. Delete removes the node
+/// from the store (and, via the caller's re-bake, from the
+/// profile) for real.
 struct RawProxyEditView: View {
     let definition: JSONValue
     var onSave: (JSONValue) -> Void
@@ -1496,10 +2424,18 @@ struct RawProxyEditView: View {
     @State private var name: String
     @State private var server: String
     @State private var portText: String
+    /// G30: the full definition as editable YAML (a plain
+    /// mapping, no `- ` list marker). Parsed on save with
+    /// YamlParser; a parse error is shown inline and blocks
+    /// the save. The quick fields above win over same-named
+    /// keys in the YAML.
+    @State private var yamlDraft: String
+    @State private var yamlError: String?
     /// The values as opened (dirty = changed since open).
     private let originalName: String
     private let originalServer: String
     private let originalPortText: String
+    private let originalYamlDraft: String
     @State private var showDiscardConfirm = false
 
     init(definition: JSONValue, onSave: @escaping (JSONValue) -> Void, onDelete: @escaping () -> Void) {
@@ -1514,17 +2450,17 @@ struct RawProxyEditView: View {
             port = String(number)
         }
         _portText = State(initialValue: port)
+        let draft = YAMLValue.proxyMappingLines(for: definition).joined(separator: "\n")
+        _yamlDraft = State(initialValue: draft)
         self.originalName = object["name"]?.stringValue ?? ""
         self.originalServer = object["server"]?.stringValue ?? ""
         self.originalPortText = port
+        self.originalYamlDraft = draft
     }
 
     private var isDirty: Bool {
         name != originalName || server != originalServer || portText != originalPortText
-    }
-
-    private var yamlText: String {
-        YAMLValue.proxyItemLines(for: definition, indent: 2).joined(separator: "\n")
+            || yamlDraft != originalYamlDraft
     }
 
     var body: some View {
@@ -1537,14 +2473,24 @@ struct RawProxyEditView: View {
                         .disableAutocorrection(true)
                     TextField("端口", text: $portText)
                         .keyboardType(.numberPad)
-                    Text("只能改这三项：其余参数（传输选项等）不在表单里，会按原样保留。")
+                    Text("上方三项是快捷字段，保存时优先于下面 YAML 里的同名键。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Section(header: Text("完整定义（原样保留）").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                    Text(yamlText)
+                Section(header: Text("YAML（直接编辑）").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+                    TextEditor(text: $yamlDraft)
                         .font(.system(.caption, design: .monospaced))
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minHeight: 220)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    if let yamlError {
+                        Text(yamlError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                    Text("改这里可以改任意参数（传输选项、TLS、flow 等）。保存时先解析 YAML，格式不对会报错并不保存。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 Section {
                     Button("删除此节点", role: .destructive) {
@@ -1563,8 +2509,7 @@ struct RawProxyEditView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        save()
-                        dismiss()
+                        if save() { dismiss() }
                     }
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -1573,8 +2518,34 @@ struct RawProxyEditView: View {
         .discardChangesGuard(isDirty: isDirty, showConfirm: $showDiscardConfirm) { dismiss() }
     }
 
-    private func save() {
-        guard var dict = definition.objectValue else { return }
+    /// Parses the YAML draft; on success the quick fields win
+    /// over same-named keys, then the merged object is saved.
+    /// Returns false (and shows the error inline) when the YAML
+    /// does not parse — the form stays open.
+    private func save() -> Bool {
+        let parsed: JSONValue
+        do {
+            parsed = try YamlParser.parse(yamlDraft)
+        } catch {
+            yamlError = "YAML 解析失败：\(error.localizedDescription)"
+            return false
+        }
+        var dict: [String: JSONValue]
+        switch parsed {
+        case .object(let object):
+            dict = object
+        case .array(let items):
+            // Tolerate a pasted `- name: …` list item.
+            guard items.count == 1, case .object(let object) = items[0] else {
+                yamlError = "YAML 顶层必须是一个映射（或单个 - name: … 项）。"
+                return false
+            }
+            dict = object
+        default:
+            yamlError = "YAML 顶层必须是一个映射。"
+            return false
+        }
+        yamlError = nil
         dict["name"] = .string(name.trimmingCharacters(in: .whitespaces))
         let trimmedServer = server.trimmingCharacters(in: .whitespaces)
         if !trimmedServer.isEmpty { dict["server"] = .string(trimmedServer) }
@@ -1582,5 +2553,6 @@ struct RawProxyEditView: View {
             dict["port"] = .int(Int64(port))
         }
         onSave(.object(dict))
+        return true
     }
 }

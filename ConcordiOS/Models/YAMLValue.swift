@@ -86,4 +86,13 @@ enum YAMLValue {
         body[0] = String(repeating: " ", count: indent) + "- " + String(body[0].dropFirst(indent + 2))
         return body
     }
+
+    /// The proxy mapping as plain `key: value` lines (no `- `
+    /// list marker), for the raw editor's editable YAML draft
+    /// (v0.2.189, G30). `name` first, the rest sorted; nested
+    /// blocks indented 2.
+    static func proxyMappingLines(for definition: JSONValue) -> [String] {
+        guard case .object(let dict) = definition, !dict.isEmpty else { return [] }
+        return mappingLines(dict, indent: 0, firstKey: "name")
+    }
 }

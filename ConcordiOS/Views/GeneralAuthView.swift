@@ -119,6 +119,17 @@ struct GeneralAuthView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                        // v0.2.189 (G32; upstream general.dart:303):
+                        // the CORS switch lives inside the
+                        // external-controller card and only shows
+                        // while the controller is on. Flipping it
+                        // persists + rewrites general.json (autosave);
+                        // the core picks it up on the next VPN start
+                        // or the next 通用设置 apply.
+                        if settingsStore.externalControllerEnabled {
+                            UpstreamDivider(leading: 16)
+                            UpstreamToggleRow(title: "允许跨域访问（CORS）", isOn: $settingsStore.externalControllerCors)
+                        }
                     }
                     Text("控制器只在「开启」且密钥非空时打开（127.0.0.1:9090）。App 平时用隧道消息和核心通信，不走这个控制器；密钥是给外部仪表盘工具用的。")
                         .font(.footnote)

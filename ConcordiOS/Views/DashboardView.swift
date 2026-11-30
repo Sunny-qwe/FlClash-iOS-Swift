@@ -3527,17 +3527,23 @@ private struct MemoryCardView: View {
     let bigNumberSize: CGFloat
     let onOpenDetail: () -> Void
 
-    /// v0.2.146 (D-42): the three legs — app RSS (task_info),
-    /// the active core's RSS, and the extension process's RSS
-    /// (MuYu MemorySnapshot: app / coreTotal / extensionTotal).
-    /// VPN-on the core runs in the extension process, so the core
-    /// leg is 0 and the extension leg carries the GET /memory
-    /// number; VPN-off the in-app core is the core leg (nil →
-    /// 0 while it is not running) and there is no extension
-    /// process. The total is unchanged in both states — the same
-    /// bytes, only split differently.
+    /// v0.2.189 (memory card, MuYu MemorySnapshot.resolve):
+    /// the three legs — app RSS (task_info), the active core's
+    /// self-reported RSS (core.stats), and the extension
+    /// process's RSS (GET /memory). VPN-on the core leg is the
+    /// extension core's core.stats `rss` (NOT 0 — the D-42 bug
+    /// forced it to 0 and put the same /memory number in both
+    /// legs); VPN-off it is the in-app core's rss while AppCore
+    /// is running, nil (0 here) while it is not, and there is
+    /// no extension process. NOTE: this core's core.stats
+    /// returns ONLY rss (no heap/stack breakdown), so the core
+    /// leg IS the rss — and the core runs inside the extension
+    /// process, so the core + extension legs overlap (the
+    /// core's memory is part of the extension's, not in
+    /// addition to it); the total is MuYu's formula (app +
+    /// core + extension), the sum of the legs.
     private var coreLegBytes: UInt64 {
-        proxyStore.isRunning ? 0 : (trafficStore.coreMemoryBytes ?? 0)
+        trafficStore.coreMemoryBytes ?? 0
     }
 
     private var extensionLegBytes: UInt64 {
@@ -3574,7 +3580,12 @@ private struct MemoryCardView: View {
                         memoryLegend(dot: ConcordTheme.series3, label: "扩展", bytes: extensionLegBytes)
                     }
                 }
-                if !proxyStore.isRunning {
+                // VPN-off and no core answering (the in-app core
+                // only runs on demand — a delay test, a DNS query).
+                // VPN-on the core leg reads 0 only until the first
+                // core.stats answer lands, so the note never shows
+                // there.
+                if !proxyStore.isRunning && trafficStore.coreMemoryBytes == nil {
                     Text("dashboard.memory.coreNotRunning".l10n)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -3658,7 +3669,15 @@ private struct MemoryDetailSheetHost: View {
             releaseMessage: $releaseMessage,
             onRelease: {
                 do {
-                    try await client.coreReleaseMemory()
+                    // v0.2.189 (D-43): VPN-off live now has a route
+                    // too — AppCore.releaseMemory (the in-app
+                    // core). Sample mode keeps its mock answer via
+                    // the client.
+                    if TunnelManager.shared.isRunning || client.mode == .sample {
+                        try await client.coreReleaseMemory()
+                    } else {
+                        try await AppCore.shared.releaseMemory()
+                    }
                     if let bytes = readAppMemoryBytes() {
                         appMemoryBytes = bytes
                     }
@@ -3668,7 +3687,7 @@ private struct MemoryDetailSheetHost: View {
                     releaseMessage = "\("dashboard.memory.releaseFailed".l10n)\(error.localizedDescription)"
                 }
             },
-            // v0.2.146 (D-43): release is enabled exactly where a
+            // v0.2.189 (D-43): release is enabled exactly where a
             // route exists. VPN-on the tunnel core answers
             // core.releaseMemory over the existing JSON-RPC route
             // — ConcordClient sends it via
@@ -3678,16 +3697,28 @@ private struct MemoryDetailSheetHost: View {
             // special-cased), so no core patch was needed and the
             // old gate (disabled while the tunnel runs) was simply
             // inverted. Sample mode keeps its mock answer. VPN-off
-            // live stays DISABLED: the in-app core exposes no
-            // release RPC (AppCore has probeServices /
-            // configGeneral / delayTest only), and the client talks
-            // to the tunnel core, not the in-app one — enabling it
-            // would need an AppCore change, out of scope here.
-            canRelease: TunnelManager.shared.isRunning || client.mode == .sample
+            // live is enabled when the in-app core is running
+            // (AppCore.releaseMemory); when it is not running
+            // there is nothing to release, so the button stays
+            // disabled until a core starts.
+            canRelease: TunnelManager.shared.isRunning || client.mode == .sample || AppCore.shared.isRunning
         )
         .task {
             if let bytes = readAppMemoryBytes() {
                 appMemoryBytes = bytes
+            }
+            // v0.2.189: the sheet reads on its own every 2 s
+            // (MuYu MemoryDetailSheet pollInterval) — the card's
+            // poll pauses while this sheet is open, so without
+            // this the numbers would freeze while open. This
+            // host is mounted only while the sheet is presented,
+            // so the loop stops when it closes.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                if let bytes = readAppMemoryBytes() {
+                    appMemoryBytes = bytes
+                }
+                await trafficStore.refreshMemory()
             }
         }
     }

@@ -151,6 +151,17 @@ final class OverrideStore: ObservableObject {
                 OverrideKeySpec(key: "ipv6", label: "IPv6", kind: .toggle,
                                 defaultValue: .bool(true),
                                 description: "关闭后核心不解析 IPv6 地址"),
+                // v0.2.189 (G34): core RawConfig general key
+                // (general.rs:68, default 0) — the SO_MARK for
+                // the core's outbound connections. On iOS the
+                // core cannot set a socket mark (no such
+                // entitlement), so the value is accepted and
+                // baked but has no effect on-device; the entry
+                // exists so a config that sets it round-trips
+                // instead of being silently dropped.
+                OverrideKeySpec(key: "routing-mark", label: "路由标记", kind: .number,
+                                defaultValue: .int(0), min: 0,
+                                description: "出站连接的路由标记（SO_MARK）；iOS 上无实际效果，仅保留入口"),
                 OverrideKeySpec(key: "geodata-loader", label: "地理数据加载方式", kind: .options,
                                 defaultValue: .string("standard"),
                                 options: ["standard", "memconservative"],

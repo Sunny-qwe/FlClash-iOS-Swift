@@ -1417,6 +1417,65 @@ enum FlClashExport {
         return "FlClash_backup_\(formatter.string(from: date)).zip"
     }
 
+    /// TlsOpts keys for a backup definition (v0.2.189, mirrors
+    /// proxyJSONValue.addTlsJSON). `plain` is the socks5/http
+    /// shape (plain_tls): no alpn / client-fingerprint /
+    /// reality-opts.
+    private static func addTlsDefinition(_ definition: inout [String: Any], _ proxy: CustomProxy, plain: Bool = false) {
+        if !plain, !proxy.alpn.isEmpty { definition["alpn"] = proxy.alpn }
+        if proxy.skipCertVerify { definition["skip-cert-verify"] = true }
+        if !proxy.fingerprint.isEmpty { definition["fingerprint"] = proxy.fingerprint }
+        if !proxy.certificate.isEmpty { definition["certificate"] = proxy.certificate }
+        if !proxy.privateKey.isEmpty { definition["private-key"] = proxy.privateKey }
+        if !proxy.nameCertVerify.isEmpty { definition["name-cert-verify"] = proxy.nameCertVerify }
+        if !plain {
+            if !proxy.clientFingerprint.isEmpty { definition["client-fingerprint"] = proxy.clientFingerprint }
+            if !proxy.realityPublicKey.isEmpty {
+                var reality: [String: Any] = ["public-key": proxy.realityPublicKey]
+                if !proxy.realityShortId.isEmpty { reality["short-id"] = proxy.realityShortId }
+                if proxy.realityMlkem { reality["support-x25519mlkem768"] = true }
+                definition["reality-opts"] = reality
+            }
+        }
+    }
+
+    /// Transport sub-option blocks for a backup definition
+    /// (v0.2.189, mirrors proxyJSONValue.addTransportJSON):
+    /// nested ws-opts / grpc-opts / h2-opts / http-opts /
+    /// xhttp-opts, never top-level ws-path / ws-headers.
+    private static func addTransportDefinition(_ definition: inout [String: Any], _ proxy: CustomProxy) {
+        switch proxy.network.lowercased() {
+        case "ws", "httpupgrade":
+            var opts: [String: Any] = [:]
+            if !proxy.wsPath.isEmpty { opts["path"] = proxy.wsPath }
+            if !proxy.wsHost.isEmpty { opts["headers"] = ["Host": proxy.wsHost] }
+            if let v = proxy.wsMaxEarlyData { opts["max-early-data"] = v }
+            if !proxy.wsEarlyDataHeaderName.isEmpty { opts["early-data-header-name"] = proxy.wsEarlyDataHeaderName }
+            if !opts.isEmpty { definition["ws-opts"] = opts }
+        case "grpc":
+            if !proxy.grpcServiceName.isEmpty {
+                definition["grpc-opts"] = ["grpc-service-name": proxy.grpcServiceName]
+            }
+        case "h2":
+            var opts: [String: Any] = [:]
+            if !proxy.h2Host.isEmpty { opts["host"] = proxy.h2Host }
+            if !proxy.h2Path.isEmpty { opts["path"] = proxy.h2Path }
+            if !opts.isEmpty { definition["h2-opts"] = opts }
+        case "http":
+            var opts: [String: Any] = [:]
+            if !proxy.httpMethod.isEmpty { opts["method"] = proxy.httpMethod }
+            if !proxy.httpPath.isEmpty { opts["path"] = proxy.httpPath }
+            if !opts.isEmpty { definition["http-opts"] = opts }
+        case "xhttp":
+            var opts: [String: Any] = [:]
+            if !proxy.xhttpPath.isEmpty { opts["path"] = proxy.xhttpPath }
+            if !proxy.xhttpHost.isEmpty { opts["host"] = proxy.xhttpHost }
+            if !opts.isEmpty { definition["xhttp-opts"] = opts }
+        default:
+            break
+        }
+    }
+
     static func buildData(context: FlClashExportContext) throws -> FlClashBackupData {
         var data = FlClashBackupData(
             config: buildConfig(context: context), configVersion: 1, hasDatabase: true)
@@ -1587,7 +1646,18 @@ enum FlClashExport {
             if !proxy.uuid.isEmpty { definition["uuid"] = proxy.uuid }
             if !proxy.cipher.isEmpty { definition["cipher"] = proxy.cipher }
             if proxy.tls { definition["tls"] = true }
-            if !proxy.sni.isEmpty { definition["sni"] = proxy.sni }
+            // v0.2.189: vmess/vless read `servername` (core
+            // tls_opts); the other SNI types read `sni`;
+            // socks5 reads neither. The restore reads
+            // servername first, sni second, so old backups
+            // (which wrote `sni` for vmess) still restore.
+            if !proxy.sni.isEmpty {
+                if proxy.type == "vmess" || proxy.type == "vless" {
+                    definition["servername"] = proxy.sni
+                } else if proxy.type != "socks5" {
+                    definition["sni"] = proxy.sni
+                }
+            }
             if !proxy.network.isEmpty { definition["network"] = proxy.network }
             if proxy.udp || proxy.type == "openvpn" { definition["udp"] = true }
             if proxy.type == "openvpn" {
@@ -1618,6 +1688,133 @@ enum FlClashExport {
                 if proxy.ovpnRemoteDnsResolve { definition["remote-dns-resolve"] = true }
                 let dns = CustomProxy.splitCommaList(proxy.ovpnDns)
                 if !dns.isEmpty { definition["dns"] = dns }
+            }
+            // v0.2.189: the new node-form fields, per type
+            // (mirrors CustomProxy.yamlLines / proxyJSONValue —
+            // without these a backup would restore the node
+            // without its protocol options). `username` was
+            // also missing from the export entirely (188 added
+            // it to the form + restore only), so a socks5 /
+            // http / mieru / ssh / shadowquic username was lost
+            // on every export → import round-trip.
+            if proxy.type != "openvpn" && !proxy.username.isEmpty { definition["username"] = proxy.username }
+            if proxy.type != "direct" && proxy.type != "reject" {
+                if !proxy.dialerProxy.isEmpty { definition["dialer-proxy"] = proxy.dialerProxy }
+                if proxy.tfo { definition["tfo"] = true }
+                if proxy.mptcp { definition["mptcp"] = true }
+                if !proxy.interfaceName.isEmpty { definition["interface-name"] = proxy.interfaceName }
+                if let routingMark = proxy.routingMark { definition["routing-mark"] = routingMark }
+                if !proxy.ipVersion.isEmpty { definition["ip-version"] = proxy.ipVersion }
+            }
+            switch proxy.type {
+            case "ss":
+                if !proxy.plugin.isEmpty {
+                    definition["plugin"] = proxy.plugin
+                    var opts: [String: Any] = [:]
+                    if !proxy.pluginMode.isEmpty { opts["mode"] = proxy.pluginMode }
+                    if !proxy.pluginHost.isEmpty { opts["host"] = proxy.pluginHost }
+                    if !proxy.pluginPath.isEmpty { opts["path"] = proxy.pluginPath }
+                    if proxy.pluginTls { opts["tls"] = true }
+                    if !opts.isEmpty { definition["plugin-opts"] = opts }
+                }
+                if proxy.udpOverTcp { definition["udp-over-tcp"] = true }
+                if !proxy.ssClientFingerprint.isEmpty { definition["client-fingerprint"] = proxy.ssClientFingerprint }
+            case "vmess":
+                if let alterId = proxy.alterId { definition["alterId"] = alterId }
+                Self.addTransportDefinition(&definition, proxy)
+                Self.addTlsDefinition(&definition, proxy)
+            case "vless":
+                if !proxy.flow.isEmpty { definition["flow"] = proxy.flow }
+                if !proxy.encryption.isEmpty { definition["encryption"] = proxy.encryption }
+                Self.addTransportDefinition(&definition, proxy)
+                Self.addTlsDefinition(&definition, proxy)
+            case "trojan":
+                Self.addTransportDefinition(&definition, proxy)
+                Self.addTlsDefinition(&definition, proxy)
+            case "socks5":
+                if proxy.tlsEnabled { definition["tls"] = true }
+                Self.addTlsDefinition(&definition, proxy, plain: true)
+            case "http":
+                if proxy.tlsEnabled { definition["tls"] = true }
+                Self.addTlsDefinition(&definition, proxy, plain: true)
+                let headers = CustomProxy.parseHeaderLines(proxy.httpHeaders)
+                if !headers.isEmpty { definition["headers"] = Dictionary(uniqueKeysWithValues: headers) }
+            case "hysteria2":
+                if !proxy.ports.isEmpty { definition["ports"] = proxy.ports }
+                if !proxy.hyObfs.isEmpty { definition["obfs"] = proxy.hyObfs }
+                if !proxy.hyObfsPassword.isEmpty { definition["obfs-password"] = proxy.hyObfsPassword }
+                if !proxy.hyUp.isEmpty { definition["up"] = proxy.hyUp }
+                if !proxy.hyDown.isEmpty { definition["down"] = proxy.hyDown }
+                if !proxy.hyHopInterval.isEmpty { definition["hop-interval"] = proxy.hyHopInterval }
+                Self.addTlsDefinition(&definition, proxy)
+            case "tuic":
+                if !proxy.token.isEmpty { definition["token"] = proxy.token }
+                if !proxy.tuicIp.isEmpty { definition["ip"] = proxy.tuicIp }
+                if !proxy.congestionController.isEmpty { definition["congestion-controller"] = proxy.congestionController }
+                Self.addTlsDefinition(&definition, proxy)
+            case "wireguard":
+                if !proxy.wgPrivateKey.isEmpty { definition["private-key"] = proxy.wgPrivateKey }
+                if !proxy.wgPublicKey.isEmpty { definition["public-key"] = proxy.wgPublicKey }
+                if !proxy.wgPreSharedKey.isEmpty { definition["pre-shared-key"] = proxy.wgPreSharedKey }
+                if !proxy.wgIp.isEmpty { definition["ip"] = proxy.wgIp }
+                if !proxy.wgIpv6.isEmpty { definition["ipv6"] = proxy.wgIpv6 }
+                if !proxy.wgAllowedIps.isEmpty { definition["allowed-ips"] = proxy.wgAllowedIps }
+                if let wgMtu = proxy.wgMtu { definition["mtu"] = wgMtu }
+                if !proxy.wgDns.isEmpty { definition["dns"] = proxy.wgDns }
+                if let v = proxy.wgPersistentKeepalive { definition["persistent-keepalive"] = v }
+                if let v = proxy.wgRefreshServerIpInterval { definition["refresh-server-ip-interval"] = v }
+                if proxy.wgRemoteDnsResolve { definition["remote-dns-resolve"] = true }
+            case "hysteria":
+                if !proxy.ports.isEmpty { definition["ports"] = proxy.ports }
+                if !proxy.hysteriaProtocol.isEmpty { definition["protocol"] = proxy.hysteriaProtocol }
+                if !proxy.hysteriaObfsProtocol.isEmpty { definition["obfs-protocol"] = proxy.hysteriaObfsProtocol }
+                if !proxy.hysteriaUp.isEmpty { definition["up"] = proxy.hysteriaUp }
+                if !proxy.hysteriaDown.isEmpty { definition["down"] = proxy.hysteriaDown }
+                if !proxy.hysteriaAuth.isEmpty { definition["auth"] = proxy.hysteriaAuth }
+                if !proxy.hysteriaAuthStr.isEmpty { definition["auth-str"] = proxy.hysteriaAuthStr }
+                if !proxy.hysteriaObfs.isEmpty { definition["obfs"] = proxy.hysteriaObfs }
+                if let v = proxy.hysteriaHopInterval { definition["hop-interval"] = v }
+                Self.addTlsDefinition(&definition, proxy)
+            case "ssr":
+                if !proxy.ssrObfs.isEmpty { definition["obfs"] = proxy.ssrObfs }
+                if !proxy.ssrObfsParam.isEmpty { definition["obfs-param"] = proxy.ssrObfsParam }
+                if !proxy.ssrProtocol.isEmpty { definition["protocol"] = proxy.ssrProtocol }
+                if !proxy.ssrProtocolParam.isEmpty { definition["protocol-param"] = proxy.ssrProtocolParam }
+            case "snell":
+                if !proxy.snellPsk.isEmpty { definition["psk"] = proxy.snellPsk }
+                if let v = proxy.snellVersion { definition["version"] = v }
+                if proxy.snellReuse { definition["reuse"] = true }
+                if !proxy.clientFingerprint.isEmpty { definition["client-fingerprint"] = proxy.clientFingerprint }
+                if !proxy.snellObfsMode.isEmpty || !proxy.snellObfsHost.isEmpty {
+                    var opts: [String: Any] = [:]
+                    if !proxy.snellObfsMode.isEmpty { opts["mode"] = proxy.snellObfsMode }
+                    if !proxy.snellObfsHost.isEmpty { opts["host"] = proxy.snellObfsHost }
+                    definition["obfs-opts"] = opts
+                }
+            case "mieru":
+                if !proxy.mieruTransport.isEmpty { definition["transport"] = proxy.mieruTransport }
+                if !proxy.ports.isEmpty { definition["port-range"] = proxy.ports }
+                if !proxy.mieruMultiplexing.isEmpty { definition["multiplexing"] = proxy.mieruMultiplexing }
+                if !proxy.mieruHandshakeMode.isEmpty { definition["handshake-mode"] = proxy.mieruHandshakeMode }
+                if !proxy.mieruTrafficPattern.isEmpty { definition["traffic-pattern"] = proxy.mieruTrafficPattern }
+            case "ssh":
+                if !proxy.sshPrivateKey.isEmpty { definition["private-key"] = proxy.sshPrivateKey }
+                if !proxy.sshPrivateKeyPassphrase.isEmpty { definition["private-key-passphrase"] = proxy.sshPrivateKeyPassphrase }
+                if !proxy.sshHostKey.isEmpty { definition["host-key"] = proxy.sshHostKey }
+                if !proxy.sshHostKeyAlgorithms.isEmpty { definition["host-key-algorithms"] = proxy.sshHostKeyAlgorithms }
+            case "shadowquic":
+                if !proxy.alpn.isEmpty { definition["alpn"] = proxy.alpn }
+                if !proxy.sqQuicVersions.isEmpty { definition["quic-versions"] = proxy.sqQuicVersions }
+                if proxy.sqUdpOverStream { definition["udp-over-stream"] = true }
+                if !proxy.congestionController.isEmpty { definition["congestion-controller"] = proxy.congestionController }
+                if !proxy.sqUp.isEmpty { definition["up"] = proxy.sqUp }
+                if !proxy.sqDown.isEmpty { definition["down"] = proxy.sqDown }
+            case "anytls":
+                if !proxy.anytlsClientMetadata.isEmpty { definition["client-metadata"] = proxy.anytlsClientMetadata }
+                if proxy.anytlsDisableReuse { definition["disable-reuse"] = true }
+                Self.addTlsDefinition(&definition, proxy)
+            default:
+                break
             }
             data.customProxies.append(FlClashCustomProxyRow(
                 id: snowflake, definition: definition,
@@ -1956,7 +2153,7 @@ extension FlClashExport {
             "geox-url": geoXUrl,
             "external-controller": settings.externalControllerEnabled ? "127.0.0.1:9090" : "",
             "secret": settings.externalControllerSecret,
-            "external-controller-cors": true,
+            "external-controller-cors": settings.externalControllerCors,
             "hosts": [:] as [String: Any],
             "geo-auto-update": defaults.bool(forKey: "ConcordiOS.geoAutoUpdate"),
             "geo-update-interval": defaults.integer(forKey: "ConcordiOS.geoAutoUpdateHours"),
@@ -2230,6 +2427,7 @@ enum FlClashConfigApply {
             settings.externalControllerEnabled = !raw.isEmpty
         }
         if let v = string("secret") { settings.externalControllerSecret = v }
+        if let v = bool("external-controller-cors") { settings.externalControllerCors = v }
         if let geo = FlClashJSON.dict(patch["geox-url"]) {
             if let v = FlClashJSON.string(geo["mmdb"]) { defaults.set(v, forKey: "ConcordiOS.geoURL.MMDB") }
             if let v = FlClashJSON.string(geo["geosite"]) { defaults.set(v, forKey: "ConcordiOS.geoURL.GEOSITE") }
@@ -2751,7 +2949,7 @@ enum FlClashRestore {
         var importedRaw: [JSONValue] = []
         let formKeys: Set<String> = [
             "name", "type", "server", "port", "password", "uuid",
-            "cipher", "tls", "sni", "network", "udp",
+            "cipher", "tls", "sni", "servername", "network", "udp",
             // OpenVPN form fields (v0.2.151, core key names).
             "proto", "ca", "cert", "key", "tls-auth", "tls-crypt",
             "tls-crypt-v2", "key-direction", "username",
@@ -2762,6 +2960,32 @@ enum FlClashRestore {
             // `ports`, so a definition carrying it restores as a
             // form proxy instead of going raw.
             "ports",
+            // v0.2.189: the expanded node-form keys (G27/G28) —
+            // CommonOpts, per-type protocol fields, TLS /
+            // transport nested blocks. A definition carrying
+            // only these keys still restores as a form proxy.
+            "dialer-proxy", "tfo", "mptcp", "interface-name",
+            "routing-mark", "ip-version",
+            "alterId", "flow", "encryption", "token",
+            "obfs", "obfs-password", "up", "down", "hop-interval",
+            "auth-str", "obfs-protocol", "protocol",
+            "plugin", "plugin-opts", "udp-over-tcp",
+            "client-fingerprint", "skip-cert-verify", "alpn",
+            "fingerprint", "certificate", "private-key",
+            "name-cert-verify", "reality-opts",
+            "ws-opts", "grpc-opts", "h2-opts", "http-opts",
+            "xhttp-opts", "headers",
+            "obfs-param", "protocol-param",
+            "psk", "version", "reuse", "obfs-opts",
+            "transport", "multiplexing", "handshake-mode",
+            "traffic-pattern", "port-range",
+            "private-key-passphrase", "host-key",
+            "host-key-algorithms",
+            "ip", "ipv6", "allowed-ips", "persistent-keepalive",
+            "refresh-server-ip-interval",
+            "quic-versions", "udp-over-stream",
+            "congestion-controller",
+            "client-metadata", "disable-reuse",
         ]
         for row in data.customProxies {
             let keys = Set(row.definition.keys)
@@ -2770,6 +2994,24 @@ enum FlClashRestore {
                     ?? UUID().uuidString
                 FlClashIdMap.record(namespace: "proxy", stringId: id, snowflake: row.id)
                 let proxyType = FlClashJSON.string(row.definition["type"]) ?? "ss"
+                // Nested option blocks (v0.2.189): ws-opts /
+                // grpc-opts / h2-opts / http-opts / xhttp-opts /
+                // plugin-opts / obfs-opts / reality-opts / headers.
+                let wsOpts = FlClashJSON.dict(row.definition["ws-opts"]) ?? [:]
+                let wsHeaders = FlClashJSON.stringMap(wsOpts["headers"])
+                let grpcOpts = FlClashJSON.dict(row.definition["grpc-opts"]) ?? [:]
+                let h2Opts = FlClashJSON.dict(row.definition["h2-opts"]) ?? [:]
+                let httpOpts = FlClashJSON.dict(row.definition["http-opts"]) ?? [:]
+                let xhttpOpts = FlClashJSON.dict(row.definition["xhttp-opts"]) ?? [:]
+                let pluginOpts = FlClashJSON.dict(row.definition["plugin-opts"]) ?? [:]
+                let snellObfsOpts = FlClashJSON.dict(row.definition["obfs-opts"]) ?? [:]
+                let realityOpts = FlClashJSON.dict(row.definition["reality-opts"]) ?? [:]
+                let httpHeaders = FlClashJSON.stringMap(row.definition["headers"])
+                    .map { "\($0.key): \($0.value)" }.sorted().joined(separator: "\n")
+                let isHy2 = proxyType == "hysteria2"
+                let isHy1 = proxyType == "hysteria"
+                let isSsr = proxyType == "ssr"
+                let tlsTypes: Set<String> = ["vmess", "vless", "trojan", "hysteria2", "tuic", "hysteria", "anytls"]
                 importedForm.append(CustomProxy(
                     id: id,
                     name: FlClashJSON.string(row.definition["name"]) ?? "",
@@ -2785,11 +3027,15 @@ enum FlClashRestore {
                     // ovpnUsername for socks5/http, so the
                     // username vanished on the next bake.
                     username: proxyType == "openvpn" ? "" : (FlClashJSON.string(row.definition["username"]) ?? ""),
-                    ports: FlClashJSON.string(row.definition["ports"]) ?? "",
+                    ports: FlClashJSON.string(row.definition["ports"]) ?? FlClashJSON.string(row.definition["port-range"]) ?? "",
                     uuid: FlClashJSON.string(row.definition["uuid"]) ?? "",
                     cipher: FlClashJSON.string(row.definition["cipher"]) ?? "",
                     tls: FlClashJSON.bool(row.definition["tls"]) ?? false,
-                    sni: FlClashJSON.string(row.definition["sni"]) ?? "",
+                    // vmess/vless store the SNI under
+                    // `servername` (core tls_opts); the other SNI
+                    // types under `sni`. Prefer servername so a
+                    // FlClash backup restores its SNI.
+                    sni: FlClashJSON.string(row.definition["servername"]) ?? FlClashJSON.string(row.definition["sni"]) ?? "",
                     network: FlClashJSON.string(row.definition["network"]) ?? "",
                     udp: FlClashJSON.bool(row.definition["udp"]) ?? false,
                     ovpnProto: ["tcp", "tcp-client", "tcp4", "tcp4-client"].contains((FlClashJSON.string(row.definition["proto"]) ?? "").lowercased()) ? "tcp" : "udp",
@@ -2811,7 +3057,102 @@ enum FlClashRestore {
                     ovpnHandshakeTimeout: FlClashJSON.int(row.definition["handshake-timeout"]) ?? 0,
                     ovpnMtu: FlClashJSON.int(row.definition["mtu"]) ?? 0,
                     ovpnRemoteDnsResolve: FlClashJSON.bool(row.definition["remote-dns-resolve"]) ?? false,
-                    ovpnDns: FlClashJSON.stringList(row.definition["dns"]).joined(separator: ", ")))
+                    ovpnDns: FlClashJSON.stringList(row.definition["dns"]).joined(separator: ", "),
+                    // v0.2.189: the expanded node-form fields.
+                    // Shared keys are gated per type (obfs / up /
+                    // down / auth / protocol / private-key / ip /
+                    // mtu / dns / client-fingerprint mean different
+                    // things per type) so a value never lands in
+                    // the wrong field.
+                    dialerProxy: FlClashJSON.string(row.definition["dialer-proxy"]) ?? "",
+                    tfo: FlClashJSON.bool(row.definition["tfo"]) ?? false,
+                    mptcp: FlClashJSON.bool(row.definition["mptcp"]) ?? false,
+                    interfaceName: FlClashJSON.string(row.definition["interface-name"]) ?? "",
+                    routingMark: FlClashJSON.int(row.definition["routing-mark"]),
+                    ipVersion: FlClashJSON.string(row.definition["ip-version"]) ?? "",
+                    alterId: FlClashJSON.int(row.definition["alterId"]),
+                    flow: FlClashJSON.string(row.definition["flow"]) ?? "",
+                    encryption: FlClashJSON.string(row.definition["encryption"]) ?? "",
+                    token: FlClashJSON.string(row.definition["token"]) ?? "",
+                    hyObfs: isHy2 ? (FlClashJSON.string(row.definition["obfs"]) ?? "") : "",
+                    hyObfsPassword: FlClashJSON.string(row.definition["obfs-password"]) ?? "",
+                    hyUp: isHy2 ? (FlClashJSON.string(row.definition["up"]) ?? "") : "",
+                    hyDown: isHy2 ? (FlClashJSON.string(row.definition["down"]) ?? "") : "",
+                    hyHopInterval: isHy2 ? (FlClashJSON.string(row.definition["hop-interval"]) ?? "") : "",
+                    hysteriaUp: isHy1 ? (FlClashJSON.string(row.definition["up"]) ?? "") : "",
+                    hysteriaDown: isHy1 ? (FlClashJSON.string(row.definition["down"]) ?? "") : "",
+                    hysteriaAuth: isHy1 ? (FlClashJSON.string(row.definition["auth"]) ?? "") : "",
+                    hysteriaAuthStr: FlClashJSON.string(row.definition["auth-str"]) ?? "",
+                    hysteriaObfs: isHy1 ? (FlClashJSON.string(row.definition["obfs"]) ?? "") : "",
+                    hysteriaObfsProtocol: FlClashJSON.string(row.definition["obfs-protocol"]) ?? "",
+                    hysteriaProtocol: isHy1 ? (FlClashJSON.string(row.definition["protocol"]) ?? "") : "",
+                    hysteriaHopInterval: isHy1 ? FlClashJSON.int(row.definition["hop-interval"]) : nil,
+                    plugin: FlClashJSON.string(row.definition["plugin"]) ?? "",
+                    pluginMode: FlClashJSON.string(pluginOpts["mode"]) ?? "",
+                    pluginHost: FlClashJSON.string(pluginOpts["host"]) ?? "",
+                    pluginPath: FlClashJSON.string(pluginOpts["path"]) ?? "",
+                    pluginTls: FlClashJSON.bool(pluginOpts["tls"]) ?? false,
+                    udpOverTcp: FlClashJSON.bool(row.definition["udp-over-tcp"]) ?? false,
+                    ssClientFingerprint: proxyType == "ss" ? (FlClashJSON.string(row.definition["client-fingerprint"]) ?? "") : "",
+                    tlsEnabled: (proxyType == "socks5" || proxyType == "http") ? (FlClashJSON.bool(row.definition["tls"]) ?? false) : false,
+                    skipCertVerify: FlClashJSON.bool(row.definition["skip-cert-verify"]) ?? false,
+                    httpHeaders: proxyType == "http" ? httpHeaders : "",
+                    alpn: FlClashJSON.stringList(row.definition["alpn"]),
+                    fingerprint: FlClashJSON.string(row.definition["fingerprint"]) ?? "",
+                    clientFingerprint: (tlsTypes.contains(proxyType) || proxyType == "snell") ? (FlClashJSON.string(row.definition["client-fingerprint"]) ?? "") : "",
+                    certificate: FlClashJSON.string(row.definition["certificate"]) ?? "",
+                    privateKey: tlsTypes.contains(proxyType) || proxyType == "socks5" || proxyType == "http" ? (FlClashJSON.string(row.definition["private-key"]) ?? "") : "",
+                    nameCertVerify: FlClashJSON.string(row.definition["name-cert-verify"]) ?? "",
+                    realityPublicKey: FlClashJSON.string(realityOpts["public-key"]) ?? "",
+                    realityShortId: FlClashJSON.string(realityOpts["short-id"]) ?? "",
+                    realityMlkem: FlClashJSON.bool(realityOpts["support-x25519mlkem768"]) ?? false,
+                    wsPath: FlClashJSON.string(wsOpts["path"]) ?? "",
+                    wsHost: wsHeaders["Host"] ?? "",
+                    wsMaxEarlyData: FlClashJSON.int(wsOpts["max-early-data"]),
+                    wsEarlyDataHeaderName: FlClashJSON.string(wsOpts["early-data-header-name"]) ?? "",
+                    httpMethod: FlClashJSON.string(httpOpts["method"]) ?? "",
+                    httpPath: FlClashJSON.stringList(httpOpts["path"]),
+                    h2Host: FlClashJSON.stringList(h2Opts["host"]),
+                    h2Path: FlClashJSON.string(h2Opts["path"]) ?? "",
+                    grpcServiceName: FlClashJSON.string(grpcOpts["grpc-service-name"]) ?? "",
+                    xhttpPath: FlClashJSON.string(xhttpOpts["path"]) ?? "",
+                    xhttpHost: FlClashJSON.string(xhttpOpts["host"]) ?? "",
+                    ssrProtocol: isSsr ? (FlClashJSON.string(row.definition["protocol"]) ?? "") : "",
+                    ssrObfs: isSsr ? (FlClashJSON.string(row.definition["obfs"]) ?? "") : "",
+                    ssrProtocolParam: FlClashJSON.string(row.definition["protocol-param"]) ?? "",
+                    ssrObfsParam: FlClashJSON.string(row.definition["obfs-param"]) ?? "",
+                    snellPsk: FlClashJSON.string(row.definition["psk"]) ?? "",
+                    snellVersion: FlClashJSON.int(row.definition["version"]),
+                    snellReuse: FlClashJSON.bool(row.definition["reuse"]) ?? false,
+                    snellObfsMode: FlClashJSON.string(snellObfsOpts["mode"]) ?? "",
+                    snellObfsHost: FlClashJSON.string(snellObfsOpts["host"]) ?? "",
+                    mieruTransport: FlClashJSON.string(row.definition["transport"]) ?? "",
+                    mieruMultiplexing: FlClashJSON.string(row.definition["multiplexing"]) ?? "",
+                    mieruHandshakeMode: FlClashJSON.string(row.definition["handshake-mode"]) ?? "",
+                    mieruTrafficPattern: FlClashJSON.string(row.definition["traffic-pattern"]) ?? "",
+                    sshPrivateKey: proxyType == "ssh" ? (FlClashJSON.string(row.definition["private-key"]) ?? "") : "",
+                    sshPrivateKeyPassphrase: FlClashJSON.string(row.definition["private-key-passphrase"]) ?? "",
+                    sshHostKey: FlClashJSON.stringList(row.definition["host-key"]),
+                    sshHostKeyAlgorithms: FlClashJSON.stringList(row.definition["host-key-algorithms"]),
+                    wgPrivateKey: proxyType == "wireguard" ? (FlClashJSON.string(row.definition["private-key"]) ?? "") : "",
+                    wgPublicKey: FlClashJSON.string(row.definition["public-key"]) ?? "",
+                    wgPreSharedKey: FlClashJSON.string(row.definition["pre-shared-key"]) ?? "",
+                    wgIp: proxyType == "wireguard" ? (FlClashJSON.string(row.definition["ip"]) ?? "") : "",
+                    wgIpv6: FlClashJSON.string(row.definition["ipv6"]) ?? "",
+                    wgAllowedIps: FlClashJSON.stringList(row.definition["allowed-ips"]),
+                    wgMtu: proxyType == "wireguard" ? FlClashJSON.int(row.definition["mtu"]) : nil,
+                    wgDns: proxyType == "wireguard" ? FlClashJSON.stringList(row.definition["dns"]) : [],
+                    wgPersistentKeepalive: FlClashJSON.int(row.definition["persistent-keepalive"]),
+                    wgRefreshServerIpInterval: FlClashJSON.int(row.definition["refresh-server-ip-interval"]),
+                    wgRemoteDnsResolve: proxyType == "wireguard" ? (FlClashJSON.bool(row.definition["remote-dns-resolve"]) ?? false) : false,
+                    congestionController: FlClashJSON.string(row.definition["congestion-controller"]) ?? "",
+                    sqQuicVersions: FlClashJSON.stringList(row.definition["quic-versions"]),
+                    sqUp: proxyType == "shadowquic" ? (FlClashJSON.string(row.definition["up"]) ?? "") : "",
+                    sqDown: proxyType == "shadowquic" ? (FlClashJSON.string(row.definition["down"]) ?? "") : "",
+                    sqUdpOverStream: FlClashJSON.bool(row.definition["udp-over-stream"]) ?? false,
+                    tuicIp: proxyType == "tuic" ? (FlClashJSON.string(row.definition["ip"]) ?? "") : "",
+                    anytlsClientMetadata: FlClashJSON.string(row.definition["client-metadata"]) ?? "",
+                    anytlsDisableReuse: FlClashJSON.bool(row.definition["disable-reuse"]) ?? false))
             } else {
                 importedRaw.append(FlClashJSON.jsonValue(row.definition))
             }

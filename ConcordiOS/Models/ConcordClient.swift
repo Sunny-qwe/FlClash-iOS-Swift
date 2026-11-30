@@ -304,6 +304,29 @@ struct ConcordConfigPatchParams: Encodable {
     /// path, so the caller must resolve empty/invalid to the
     /// FlClash defaults first (SettingsStore.resolvedGeoURLs).
     var geoxUrl: [String: String]?
+    /// CORS for the external controller (v0.2.189, G32): the
+    /// config.patch HostSettings side-channel (crates/api/src/
+    /// control/config.rs:232-244) reads it as the camelCase
+    /// object `externalControllerCors: {allowOrigins,
+    /// allowPrivateNetwork}` (dto! rename_all = "camelCase").
+    /// The snake_case encoder would send `allow_origins` /
+    /// `allow_private_network`, which the core silently ignores
+    /// (dispatch.rs decode is plain serde_json::from_str, no
+    /// case conversion) — so configPatch repairs this object
+    /// to camelCase, like unifiedDelay. nil = leave unchanged.
+    var externalControllerCors: ControllerCorsPatch?
+}
+
+/// CORS for the external controller (v0.2.189, G32). ON =
+/// allowOrigins ["*"] + allowPrivateNetwork true; OFF =
+/// allowOrigins [] + allowPrivateNetwork false (upstream
+/// FlClash general.dart:303 external-controller-cors switch).
+struct ControllerCorsPatch: Encodable {
+    var allowOrigins: [String]
+    var allowPrivateNetwork: Bool
+
+    static let on = ControllerCorsPatch(allowOrigins: ["*"], allowPrivateNetwork: true)
+    static let off = ControllerCorsPatch(allowOrigins: [], allowPrivateNetwork: false)
 }
 
 struct ConcordGeneralState: Codable {
@@ -1241,7 +1264,77 @@ struct DelayRunSnapshot: Codable {
 
 // MARK: - DNS query / probe.services / geo / rule sets
 
+/// A manual DNS query answer (dns.query, v0.2.189, G36).
+/// Wire keys are plain (schema/api.json DnsQuestion /
+/// DnsRecord / the query result: rcode, questions, truncated,
+/// recursionDesired, recursionAvailable, authenticData,
+/// checkingDisabled, answers, authorities, additionals).
 struct ConcordDnsQueryResult: Codable {
+    var rcode: Int = 0
+    var questions: [DnsQuestion] = []
+    var truncated: Bool = false
+    var recursionDesired: Bool = false
+    var recursionAvailable: Bool = false
+    var authenticData: Bool = false
+    var checkingDisabled: Bool = false
+    var answers: [DnsRecord] = []
+    var authorities: [DnsRecord] = []
+    var additionals: [DnsRecord] = []
+}
+
+struct DnsQuestion: Codable {
+    var name: String = ""
+    var qtype: Int = 0
+    var qclass: Int = 0
+}
+
+struct DnsRecord: Codable {
+    var name: String = ""
+    var rtype: Int = 0
+    var ttl: Int = 0
+    /// The record's data in presentation format.
+    var data: String = ""
+}
+
+extension ConcordDnsQueryResult {
+    /// Lenient decode (v0.2.120 rule): a missing or mistyped
+    /// field reads as its default instead of failing the whole
+    /// answer. Memberwise init stays for the sample transport.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rcode = (try? c.decode(Int.self, forKey: .rcode)) ?? 0
+        questions = (try? c.decode([DnsQuestion].self, forKey: .questions)) ?? []
+        truncated = (try? c.decode(Bool.self, forKey: .truncated)) ?? false
+        recursionDesired = (try? c.decode(Bool.self, forKey: .recursionDesired)) ?? false
+        recursionAvailable = (try? c.decode(Bool.self, forKey: .recursionAvailable)) ?? false
+        authenticData = (try? c.decode(Bool.self, forKey: .authenticData)) ?? false
+        checkingDisabled = (try? c.decode(Bool.self, forKey: .checkingDisabled)) ?? false
+        answers = (try? c.decode([DnsRecord].self, forKey: .answers)) ?? []
+        authorities = (try? c.decode([DnsRecord].self, forKey: .authorities)) ?? []
+        additionals = (try? c.decode([DnsRecord].self, forKey: .additionals)) ?? []
+    }
+}
+
+/// The answer to route.check (v0.2.189, G36; upstream
+/// crates/proto RouteCheckResult). `held[i]` says route i
+/// still leaves where it did; `epoch` and `version` are the
+/// stamp the answers were checked against. All `var` with
+/// defaults so the synthesized decoder actually decodes them
+/// (Swift 6.2: a defaulted `let` never decodes).
+struct ConcordRouteCheckResult: Codable {
+    var epoch: UInt64 = 0
+    var version: UInt64 = 0
+    var held: [Bool] = []
+}
+
+/// The route stamp (v0.2.189, G36; upstream crates/proto
+/// RouteStamp, read from the route.watch snapshot). `running`
+/// says whether the listeners were running when `epoch` last
+/// moved. All `var` with defaults, as above.
+struct ConcordRouteStamp: Codable {
+    var epoch: UInt64 = 0
+    var version: UInt64 = 0
+    var running: Bool = false
 }
 
 /// One routing decision a probe recorded (upstream
@@ -1277,9 +1370,7 @@ extension ConcordRouteHit {
     }
 }
 
-/// The answer to route.check (upstream crates/proto RouteCheckResult).
-/// `held[i]` says route i still leaves where it did; `epoch` and
-/// `version` are the stamp the answers were checked against.
+/// One service probe result (probe.services).
 struct ConcordServiceItem: Codable, Identifiable {
     var id: String { name }
     let name: String
@@ -1347,6 +1438,7 @@ struct ConcordProfileOutbounds: Codable {
 
 /// Encoded share links (convert.encodeLinks result).
 struct ConcordLinkList: Codable {
+    var links: [String] = []
 }
 
 /// Decoded links (convert.decodeLinks result): one entry per input
@@ -1785,6 +1877,10 @@ final class ExtensionConcordTransport: ConcordTransport {
         // a stale snapshot throws and the caller falls back to
         // proxy.groups, then to the local YAML.
         "proxy.watch": ("proxies", 10),
+        // NOTE (v0.2.189): "delay.run.poll" is NOT a core method
+        // (schema/api.json has only delay.run) — it is the
+        // app↔extension file-polling convention for the delay.run
+        // accumulator, kept here deliberately.
         "delay.run.poll": ("delay", nil),
         "route.watch": ("route", 10),
         "events.watch": ("events", 10),
@@ -1949,6 +2045,19 @@ final class ConcordClient: ObservableObject {
             object.removeValue(forKey: "unified_delay")
             object["unifiedDelay"] = unifiedDelay
         }
+        // v0.2.189 (G32): the CORS object must be camelCase
+        // (externalControllerCors: {allowOrigins,
+        // allowPrivateNetwork}) — the snake_case encoder wrote
+        // external_controller_cors: {allow_origins,
+        // allow_private_network}, which the core ignores, so OFF
+        // would silently not work.
+        if let cors = params.externalControllerCors {
+            object.removeValue(forKey: "external_controller_cors")
+            object["externalControllerCors"] = [
+                "allowOrigins": cors.allowOrigins,
+                "allowPrivateNetwork": cors.allowPrivateNetwork,
+            ] as [String: Any]
+        }
         let data = try JSONSerialization.data(withJSONObject: object)
         let _: EmptyResult = try await callRaw(method: "config.patch", paramsData: data, resultType: EmptyResult.self)
     }
@@ -1968,7 +2077,8 @@ final class ConcordClient: ObservableObject {
             mode: mode, logLevel: nil, mixedPort: nil, allowLan: nil,
             ipv6: nil, tcpConcurrent: nil, unifiedDelay: nil,
             findProcessMode: nil, secret: nil, authentication: nil,
-            externalController: nil, geoxUrl: nil))
+            externalController: nil, geoxUrl: nil,
+            externalControllerCors: nil))
     }
 
     func engineStart() async throws {
@@ -2042,6 +2152,11 @@ final class ConcordClient: ObservableObject {
     /// Polls the delay.run accumulator file (see delayRunStart). Throws
     /// TunnelError.notRunning while the extension has not written the
     /// file yet — the caller should keep polling briefly, not fail.
+    /// NOTE: "delay.run.poll" is NOT a core method (schema/api.json
+    /// has only delay.run) — it is the app↔extension file-polling
+    /// convention: the extension accumulates delay.run events into
+    /// snapshots/delay.json and this call reads that file. Keep the
+    /// name; do not "fix" it to a core call.
     func delayRunPoll() async throws -> DelayRunSnapshot {
         try await call(method: "delay.run.poll", resultType: DelayRunSnapshot.self)
     }
@@ -2146,6 +2261,17 @@ final class ConcordClient: ObservableObject {
         return try await call(method: "convert.decodeLinks", params: DecodeLinksParams(lines: lines), resultType: ConcordDecodedLinks.self).results
     }
 
+    /// Encodes proxy definitions into share links
+    /// (convert.encodeLinks, v0.2.189, G36). Upstream consumer:
+    /// the copy-share-link button (controller.dart:139,
+    /// custom_proxies.dart:295/:867). convert.subscription and
+    /// profile.outbounds have no consumer on our side and are
+    /// deliberately NOT wired.
+    func convertEncodeLinks(proxies: [JSONValue]) async throws -> [String] {
+        struct EncodeLinksParams: Encodable { let proxies: [JSONValue] }
+        return try await call(method: "convert.encodeLinks", params: EncodeLinksParams(proxies: proxies), resultType: ConcordLinkList.self).links
+    }
+
     /// Fetches one provider's full detail (provider.get). Unlike
     /// provider.list, the result carries `subscriptionInfo` when the
     /// provider is a subscription.
@@ -2204,6 +2330,16 @@ final class ConcordClient: ObservableObject {
         _ = try await call(method: "provider.update", params: ProviderUpdateParams(name: name), resultType: EmptyResult.self)
     }
 
+    /// Runs one health-check probe round for a proxy provider
+    /// (provider.healthCheck, v0.2.189, G36): tests every node
+    /// of the provider at its own URL, as its timer would — NOT
+    /// a subscription re-fetch (crates/api/src/control/
+    /// provider.rs:56 → crates/engine/src/engine/providers.rs:82).
+    func providerHealthCheck(name: String) async throws {
+        struct ProviderHealthCheckParams: Encodable { let name: String }
+        _ = try await call(method: "provider.healthCheck", params: ProviderHealthCheckParams(name: name), resultType: EmptyResult.self)
+    }
+
     func ruleList() async throws -> ConcordRuleList {
         try await call(method: "rule.list", resultType: ConcordRuleList.self)
     }
@@ -2239,6 +2375,14 @@ final class ConcordClient: ObservableObject {
 
     func trafficSnapshot() async throws -> ConcordTraffic {
         try await call(method: "traffic.watch", resultType: ConcordTraffic.self)
+    }
+
+    /// Resets the core's traffic counters (traffic.reset,
+    /// v0.2.189, G36). Upstream calls this once after a core
+    /// restart (setup.dart:302) — on iOS the extension does it
+    /// at tunnel start; there is no user button for it.
+    func trafficReset() async throws {
+        _ = try await call(method: "traffic.reset", resultType: EmptyResult.self)
     }
 
     func connectionSnapshot() async throws -> ConcordConnectionSnapshot {
@@ -2286,6 +2430,23 @@ final class ConcordClient: ObservableObject {
         _ = try await call(method: "dns.clearCache", resultType: EmptyResult.self)
     }
 
+    /// Runs one manual DNS query against the core's resolver
+    /// (dns.query, v0.2.189, G36). `qtype` is the numeric
+    /// record type (1 = A, 28 = AAAA, nil = the core's
+    /// default). Upstream never calls this — new capability
+    /// for the DNS page.
+    func dnsQuery(name: String, qtype: Int? = nil) async throws -> ConcordDnsQueryResult {
+        struct DnsQueryParams: Encodable { let name: String; let qtype: Int? }
+        return try await call(method: "dns.query", params: DnsQueryParams(name: name, qtype: qtype), resultType: ConcordDnsQueryResult.self)
+    }
+
+    /// Releases the core's Fake-IP allocations
+    /// (dns.flushFakeIp, v0.2.189, G36). Upstream never calls
+    /// this — new capability for the DNS page.
+    func dnsFlushFakeIp() async throws {
+        _ = try await call(method: "dns.flushFakeIp", resultType: EmptyResult.self)
+    }
+
     // MARK: Route / events / engine streams (batch 2)
     // Like the other streams these read the snapshot files the
     // extension writes (route.json / events.json / engine.json).
@@ -2301,6 +2462,25 @@ final class ConcordClient: ObservableObject {
     /// file is rewritten whenever the state or its faults change.
     func engineSnapshot() async throws -> ConcordEngineStatus {
         try await call(method: "engine.state", resultType: ConcordEngineStatus.self)
+    }
+
+    /// The current route stamp (route.watch snapshot, v0.2.189,
+    /// G36). The extension writes route.json; sample mode
+    /// returns the mock. A probe result is stale when its epoch
+    /// / version no longer matches this stamp — re-check it
+    /// with routeCheck.
+    func routeStampSnapshot() async throws -> ConcordRouteStamp {
+        try await call(method: "route.watch", resultType: ConcordRouteStamp.self)
+    }
+
+    /// Re-validates recorded routes against the current route
+    /// stamp (route.check, v0.2.189, G36). `routes` is the
+    /// stored hits (RouteHit[][] — one inner array per probe).
+    /// The reply's `held[i]` says route i still leaves where
+    /// it did.
+    func routeCheck(routes: [[ConcordRouteHit]]) async throws -> ConcordRouteCheckResult {
+        struct RouteCheckParams: Encodable { let routes: [[ConcordRouteHit]] }
+        return try await call(method: "route.check", params: RouteCheckParams(routes: routes), resultType: ConcordRouteCheckResult.self)
     }
 
     /// Resets the resolver connections (network.reset) — drops the

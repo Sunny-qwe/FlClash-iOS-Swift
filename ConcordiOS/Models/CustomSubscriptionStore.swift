@@ -182,6 +182,21 @@ struct CustomGroup: Codable, Equatable, Identifiable {
     /// consistent-hashing / round-robin / sticky-sessions.
     static let strategies = ["consistent-hashing", "round-robin", "sticky-sessions"]
     static let reservedTargets = ["DIRECT", "REJECT", "REJECT-DROP", "PASS"]
+    /// All 14 built-in targets (v0.2.189, G39): the 7 BASE
+    /// names in builtin.rs (DIRECT, REJECT, REJECT-DROP, PASS,
+    /// PASS-RULE, COMPATIBLE, GLOBAL) + the 7 REJECT_REPLIES
+    /// (REJECT-NO-DROP, REJECT-TINYGIF, REJECT-IMG, REJECT-DICT,
+    /// REJECT-ARRAY, REJECT-200, REJECT-VIDEO). `is_builtin`
+    /// covers all 14, so a rule / group member / dialer may
+    /// target any of them. NOTE: this is the TARGET list, not
+    /// the NAME-reservation list — a proxy may still be NAMED
+    /// e.g. REJECT-200 (profile.rs:488 exempts builtins from
+    /// the proxy duplicate check), while a GROUP may not
+    /// (group.rs:295 has no exemption).
+    static let reservedTargets14 = ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "PASS-RULE",
+                                    "COMPATIBLE", "GLOBAL", "REJECT-NO-DROP", "REJECT-TINYGIF",
+                                    "REJECT-IMG", "REJECT-DICT", "REJECT-ARRAY", "REJECT-200",
+                                    "REJECT-VIDEO"]
 }
 
 /// One proxy's dialer: traffic from `proxy` goes out through
@@ -456,11 +471,12 @@ struct CustomRule: Codable, Equatable, Identifiable {
         "NETWORK", "UID", "IN-TYPE", "IN-USER", "IN-NAME",
         "AND", "OR", "NOT", "SUB-RULE", "RULE-SET",
         "MATCH", "FINAL", "REMATCH-NAME", "SCRIPT",
-        // Upstream 165154c: URL-REGEX (regex over the request URL)
-        // and USER-AGENT (*? glob, case-sensitive, over the
-        // User-Agent header). Both are undecided before the request
-        // is read; inside a decrypted session each request is
-        // routed on URL + UA after rewrites.
+        // Pin 0a3bd24 rule.rs build_cond: URL-REGEX (regex over
+        // the request URL) and USER-AGENT (*? glob,
+        // case-sensitive, over the User-Agent header). Both are
+        // undecided before the request is read; inside a
+        // decrypted session each request is routed on URL + UA
+        // after rewrites.
         "URL-REGEX", "USER-AGENT",
     ]
 
@@ -1233,7 +1249,76 @@ final class CustomSubscriptionStore: ObservableObject {
             result, key: "tun:", begin: tunBegin, end: tunEnd,
             lines: sub.tun.map { tunYAML($0) } ?? []
         )
+        result = bakeProfileStoreSelected(result)
         return result
+    }
+
+    /// Writes `profile: {store-selected: false}` into a
+    /// custom-subscription YAML (v0.2.189, G34): the core
+    /// defaults store-selected to true (keys.rs:478), which
+    /// makes the core persist the user's selected node per
+    /// group into the profile file — but a custom
+    /// subscription's YAML is re-baked from the editor model
+    /// on every save, so the core's persisted selections
+    /// would be overwritten anyway. With store-selected:
+    /// false the core never writes selections into the
+    /// profile; the app's own pending-selections replay
+    /// owns the selection instead (ProxyStore,
+    /// UserDefaults `concord.pendingSelections`, re-applied
+    /// on the connect edge + refresh — v0.2.167 durable
+    /// memory, survives a full app relaunch). ON-DEVICE
+    /// CHECK STILL OWED: confirm selections survive a
+    /// restart/reload on 189 (the replay was verified
+    /// pre-flip, not with store-selected: false). Targeted
+    /// text edit only: insert or replace just the
+    /// `store-selected:` line inside an existing `profile:`
+    /// section, else append the section. An overlay
+    /// `profile:` section would REPLACE the profile's whole
+    /// `profile:` map (merge_document, profile.rs/merge.rs),
+    /// so this is done in bake, not via overlay. URL/file
+    /// profiles keep the core default true (their YAML is
+    /// never baked here).
+    private static func bakeProfileStoreSelected(_ text: String) -> String {
+        var out = text.components(separatedBy: "\n")
+        guard let profileIndex = out.firstIndex(where: { $0 == "profile:" || $0.hasPrefix("profile: ") }) else {
+            // No profile section — append one at the end.
+            if let last = out.last, !last.isEmpty { out.append("") }
+            out.append("profile:")
+            out.append("  store-selected: false")
+            return out.joined(separator: "\n")
+        }
+        // Inline value (e.g. `profile: {store-selected: false}`)
+        // — the profile already carries its own profile map.
+        guard out[profileIndex] == "profile:" else { return text }
+        // The section body's indent: the first indented line's
+        // leading whitespace, else two spaces.
+        var bodyIndent = "  "
+        var idx = profileIndex + 1
+        while idx < out.endIndex {
+            let line = out[idx]
+            if line.isEmpty || line.hasPrefix("#") { idx += 1; continue }
+            if !line.hasPrefix(" ") && !line.hasPrefix("\t") { break }
+            bodyIndent = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+            break
+        }
+        // Scan the body for an existing store-selected line at
+        // the section's indent (a deeper-indented one would
+        // belong to a nested map, not the profile map).
+        idx = profileIndex + 1
+        while idx < out.endIndex {
+            let line = out[idx]
+            if line.isEmpty || line.hasPrefix("#") { idx += 1; continue }
+            if !line.hasPrefix(" ") && !line.hasPrefix("\t") { break }
+            let indent = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if indent == bodyIndent && trimmed.hasPrefix("store-selected:") {
+                out[idx] = "\(bodyIndent)store-selected: false"
+                return out.joined(separator: "\n")
+            }
+            idx += 1
+        }
+        out.insert("\(bodyIndent)store-selected: false", at: profileIndex + 1)
+        return out.joined(separator: "\n")
     }
 
     /// Carries the marker-delimited custom blocks (groups /

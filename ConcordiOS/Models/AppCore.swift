@@ -1724,6 +1724,65 @@ final class AppCore {
         _ = try await sendRequest(method: "dns.clearCache", params: [:], resultType: EmptyResult.self, timeoutSeconds: 15)
     }
 
+    /// Reads the in-app core's memory stats (core.stats,
+    /// v0.2.189, memory card): the VPN-off counterpart of
+    /// ConcordClient.coreStats. The core must already be
+    /// started — the caller checks `AppCore.shared.isRunning`
+    /// and never boots the core for a 2 s poll (see
+    /// TrafficStore.refreshMemory). NOTE: the core returns
+    /// ONLY `rss` (lifecycle.rs core_stats) — the heap/stack
+    /// breakdown MuYu reads does not exist in this core's API,
+    /// so there is no runtimeTotal to carve out of the app's
+    /// RSS (see DashboardView.MemoryCardView).
+    func coreStats() async throws -> ConcordCoreStats {
+        try await sendRequest(method: "core.stats", params: [:], resultType: ConcordCoreStats.self)
+    }
+
+    /// Asks the in-app core to release cached memory
+    /// (core.releaseMemory, v0.2.189, D-43): the VPN-off
+    /// counterpart of ConcordClient.coreReleaseMemory, so the
+    /// Memory detail sheet's release button works when the
+    /// tunnel is off too.
+    func releaseMemory() async throws {
+        _ = try await sendRequest(method: "core.releaseMemory", params: [:], resultType: EmptyResult.self, timeoutSeconds: 15)
+    }
+
+    /// Runs one manual DNS query against the in-app core's
+    /// resolver (dns.query, v0.2.189, G36) — the VPN-off
+    /// counterpart of ConcordClient.dnsQuery.
+    func dnsQuery(name: String, qtype: Int? = nil) async throws -> ConcordDnsQueryResult {
+        var params: [String: Any] = ["name": name]
+        if let qtype { params["qtype"] = qtype }
+        return try await sendRequest(method: "dns.query", params: params, resultType: ConcordDnsQueryResult.self)
+    }
+
+    /// Releases the in-app core's Fake-IP allocations on the
+    /// in-app core (dns.flushFakeIp, v0.2.189, G36).
+    func dnsFlushFakeIp() async throws {
+        _ = try await sendRequest(method: "dns.flushFakeIp", params: [:], resultType: EmptyResult.self, timeoutSeconds: 15)
+    }
+
+    /// Encodes proxies as share links (convert.encodeLinks,
+    /// v0.2.189, G36) — the VPN-off counterpart of
+    /// ConcordClient.convertEncodeLinks. sendRequest takes a
+    /// [String: Any] params dict, so the Encodable params are
+    /// round-tripped through JSONSerialization (JSONValue is
+    /// Codable, so the encode is exact).
+    func convertEncodeLinks(proxies: [JSONValue]) async throws -> [String] {
+        struct EncodeLinksParams: Encodable { let proxies: [JSONValue] }
+        let paramsData = try JSONEncoder().encode(EncodeLinksParams(proxies: proxies))
+        guard let params = try? JSONSerialization.jsonObject(with: paramsData) as? [String: Any] else {
+            throw AppCoreError.rpcFailed("分享链接参数编码失败（convert.encodeLinks）")
+        }
+        return try await sendRequest(method: "convert.encodeLinks", params: params, resultType: ConcordLinkList.self).links
+    }
+
+    /// Runs one health-check probe round for a proxy provider
+    /// on the in-app core (provider.healthCheck, v0.2.189, G36).
+    func providerHealthCheck(name: String) async throws {
+        _ = try await sendRequest(method: "provider.healthCheck", params: ["name": name], resultType: EmptyResult.self, timeoutSeconds: 60)
+    }
+
     // MARK: - MITM CA sync (v0.2.35 Item C follow-up)
     //
     // The CA lives as files in the core home (<home>/mitm/ca.crt +

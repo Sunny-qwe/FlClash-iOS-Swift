@@ -177,6 +177,36 @@ final class DnsStore: ObservableObject {
         }
     }
 
+    /// Runs one manual DNS query against the core's resolver
+    /// (dns.query, v0.2.189, G36) — same runDns routing as
+    /// clearCache (tunnel core when up, in-app core booted on
+    /// demand when the VPN is off). v0.2.139 removed the manual
+    /// query from this page (upstream has none); 189 adds it
+    /// back as a new capability — the DNS page is the only
+    /// place a manual query makes sense.
+    @MainActor
+    func query(name: String, qtype: Int) async throws -> ConcordDnsQueryResult {
+        try await runDns(
+            tunnel: { try await self.client.dnsQuery(name: name, qtype: qtype) },
+            appCore: { try await AppCore.shared.dnsQuery(name: name, qtype: qtype) })
+    }
+
+    /// Releases the core's Fake-IP allocations
+    /// (dns.flushFakeIp, v0.2.189, G36) — same runDns routing
+    /// as clearCache. Also a 189 addition (see query above).
+    @MainActor
+    func flushFakeIp() async {
+        do {
+            try await runDns(
+                tunnel: { try await self.client.dnsFlushFakeIp() },
+                appCore: { try await AppCore.shared.dnsFlushFakeIp() })
+            lastActionMessage = "Fake-IP 已释放"
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
     /// Runs one DNS action against the tunnel core when it is up, or
     /// the in-app core (booted on demand) when the VPN is off (audit
     /// B16). If the tunnel starts while AppCore is booting, AppCore

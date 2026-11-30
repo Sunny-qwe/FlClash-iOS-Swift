@@ -78,16 +78,46 @@ struct CustomSubscriptionEditorView: View {
     /// profile YAML) lives in fileCandidates, loaded once off the
     /// main thread; only the cheap draft-dependent names are merged
     /// here, so opening a form sheet never re-scans the files.
+    /// (v0.2.189, G39): the built-in set is all 14 names
+    /// (CustomGroup.reservedTargets14), not just the 4 the old
+    /// list had — a group may contain e.g. REJECT-200.
     private var memberCandidates: [String] {
         var names = fileCandidates
         names.append(contentsOf: sub.groups.map { $0.name })
         names.append(contentsOf: sub.proxyProviders.map { $0.name })
-        names.append(contentsOf: CustomGroup.reservedTargets)
+        names.append(contentsOf: CustomGroup.reservedTargets14)
         return Array(NSOrderedSet(array: names)) as? [String] ?? []
     }
 
+    /// Names a rule target can pick: the member set already
+    /// contains GLOBAL / COMPATIBLE via the 14 built-ins.
     private var targetCandidates: [String] {
-        memberCandidates + ["GLOBAL", "COMPATIBLE"]
+        memberCandidates
+    }
+
+    /// Names a dialer side can resolve to (v0.2.189, G37):
+    /// file nodes + groups + the 14 built-ins. Provider names
+    /// are deliberately EXCLUDED: the core's validate_dialers
+    /// resolves via `names.resolves` = known ∪ quarantined,
+    /// and provider names are never inserted there (profile.rs
+    /// seeds `known` with builtins + top-level proxy names +
+    /// group names) — a provider name as a dialer target
+    /// rejects the whole config.
+    private var dialerCandidates: [String] {
+        var names = fileCandidates
+        names.append(contentsOf: sub.groups.map { $0.name })
+        names.append(contentsOf: CustomGroup.reservedTargets14)
+        return Array(NSOrderedSet(array: names)) as? [String] ?? []
+    }
+
+    /// Names the dialer's proxy side can pick: a file node or
+    /// a group. (A group-named proxy side is still skipped at
+    /// bake — bakeDialers only attaches to entries in
+    /// `proxies:` — so the validation flags it separately.)
+    private var dialerProxySideCandidates: [String] {
+        var names = fileCandidates
+        names.append(contentsOf: sub.groups.map { $0.name })
+        return Array(NSOrderedSet(array: names)) as? [String] ?? []
     }
 
     /// Existing subscriptions usable as proxy providers (upstream:
@@ -142,11 +172,26 @@ struct CustomSubscriptionEditorView: View {
                 issues.append("分组「\(group.name)」引用的提供方「\(provider)」不存在")
             }
         }
+        // (v0.2.189, G37): a group member naming nothing is
+        // silently dropped by the core — flag it. A member may
+        // be a file node, a group, a provider, or a built-in
+        // target. Skipped until the file scan lands (an empty
+        // fileCandidates would flag every member).
+        if !fileCandidates.isEmpty {
+            let memberTargetSet = Set(fileCandidates + groupNames + sub.proxyProviders.map { $0.name } + CustomGroup.reservedTargets14)
+            for group in sub.groups {
+                for member in group.members where !memberTargetSet.contains(member) {
+                    issues.append("分组「\(group.name)」的成员「\(member)」不存在")
+                }
+            }
+        }
         // Rule targets (v0.2.188, G7): a SUB-RULE target names a
         // sub-rule, not a proxy/group — check it against the
         // sub-rule names instead of the proxy targets. Other
         // targets may name a group, a node, or a built-in action.
-        let validTargets = Set(groupNames + fileCandidates + CustomGroup.reservedTargets + ["GLOBAL", "COMPATIBLE"])
+        // (v0.2.189, G39): the target whitelist is all 14
+        // built-ins (GLOBAL / COMPATIBLE are already in it).
+        let validTargets = Set(groupNames + fileCandidates + CustomGroup.reservedTargets14)
         for rule in sub.rules where rule.type != "SUB-RULE" && !validTargets.contains(rule.target) {
             issues.append("规则「\(rule.text)」的目标「\(rule.target)」不是分组、节点或内置策略")
         }
@@ -180,20 +225,49 @@ struct CustomSubscriptionEditorView: View {
         for dialer in sub.dialers where dialer.proxy.isEmpty || dialer.dialer.isEmpty || dialer.proxy == dialer.dialer {
             issues.append("拨号器配置不完整或指向自己")
         }
-        // Dialer targets (v0.2.188, G18): a dialer whose proxy
-        // or dialer side names nothing is silently skipped by
-        // bake (bakeDialers `continue`) — flag it here so the
-        // user knows instead of wondering why the dialer has no
-        // effect. The set is the same candidate set the dialer
-        // form offers (file nodes + groups + providers +
-        // reserved + GLOBAL / COMPATIBLE).
-        let dialerTargets = Set(memberCandidates + ["GLOBAL", "COMPATIBLE"])
-        for dialer in sub.dialers {
-            if !dialer.proxy.isEmpty && !dialerTargets.contains(dialer.proxy) {
-                issues.append("拨号器「\(dialer.proxy)」的节点不存在，应用时会被跳过")
+        // Dialer targets (v0.2.189, G37): the proxy side must
+        // be a file node or a group; the dialer side must
+        // resolve via dialerCandidates (file nodes + groups +
+        // the 14 built-ins — provider names are NOT resolvable,
+        // core profile.rs validate_dialers). A group-named
+        // proxy side is skipped at bake (bakeDialers only
+        // attaches to entries in `proxies:`), so it gets its
+        // own warning. Skipped until the file scan lands.
+        if !fileCandidates.isEmpty {
+            let proxySideSet = Set(fileCandidates + groupNames)
+            let dialerSideSet = Set(dialerCandidates)
+            for dialer in sub.dialers {
+                if !dialer.proxy.isEmpty && !proxySideSet.contains(dialer.proxy) {
+                    issues.append("拨号器「\(dialer.proxy)」的节点不存在，应用时会被跳过")
+                } else if !dialer.proxy.isEmpty && groupNames.contains(dialer.proxy) && !fileCandidates.contains(dialer.proxy) {
+                    issues.append("拨号器「\(dialer.proxy)」的节点是一个分组，应用时会被跳过（拨号器只能挂在节点上）")
+                }
+                if !dialer.dialer.isEmpty && !dialerSideSet.contains(dialer.dialer) {
+                    issues.append("拨号器「\(dialer.proxy)」的拨号代理「\(dialer.dialer)」不存在（提供方名不能做拨号目标），核心会拒绝整个配置")
+                }
             }
-            if !dialer.dialer.isEmpty && !dialerTargets.contains(dialer.dialer) {
-                issues.append("拨号器「\(dialer.proxy)」的拨号代理「\(dialer.dialer)」不存在，应用时会被跳过")
+            // Dialer loops (v0.2.189, G37): a chain that comes
+            // back to its own proxy side is rejected by the
+            // core (validate_dialers follows the chain). The
+            // walk follows dialer edges + group-member edges.
+            for dialer in sub.dialers where !dialer.proxy.isEmpty && !dialer.dialer.isEmpty {
+                if dialerReachesBack(from: dialer.dialer, to: dialer.proxy, dialers: sub.dialers, groups: sub.groups, fileCandidates: fileCandidates) {
+                    issues.append("拨号器「\(dialer.proxy)」→「\(dialer.dialer)」成环：拨号链路绕回了起点，核心会拒绝整个配置")
+                }
+            }
+        }
+        // Group cycles (v0.2.189, G38): the core rejects a
+        // config whose groups reference each other in a ring
+        // (find_group_cycle → "loop is detected in ProxyGroup").
+        // Mirrors upstream _loopFrom; identical rings are
+        // deduped (A→B→A and B→A→B are the same ring).
+        var seenRings = Set<String>()
+        for group in sub.groups {
+            if let ring = groupCycle(from: group.name, groups: sub.groups, fileCandidates: fileCandidates) {
+                let key = ring.sorted().joined(separator: ",")
+                if seenRings.insert(key).inserted {
+                    issues.append("代理组存在引用环路：\(ring.joined(separator: " → ")) → \(ring[0])")
+                }
             }
         }
         for provider in sub.proxyProviders where provider.kind == "http" && provider.url.isEmpty {
@@ -711,7 +785,11 @@ struct CustomSubscriptionEditorView: View {
         .sheet(item: $editingDialer) { dialer in
             CustomDialerFormView(
                 dialer: dialer,
-                candidates: memberCandidates,
+                proxyCandidates: dialerProxySideCandidates,
+                dialerCandidates: dialerCandidates,
+                otherDialers: sub.dialers.filter { $0.id != dialer.id },
+                groups: sub.groups,
+                fileCandidates: fileCandidates,
                 isNew: !sub.dialers.contains(where: { $0.id == dialer.id })
             ) { saved in
                 var copy = sub
@@ -1365,20 +1443,55 @@ private struct CustomDialerFormView: View {
     /// The dialer as opened (dirty = changed since open).
     private let original: CustomDialer
     @State private var showDiscardConfirm = false
-    let candidates: [String]
+    /// Proxy-side candidates: file nodes + groups (G37 — a
+    /// provider name can never be the proxy side, it is not in
+    /// `proxies:`).
+    let proxyCandidates: [String]
+    /// Dialer-side candidates: file nodes + groups + the 14
+    /// built-ins (G37 — provider names are NOT resolvable
+    /// dialer targets in the core, so they are excluded).
+    let dialerCandidates: [String]
+    /// The other dialers + groups + file nodes, for the loop
+    /// filter (G37): a dialer-side target that would chain
+    /// back to the proxy side is not offered.
+    let otherDialers: [CustomDialer]
+    let groups: [CustomGroup]
+    let fileCandidates: [String]
     let isNew: Bool
     var onSave: (CustomDialer) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    init(dialer: CustomDialer, candidates: [String], isNew: Bool, onSave: @escaping (CustomDialer) -> Void) {
+    init(dialer: CustomDialer, proxyCandidates: [String], dialerCandidates: [String],
+         otherDialers: [CustomDialer], groups: [CustomGroup], fileCandidates: [String],
+         isNew: Bool, onSave: @escaping (CustomDialer) -> Void) {
         _dialer = State(initialValue: dialer)
         self.original = dialer
-        self.candidates = candidates
+        self.proxyCandidates = proxyCandidates
+        self.dialerCandidates = dialerCandidates
+        self.otherDialers = otherDialers
+        self.groups = groups
+        self.fileCandidates = fileCandidates
         self.isNew = isNew
         self.onSave = onSave
     }
 
     private var isDirty: Bool { dialer != original }
+
+    /// Dialer-side targets that do not loop back to the proxy
+    /// side (and are not the proxy itself).
+    private var offeredDialerTargets: [String] {
+        dialerCandidates.filter { target in
+            target != dialer.proxy
+                && !dialerReachesBack(from: target, to: dialer.proxy, dialers: otherDialers, groups: groups, fileCandidates: fileCandidates)
+        }
+    }
+
+    /// True when the current dialer side loops back to the
+    /// proxy side — only possible for a value saved before
+    /// 189, since the picker no longer offers one.
+    private var dialerLoops: Bool {
+        !dialer.dialer.isEmpty && dialerReachesBack(from: dialer.dialer, to: dialer.proxy, dialers: otherDialers, groups: groups, fileCandidates: fileCandidates)
+    }
 
     var body: some View {
         NavigationStack {
@@ -1391,15 +1504,20 @@ private struct CustomDialerFormView: View {
                 Section("拨号器") {
                     Picker("节点", selection: $dialer.proxy) {
                         Text("选择节点").tag("")
-                        ForEach(candidates, id: \.self) { name in
+                        ForEach(proxyCandidates, id: \.self) { name in
                             Text(name).tag(name)
                         }
                     }
                     Picker("经由（拨号代理）", selection: $dialer.dialer) {
                         Text("选择节点").tag("")
-                        ForEach(candidates, id: \.self) { name in
+                        ForEach(offeredDialerTargets, id: \.self) { name in
                             Text(name).tag(name)
                         }
+                    }
+                    if dialerLoops {
+                        Text("当前经由会成环（拨号链路绕回了起点），请重新选择。")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
                     }
                 }
             }
@@ -1417,12 +1535,76 @@ private struct CustomDialerFormView: View {
                         onSave(dialer)
                         dismiss()
                     }
-                    .disabled(dialer.proxy.isEmpty || dialer.dialer.isEmpty || dialer.proxy == dialer.dialer)
+                    .disabled(dialer.proxy.isEmpty || dialer.dialer.isEmpty || dialer.proxy == dialer.dialer || dialerLoops)
                 }
             }
         }
         .discardChangesGuard(isDirty: isDirty, showConfirm: $showDiscardConfirm) { dismiss() }
     }
+}
+
+// MARK: - v0.2.189 (G37/G38) loop helpers
+
+/// Members of a group for loop detection: its listed members,
+/// plus — when include-all-proxies is on with no filter — every
+/// file node (the core expands it to all proxies). A filtered
+/// include-all group can't be expanded statically, so only its
+/// listed members are used (a loop through a filtered member
+/// may be missed, never falsely reported).
+private func groupExpandedMembers(_ group: CustomGroup, fileCandidates: [String]) -> [String] {
+    var members = group.members
+    if group.includeAllProxies && group.filter.isEmpty && group.excludeFilter.isEmpty && group.excludeType.isEmpty {
+        members.append(contentsOf: fileCandidates)
+    }
+    return members
+}
+
+/// DFS from `start` following dialer edges (a proxy's dialer)
+/// and group-member edges (a group's members); true when
+/// `target` is reachable — i.e. a dialer chain starting at
+/// `start` loops back to `target`. Provider names and built-ins
+/// are leaves.
+private func dialerReachesBack(from start: String, to target: String, dialers: [CustomDialer], groups: [CustomGroup], fileCandidates: [String]) -> Bool {
+    var seen: Set<String> = []
+    var stack = [start]
+    while let current = stack.popLast() {
+        if current == target { return true }
+        guard seen.insert(current).inserted else { continue }
+        for dialer in dialers where dialer.proxy == current {
+            stack.append(dialer.dialer)
+        }
+        if let group = groups.first(where: { $0.name == current }) {
+            stack.append(contentsOf: groupExpandedMembers(group, fileCandidates: fileCandidates))
+        }
+    }
+    return false
+}
+
+/// DFS from `start` following group→member-group edges;
+/// returns the ring path (without repeating the start at the
+/// end) when the walk comes back to `start`, else nil.
+/// Mirrors upstream _loopFrom.
+private func groupCycle(from start: String, groups: [CustomGroup], fileCandidates: [String]) -> [String]? {
+    guard let startGroup = groups.first(where: { $0.name == start }) else { return nil }
+    var path: [String] = []
+    var onPath: Set<String> = []
+    func dfs(_ node: String) -> [String]? {
+        if node == start { return [start] + path }
+        if onPath.contains(node) { return nil }
+        guard let group = groups.first(where: { $0.name == node }) else { return nil }
+        onPath.insert(node)
+        path.append(node)
+        for member in groupExpandedMembers(group, fileCandidates: fileCandidates) {
+            if let ring = dfs(member) { return ring }
+        }
+        path.removeLast()
+        onPath.remove(node)
+        return nil
+    }
+    for member in groupExpandedMembers(startGroup, fileCandidates: fileCandidates) {
+        if let ring = dfs(member) { return ring }
+    }
+    return nil
 }
 
 // MARK: - Provider options + reference picker

@@ -175,6 +175,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let overridesFileName = "overrides.json"
     private let generalSettingsFileName = "general.json"
     private let tunnelSettingsFileName = "tunnel.json"
+    /// The onlyStatisticsProxy flag for the traffic stream
+    /// (v0.2.189, G33): {"onlyProxy": bool}, written by
+    /// SettingsStore.saveSharedFiles. The extension reads it
+    /// in trafficWatchParams(); the app reads it in
+    /// TrafficStore (flip detection + daily-history
+    /// re-baseline).
+    private let trafficFileName = "traffic.json"
     private let addedRulesFileName = "added-rules.json"
     private let hostsFileName = "hosts.json"
 
@@ -1164,6 +1171,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         zeroTrafficRestartAttempted = false
         lastTrafficTotals = nil
         lastTrafficEventAt = nil
+        // v0.2.189 (G36): traffic.reset once per tunnel start —
+        // the core's cumulative traffic counters survive a
+        // tunnel restart inside a reused extension process, so
+        // without this the app would carry the previous run's
+        // totals into the new session (its day-total delta and
+        // the Dashboard's "today" would start from the old
+        // counters). Best-effort: a failed reset must not fail
+        // the tunnel — the app's maintainDailyHistory drops a
+        // negative delta anyway.
+        do {
+            _ = try await sendCoreRequest(method: "traffic.reset", params: [:], timeoutSeconds: 15)
+            appendStartupStep("traffic.reset: ok")
+        } catch {
+            appendStartupStep("traffic.reset: failed (non-fatal): \(error)")
+        }
         // v0.2.174 (D4): launch heartbeat — tun.start succeeded.
         markHeartbeat("ext-tun-start-ok")
         Self.log.info("tun.start ok: \(String(describing: tunStartResult), privacy: .public)")
@@ -1294,6 +1316,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler?(errorEnvelope(id: nil, message: "无效的扩展请求：需要 method 和数字 id"))
             return
         }
+        // v0.2.189 (G33): the app's onlyStatisticsProxy flip —
+        // "host.*" is the extension's own namespace, never
+        // forwarded to the core (the core has no such method).
+        // Re-subscribes traffic.watch with the current
+        // traffic.json flag and answers an empty result; the
+        // app re-baselines its daily history on the flip (see
+        // TrafficStore.refresh), so the totals jump does not
+        // inflate one day.
+        if (request["method"] as? String) == "host.resubscribeTraffic" {
+            resubscribe(.traffic)
+            completionHandler?(emptyResultEnvelope(id: appID))
+            return
+        }
         // config.apply with no overlay gets the MITM + DNS overlays
         // merged in from the shared mitm.json / module-mitm.json /
         // dns.json (see header comment). A request that already
@@ -1380,6 +1415,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             "error": ["code": -32001, "message": message],
         ]
         envelope["id"] = id.map { NSNumber(value: $0) } ?? NSNull()
+        return (try? JSONSerialization.data(withJSONObject: envelope)) ?? Data()
+    }
+
+    /// An empty success reply for the extension's own "host.*"
+    /// methods (v0.2.189, G33): {"jsonrpc": "2.0", "result": {},
+    /// "id": <app id>} — the shape the app's EmptyResult
+    /// decoder expects.
+    private func emptyResultEnvelope(id: Int) -> Data {
+        let envelope: [String: Any] = ["jsonrpc": "2.0", "result": [String: Any](), "id": id]
         return (try? JSONSerialization.data(withJSONObject: envelope)) ?? Data()
     }
 
@@ -1490,14 +1534,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // MARK: - Streams -> snapshot files
 
+    /// The traffic.watch subscribe params (v0.2.189, G33):
+    /// 1 s interval, changes-only, credit 8 — plus the
+    /// onlyStatisticsProxy flag from the shared traffic.json
+    /// (schema TrafficWatchParams.onlyProxy, camelCase bool,
+    /// default false). Read fresh on every (re-)subscribe so
+    /// a flip takes effect without restarting the tunnel.
+    private func trafficWatchParams() -> [String: Any] {
+        let onlyProxy = readSharedJSON(name: trafficFileName)?["onlyProxy"] as? Bool ?? false
+        return ["intervalMs": 1000, "changesOnly": true, "credit": 8, "onlyProxy": onlyProxy]
+    }
+
     private func subscribeToStreams() async throws {
         // traffic.watch snapshot is a Traffic value; connection.watch
         // snapshot is a ConnectionSnapshot; log/dns.watch have NO
         // snapshot (Subscription::new(None, ...)) — their entries only
         // arrive as events, so the extension accumulates them.
-        let traffic = try await sendCoreRequest(method: "traffic.watch", params: [
-            "intervalMs": 1000, "changesOnly": true, "credit": 8,
-        ], timeoutSeconds: 60)
+        let traffic = try await sendCoreRequest(method: "traffic.watch", params: trafficWatchParams(), timeoutSeconds: 60)
         registerStream(result: traffic, kind: .traffic)
         let connection = try await sendCoreRequest(method: "connection.watch", params: [
             "counters": true, "credit": 8,
@@ -1563,7 +1616,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             do {
                 let params: [String: Any]
                 switch kind {
-                case .traffic: params = ["intervalMs": 1000, "changesOnly": true, "credit": 8]
+                case .traffic: params = trafficWatchParams()
                 case .connection: params = ["counters": true, "credit": 8]
                 case .log: params = ["credit": 8]
                 case .dns: params = ["credit": 8]
