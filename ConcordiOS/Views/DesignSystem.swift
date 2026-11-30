@@ -470,8 +470,22 @@ struct UpstreamBarButtonMenu<Content: View>: View {
     /// v0.2.198: see UpstreamBarButton.tonal — the pill must be
     /// painted INSIDE the label; a `.background` on the Menu
     /// container does not render in a toolbar.
-    let tonal: Bool = false
+    /// NOTE: explicit init (not memberwise) — a stored `tonal`
+    /// with a default value is silently DROPPED from the
+    /// synthesized memberwise init (the compiler keeps only
+    /// `init(systemName:label:content:)`), so call sites passing
+    /// `tonal: true` fail with "extra arguments" + "Content could
+    /// not be inferred" (v0.2.198 CI round 1, MitmModulesView:393,
+    /// ScriptsView:171). The explicit init keeps `tonal:` working.
+    let tonal: Bool
     @ViewBuilder let content: () -> Content
+
+    init(systemName: String, label: String, tonal: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+        self.systemName = systemName
+        self.label = label
+        self.tonal = tonal
+        self.content = content
+    }
 
     var body: some View {
         Menu {
