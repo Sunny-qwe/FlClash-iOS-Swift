@@ -1,6 +1,6 @@
 From f29c1e3218ed65377b7d91c3107dbaecc0373571 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Fri, 27 Nov 2026 02:07:38 +0000
+Date: Mon, 30 Nov 2026 10:14:19 +0000
 Subject: [PATCH 08/10] dns: try every resolved address for a QUIC upstream
 
 ---
@@ -9,11 +9,12 @@ Subject: [PATCH 08/10] dns: try every resolved address for a QUIC upstream
  crates/dns/src/doq.rs    | 22 ++++++++++++++++++----
  3 files changed, 44 insertions(+), 16 deletions(-)
 
+
 diff --git a/crates/dns/src/dialer.rs b/crates/dns/src/dialer.rs
-index 3d246b0..c6dcb84 100644
+index 3e8d710..219ca95 100644
 --- a/crates/dns/src/dialer.rs
 +++ b/crates/dns/src/dialer.rs
-@@ -222,16 +222,16 @@ impl Connector {
+@@ -286,17 +286,17 @@ impl Connector {
          Err(last)
      }
  
@@ -33,9 +34,10 @@ index 3d246b0..c6dcb84 100644
 -        cx: Cx,
 +        peer: SocketAddr,
      ) -> io::Result<(Arc<dyn AsyncUdpSocket>, SocketAddr)> {
+         let dialer = self.dialer();
 -        let ips = self.resolve(host, cx).await?;
 -        let peer = SocketAddr::new(first_ip(&ips)?, port);
-         if let Some((dialer, name)) = self.tunnel()? {
+         if let Some((dialer, name)) = self.tunnel(&dialer, Some(peer))? {
              let session = passing(&name, dialer.bind_udp(&name, &Address::Socket(peer))).await?;
              let socket: Arc<dyn AsyncUdpSocket> =
 diff --git a/crates/dns/src/doh3.rs b/crates/dns/src/doh3.rs
@@ -118,4 +120,3 @@ index 3ba5cbc..dac06ec 100644
              None,
 -- 
 2.43.0
-
