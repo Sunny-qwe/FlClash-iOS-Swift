@@ -81,142 +81,169 @@ struct DnsSettingsView: View {
         Task { await settingsStore.applyDnsSettings() }
     }
 
-    var body: some View {
-        List {
-            // B-24: upstream dns.dart has no intro text at the top
-            // of the page.
-            // FlClash dns.dart grouping: options first, then the
-            // Fake-IP block, then the nameserver block. Option
-            // order follows upstream (dns.dart:59-91): listen
-            // first, enhanced-mode last; ours-only fields sit
-            // next to the key they belong to.
-            Section(header: sectionHeader("选项")) {
-                Toggle("启用 DNS", isOn: $settingsStore.dnsEnabled)
-                    .toggleStyle(UpstreamToggleStyle())
-                TextField("监听地址，如 127.0.0.1:1053（留空为默认）", text: $settingsStore.dnsListen)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-                    .onSubmit { applyDns() }
-                Stepper("监听路由标记：\(listenRoutingMark == 0 ? "默认" : "\(listenRoutingMark)")", value: $listenRoutingMark, in: 0...65535)
-                    .onChange(of: listenRoutingMark) { _, _ in settingsStore.save() }
-                Text("监听路由标记（listen-routing-mark）：DNS 监听套接字用的路由标记，0 为默认。改动随 DNS 设置保存，下次启动 VPN 或重载配置后生效。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Toggle("使用 Hosts", isOn: $settingsStore.dnsUseHosts)
-                    .toggleStyle(UpstreamToggleStyle())
-                Toggle("使用系统 Hosts", isOn: $settingsStore.dnsUseSystemHosts)
-                    .toggleStyle(UpstreamToggleStyle())
-                Toggle("DNS 用 IPv6", isOn: $settingsStore.dnsIpv6)
-                    .toggleStyle(UpstreamToggleStyle())
-                Text("只控制 DNS 解析是否用 IPv6（核心 dns.ipv6，默认关），不影响通用里的 IPv6 开关。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Stepper("IPv6 超时：\(settingsStore.dnsIpv6Timeout) ms", value: $settingsStore.dnsIpv6Timeout, in: 0...10000, step: 10)
-                Toggle("遵循规则", isOn: $settingsStore.dnsRespectRules)
-                    .toggleStyle(UpstreamToggleStyle())
-                Toggle("优先 HTTP/3", isOn: $settingsStore.dnsPreferH3)
-                    .toggleStyle(UpstreamToggleStyle())
-                Picker("缓存算法", selection: $settingsStore.dnsCacheAlgorithm) {
-                    Text("LRU").tag("lru")
-                    Text("ARC").tag("arc")
-                }
-                Stepper("缓存上限：\(settingsStore.dnsCacheMaxSize) 条", value: $settingsStore.dnsCacheMaxSize, in: 0...65536, step: 256)
-                Picker("增强模式", selection: $settingsStore.dnsEnhancedMode) {
-                    Text("普通").tag("normal")
-                    Text("Fake-IP").tag("fake-ip")
-                    Text("redir-host").tag("redir-host")
-                    // No "hosts": the core rejects it as an
-                    // enhanced-mode (FlClash dns.dart:95).
-                }
-                .onChange(of: settingsStore.dnsEnhancedMode) { _, mode in
-                    settingsStore.dnsFakeIpEnabled = (mode == "fake-ip")
+    // v0.2.192: body split into section subviews — the single List
+    // expression was too large for the type checker (unable to
+    // type-check in reasonable time). Content moved verbatim.
+    @ViewBuilder
+    private var optionsSection: some View {
+        // B-24: upstream dns.dart has no intro text at the top
+        // of the page.
+        // FlClash dns.dart grouping: options first, then the
+        // Fake-IP block, then the nameserver block. Option
+        // order follows upstream (dns.dart:59-91): listen
+        // first, enhanced-mode last; ours-only fields sit
+        // next to the key they belong to.
+        Section(header: sectionHeader("选项")) {
+            Toggle("启用 DNS", isOn: $settingsStore.dnsEnabled)
+                .toggleStyle(UpstreamToggleStyle())
+            TextField("监听地址，如 127.0.0.1:1053（留空为默认）", text: $settingsStore.dnsListen)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .onSubmit { applyDns() }
+            Stepper("监听路由标记：\(listenRoutingMark == 0 ? "默认" : "\(listenRoutingMark)")", value: $listenRoutingMark, in: 0...65535)
+                .onChange(of: listenRoutingMark) { _, _ in settingsStore.save() }
+            Text("监听路由标记（listen-routing-mark）：DNS 监听套接字用的路由标记，0 为默认。改动随 DNS 设置保存，下次启动 VPN 或重载配置后生效。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Toggle("使用 Hosts", isOn: $settingsStore.dnsUseHosts)
+                .toggleStyle(UpstreamToggleStyle())
+            Toggle("使用系统 Hosts", isOn: $settingsStore.dnsUseSystemHosts)
+                .toggleStyle(UpstreamToggleStyle())
+            Toggle("DNS 用 IPv6", isOn: $settingsStore.dnsIpv6)
+                .toggleStyle(UpstreamToggleStyle())
+            Text("只控制 DNS 解析是否用 IPv6（核心 dns.ipv6，默认关），不影响通用里的 IPv6 开关。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Stepper("IPv6 超时：\(settingsStore.dnsIpv6Timeout) ms", value: $settingsStore.dnsIpv6Timeout, in: 0...10000, step: 10)
+            Toggle("遵循规则", isOn: $settingsStore.dnsRespectRules)
+                .toggleStyle(UpstreamToggleStyle())
+            Toggle("优先 HTTP/3", isOn: $settingsStore.dnsPreferH3)
+                .toggleStyle(UpstreamToggleStyle())
+            Picker("缓存算法", selection: $settingsStore.dnsCacheAlgorithm) {
+                Text("LRU").tag("lru")
+                Text("ARC").tag("arc")
+            }
+            Stepper("缓存上限：\(settingsStore.dnsCacheMaxSize) 条", value: $settingsStore.dnsCacheMaxSize, in: 0...65536, step: 256)
+            Picker("增强模式", selection: $settingsStore.dnsEnhancedMode) {
+                Text("普通").tag("normal")
+                Text("Fake-IP").tag("fake-ip")
+                Text("redir-host").tag("redir-host")
+                // No "hosts": the core rejects it as an
+                // enhanced-mode (FlClash dns.dart:95).
+            }
+            .onChange(of: settingsStore.dnsEnhancedMode) { _, mode in
+                settingsStore.dnsFakeIpEnabled = (mode == "fake-ip")
+                applyDns()
+            }
+            Toggle("Fake-IP", isOn: $settingsStore.dnsFakeIpEnabled)
+                .toggleStyle(UpstreamToggleStyle())
+                .onChange(of: settingsStore.dnsFakeIpEnabled) { _, value in
+                    settingsStore.dnsEnhancedMode = value ? "fake-ip" : "normal"
                     applyDns()
                 }
-                Toggle("Fake-IP", isOn: $settingsStore.dnsFakeIpEnabled)
-                    .toggleStyle(UpstreamToggleStyle())
-                    .onChange(of: settingsStore.dnsFakeIpEnabled) { _, value in
-                        settingsStore.dnsEnhancedMode = value ? "fake-ip" : "normal"
-                        applyDns()
-                    }
+        }
+    }
+    @ViewBuilder
+    private var fakeIpSection: some View {
+        // Upstream Fake-IP block (dns.dart:59-91): the filter
+        // list first, then the filter mode; ours-only range /
+        // TTL fields follow.
+        Section(header: sectionHeader("Fake-IP")) {
+            StringListEditor(items: $settingsStore.dnsFakeIpFilter, placeholder: "域名，如 example.com")
+            Picker("Fake-IP 过滤模式", selection: $settingsStore.dnsFakeIpFilterMode) {
+                Text("黑名单").tag("blacklist")
+                Text("白名单").tag("whitelist")
+                Text("规则").tag("rule")
             }
-            // Upstream Fake-IP block (dns.dart:59-91): the filter
-            // list first, then the filter mode; ours-only range /
-            // TTL fields follow.
-            Section(header: sectionHeader("Fake-IP")) {
-                StringListEditor(items: $settingsStore.dnsFakeIpFilter, placeholder: "域名，如 example.com")
-                Picker("Fake-IP 过滤模式", selection: $settingsStore.dnsFakeIpFilterMode) {
-                    Text("黑名单").tag("blacklist")
-                    Text("白名单").tag("whitelist")
-                    Text("规则").tag("rule")
-                }
-                TextField("Fake-IP 段，如 198.18.0.1/16", text: $settingsStore.dnsFakeIpRange)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-                    .onSubmit { applyDns() }
-                TextField("Fake-IP 段（IPv6），如 2001:db8::/32", text: $settingsStore.dnsFakeIpRange6)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-                    .onSubmit { applyDns() }
-                Stepper("Fake-IP TTL：\(settingsStore.dnsFakeIpTtl)", value: $settingsStore.dnsFakeIpTtl, in: 0...86400)
-            }
-            // FlClash dns.dart: the Nameserver section is one
-            // bucket (default-nameserver + nameserver-policy +
-            // nameserver + fallback + fallback-lazy-query +
-            // proxy-server-nameserver + direct-nameserver + the
-            // follow-policy toggle); upstream shows it untranslated
-            // as "Nameserver". Order follows upstream's key order.
-            Section(header: sectionHeader("Nameserver")) {
-                StringListEditor(items: $settingsStore.dnsDefaultNameserver, placeholder: "默认解析服务器 IP")
-                Text("默认解析服务器：解析 Fake-IP 过滤域名和 nameserver 自身域名时用。")
+            TextField("Fake-IP 段，如 198.18.0.1/16", text: $settingsStore.dnsFakeIpRange)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .onSubmit { applyDns() }
+            TextField("Fake-IP 段（IPv6），如 2001:db8::/32", text: $settingsStore.dnsFakeIpRange6)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .onSubmit { applyDns() }
+            Stepper("Fake-IP TTL：\(settingsStore.dnsFakeIpTtl)", value: $settingsStore.dnsFakeIpTtl, in: 0...86400)
+        }
+    }
+    @ViewBuilder
+    private var nameserverSection: some View {
+        // FlClash dns.dart: the Nameserver section is one
+        // bucket (default-nameserver + nameserver-policy +
+        // nameserver + fallback + fallback-lazy-query +
+        // proxy-server-nameserver + direct-nameserver + the
+        // follow-policy toggle); upstream shows it untranslated
+        // as "Nameserver". Order follows upstream's key order.
+        Section(header: sectionHeader("Nameserver")) {
+            StringListEditor(items: $settingsStore.dnsDefaultNameserver, placeholder: "默认解析服务器 IP")
+            Text("默认解析服务器：解析 Fake-IP 过滤域名和 nameserver 自身域名时用。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            TextField("上游 DoH 地址", text: $settingsStore.dnsNameserver)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .keyboardType(.URL)
+                .onSubmit { applyDns() }
+            StringListEditor(items: $settingsStore.dnsExtraNameservers, placeholder: "其它解析服务器，如 tls://1.1.1.1:853")
+            Text("主上游在上面；这里的会追加到 nameserver 列表里。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            KeyValueListEditor(items: $settingsStore.dnsNameserverPolicy, keyPlaceholder: "域名 / 规则集", valuePlaceholder: "服务器")
+            Text("解析策略：键是域名或规则集（如 geosite:cn），值是解析服务器。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            StringListEditor(items: $settingsStore.dnsFallback, placeholder: "备用解析服务器")
+            Toggle("备用懒查询", isOn: $settingsStore.dnsFallbackLazyQuery)
+                .toggleStyle(UpstreamToggleStyle())
+            StringListEditor(items: $settingsStore.dnsProxyServerNameserver, placeholder: "代理节点解析服务器")
+            KeyValueListEditor(items: $settingsStore.dnsProxyServerNameserverPolicy, keyPlaceholder: "域名 / 规则集", valuePlaceholder: "服务器")
+            StringListEditor(items: $settingsStore.dnsDirectNameserver, placeholder: "直连解析服务器")
+            Toggle("直连跟随解析策略", isOn: $settingsStore.dnsDirectNameserverFollowPolicy)
+                .toggleStyle(UpstreamToggleStyle())
+        }
+    }
+    @ViewBuilder
+    private var fallbackFilterSection: some View {
+        // Upstream l.fallbackFilter = "Fallback过滤".
+        Section(header: sectionHeader("Fallback过滤")) {
+            Toggle("GeoIP 过滤", isOn: $settingsStore.dnsFallbackFilterGeoip)
+                .toggleStyle(UpstreamToggleStyle())
+            TextField("GeoIP 国家码，如 CN", text: $settingsStore.dnsFallbackFilterGeoipCode)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .onSubmit { applyDns() }
+            StringListEditor(items: $settingsStore.dnsFallbackFilterGeosite, placeholder: "GeoSite，如 gfw")
+            StringListEditor(items: $settingsStore.dnsFallbackFilterIpcidr, placeholder: "IP 段，如 1.2.3.0/24")
+            StringListEditor(items: $settingsStore.dnsFallbackFilterDomain, placeholder: "域名")
+        }
+    }
+    @ViewBuilder
+    private var overrideSection: some View {
+        // v0.2.141 (C7-c1): per-profile DNS overrides live on
+        // this page now (FlClash DnsView.profile), not behind a
+        // link to the generic OverrideView.
+        InlineProfileOverrideSection(section: .dns)
+    }
+    @ViewBuilder
+    private var applyMessageSection: some View {
+        // B-23: no save button upstream (real-time apply); the
+        // apply message line is kept so failures stay visible.
+        if let message = settingsStore.dnsApplyMessage {
+            Section {
+                Text(message)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                TextField("上游 DoH 地址", text: $settingsStore.dnsNameserver)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-                    .keyboardType(.URL)
-                    .onSubmit { applyDns() }
-                StringListEditor(items: $settingsStore.dnsExtraNameservers, placeholder: "其它解析服务器，如 tls://1.1.1.1:853")
-                Text("主上游在上面；这里的会追加到 nameserver 列表里。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                KeyValueListEditor(items: $settingsStore.dnsNameserverPolicy, keyPlaceholder: "域名 / 规则集", valuePlaceholder: "服务器")
-                Text("解析策略：键是域名或规则集（如 geosite:cn），值是解析服务器。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                StringListEditor(items: $settingsStore.dnsFallback, placeholder: "备用解析服务器")
-                Toggle("备用懒查询", isOn: $settingsStore.dnsFallbackLazyQuery)
-                    .toggleStyle(UpstreamToggleStyle())
-                StringListEditor(items: $settingsStore.dnsProxyServerNameserver, placeholder: "代理节点解析服务器")
-                KeyValueListEditor(items: $settingsStore.dnsProxyServerNameserverPolicy, keyPlaceholder: "域名 / 规则集", valuePlaceholder: "服务器")
-                StringListEditor(items: $settingsStore.dnsDirectNameserver, placeholder: "直连解析服务器")
-                Toggle("直连跟随解析策略", isOn: $settingsStore.dnsDirectNameserverFollowPolicy)
-                    .toggleStyle(UpstreamToggleStyle())
             }
-            // Upstream l.fallbackFilter = "Fallback过滤".
-            Section(header: sectionHeader("Fallback过滤")) {
-                Toggle("GeoIP 过滤", isOn: $settingsStore.dnsFallbackFilterGeoip)
-                    .toggleStyle(UpstreamToggleStyle())
-                TextField("GeoIP 国家码，如 CN", text: $settingsStore.dnsFallbackFilterGeoipCode)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-                    .onSubmit { applyDns() }
-                StringListEditor(items: $settingsStore.dnsFallbackFilterGeosite, placeholder: "GeoSite，如 gfw")
-                StringListEditor(items: $settingsStore.dnsFallbackFilterIpcidr, placeholder: "IP 段，如 1.2.3.0/24")
-                StringListEditor(items: $settingsStore.dnsFallbackFilterDomain, placeholder: "域名")
-            }
-            // v0.2.141 (C7-c1): per-profile DNS overrides live on
-            // this page now (FlClash DnsView.profile), not behind a
-            // link to the generic OverrideView.
-            InlineProfileOverrideSection(section: .dns)
-            // B-23: no save button upstream (real-time apply); the
-            // apply message line is kept so failures stay visible.
-            if let message = settingsStore.dnsApplyMessage {
-                Section {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
+        }
+    }
+    var body: some View {
+        List {
+            optionsSection
+            fakeIpSection
+            nameserverSection
+            fallbackFilterSection
+            overrideSection
+            applyMessageSection
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
         .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
