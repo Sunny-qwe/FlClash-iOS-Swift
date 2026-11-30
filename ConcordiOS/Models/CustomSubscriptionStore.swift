@@ -1223,11 +1223,13 @@ final class CustomSubscriptionStore: ObservableObject {
         )
         result = bakeSection(
             result, key: "proxy-providers:", begin: proxyProvidersBegin, end: proxyProvidersEnd,
-            lines: sub.proxyProviders.flatMap { providerYAML($0, in: sub, isRuleProvider: false) }
+            lines: sub.proxyProviders.flatMap { providerYAML($0, in: sub, isRuleProvider: false) },
+            dedupeNames: Set(sub.proxyProviders.map { $0.name })
         )
         result = bakeSection(
             result, key: "rule-providers:", begin: ruleProvidersBegin, end: ruleProvidersEnd,
-            lines: sub.ruleProviders.flatMap { providerYAML($0, in: sub, isRuleProvider: true) }
+            lines: sub.ruleProviders.flatMap { providerYAML($0, in: sub, isRuleProvider: true) },
+            dedupeNames: Set(sub.ruleProviders.map { $0.name })
         )
         result = bakeSection(
             result, key: "rules:", begin: rulesBegin, end: rulesEnd,
@@ -1456,6 +1458,84 @@ final class CustomSubscriptionStore: ObservableObject {
         }
     }
 
+    /// Extract the mapping key name from a line that sits at
+    /// exactly `indent` leading spaces (e.g. `  Apple:` or
+    /// `  'Apple':` in a provider section). Returns the unquoted
+    /// name, or nil when the line is not a mapping entry at that
+    /// indent (blank, comment, a deeper child, or a sequence
+    /// item). Handles a quoted name that itself contains `:`.
+    private static func mappingKeyName(of line: String, indent: Int) -> String? {
+        guard !line.isEmpty, !line.hasPrefix("#") else { return nil }
+        var count = 0
+        for ch in line {
+            if ch == " " || ch == "\t" { count += 1 } else { break }
+        }
+        guard count == indent else { return nil }
+        let rest = String(line.dropFirst(count))
+        guard !rest.hasPrefix("-") else { return nil }
+        if rest.hasPrefix("'") || rest.hasPrefix("\"") {
+            let quote = rest.first!
+            let afterOpen = rest.dropFirst()
+            guard let close = afterOpen.firstIndex(of: quote) else { return nil }
+            let name = String(afterOpen[..<close])
+            let tail = afterOpen[afterOpen.index(after: close)...]
+                .trimmingCharacters(in: .whitespaces)
+            guard tail.hasPrefix(":") else { return nil }
+            return name.isEmpty ? nil : name
+        }
+        guard let colon = rest.firstIndex(of: ":") else { return nil }
+        let name = String(rest[..<colon]).trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
+    }
+
+    /// Remove host entries (and their child lines) whose mapping
+    /// key is in `names`, inside the section that starts at
+    /// `keyIndex` (the `key:` line). The section ends at the first
+    /// non-empty, non-comment line at column 0 after the key (the
+    /// next top-level key) or at end of file. Only entries at the
+    /// section's own item indent are considered; deeper lines are
+    /// children of the preceding entry and are removed with it.
+    /// Blank and comment lines are kept (they belong to no entry).
+    /// (v0.2.200: a host that defines a provider with the same
+    /// name as a custom provider would otherwise produce two
+    /// identical mapping keys in one section, and the core's YAML
+    /// parser rejects the baked config — "mapping key already
+    /// defined". The custom definition wins.)
+    private static func removeNamedEntries(
+        _ lines: inout [String], after keyIndex: Int, named names: Set<String>
+    ) {
+        let indent = sectionContentIndent(in: lines, after: keyIndex)
+        var kept: [String] = []
+        var idx = keyIndex + 1
+        while idx < lines.endIndex {
+            let line = lines[idx]
+            // Section ends at the first non-empty, non-comment line at column 0.
+            if !line.isEmpty, !line.hasPrefix("#"),
+               !line.hasPrefix(" "), !line.hasPrefix("\t") {
+                break
+            }
+            if let name = mappingKeyName(of: line, indent: indent), names.contains(name) {
+                // Skip this entry and its child lines (deeper
+                // indent). Blank/comment lines are not children —
+                // leave them for the outer loop to keep.
+                idx += 1
+                while idx < lines.endIndex {
+                    let child = lines[idx]
+                    if child.isEmpty || child.hasPrefix("#") { break }
+                    var childIndent = 0
+                    for ch in child {
+                        if ch == " " || ch == "\t" { childIndent += 1 } else { break }
+                    }
+                    if childIndent > indent { idx += 1 } else { break }
+                }
+                continue
+            }
+            kept.append(line)
+            idx += 1
+        }
+        lines.replaceSubrange((keyIndex + 1)..<idx, with: kept)
+    }
+
     /// Insert (or re-insert) a marker-delimited block at the END
     /// of the `key:` section (after the section's own entries, so
     /// baked content never outranks them); when the key is missing,
@@ -1463,7 +1543,7 @@ final class CustomSubscriptionStore: ObservableObject {
     /// removes the stale one.
     private static func bakeSection(
         _ text: String, key: String, begin: String, end: String,
-        lines: [String]
+        lines: [String], dedupeNames: Set<String>? = nil
     ) -> String {
         var out = text.components(separatedBy: "\n")
         if let beginIndex = out.firstIndex(of: begin),
@@ -1484,6 +1564,17 @@ final class CustomSubscriptionStore: ObservableObject {
                 // v0.2.196: match the host's item indent — a
                 // 4-space host takes a 2-space shift (see
                 // sectionContentIndent / reindent above).
+                // v0.2.200: dedupe — a host that already defines
+                // a provider with a name the custom subscription
+                // also defines would otherwise produce two
+                // identical mapping keys in one section, and the
+                // core's YAML parser rejects the baked config
+                // ("mapping key already defined"). Remove the
+                // host's entry first; the custom definition wins.
+                // Only the two provider sections pass dedupeNames.
+                if let names = dedupeNames, !names.isEmpty {
+                    removeNamedEntries(&out, after: keyIndex, named: names)
+                }
                 let shift = max(0, sectionContentIndent(in: out, after: keyIndex) - 2)
                 var block = [begin]
                 block.append(contentsOf: reindent(lines, by: shift))
