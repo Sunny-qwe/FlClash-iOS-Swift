@@ -110,10 +110,18 @@ enum PublishStormDiagnostics {
     private static var lastStormLogAt: [String: Date] = [:]
     private static let stormThreshold = 50
     private static let stormLogCooldown: TimeInterval = 10
+    // v0.2.194: the counts are cumulative and persisted, so a
+    // restart does not wipe the evidence — the 2026-11-30 export
+    // showed "暂无记录" because the app restarted at 17:01:39
+    // before the 17:01:48 export. Loaded once, saved only from
+    // the storm-log branch (throttled to 1 per 10 s per store).
+    private static var countsLoaded = false
+    private static let persistedCountsKey = "concord.publishStormCounts"
 
     /// Called from the sheet's .onReceive(objectWillChange) for
     /// each observed store.
     static func notePublish(store: String) {
+        ensureLoaded()
         counts[store, default: 0] += 1
         let now = Date()
         if now.timeIntervalSince(windowStart) > 1.0 {
@@ -126,14 +134,33 @@ enum PublishStormDiagnostics {
            now.timeIntervalSince(last) <= stormLogCooldown { return }
         lastStormLogAt[store] = now
         ServiceSheetDiagnostics.record("发布风暴：\(store) 1s 内发布 \(n) 次（服务状态 sheet）")
+        persistCounts()
     }
 
     /// "trafficStore 发布 N 次；…" or nil when the sheet never
     /// observed a publish.
     static func exportText() -> String? {
+        ensureLoaded()
         guard !counts.isEmpty else { return nil }
         return counts.sorted { $0.key < $1.key }
             .map { "\($0.key)：\($0.value) 次" }
             .joined(separator: "\n")
+    }
+
+    /// Load the persisted cumulative counts once, so the totals
+    /// survive a restart and keep accumulating instead of
+    /// resetting to zero.
+    private static func ensureLoaded() {
+        guard !countsLoaded else { return }
+        countsLoaded = true
+        guard let saved = UserDefaults.standard.dictionary(forKey: persistedCountsKey) as? [String: Int] else { return }
+        for (key, value) in saved { counts[key, default: 0] += value }
+    }
+
+    /// Save the cumulative counts. Only called from the
+    /// storm-log branch above, so at most once per 10 s per
+    /// store — never on the hot per-publish path.
+    private static func persistCounts() {
+        UserDefaults.standard.set(counts, forKey: persistedCountsKey)
     }
 }

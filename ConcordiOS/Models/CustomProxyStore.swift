@@ -1170,6 +1170,20 @@ final class CustomProxyStore: ObservableObject {
         guard let proxiesIndex = lines.firstIndex(where: { $0 == "proxies:" || $0.hasPrefix("proxies: ") }) else {
             return lines.joined(separator: "\n")
         }
+        // v0.2.194: same inline-value trap as bakeSection — a
+        // block inserted after `proxies: []` is invalid YAML
+        // ("did not find expected key"). An empty inline value
+        // carries no entries, so normalise the line to the bare
+        // key first; a non-empty flow value is left alone (the
+        // validation gate keeps refusing rather than silently
+        // dropping the host's entries).
+        if lines[proxiesIndex] != "proxies:" {
+            let inlineValue = String(lines[proxiesIndex].dropFirst("proxies:".count))
+                .trimmingCharacters(in: .whitespaces)
+            if ["[]", "null", "~", ""].contains(inlineValue) {
+                lines[proxiesIndex] = "proxies:"
+            }
+        }
         var block: [String] = [beginMarker]
         for proxy in proxies { block.append(contentsOf: proxy.yamlLines()) }
         for definition in rawProxies { block.append(contentsOf: YAMLValue.proxyItemLines(for: definition, indent: 2)) }

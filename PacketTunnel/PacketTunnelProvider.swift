@@ -495,6 +495,27 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// touched from writeVPNDiagnostics itself.
     private var peakResidentBytes: UInt64 = 0
 
+    /// Running-state diagnostics history (v0.2.194): the peak
+    /// extension CPU% observed while stage == running, with the
+    /// hottest-threads text at that peak, plus the last 3 running
+    /// snapshots (30 s watchdog cadence). vpn-diagnostics.json is
+    /// overwritten on every write, so a Logs export taken AFTER
+    /// the tunnel stops only ever showed the post-stop snapshot
+    /// (stage "stopped", extensionCpuPct 0) and the hot period was
+    /// unprovable — the 2026-11-30 16:50:39 export proved it.
+    /// The history lives HERE, in the extension, not in the app:
+    /// the app may be backgrounded or killed while the phone
+    /// heats, but the extension is alive and writing every 30 s;
+    /// and because the history is written into the diagnostics
+    /// file on EVERY write (including "stopped"), it survives the
+    /// tunnel stopping. Capped: 3 snapshots + 3 scalars, well
+    /// under 1 KB. Only touched from writeVPNDiagnostics itself
+    /// (plus the reset at tunnel start, below).
+    private var peakExtensionCpuPct: Double = 0
+    private var peakExtensionCpuAt: Date?
+    private var peakHottestThreads: String?
+    private var runningCpuSnapshots: [(at: Date, cpuPct: Double, hottest: String?, memoryMB: Int?)] = []
+
     /// The extension process's current resident memory in bytes,
     /// via Mach task_info (same idiom as
     /// DashboardView.readAppMemoryBytes). Nil when the call fails.
@@ -645,10 +666,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // v0.2.174 (D3): extension process CPU% and hottest
         // threads over the interval since the last diagnostics
         // write (nil on the first write — no baseline yet).
-        if let cpuPct = processCpuPercent() {
+        // Locals (not inline `if let`): the running-state history
+        // below needs the same values, and each sampler must still
+        // run exactly once per write (both update their baselines
+        // as a side effect).
+        let cpuPct = processCpuPercent()
+        let hottest = hottestThreadsText()
+        if let cpuPct {
             record["extensionCpuPct"] = cpuPct
         }
-        if let hottest = hottestThreadsText() {
+        if let hottest {
             record["hottestThreads"] = hottest
         }
         // v0.2.169: resident memory now + peak this run. The
@@ -659,10 +686,56 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // last memory sample before the death, so a jetsam is
         // visible instead of invisible. Diagnostics only; no
         // tunnel behaviour changes.
+        var rssMB: Int?
         if let rss = residentMemoryBytes() {
             peakResidentBytes = max(peakResidentBytes, rss)
+            rssMB = Int(rss / 1_048_576)
             record["memoryMB"] = Int(rss / 1_048_576)
             record["peakMemoryMB"] = Int(peakResidentBytes / 1_048_576)
+        }
+        // v0.2.194: running-state history. Only while running —
+        // the "stopped" write must NOT feed the peak (its interval
+        // is a partial teardown slice) and must NOT append a
+        // snapshot; but it DOES carry the history keys below, so
+        // the export after a stop still shows the hot period. The
+        // first "running" write has no CPU baseline yet (cpuPct
+        // nil) and records nothing.
+        if stage == "running", let cpuPct {
+            let now = Date()
+            if cpuPct > peakExtensionCpuPct {
+                peakExtensionCpuPct = cpuPct
+                peakExtensionCpuAt = now
+                peakHottestThreads = hottest
+            }
+            runningCpuSnapshots.append((at: now, cpuPct: cpuPct, hottest: hottest, memoryMB: rssMB))
+            if runningCpuSnapshots.count > 3 {
+                runningCpuSnapshots.removeFirst(runningCpuSnapshots.count - 3)
+            }
+        }
+        // History keys on EVERY write (running and stopped alike):
+        // the file is overwritten each time, so omitting them on
+        // "stopped" would erase the history at the exact moment
+        // the user exports. Omitted entirely when this run never
+        // produced a running sample (peak stays 0) — an old file
+        // without these keys reads exactly as before.
+        if peakExtensionCpuPct > 0 {
+            record["peakExtensionCpuPct"] = peakExtensionCpuPct
+            record["peakExtensionCpuAt"] = peakExtensionCpuAt.map { Int64($0.timeIntervalSince1970 * 1000) } as Any
+            // v0.2.194: only include the hottest-threads string when
+            // it exists — hottestThreadsText() is nil on the first
+            // call (no baseline), and boxing a nil Optional into
+            // the record would make JSONSerialization fail and
+            // silently drop the WHOLE diagnostics write.
+            if let peakHottestThreads { record["peakHottestThreads"] = peakHottestThreads }
+            record["runningSnapshots"] = runningCpuSnapshots.map { snap -> [String: Any] in
+                var item: [String: Any] = [
+                    "updatedAt": Int64(snap.at.timeIntervalSince1970 * 1000),
+                    "extensionCpuPct": snap.cpuPct,
+                ]
+                if let hottest = snap.hottest { item["hottestThreads"] = hottest }
+                if let memoryMB = snap.memoryMB { item["memoryMB"] = memoryMB }
+                return item
+            }
         }
         guard let data = try? JSONSerialization.data(withJSONObject: record) else { return }
         try? data.write(to: container.appendingPathComponent("vpn-diagnostics.json"), options: .atomic)
@@ -1227,6 +1300,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // v0.2.174 (D4): launch heartbeat — guards running.
         markHeartbeat("ext-running")
         tunnelStartedAt = Date()
+        // v0.2.194: a new run starts with a clean diagnostics
+        // history — the extension process can survive a stop, so
+        // without this the previous run's peak would pollute the
+        // new run's file. (peakResidentBytes keeps its existing
+        // behaviour and is intentionally not touched here.)
+        peakExtensionCpuPct = 0
+        peakExtensionCpuAt = nil
+        peakHottestThreads = nil
+        runningCpuSnapshots = []
         writeVPNDiagnostics(stage: "running")
         Self.log.info("tunnel up: fd \(tunFd, privacy: .public), handle \(handle), stack \(tun.stack, privacy: .public), mtu \(tun.mtu)")
         // The core (and its TUN) is up, so the SSID watcher can switch

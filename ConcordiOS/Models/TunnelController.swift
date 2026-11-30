@@ -100,6 +100,25 @@ enum TunnelController {
         return URLSession(configuration: config)
     }
 
+    /// One shared loopback session for the /memory stream
+    /// (v0.2.194). memoryRSS() runs every 2 s and used to create a
+    /// fresh ephemeral session per call, never invalidated, so a
+    /// session (plus its connection/task state) was abandoned on
+    /// every poll. A single session is created once and reused for
+    /// every call. There is no teardown point to hook an
+    /// invalidate() into — this enum is a stateless namespace with
+    /// no lifecycle (like cachedSecret above, which is also held
+    /// for the process lifetime) — so the session lives for the
+    /// process, which is the standard pattern for a shared
+    /// URLSession and leaks nothing per call.
+    private static let memorySession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 5
+        config.timeoutIntervalForResource = 5
+        return URLSession(configuration: config)
+    }()
+
     private static func authorizedRequest(url: URL, timeoutSeconds: TimeInterval) async -> URLRequest {
         var request = URLRequest(url: url, timeoutInterval: timeoutSeconds)
         let token = await secret()
@@ -276,7 +295,7 @@ enum TunnelController {
     static func memoryRSS() async -> UInt64? {
         guard let url = URL(string: "http://\(address)/memory") else { return nil }
         do {
-            let (bytes, response) = try await makeSession(timeoutSeconds: 5)
+            let (bytes, response) = try await memorySession
                 .bytes(for: await authorizedRequest(url: url, timeoutSeconds: 5))
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             var frames = 0

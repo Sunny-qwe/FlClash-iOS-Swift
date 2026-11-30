@@ -2269,11 +2269,25 @@ final class ProfileStore: ObservableObject {
         defer { try? FileManager.default.removeItem(at: tempURL) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try result.write(to: tempURL, atomically: true, encoding: .utf8)
+        let issues: [ConcordIssue]
         if TunnelManager.shared.isRunning {
-            return try await client.configValidate(profilePath: tempURL.path)
+            issues = try await client.configValidate(profilePath: tempURL.path)
+        } else {
+            try await AppCore.shared.ensureValidationSession()
+            issues = try await AppCore.shared.configValidate(profilePath: tempURL.path)
         }
-        try await AppCore.shared.ensureValidationSession()
-        return try await AppCore.shared.configValidate(profilePath: tempURL.path)
+        // v0.2.194: keep the exact failing bytes for the next
+        // diagnosis — the temp file was deleted on every return,
+        // so a "line N" error could never be inspected afterwards
+        // (the line-87 failure left no artifact at all). One file,
+        // overwritten per failure, same directory; the gate itself
+        // is unchanged (issues still refuse the switch).
+        if !issues.isEmpty {
+            let keptURL = dir.appendingPathComponent(".scoped-validate-last-failed.yaml")
+            try? FileManager.default.removeItem(at: keptURL)
+            try? FileManager.default.copyItem(at: tempURL, to: keptURL)
+        }
+        return issues
     }
 
     /// Collects EVERY rule set missing for one profile, by TEXT

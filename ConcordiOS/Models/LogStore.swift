@@ -89,6 +89,15 @@ final class LogStore: ObservableObject {
             }
             sections.append("== VPN 诊断 ==\n" + lines.joined(separator: "\n"))
         }
+        // VPN diagnostics history (v0.2.194): the peak extension
+        // CPU% + hottest threads observed while the tunnel was
+        // running, plus the last 3 running snapshots — written
+        // into vpn-diagnostics.json by the extension on every
+        // write (including "stopped"), so a post-stop export still
+        // shows the hot period instead of only the post-stop CPU
+        // 0% snapshot. New section; the "== VPN 诊断 ==" section
+        // above is untouched.
+        sections.append("== VPN 诊断历史 ==\n" + (Self.readVpnDiagnosticsHistoryText() ?? "暂无记录（隧道尚未运行过，或本次运行未产生运行态采样）"))
         if warnings.isEmpty {
             sections.append("== 核心警告 ==\n（无）")
         } else {
@@ -288,6 +297,36 @@ final class LogStore: ObservableObject {
             }
         }
         return rows
+    }
+
+    /// Running-state diagnostics history for the export
+    /// (v0.2.194): peakExtensionCpuPct / peakExtensionCpuAt /
+    /// peakHottestThreads / runningSnapshots from
+    /// vpn-diagnostics.json, written by the extension on every
+    /// diagnostics write (including "stopped"). Nil when the file
+    /// is missing or carries no history keys (older build, or a
+    /// run that never produced a running sample).
+    static func readVpnDiagnosticsHistoryText() -> String? {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID),
+              let data = try? Data(contentsOf: container.appendingPathComponent("vpn-diagnostics.json")),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let peak = json["peakExtensionCpuPct"] as? Double, peak > 0 else { return nil }
+        var lines: [String] = []
+        let peakAt = (json["peakExtensionCpuAt"] as? Int64).map { Self.fullTimestamp($0) } ?? "未知时间"
+        let peakHottest = json["peakHottestThreads"] as? String ?? "—"
+        lines.append("运行态峰值 CPU：\(String(format: "%.0f%%", peak))（\(peakAt)，最热线程：\(peakHottest)）")
+        if let snapshots = json["runningSnapshots"] as? [[String: Any]], !snapshots.isEmpty {
+            lines.append("最近运行态采样（30s 间隔，最多 3 条）：")
+            for snap in snapshots {
+                let at = (snap["updatedAt"] as? Int64).map { Self.fullTimestamp($0) } ?? "未知时间"
+                let cpu = (snap["extensionCpuPct"] as? Double).map { String(format: "%.0f%%", $0) } ?? "—"
+                let hottest = snap["hottestThreads"] as? String ?? "—"
+                let mem = (snap["memoryMB"] as? Int).map { "\($0) MB" } ?? "—"
+                lines.append("[\(at)] CPU \(cpu)，最热线程：\(hottest)，内存 \(mem)")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// One-line JSON for a VPN diagnostic row, redacted like the

@@ -1151,6 +1151,13 @@ actor IconImageCache {
 
     private init() {
         memory.countLimit = 300
+        // v0.2.194: ~32 MB total. Entries are downscaled at decode
+        // (see image(for:)), so the worst case is ~0.7 MB each and
+        // this still holds ~45 icons; countLimit stays as the
+        // entry-count backstop. Before this there was no
+        // totalCostLimit, so 512–1024 px pack icons cached at
+        // 1–4 MB each and the app RSS reached ~300 MB.
+        memory.totalCostLimit = 32 * 1024 * 1024
     }
 
     /// Returns the decoded image for `url`, downloading and
@@ -1173,18 +1180,34 @@ actor IconImageCache {
                 guard let image = UIImage(data: data) else { return nil }
                 let size = image.size
                 guard size.width > 0, size.height > 0 else { return image }
+                // v0.2.194: downscale at DECODE time, not draw time.
+                // Pack icons arrive at 512–1024 px but display at
+                // ~32 pt; decoding at native size cached 1–4 MB per
+                // icon. Cap the longest edge at 432 px (144 pt @3x),
+                // preserving aspect ratio, so the cached bitmap is
+                // at most ~0.7 MB (432×432×4). draw(in:) scales the
+                // source into the smaller rect during the render.
+                let pixelSize = CGSize(width: size.width * image.scale,
+                                       height: size.height * image.scale)
+                let downscale = min(1, 432 / max(pixelSize.width, pixelSize.height))
+                let targetSize = CGSize(width: pixelSize.width * downscale / image.scale,
+                                        height: pixelSize.height * downscale / image.scale)
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = image.scale
                 format.opaque = false
-                let renderer = UIGraphicsImageRenderer(size: size, format: format)
-                return renderer.image { _ in image.draw(at: .zero) }
+                let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+                return renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: targetSize)) }
             }.value
         }
         inFlight[url] = task
         let result = await task.value
         inFlight[url] = nil
         if let result {
-            memory.setObject(result, forKey: url as NSURL)
+            // v0.2.194: charge the real bitmap cost (width×height×4)
+            // so totalCostLimit above actually bounds memory.
+            let cost = Int(result.size.width * result.scale)
+                * Int(result.size.height * result.scale) * 4
+            memory.setObject(result, forKey: url as NSURL, cost: cost)
         }
         return result
     }

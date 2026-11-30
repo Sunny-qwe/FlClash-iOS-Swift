@@ -1451,9 +1451,37 @@ final class CustomSubscriptionStore: ObservableObject {
                 }
                 out.insert(contentsOf: block, at: insertAt)
             } else {
-                // Inline value (e.g. `rules: [...]`): no block to
-                // append to, keep the old behaviour.
-                out.insert(contentsOf: block, at: keyIndex + 1)
+                // Inline value (e.g. `rules: []`): a block
+                // inserted after a flow value is invalid YAML —
+                // the parser is in block-mapping context, expects
+                // a key, and finds a sequence/mapping start
+                // instead ("did not find expected key"; v0.2.194
+                // line-87 failure — both hosts fail at the same
+                // line, i.e. a shared structural quirk, not a
+                // host-specific entry). An EMPTY inline value
+                // ([], {}, null, ~) carries no entries, so replace
+                // the line with the bare key and fall through to
+                // the section-end insert below. A NON-empty inline
+                // value keeps the old behaviour (insert after the
+                // line): still invalid YAML, but replacing the line
+                // would silently drop the host's entries, and the
+                // validation gate keeps refusing instead.
+                let inlineValue = String(out[keyIndex].dropFirst(key.count))
+                    .trimmingCharacters(in: .whitespaces)
+                if ["[]", "{}", "null", "~", ""].contains(inlineValue) {
+                    out[keyIndex] = key
+                    var insertAt = out.endIndex
+                    for idx in (keyIndex + 1)..<out.endIndex {
+                        let line = out[idx]
+                        if line.isEmpty || line.hasPrefix("#") { continue }
+                        if line.hasPrefix(" ") || line.hasPrefix("\t") { continue }
+                        insertAt = idx
+                        break
+                    }
+                    out.insert(contentsOf: block, at: insertAt)
+                } else {
+                    out.insert(contentsOf: block, at: keyIndex + 1)
+                }
             }
         } else {
             if let last = out.last, !last.isEmpty { out.append("") }
