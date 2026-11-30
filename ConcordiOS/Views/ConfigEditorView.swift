@@ -837,7 +837,7 @@ struct YamlEditorView: UIViewRepresentable {
     private static func applyWrap(_ textView: UITextView, lineWrap: Bool) {
         textView.textContainer.widthTracksTextView = lineWrap
         if !lineWrap {
-            textView.textContainer.size = CGSize(width: .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+            textView.textContainer.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         }
     }
 

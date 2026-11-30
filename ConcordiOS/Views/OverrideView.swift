@@ -1549,7 +1549,7 @@ private struct OverrideYamlEditorView: UIViewRepresentable {
             textView.textContainer.widthTracksTextView = true
         } else {
             textView.textContainer.widthTracksTextView = false
-            textView.textContainer.size = CGSize(width: .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+            textView.textContainer.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         }
     }
 
