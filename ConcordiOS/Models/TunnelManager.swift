@@ -734,7 +734,28 @@ final class TunnelManager: ObservableObject {
     /// probe's result. The @Published write (zombieNotice) is
     /// done by the CALLER via MainActor.run. The first success
     /// also marks the D4 heartbeat.
+    ///
+    /// v0.2.197: core.stats FIRST. It takes no engine lock (it
+    /// only reads memory stats + the TUN stack counters), so it
+    /// answers even while the control plane is stuck behind a
+    /// held `state` / `intent` lock (the zombie). config.general
+    /// needs both locks and now fails fast with a lock-timeout
+    /// error when one is stuck — so stats-ok + general-failed
+    /// means "core alive, control plane lock-stuck", NOT "core
+    /// dead". The old probe called config.general alone and
+    /// reported both cases as the same "扩展未回复", which also
+    /// fed the false restart.
     private func probeExtensionCoreDetached() async -> Bool {
+        do {
+            let _: ConcordCoreStats = try await ConcordClient().coreStats()
+        } catch {
+            let captured = error
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                ZombieProbeDiagnostics.recordFailure(error: captured, queueDepth: self.messageQueue.count, status: self.status, startupIDMatch: self.startupIDMatchText())
+            }
+            return false
+        }
         do {
             let _: ConcordGeneralState = try await ConcordClient().configGeneral()
             Task { @MainActor [weak self] in
@@ -745,9 +766,16 @@ final class TunnelManager: ObservableObject {
             return true
         } catch {
             let captured = error
+            // The core answered core.stats but not config.general:
+            // the control plane is lock-stuck (the core's
+            // lock-timeout error names the lock), not dead. Name it
+            // in the record so the log distinguishes it from a dead
+            // core instead of lumping both under "扩展未回复".
+            let lockStuck = captured.localizedDescription.contains("lock held")
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                ZombieProbeDiagnostics.recordFailure(error: captured, queueDepth: self.messageQueue.count, status: self.status, startupIDMatch: self.startupIDMatchText())
+                let note = lockStuck ? "控制面锁死（core.stats 通，config.general 锁超时）" : "core.stats 通，config.general 失败"
+                ZombieProbeDiagnostics.recordFailure(error: captured, queueDepth: self.messageQueue.count, status: self.status, startupIDMatch: "\(self.startupIDMatchText())；\(note)")
             }
             return false
         }

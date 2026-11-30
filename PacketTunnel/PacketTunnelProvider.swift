@@ -516,6 +516,37 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var peakHottestThreads: String?
     private var runningCpuSnapshots: [(at: Date, cpuPct: Double, hottest: String?, memoryMB: Int?)] = []
 
+    /// v0.2.197 (P1): 1 s fast sampler for the heat question. The
+    /// 30 s watchdog average hides bursts (a 1 s 100% spike reads
+    /// as ~3%), and the phone's thermal state is the direct "is
+    /// it hot right now" signal. A 1 s timer (coreQueue) samples
+    /// extension CPU%, thermal state, TUN packet rate (core.stats
+    /// tunRxPackets) and byte rates (traffic totals deltas) into a
+    /// short ring buffer; writeVPNDiagnostics carries the peak +
+    /// recent samples in the file on every 30 s write. Cheap: one
+    /// task_info call + one tiny core.stats RPC per second, and a
+    /// tick is skipped when the previous sample RPC is still in
+    /// flight. Only touched from the sampler itself, the reset at
+    /// tunnel start, and writeVPNDiagnostics.
+    private var fastSampleTimer: DispatchSourceTimer?
+    private var fastSampleInFlight = false
+    private var fastCpuBaseline: (at: Date, seconds: Double)?
+    private var fastSamplePrev: (at: Date, tunRxPackets: UInt64, totalUp: Int64, totalDown: Int64)?
+    private struct FastSample {
+        let at: Date
+        let cpuPct: Double
+        let thermalState: String
+        let tunRxPacketsPerSec: Double
+        let bytesInPerSec: Double
+        let bytesOutPerSec: Double
+    }
+    private var recentFastSamples: [FastSample] = []
+    private var peakFastCpuPct: Double = 0
+    private var peakFastCpuAt: Date?
+    private var peakFastThermalState: String?
+    private var thermalState: String = "nominal"
+    private var thermalTransitions: [(at: Date, state: String)] = []
+
     /// The extension process's current resident memory in bytes,
     /// via Mach task_info (same idiom as
     /// DashboardView.readAppMemoryBytes). Nil when the call fails.
@@ -536,7 +567,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// wall time). Nil on the first call (no baseline yet) or
     /// when task_info fails. Can exceed 100% on a multi-core
     /// device — a spinning core thread shows ~100% of one core.
-    private func processCpuPercent() -> Double? {
+    /// The baseline is a parameter because two samplers share
+    /// this code with different cadences: the 30 s diagnostics
+    /// write (processCpuPercent) and the 1 s fast sampler
+    /// (fastCpuPercent, v0.2.197). A shared baseline would make
+    /// each caller measure over the other's interval instead of
+    /// its own. minWallSeconds is 1 for the 30 s sampler (a
+    /// shorter wall means something is wrong) and 0.5 for the 1 s
+    /// sampler (a timer tick can land a hair under 1 s).
+    private func cpuPercent(baseline: inout (at: Date, seconds: Double)?, minWallSeconds: Double) -> Double? {
         var info = task_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<task_basic_info>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {
@@ -548,11 +587,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let seconds = Double(info.user_time.seconds) + Double(info.user_time.microseconds) / 1_000_000
             + Double(info.system_time.seconds) + Double(info.system_time.microseconds) / 1_000_000
         let now = Date()
-        defer { lastProcessCpuSample = (at: now, seconds: seconds) }
-        guard let prev = lastProcessCpuSample else { return nil }
+        defer { baseline = (at: now, seconds: seconds) }
+        guard let prev = baseline else { return nil }
         let wall = now.timeIntervalSince(prev.at)
-        guard wall > 1 else { return nil }
+        guard wall > minWallSeconds else { return nil }
         return max(0, (seconds - prev.seconds) / wall * 100)
+    }
+
+    private func processCpuPercent() -> Double? {
+        cpuPercent(baseline: &lastProcessCpuSample, minWallSeconds: 1)
+    }
+
+    private func fastCpuPercent() -> Double? {
+        cpuPercent(baseline: &fastCpuBaseline, minWallSeconds: 0.5)
     }
 
     /// v0.2.174 (D3): one per-thread CPU snapshot — [thread_id:
@@ -627,6 +674,108 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return top.joined(separator: ", ")
     }
 
+    private static func thermalStateName(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
+        case .nominal: return "nominal"
+        case .fair: return "fair"
+        case .serious: return "serious"
+        case .critical: return "critical"
+        @unknown default: return "unknown"
+        }
+    }
+
+    /// v0.2.197 (P1): 1 s fast sampler. Started with the stability
+    /// guards, stopped with the tunnel. Each tick samples CPU% +
+    /// thermal state synchronously (cheap), then asks core.stats
+    /// for the TUN packet counter (tunRxPackets) and combines it
+    /// with the traffic totals into per-second rates. A tick is
+    /// skipped while the previous sample RPC is still in flight —
+    /// a slow reply must not queue RPCs. Runs on coreQueue.
+    private func startFastSampler() {
+        guard fastSampleTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: coreQueue)
+        timer.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1))
+        timer.setEventHandler { [weak self] in self?.fastSampleTick() }
+        timer.resume()
+        fastSampleTimer = timer
+    }
+
+    private func stopFastSampler() {
+        fastSampleTimer?.cancel()
+        fastSampleTimer = nil
+        fastSampleInFlight = false
+    }
+
+    private func fastSampleTick() {
+        guard session != 0, !isStopping else { return }
+        let stateName = Self.thermalStateName(ProcessInfo.processInfo.thermalState)
+        if stateName != thermalState {
+            thermalState = stateName
+            thermalTransitions.append((at: Date(), state: stateName))
+            if thermalTransitions.count > 10 {
+                thermalTransitions.removeFirst(thermalTransitions.count - 10)
+            }
+        }
+        let cpuPct = fastCpuPercent()
+        guard !fastSampleInFlight else { return }
+        fastSampleInFlight = true
+        Task { [weak self] in
+            guard let self else { return }
+            var tunRx: UInt64?
+            if let result = try? await self.sendCoreRequest(method: "core.stats", params: [:], timeoutSeconds: 5),
+               let dict = result as? [String: Any],
+               let rx = (dict["tunRxPackets"] as? NSNumber)?.uint64Value {
+                tunRx = rx
+            }
+            self.coreQueue.async {
+                self.fastSampleInFlight = false
+                guard self.session != 0, !self.isStopping else { return }
+                self.finishFastSample(cpuPct: cpuPct, tunRxPackets: tunRx)
+            }
+        }
+    }
+
+    /// Combines one tick's CPU% with the packet/byte counters
+    /// into per-second rates. A counter that went DOWN means the
+    /// TUN runner restarted (fresh counter); that sample's rate
+    /// is 0 and the baseline is re-established. A failed
+    /// core.stats read leaves the baseline alone, so the next
+    /// tick is not inflated by a stale wall.
+    private func finishFastSample(cpuPct: Double?, tunRxPackets: UInt64?) {
+        let now = Date()
+        var rxPerSec = 0.0
+        var inPerSec = 0.0
+        var outPerSec = 0.0
+        if let prev = fastSamplePrev, let tunRxPackets, let totals = lastTrafficTotals {
+            let wall = now.timeIntervalSince(prev.at)
+            if wall > 0.5 {
+                if tunRxPackets >= prev.tunRxPackets {
+                    rxPerSec = Double(tunRxPackets - prev.tunRxPackets) / wall
+                }
+                if totals.totalDown >= prev.totalDown {
+                    inPerSec = Double(totals.totalDown - prev.totalDown) / wall
+                }
+                if totals.totalUp >= prev.totalUp {
+                    outPerSec = Double(totals.totalUp - prev.totalUp) / wall
+                }
+            }
+        }
+        if let tunRxPackets, let totals = lastTrafficTotals {
+            fastSamplePrev = (at: now, tunRxPackets: tunRxPackets, totalUp: totals.totalUp, totalDown: totals.totalDown)
+        }
+        guard let cpuPct else { return }
+        let sample = FastSample(at: now, cpuPct: cpuPct, thermalState: thermalState, tunRxPacketsPerSec: rxPerSec, bytesInPerSec: inPerSec, bytesOutPerSec: outPerSec)
+        recentFastSamples.append(sample)
+        if recentFastSamples.count > 30 {
+            recentFastSamples.removeFirst(recentFastSamples.count - 30)
+        }
+        if cpuPct > peakFastCpuPct {
+            peakFastCpuPct = cpuPct
+            peakFastCpuAt = now
+            peakFastThermalState = thermalState
+        }
+    }
+
     private func writeVPNDiagnostics(stage: String) {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) else { return }
@@ -677,6 +826,39 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         if let hottest {
             record["hottestThreads"] = hottest
+        }
+        // v0.2.197 (P1): 1 s fast samples + thermal state + packet
+        // and byte rates. Only non-nil values are boxed (see the
+        // 194 note above) — a nil Optional would make
+        // JSONSerialization fail and silently drop the WHOLE
+        // diagnostics write. thermalState is a plain String and
+        // always present; the peak and the history are omitted
+        // until the first fast sample lands.
+        record["thermalState"] = thermalState
+        if !thermalTransitions.isEmpty {
+            record["thermalTransitions"] = thermalTransitions.map { ["at": Int64($0.at.timeIntervalSince1970 * 1000), "state": $0.state] }
+        }
+        if peakFastCpuPct > 0 {
+            record["peakFastCpuPct"] = peakFastCpuPct
+            if let peakFastCpuAt { record["peakFastCpuAt"] = Int64(peakFastCpuAt.timeIntervalSince1970 * 1000) }
+            if let peakFastThermalState { record["peakFastThermalState"] = peakFastThermalState }
+        }
+        if let latest = recentFastSamples.last {
+            record["tunRxPacketsPerSec"] = latest.tunRxPacketsPerSec
+            record["bytesInPerSec"] = latest.bytesInPerSec
+            record["bytesOutPerSec"] = latest.bytesOutPerSec
+        }
+        if !recentFastSamples.isEmpty {
+            record["recentFastSamples"] = recentFastSamples.map { sample -> [String: Any] in
+                [
+                    "at": Int64(sample.at.timeIntervalSince1970 * 1000),
+                    "cpuPct": sample.cpuPct,
+                    "thermalState": sample.thermalState,
+                    "tunRxPacketsPerSec": sample.tunRxPacketsPerSec,
+                    "bytesInPerSec": sample.bytesInPerSec,
+                    "bytesOutPerSec": sample.bytesOutPerSec,
+                ]
+            }
         }
         // v0.2.169: resident memory now + peak this run. The
         // extension is killed by the system when it exceeds its
@@ -938,6 +1120,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         snapshotFlushTimer = nil
         pendingSnapshotFlushes.removeAll()
         snapshotFlushEnabled = true
+        // v0.2.197 (P1): a new run gets fresh fast-sampler state;
+        // a previous run's peak / samples / thermal history must
+        // not survive into it.
+        stopFastSampler()
+        fastCpuBaseline = nil
+        fastSamplePrev = nil
+        recentFastSamples.removeAll()
+        peakFastCpuPct = 0
+        peakFastCpuAt = nil
+        peakFastThermalState = nil
+        thermalState = "nominal"
+        thermalTransitions.removeAll()
     }
 
     private func bootCore(context: UnsafeMutableRawPointer) async throws {
@@ -1341,6 +1535,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // watchdog must not fire while the tunnel is tearing down.
         watchdogTimer?.cancel()
         watchdogTimer = nil
+        stopFastSampler()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
         // The SSID watcher stops with the tunnel: its stop() clears
@@ -2009,17 +2204,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    /// Marks one snapshot file dirty and arms the 1 s coalescing
+    /// Marks one snapshot file dirty and arms the 5 s coalescing
     /// timer when none is pending. Runs on coreQueue (all stream
-    /// handling does). Under sustained load the timer fires once a
-    /// second and flushes everything pending, so each file is
-    /// rewritten at most ~1/s no matter how many event batches
-    /// arrive; idle files are never rewritten.
+    /// handling does). Under sustained load the timer fires once
+    /// every 5 s and flushes everything pending, so each file is
+    /// rewritten at most ~1/5s no matter how many event batches
+    /// arrive; idle files are never rewritten. v0.2.197 (P2): was
+    /// 1 s — the flush is not a heat source (the extension sits
+    /// at 0–4% CPU), but a 5 s cadence is ample for snapshots and
+    /// lowers the extension's wake-up rate.
     private func markSnapshotDirty(_ name: String) {
         pendingSnapshotFlushes.insert(name)
         guard snapshotFlushTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: coreQueue)
-        timer.schedule(deadline: .now() + .seconds(1))
+        timer.schedule(deadline: .now() + .seconds(5))
         timer.setEventHandler { [weak self] in self?.flushPendingSnapshots() }
         timer.resume()
         snapshotFlushTimer = timer
@@ -2084,6 +2282,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// monitor for the SSID direct switch.
     private func startStabilityGuards() {
         startWatchdog()
+        startFastSampler()
         startMemoryPressureWatch()
     }
 

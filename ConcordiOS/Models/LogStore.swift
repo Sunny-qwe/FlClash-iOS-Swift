@@ -300,10 +300,15 @@ final class LogStore: ObservableObject {
         // lastTrafficEventAt, snapshotFlushTimerAlive,
         // zeroTrafficRestartAttempted, extensionCpuPct,
         // hottestThreads) ride along in the same row.
+        // v0.2.197 (P1): the 1 s fast-sample keys (thermalState,
+        // thermalTransitions, peakFastCpuPct, peakFastCpuAt,
+        // peakFastThermalState, tunRxPacketsPerSec, bytesInPerSec,
+        // bytesOutPerSec, recentFastSamples) ride along too, so the
+        // heat question is answerable from the export alone.
         if let data = try? Data(contentsOf: container.appendingPathComponent("vpn-diagnostics.json")),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             var selected: [String: Any] = [:]
-            for key in ["stage", "pid", "startedAt", "updatedAt", "packetsIn", "packetsOut", "packetsDroppedFull", "lastCoreMessageAt", "memoryMB", "peakMemoryMB", "lastRpcReplyAt", "pendingRpc", "adoptedTunFd", "tunStartResult", "tunStartAt", "lastTrafficTotals", "lastTrafficEventAt", "snapshotFlushTimerAlive", "zeroTrafficRestartAttempted", "extensionCpuPct", "hottestThreads"] {
+            for key in ["stage", "pid", "startedAt", "updatedAt", "packetsIn", "packetsOut", "packetsDroppedFull", "lastCoreMessageAt", "memoryMB", "peakMemoryMB", "lastRpcReplyAt", "pendingRpc", "adoptedTunFd", "tunStartResult", "tunStartAt", "lastTrafficTotals", "lastTrafficEventAt", "snapshotFlushTimerAlive", "zeroTrafficRestartAttempted", "extensionCpuPct", "hottestThreads", "thermalState", "thermalTransitions", "peakFastCpuPct", "peakFastCpuAt", "peakFastThermalState", "tunRxPacketsPerSec", "bytesInPerSec", "bytesOutPerSec", "recentFastSamples"] {
                 if let value = json[key] { selected[key] = value }
             }
             let time = (json["updatedAt"] as? Int64) ?? (json["startedAt"] as? Int64) ?? Int64(Date().timeIntervalSince1970 * 1000)
@@ -324,26 +329,61 @@ final class LogStore: ObservableObject {
     /// diagnostics write (including "stopped"). Nil when the file
     /// is missing or carries no history keys (older build, or a
     /// run that never produced a running sample).
+    /// v0.2.197 (P1): also renders the 1 s fast-sample peak,
+    /// the thermal state + its transitions, the latest packet /
+    /// byte rates, and the last 5 fast samples.
     static func readVpnDiagnosticsHistoryText() -> String? {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID),
               let data = try? Data(contentsOf: container.appendingPathComponent("vpn-diagnostics.json")),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let peak = json["peakExtensionCpuPct"] as? Double, peak > 0 else { return nil }
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         var lines: [String] = []
-        let peakAt = (json["peakExtensionCpuAt"] as? Int64).map { Self.fullTimestamp($0) } ?? "未知时间"
-        let peakHottest = json["peakHottestThreads"] as? String ?? "—"
-        lines.append("运行态峰值 CPU：\(String(format: "%.0f%%", peak))（\(peakAt)，最热线程：\(peakHottest)）")
-        if let snapshots = json["runningSnapshots"] as? [[String: Any]], !snapshots.isEmpty {
-            lines.append("最近运行态采样（30s 间隔，最多 3 条）：")
-            for snap in snapshots {
-                let at = (snap["updatedAt"] as? Int64).map { Self.fullTimestamp($0) } ?? "未知时间"
-                let cpu = (snap["extensionCpuPct"] as? Double).map { String(format: "%.0f%%", $0) } ?? "—"
-                let hottest = snap["hottestThreads"] as? String ?? "—"
-                let mem = (snap["memoryMB"] as? Int).map { "\($0) MB" } ?? "—"
-                lines.append("[\(at)] CPU \(cpu)，最热线程：\(hottest)，内存 \(mem)")
+        if let peak = json["peakExtensionCpuPct"] as? Double, peak > 0 {
+            let peakAt = (json["peakExtensionCpuAt"] as? Int64).map { Self.fullTimestamp($0) } ?? "未知时间"
+            let peakHottest = json["peakHottestThreads"] as? String ?? "—"
+            lines.append("运行态峰值 CPU：\(String(format: "%.0f%%", peak))（\(peakAt)，最热线程：\(peakHottest)）")
+            if let snapshots = json["runningSnapshots"] as? [[String: Any]], !snapshots.isEmpty {
+                lines.append("最近运行态采样（30s 间隔，最多 3 条）：")
+                for snap in snapshots {
+                    let at = (snap["updatedAt"] as? Int64).map { Self.fullTimestamp($0) } ?? "未知时间"
+                    let cpu = (snap["extensionCpuPct"] as? Double).map { String(format: "%.0f%%", $0) } ?? "—"
+                    let hottest = snap["hottestThreads"] as? String ?? "—"
+                    let mem = (snap["memoryMB"] as? Int).map { "\($0) MB" } ?? "—"
+                    lines.append("[\(at)] CPU \(cpu)，最热线程：\(hottest)，内存 \(mem)")
+                }
             }
         }
+        if let fastPeak = json["peakFastCpuPct"] as? Double, fastPeak > 0 {
+            let at = (json["peakFastCpuAt"] as? Int64).map { Self.fullTimestamp($0) } ?? "未知时间"
+            let thermal = json["peakFastThermalState"] as? String ?? "—"
+            lines.append("1s 峰值 CPU：\(String(format: "%.0f%%", fastPeak))（\(at)，热状态：\(thermal)）")
+        }
+        if let thermal = json["thermalState"] as? String {
+            lines.append("当前热状态：\(thermal)")
+        }
+        if let transitions = json["thermalTransitions"] as? [[String: Any]], !transitions.isEmpty {
+            let parts = transitions.map { item -> String in
+                let at = (item["at"] as? Int64).map { Self.fullTimestamp($0) } ?? "未知时间"
+                return "[\(at)] \(item["state"] as? String ?? "—")"
+            }
+            lines.append("热状态变化：\(parts.joined(separator: "，"))")
+        }
+        if let rx = json["tunRxPacketsPerSec"] as? Double {
+            let down = (json["bytesInPerSec"] as? Double).map { String(format: "%.1f KB/s", $0 / 1024) } ?? "—"
+            let up = (json["bytesOutPerSec"] as? Double).map { String(format: "%.1f KB/s", $0 / 1024) } ?? "—"
+            lines.append("最新速率：包 \(String(format: "%.0f", rx))/s，下行 \(down)，上行 \(up)")
+        }
+        if let samples = json["recentFastSamples"] as? [[String: Any]], !samples.isEmpty {
+            lines.append("最近 1s 采样（最多 5 条）：")
+            for snap in samples.suffix(5) {
+                let at = (snap["at"] as? Int64).map { Self.fullTimestamp($0) } ?? "未知时间"
+                let cpu = (snap["cpuPct"] as? Double).map { String(format: "%.0f%%", $0) } ?? "—"
+                let thermal = snap["thermalState"] as? String ?? "—"
+                let rx = (snap["tunRxPacketsPerSec"] as? Double).map { String(format: "%.0f/s", $0) } ?? "—"
+                lines.append("[\(at)] CPU \(cpu)，热状态：\(thermal)，包 \(rx)")
+            }
+        }
+        guard !lines.isEmpty else { return nil }
         return lines.joined(separator: "\n")
     }
 
