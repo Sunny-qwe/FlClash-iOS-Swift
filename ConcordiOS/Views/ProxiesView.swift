@@ -1113,6 +1113,10 @@ struct ProxiesView: View {
     /// The overlay itself lives on the NavigationStack below.
     /// v0.2.192 (P1): bare icon — upstream's ⋯ is a bare
     /// IconButton (scaffold_actions.dart:112-133), no white circle.
+    /// v0.2.199: user asked for the white circle — the bare ⋯
+    /// looks unfinished next to the white search+bolt pill
+    /// (topBarPill) in the same top bar. Deliberate deviation
+    /// from upstream, same as the 198 "+" tonal pills.
     private var moreButton: some View {
         Button {
             // v0.2.123 discriminator, as on the search button
@@ -1125,6 +1129,7 @@ struct ProxiesView: View {
                 .font(.system(size: 19, weight: .semibold))
                 .imageScale(.medium)
                 .frame(width: 44, height: 44)
+                .background(ConcordTheme.cardBackground, in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("common.more".l10n)
