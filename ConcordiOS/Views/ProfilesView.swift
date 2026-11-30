@@ -124,6 +124,10 @@ struct ProfilesView: View {
     @State private var isUpdatingAll = false
     @State private var copyNotice: String?
     @State private var alertMessage: String?
+    /// The custom subscription whose tap-to-activate is in flight
+    /// (v0.2.191 P0): the card is disabled while its bake runs so
+    /// a double tap cannot validate + bake twice.
+    @State private var activatingSubscriptionID: UUID?
     /// The + menu's 文件 importer, kept alive so the age-key
     /// prompt (below) can retry the same file with the key.
     @State private var fileImporter: UnifiedImporter?
@@ -178,47 +182,51 @@ struct ProfilesView: View {
                         .font(.system(size: 24, weight: .bold))
                 }
                 if hasProfiles && !picker {
-                    // Top bar holds only the refresh+sort capsule
-                    // and the ＋ button (upstream add.dart has no
-                    // 节点来源 / 可视化配置 entries — they were
-                    // removed from the ＋ menu in v0.2.146; the
-                    // destination views still exist and stay
-                    // reachable from their own links).
+                    // v0.2.191: bare icon buttons like upstream
+                    // (profiles.dart _buildActions: plain
+                    // IconButtonData, no capsule, no divider) —
+                    // 16pt glyphs, label colour, 44pt tap frames.
                     ToolbarItem(placement: .topBarTrailing) {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 0) {
                             Button { Task { await updateAll() } } label: {
                                 Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(Color(.label))
+                                    .frame(width: 44, height: 44)
                             }
                             .accessibilityLabel("common.update".l10n)
+                            .buttonStyle(.plain)
                             .disabled(isUpdatingAll)
-                            Divider()
-                                .frame(height: 16)
                             Button {
                                 reorderDraft = profileStore.profiles
                                 showReorder = true
                             } label: {
                                 Image(systemName: "line.3.horizontal.decrease")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(Color(.label))
+                                    .frame(width: 44, height: 44)
                             }
                             .accessibilityLabel("profiles.sort".l10n)
+                            .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(ConcordTheme.cardBackground, in: Capsule())
                     }
-                    // v0.2.72: the + gets the same white circular
-                    // background as the neighbouring pill and the
-                    // Proxies ⋯ button — the bare plus.circle outline
-                    // had no rounded background (IMG_1216). Plain
-                    // `plus` on the circle (plus.circle would draw
-                    // a second circle outline inside it).
+                    // v0.2.191: upstream's add button is a bare
+                    // addCircle glyph (profiles.dart:110-114) — no
+                    // white circle. Reverses the v0.2.72 circle
+                    // (IMG_1216), per the user's "参照上游来改".
+                    // The menu itself still has no 节点来源 /
+                    // 可视化配置 entries (removed in v0.2.146;
+                    // upstream add.dart has none either) — the
+                    // destination views stay reachable from their
+                    // own links.
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             addProfileMenuItems
                         } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 19, weight: .semibold))
+                            Image(systemName: "plus.circle")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Color(.label))
                                 .frame(width: 44, height: 44)
-                                .background(ConcordTheme.cardBackground, in: Circle())
                         }
                         .accessibilityLabel("profiles.add".l10n)
                     }
@@ -518,7 +526,8 @@ struct ProfilesView: View {
     // FlClash renders custom subscriptions directly in this grid
     // (_ProfilesGridView by type); the separate custom-subscription
     // list page is gone, so the custom cards live here, with tap
-    // opening CustomSubscriptionEditorView directly.
+    // activating the subscription (v0.2.191 P0, upstream
+    // _ProfileItem) and the editor in the long-press menu.
 
     private var profileGrid: some View {
         LazyVGrid(
@@ -539,11 +548,15 @@ struct ProfilesView: View {
     /// A custom subscription as a grid card (FlClash custom
     /// ProfileItem): name, counts subtitle, and the groups-count
     /// chip — the chip FlClash shows ONLY on custom cards
-    /// (profiles.dart:532-533, _GroupsCountChip). Tap opens the
-    /// editor directly; rename lives in the editor's name field.
+    /// (profiles.dart:532-533, _GroupsCountChip). v0.2.191 P0
+    /// (upstream _ProfileItem: tap = onChanged = select): tap
+    /// ACTIVATES the subscription (bakes it into the active
+    /// profile, see activateSubscription); the editor lives in the
+    /// long-press menu only. The checkmark follows
+    /// bakedSubscriptionID, like upstream's SelectionBadge.
     private func customSubscriptionCard(_ sub: CustomSubscription) -> some View {
         Button {
-            navPath.append(.customSubscription(sub.id))
+            Task { await activateSubscription(sub) }
         } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -565,7 +578,9 @@ struct ProfilesView: View {
                     }
                 }
                 Spacer()
-                if let active = profileStore.activeProfile,
+                if activatingSubscriptionID == sub.id {
+                    ProgressView()
+                } else if let active = profileStore.activeProfile,
                    CustomSubscriptionStore.bakedSubscriptionID(for: active.id) == sub.id {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 24))
@@ -577,6 +592,7 @@ struct ProfilesView: View {
             .shadow(color: ConcordTheme.cardShadow, radius: 6, x: 0, y: 2)
         }
         .buttonStyle(.plain)
+        .disabled(activatingSubscriptionID != nil)
         .contextMenu {
             Button { navPath.append(.customSubscription(sub.id)) } label: {
                 Label("common.edit".l10n, systemImage: "square.and.pencil")
@@ -750,6 +766,133 @@ struct ProfilesView: View {
         if let error = profileStore.lastError {
             alertMessage = error
         }
+    }
+
+    /// v0.2.191 P0 (upstream _ProfileItem: tap = onChanged =
+    /// select): activates a custom subscription by baking it into
+    /// a host profile and applying it — the sequence
+    /// NodeSourcesView.applyNow already runs (validate, then
+    /// script-id copy + bake + save + noteBaked + reapply), which
+    /// was unreachable since v0.2.146 removed that view, so a fresh
+    /// custom subscription could never become the active config.
+    /// Behaviour: tap an already-baked subscription = no-op; a
+    /// validation failure REFUSES the switch and shows the reason
+    /// in alertMessage (never silent); success moves the checkmark
+    /// (bakeMap is UserDefaults-backed and unobserved, so the view
+    /// is forced to re-render with objectWillChange, per the
+    /// OverrideStore precedent). No active profile? Fall back to
+    /// the first file profile, else create a minimal bake host
+    /// (DefaultConfig.wrap with no nodes — bake() replaces its
+    /// groups/rules wholesale) and activate that.
+    private func activateSubscription(_ sub: CustomSubscription) async {
+        if let active = profileStore.activeProfile,
+           CustomSubscriptionStore.bakedSubscriptionID(for: active.id) == sub.id {
+            return
+        }
+        guard activatingSubscriptionID == nil else { return }
+        activatingSubscriptionID = sub.id
+        defer { activatingSubscriptionID = nil }
+        // Host profile: the active one when there is one.
+        if profileStore.activeProfile == nil {
+            if let fileProfile = profileStore.profiles.first(where: { $0.kind == .file }) {
+                await profileStore.activate(fileProfile)
+                if let error = profileStore.lastError {
+                    alertMessage = error
+                    return
+                }
+            } else {
+                // No host at all: create a minimal one. The name
+                // marks it as the bake target for custom
+                // subscriptions; its own groups/rules are replaced
+                // by bake() on the first activation.
+                let hostName = "自定义订阅"
+                profileStore.addFromFile(
+                    name: hostName,
+                    data: Data(DefaultConfig.wrap(proxiesSection: "proxies:", names: []).utf8)
+                )
+                if let error = profileStore.lastError {
+                    alertMessage = error
+                    return
+                }
+                guard let host = profileStore.profiles.last, host.name == hostName else {
+                    alertMessage = "创建配置失败：未找到新建的宿主配置"
+                    return
+                }
+                await profileStore.activate(host)
+                if let error = profileStore.lastError {
+                    alertMessage = error
+                    return
+                }
+            }
+        }
+        guard let host = profileStore.activeProfile,
+              let text = profileStore.activeProfileYAML() else {
+            alertMessage = "没有已激活的订阅：先导入并切换一个订阅。"
+            return
+        }
+        // Validate the bake with the core BEFORE noteBaked +
+        // saveActiveProfileYAML: a baked section the core rejects
+        // must never be saved into the active profile. Refuse on
+        // issues, and also when the validation itself fails — a
+        // gate that fails open would silently save unvalidated
+        // content.
+        do {
+            let issues = try await profileStore.validateBakedSubscription(sub, for: host)
+            if !issues.isEmpty {
+                alertMessage = "校验未通过，未切换：" + issues.map { $0.message }.joined(separator: "；")
+                return
+            }
+        } catch {
+            alertMessage = "校验失败，未切换：\(error.localizedDescription)"
+            return
+        }
+        // v0.2.147: the subscription's chosen library script rides
+        // along to the host profile's extend settings (upstream
+        // Profile.scriptId lives on the profile itself; here the
+        // custom subscription is baked INTO a host profile, so its
+        // scriptId lands on the host). Only when the subscription
+        // names one — nil leaves the host's own script alone.
+        // The id alone is NOT enough: iOS keeps mode / enabled /
+        // content beside the id, and the script only runs when
+        // mode == .script — so copy the library's current content
+        // and switch the host to script mode too. When the library
+        // entry is gone, record the id only and leave the host's
+        // text/mode as they are (there is nothing to copy).
+        if let scriptId = sub.scriptId {
+            let extendStore = ExtendConfigStore()
+            var settings = extendStore.settings(for: host.id)
+            let scriptStore = MitmScriptStore()
+            if let script = scriptStore.scripts.first(where: { $0.id == scriptId }),
+               let content = scriptStore.content(of: script) {
+                if settings.scriptId != scriptId || settings.scriptText != content
+                    || settings.mode != .script || !settings.scriptEnabled {
+                    settings.scriptId = scriptId
+                    settings.mode = .script
+                    settings.scriptEnabled = true
+                    settings.scriptText = content
+                    extendStore.update(settings, for: host.id)
+                }
+            } else if settings.scriptId != scriptId {
+                settings.scriptId = scriptId
+                extendStore.update(settings, for: host.id)
+            }
+        }
+        let baked = CustomSubscriptionStore.bake(sub, into: text)
+        let message = await profileStore.saveActiveProfileYAML(baked)
+        if message.hasPrefix("保存失败") || message.hasPrefix("没有已激活的订阅") {
+            alertMessage = message
+            return
+        }
+        // Only record the bake AFTER the file is written: on a
+        // save failure the map must not claim this subscription
+        // is baked into the host (applyNow notes before saving;
+        // the success path is identical, the failure path is not).
+        CustomSubscriptionStore.noteBaked(subscriptionID: sub.id, into: host.id)
+        _ = await profileStore.reapplyActive()
+        // Success: no alert (like activate(_:)) — the checkmark
+        // moves to this card. bakeMap is UserDefaults-backed and
+        // unobserved, so force the re-render explicitly.
+        profileStore.objectWillChange.send()
     }
 
     private func sync(_ profile: Profile) async {

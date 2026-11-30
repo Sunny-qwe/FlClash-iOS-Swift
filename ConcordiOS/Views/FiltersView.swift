@@ -127,8 +127,15 @@ struct FiltersView: View {
                 .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
         }
         }
-        .background(ConcordTheme.pageBackground)
+        // v0.2.191 (Filters white top): the 40pt clearance MUST
+        // come before .background — the old order painted the
+        // background first, leaving the 40pt strip above the
+        // segmented picker unpainted (white), under a nav bar that
+        // was itself translucent white (now fixed at the root in
+        // UpstreamNavBarModifier). Same order as NetworkSettings /
+        // IconSets, which were already correct.
         .padding(.top, 40)
+        .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "筛选")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

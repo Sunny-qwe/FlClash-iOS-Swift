@@ -56,7 +56,6 @@ struct ConfigEditorView: View {
     @State private var errorMessage: String?
     @State private var isWorking = false
     @State private var showSaveConfirm = false
-    @State private var showDiscardConfirm = false
     @State private var showDraftAlert = false
     @State private var pendingSaveNote = ""
     /// YAML editing state: the caret (for key completion) and the
@@ -94,7 +93,6 @@ struct ConfigEditorView: View {
                     .font(.footnote)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                editorHeader
                 if showFind {
                     findBar
                 }
@@ -106,47 +104,66 @@ struct ConfigEditorView: View {
                 statusArea
             }
         }
-        .navigationTitle("编辑配置")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // v0.2.165 (D): save is a ✓ UpstreamBarButton (upstream
-            // form convention), and the find / undo / redo glyphs
-            // get the same 44pt circle. Four circles fit a 390pt
-            // bar (4 x 44), so nothing goes into a ⋯ menu; undo /
-            // redo stay separate circles (not the shared pill)
-            // because UpstreamBarButtonGroup cannot disable one
-            // side only. .plain buttons do not dim when disabled,
-            // so the opacity tracks the enabled state explicitly.
+            // v0.2.191 P3 (upstream editor.dart:376-461): the top
+            // bar holds ONLY the editable title (titleWidget =
+            // _EditorTitleField, a borderless TextField), one
+            // search icon (iconActions), one ✓ save
+            // (confirmationAction, enabled only when dirty), and
+            // the ⋯ menu (undo / redo). No white circles, no
+            // header card below. The old leading 放弃修改 button
+            // goes with it (upstream has no discard button;
+            // discarding is still possible by leaving the page and
+            // choosing 丢弃草稿 on re-entry). The old 4-circle bar
+            // (v0.2.165 D) is reversed.
+            ToolbarItem(placement: .principal) {
+                TextField("未命名", text: $editorTitle)
+                    .font(.headline)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 200)
+            }
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "checkmark", label: "保存") {
-                    Task { await validateBeforeSave() }
+                Button { showFind.toggle() } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel("查找与替换")
+                .disabled(!isLoaded)
+                .opacity(isLoaded ? 1 : 0.4)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { Task { await validateBeforeSave() } } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("保存")
                 .disabled(!isDirty || isWorking)
                 .opacity(isDirty && !isWorking ? 1 : 0.4)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "magnifyingglass", label: "查找与替换") {
-                    showFind.toggle()
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "arrow.uturn.backward", label: "撤销") {
-                    yamlController.undo()
-                }
-                .disabled(!yamlController.canUndo)
-                .opacity(yamlController.canUndo ? 1 : 0.4)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "arrow.uturn.forward", label: "重做") {
-                    yamlController.redo()
-                }
-                .disabled(!yamlController.canRedo)
-                .opacity(yamlController.canRedo ? 1 : 0.4)
-            }
-            ToolbarItem(placement: .topBarLeading) {
-                if isDirty {
-                    Button("放弃修改") { showDiscardConfirm = true }
-                        .disabled(isWorking)
+                Menu {
+                    Button { yamlController.undo() } label: {
+                        Label("撤销", systemImage: "arrow.uturn.backward")
+                    }
+                    .disabled(!yamlController.canUndo)
+                    Button { yamlController.redo() } label: {
+                        Label("重做", systemImage: "arrow.uturn.forward")
+                    }
+                    .disabled(!yamlController.canRedo)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel("更多")
                 }
             }
         }
@@ -156,18 +173,6 @@ struct ConfigEditorView: View {
             Button("取消", role: .cancel) { }
         } message: {
             Text(pendingSaveNote)
-        }
-        .alert("放弃未保存的修改？", isPresented: $showDiscardConfirm) {
-            Button("放弃", role: .destructive) {
-                text = originalText
-                validationIssues = []
-                message = nil
-                errorMessage = nil
-                try? FileManager.default.removeItem(at: draftURL)
-            }
-            Button("继续编辑", role: .cancel) { }
-        } message: {
-            Text("编辑器里的改动会被丢弃，恢复为磁盘上的版本。")
         }
         .alert("恢复上次未保存的修改吗？", isPresented: $showDraftAlert) {
             Button("恢复草稿") {
@@ -184,37 +189,13 @@ struct ConfigEditorView: View {
         }
     }
 
-    private var editorHeader: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                TextField("标题", text: $editorTitle)
-                    .font(.footnote.weight(.semibold))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                Spacer()
-                if isDirty {
-                    PillBadge(text: "未保存", tint: .orange)
-                } else {
-                    PillBadge(text: "已保存", tint: .green)
-                }
-            }
-            if !isTargetActive, targetProfile != nil {
-                Text("正在编辑未激活的订阅：保存只写它自己的文件，不会改动当前已激活的订阅。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Text(client.mode == .live
-                 ? (tunnelManager.isRunning
-                    ? "保存前会先用核心校验（config.validate），有问题就不会覆盖。"
-                    : "VPN 未运行：保存前只能做本地检查，核心会在下次启动 VPN 时再校验一次。")
-                 : "示例模式：保存只做本地检查，不会发给核心。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .concordCard(padding: 12)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-    }
+    // v0.2.191 P3: the header card is gone (upstream EditorPage
+    // has no card below the top bar — body is EditorView only).
+    // Its contents went with it: the title TextField (now the
+    // editable title in the top bar), the 已保存/未保存 PillBadge,
+    // the "正在编辑未激活的订阅" note and the "保存前会先用核心
+    // 校验" note. The validation-issue list lives in statusArea
+    // below and is untouched.
 
     private var statusArea: some View {
         VStack(alignment: .leading, spacing: 8) {

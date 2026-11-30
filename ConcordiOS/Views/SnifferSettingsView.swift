@@ -189,7 +189,7 @@ struct SnifferSettingsView: View {
             Text(title)
                 .font(.body)
                 .foregroundStyle(Color(.label))
-            StringListEditor(items: items, placeholder: placeholder)
+            StringListEditor(items: items, placeholder: placeholder, embeddedInCard: true)
             if let footer {
                 Text(footer)
                     .font(.footnote)

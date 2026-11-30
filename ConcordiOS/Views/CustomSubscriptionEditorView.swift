@@ -37,6 +37,8 @@ struct CustomSubscriptionEditorView: View {
     @State private var pendingProviderDelete: PendingProviderDelete?
     @State private var showProviderDeleteAlert = false
     @State private var showPreview = false
+    /// Save confirmation flash (v0.2.191, Bug B).
+    @State private var savedFlash = false
     /// Rules multi-select batch delete (FlClash custom/rules.dart).
     @State private var ruleSelectionMode = false
     @State private var selectedRuleIDs: Set<String> = []
@@ -654,11 +656,22 @@ struct CustomSubscriptionEditorView: View {
         .navigationTitle(sub.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // v0.2.191: EditButton stays — it drives the Form's
+            // edit mode, the only path to the drag-reorder
+            // handles (.onMove, groups + rules); upstream has no
+            // edit-mode toggle, but removing it would silently
+            // drop reorder. It is plain text, not a white-circle
+            // button.
             ToolbarItem(placement: .topBarTrailing) {
                 EditButton()
             }
+            // v0.2.191: bare ellipsis, like upstream's title
+            // menu items (custom.dart:259-271) — no 44pt white
+            // circle. Same three items; 删除 stays (upstream
+            // deletes from the list, not the appBar, but dropping
+            // it here would remove a feature).
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
+                Menu {
                     Button {
                         renameText = sub.name
                         showRenameAlert = true
@@ -671,10 +684,25 @@ struct CustomSubscriptionEditorView: View {
                     Button(role: .destructive) { showDeleteConfirm = true } label: {
                         Label("删除", systemImage: "trash")
                     }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel("更多")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button("保存") { saveDraft() }
+                Button(savedFlash ? "已保存" : "保存") {
+                    if saveDraft() {
+                        savedFlash = true
+                        Task {
+                            try? await Task.sleep(nanoseconds: 1_500_000_000)
+                            savedFlash = false
+                        }
+                    }
+                }
+                .disabled(draft == nil)
             }
         }
         .alert("重命名", isPresented: $showRenameAlert) {
@@ -917,8 +945,13 @@ struct CustomSubscriptionEditorView: View {
         }
     }
 
-    private func saveDraft() {
-        guard let draft else { return }
+    /// Writes the draft to the store. Returns true when a draft
+    /// was actually written (v0.2.191, Bug B: the caller flashes
+    /// "已保存"). @discardableResult so the .onDisappear call
+    /// site needs no change.
+    @discardableResult
+    private func saveDraft() -> Bool {
+        guard let draft else { return false }
         // v0.2.152 (audit b): the sub may no longer be in the
         // store — the whole-sub delete alert does store.delete
         // then dismisses, and dismiss triggers onDisappear →
@@ -926,8 +959,15 @@ struct CustomSubscriptionEditorView: View {
         // missing sub, which would resurrect the just-deleted
         // subscription with the draft's edits applied.
         let old = store.subscriptions.first(where: { $0.id == draft.id })
-        guard let old else { return }
+        guard let old else { return false }
         store.update(draft)
+        // v0.2.191 (Bug B): the draft is now the stored value,
+        // so drop it — `sub` falls back to the store's copy
+        // (identical content) and the 保存 button disables until
+        // the next edit. The re-apply Task below captures the
+        // local `draft`, not this state, so clearing here cannot
+        // lose the id.
+        self.draft = nil
         // v0.2.152 (C20-b3): a provider definition removed from
         // the draft leaves map entries + confined files behind —
         // clean them up, then re-apply the active profile when it
@@ -943,10 +983,11 @@ struct CustomSubscriptionEditorView: View {
         // the new name.
         let cleaned = CustomSubscriptionStore.cleanupDeletedProviders(old: old, new: draft)
         let renamed = CustomSubscriptionStore.renamedProviders(old: old, new: draft)
-        guard !cleaned.isEmpty || !renamed.isEmpty else { return }
+        guard !cleaned.isEmpty || !renamed.isEmpty else { return true }
         Task {
             await profileStore.reapplyActiveForSubscription(id: draft.id)
         }
+        return true
     }
 
     /// RULE-SET rule content, matched after trimming (v0.2.155
@@ -1082,33 +1123,78 @@ private struct CustomSubscriptionPreviewPage: View {
     let subscription: CustomSubscription
     @EnvironmentObject private var profileStore: ProfileStore
     @State private var copied = false
-
-    private var bakedText: String {
-        let base = profileStore.activeProfileYAML()
-            ?? "mode: rule\nproxies: []\nproxy-groups: []\nproxy-providers: {}\nrule-providers: {}\nrules: []\n"
-        return CustomSubscriptionStore.bake(subscription, into: base)
-    }
+    /// Baked YAML, computed off the main thread (v0.2.191,
+    /// Bug A): baking 61 groups / 74 rules / 49 providers plus
+    /// reading the active profile file used to run inside `body`
+    /// on the main thread, freezing the push (and the menu
+    /// dismiss) for seconds. nil = still computing.
+    @State private var bakedText: String? = nil
 
     var body: some View {
-        ScrollView {
-            Text(bakedText)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
+        Group {
+            if let bakedText {
+                BakedYamlTextView(text: bakedText)
+            } else {
+                ProgressView("正在生成运行时配置…")
+            }
+        }
+        .task {
+            // Read the base file on the main actor (ProfileStore
+            // is main-actor-isolated); the string join runs on a
+            // background thread — bake is a pure static function
+            // over the value-type subscription + text, no shared
+            // state.
+            let base = profileStore.activeProfileYAML()
+                ?? "mode: rule\nproxies: []\nproxy-groups: []\nproxy-providers: {}\nrule-providers: {}\nrules: []\n"
+            let subscription = subscription
+            let baked = await Task.detached(priority: .userInitiated) {
+                CustomSubscriptionStore.bake(subscription, into: base)
+            }.value
+            guard !Task.isCancelled else { return }
+            bakedText = baked
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
-        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
         .background(ConcordTheme.pageBackground)
         .navigationTitle("运行时配置")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(copied ? "已复制" : "复制") {
-                    UIPasteboard.general.string = bakedText
-                    copied = true
+                    if let bakedText {
+                        UIPasteboard.general.string = bakedText
+                        copied = true
+                    }
                 }
+                .disabled(bakedText == nil)
             }
+        }
+    }
+}
+
+/// Read-only monospaced text view for the baked runtime config
+/// (v0.2.191, Bug A): the old body rendered the whole baked YAML
+/// as one SwiftUI Text, whose full layout ran on the main thread
+/// during the push; UITextView lays large documents out
+/// incrementally instead.
+private struct BakedYamlTextView: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        view.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: ConcordTheme.pushedPageClearance, right: 0)
+        view.scrollIndicatorInsets = view.contentInset
+        view.text = text
+        return view
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
         }
     }
 }

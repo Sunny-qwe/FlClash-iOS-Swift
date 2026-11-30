@@ -477,6 +477,16 @@ private struct UpstreamNavBarModifier: ViewModifier {
             .navigationBarBackButtonHidden(true)
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            // v0.2.191 (Filters white top, root fix): the system
+            // nav bar defaults to a translucent white background,
+            // so every pushed page showed a white band above the
+            // page background (2026-11-22 standing rule: the white
+            // strip at the top of every page goes away at the root,
+            // theme-aware). Paint it with the page background, the
+            // same as concordNavBarBackground() already does for
+            // the tab roots — this covers all ~25 .upstreamNavBar
+            // pages at once.
+            .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     HStack(spacing: 16) {

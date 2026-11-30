@@ -24,30 +24,95 @@ struct SampleDataBadge: View {
 // edited inline inside a Form/List section. Deletion is an explicit
 // button, not swipe-to-delete: onDelete does not fire when the
 // ForEach lives inside a custom subview.
+//
+// v0.2.191 (separators): the editor draws its own row separators
+// because the two hosts disagree — in a List/Form the system draws
+// them, EXCEPT the add row, whose empty leading TextField
+// mis-anchors the system separator's inset (DNS page, IMG_1488:
+// only the tail segment under the 添加 button showed), so the add
+// row hides the system line and draws its own at the row boundary;
+// in an UpstreamCardSection (embeddedInCard) the card draws
+// nothing, so the editor draws a hairline under every item row
+// (none after the add row, the card's last row — cf.
+// OverrideNumberListPage, which already draws its own
+// UpstreamDividers). Item rows in a List keep the system
+// separator: they start with a Text, so its inset is full.
+
+/// One hairline between list-editor rows in a card host: the same
+/// 1px label@14% as UpstreamDivider, spanning the editor's full
+/// width (the editor already sits 16pt inside the card edge, so no
+/// extra leading/trailing insets here).
+private struct EditorRowDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color(.label).opacity(0.14))
+            .frame(height: 1 / UIScreen.main.scale)
+    }
+}
 
 struct StringListEditor: View {
     @Binding var items: [String]
     var placeholder: String
     var onChange: (() -> Void)? = nil
+    /// True when hosted in an UpstreamCardSection (Sniffer /
+    /// Override list pages). False (default) in a List/Form.
+    var embeddedInCard = false
     @State private var newItem = ""
     @State private var error: String?
 
     var body: some View {
         ForEach(items, id: \.self) { item in
-            HStack {
-                Text(item)
-                    .font(.system(.body, design: .monospaced))
-                Spacer()
-                Button {
-                    items.removeAll { $0 == item }
-                    onChange?()
-                } label: {
-                    Image(systemName: "minus.circle")
-                        .foregroundStyle(.red)
+            if embeddedInCard {
+                VStack(spacing: 0) {
+                    itemRow(item)
+                    EditorRowDivider()
                 }
-                .buttonStyle(.plain)
+            } else {
+                itemRow(item)
             }
         }
+        if embeddedInCard {
+            addRow
+        } else {
+            addRow
+                .listRowSeparator(.hidden)
+                .overlay(alignment: .bottom) {
+                    // At the row boundary: the row's bottom inset
+                    // is ~8pt, so a 10pt drop lands the hairline
+                    // on (or a hair under) the boundary, aligned
+                    // with the neighbouring system separators. A
+                    // few points either way still reads as a normal
+                    // separator.
+                    Divider().offset(y: 10)
+                }
+        }
+        if let error {
+            if embeddedInCard {
+                EditorRowDivider()
+            }
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(.red)
+        }
+    }
+
+    private func itemRow(_ item: String) -> some View {
+        HStack {
+            Text(item)
+                .font(.system(.body, design: .monospaced))
+            Spacer()
+            Button {
+                items.removeAll { $0 == item }
+                onChange?()
+            } label: {
+                Image(systemName: "minus.circle")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var addRow: some View {
         HStack {
             TextField(placeholder, text: $newItem)
                 .textInputAutocapitalization(.never)
@@ -66,11 +131,6 @@ struct StringListEditor: View {
             }
             .disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        if let error {
-            Text(error)
-                .font(.footnote)
-                .foregroundStyle(.red)
-        }
     }
 }
 
@@ -83,6 +143,11 @@ struct KeyValueListEditor: View {
     var keyPlaceholder: String
     var valuePlaceholder: String
     var onChange: (() -> Void)? = nil
+    /// Same host split as StringListEditor (v0.2.191): true in
+    /// an UpstreamCardSection, false (default) in a List/Form —
+    /// the add row's two empty leading TextFields mis-anchor the
+    /// system separator's inset the same way (DNS page, IMG_1488).
+    var embeddedInCard = false
     @State private var newKey = ""
     @State private var newValue = ""
     @State private var error: String?
@@ -91,25 +156,56 @@ struct KeyValueListEditor: View {
 
     var body: some View {
         ForEach(sortedKeys, id: \.self) { key in
-            HStack {
-                Text(key)
-                    .font(.system(.body, design: .monospaced))
-                Text("=")
-                    .foregroundStyle(.secondary)
-                Text(items[key] ?? "")
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    items.removeValue(forKey: key)
-                    onChange?()
-                } label: {
-                    Image(systemName: "minus.circle")
-                        .foregroundStyle(.red)
+            if embeddedInCard {
+                VStack(spacing: 0) {
+                    itemRow(key)
+                    EditorRowDivider()
                 }
-                .buttonStyle(.plain)
+            } else {
+                itemRow(key)
             }
         }
+        if embeddedInCard {
+            addRow
+        } else {
+            addRow
+                .listRowSeparator(.hidden)
+                .overlay(alignment: .bottom) {
+                    Divider().offset(y: 10)
+                }
+        }
+        if let error {
+            if embeddedInCard {
+                EditorRowDivider()
+            }
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(.red)
+        }
+    }
+
+    private func itemRow(_ key: String) -> some View {
+        HStack {
+            Text(key)
+                .font(.system(.body, design: .monospaced))
+            Text("=")
+                .foregroundStyle(.secondary)
+            Text(items[key] ?? "")
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button {
+                items.removeValue(forKey: key)
+                onChange?()
+            } label: {
+                Image(systemName: "minus.circle")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var addRow: some View {
         HStack {
             TextField(keyPlaceholder, text: $newKey)
                 .textInputAutocapitalization(.never)
@@ -135,11 +231,6 @@ struct KeyValueListEditor: View {
             }
             .disabled(newKey.trimmingCharacters(in: .whitespaces).isEmpty
                       || newValue.trimmingCharacters(in: .whitespaces).isEmpty)
-        }
-        if let error {
-            Text(error)
-                .font(.footnote)
-                .foregroundStyle(.red)
         }
     }
 }

@@ -1066,7 +1066,7 @@ private struct SniffOverrideEditor: View {
                 Text("覆盖关").tag(false as Bool?)
             }
             .pickerStyle(.segmented)
-            StringListEditor(items: $ports, placeholder: "端口或范围，如 8080")
+            StringListEditor(items: $ports, placeholder: "端口或范围，如 8080", embeddedInCard: true)
         }
     }
 }
@@ -1081,7 +1081,7 @@ private struct OverrideStringListPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 UpstreamCardSection(header: nil) {
-                    StringListEditor(items: $items, placeholder: "添加一项")
+                    StringListEditor(items: $items, placeholder: "添加一项", embeddedInCard: true)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                 }
@@ -1172,7 +1172,7 @@ private struct OverrideStringMapPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 UpstreamCardSection(header: nil) {
-                    KeyValueListEditor(items: $items, keyPlaceholder: "匹配", valuePlaceholder: "服务器")
+                    KeyValueListEditor(items: $items, keyPlaceholder: "匹配", valuePlaceholder: "服务器", embeddedInCard: true)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                 }
