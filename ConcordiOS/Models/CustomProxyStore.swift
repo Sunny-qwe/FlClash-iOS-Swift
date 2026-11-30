@@ -23,6 +23,15 @@ struct CustomProxy: Codable, Equatable, Identifiable {
     var server: String
     var port: Int
     var password: String
+    /// Username (v0.2.188, G25): socks5 / http read `username`
+    /// (core parse.rs); openvpn keeps its own `ovpnUsername`
+    /// (a different field — do not confuse the two).
+    var username: String = ""
+    /// Hysteria2 port list / range (v0.2.188, G24): a string
+    /// like "20000-30000" or "8080,8081" (core `ports: String`).
+    /// When set, `port` may be 0 — the core errors only when
+    /// BOTH port and ports are empty.
+    var ports: String = ""
     var uuid: String
     var cipher: String
     var tls: Bool
@@ -59,6 +68,7 @@ struct CustomProxy: Codable, Equatable, Identifiable {
 
     init(id: String = UUID().uuidString, name: String = "", type: String = "ss",
          server: String = "", port: Int = 0, password: String = "",
+         username: String = "", ports: String = "",
          uuid: String = "", cipher: String = "", tls: Bool = false,
          sni: String = "", network: String = "", udp: Bool = false,
          ovpnProto: String = "udp", ovpnCa: String = "", ovpnCert: String = "",
@@ -75,6 +85,8 @@ struct CustomProxy: Codable, Equatable, Identifiable {
         self.server = server
         self.port = port
         self.password = password
+        self.username = username
+        self.ports = ports
         self.uuid = uuid
         self.cipher = cipher
         self.tls = tls
@@ -134,10 +146,20 @@ struct CustomProxy: Codable, Equatable, Identifiable {
             if !password.isEmpty { lines.append("    password: \(Self.quote(password))") }
             if !sni.isEmpty { lines.append("    sni: \(Self.quote(sni))") }
         case "socks5", "http":
+            if !username.isEmpty { lines.append("    username: \(Self.quote(username))") }
             if !password.isEmpty { lines.append("    password: \(Self.quote(password))") }
         case "hysteria2", "tuic":
+            // tuic authenticates with a token OR (uuid +
+            // password) — the uuid line is tuic-only (v0.2.188,
+            // G13); hysteria2 authenticates with password only.
+            if type == "tuic", !uuid.isEmpty { lines.append("    uuid: \(Self.quote(uuid))") }
             if !password.isEmpty { lines.append("    password: \(Self.quote(password))") }
             if !sni.isEmpty { lines.append("    sni: \(Self.quote(sni))") }
+            // hysteria2 only (v0.2.188, G24): `ports:` is a
+            // string ("20000-30000" / "8080,8081"); when set,
+            // `port:` may be omitted (the `port > 0` gate above
+            // already skips it) — the core accepts ports alone.
+            if type == "hysteria2", !ports.isEmpty { lines.append("    ports: \(Self.quote(ports))") }
         case "openvpn":
             // Core crates/config/src/proxy/openvpn.rs: proto udp
             // (default) / tcp; `ca` is inline PEM and REQUIRED;

@@ -456,7 +456,30 @@ struct CustomProxiesView: View {
             if !proxy.uuid.isEmpty { dict["uuid"] = .string(proxy.uuid) }
             if !proxy.cipher.isEmpty { dict["cipher"] = .string(proxy.cipher) }
             if proxy.tls { dict["tls"] = .bool(true) }
-            if !proxy.sni.isEmpty { dict["servername"] = .string(proxy.sni) }
+            // SNI key name (v0.2.188, G22): the core reads
+            // `servername` for vmess / vless (tls_opts) and
+            // `sni` for trojan / hysteria2 / tuic. The old code
+            // wrote `servername` for every type, so the SNI of a
+            // trojan / hysteria2 / tuic node never reached the
+            // core's validator (and the bake — yamlLines already
+            // used the right keys). ss / socks5 / http have no
+            // SNI key at all.
+            if !proxy.sni.isEmpty {
+                switch proxy.type {
+                case "vmess", "vless": dict["servername"] = .string(proxy.sni)
+                case "trojan", "hysteria2", "tuic": dict["sni"] = .string(proxy.sni)
+                default: break
+                }
+            }
+            // username (v0.2.188, G25): socks5 / http read
+            // `username` (core parse.rs).
+            if (proxy.type == "socks5" || proxy.type == "http") && !proxy.username.isEmpty {
+                dict["username"] = .string(proxy.username)
+            }
+            // ports (v0.2.188, G24): hysteria2 port list / range.
+            if proxy.type == "hysteria2" && !proxy.ports.isEmpty {
+                dict["ports"] = .string(proxy.ports)
+            }
             if !proxy.network.isEmpty { dict["network"] = .string(proxy.network) }
             if proxy.udp { dict["udp"] = .bool(true) }
         }
@@ -1252,6 +1275,26 @@ struct CustomProxyFormView: View {
                         TextField("UUID", text: $proxy.uuid)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
+                    } else if proxy.type == "tuic" {
+                        // tuic authenticates with a token OR
+                        // (uuid + password) (core) — both fields
+                        // are offered (v0.2.188, G13); the old
+                        // form had no UUID field for tuic at all.
+                        TextField("UUID", text: $proxy.uuid)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        TextField("密码（token 或与 UUID 配对）", text: $proxy.password)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                    } else if proxy.type == "socks5" || proxy.type == "http" {
+                        // username (v0.2.188, G25): the core reads
+                        // `username` for socks5 / http.
+                        TextField("用户名", text: $proxy.username)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        TextField("密码", text: $proxy.password)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
                     } else {
                         TextField("密码", text: $proxy.password)
                             .autocapitalization(.none)
@@ -1365,6 +1408,26 @@ struct CustomProxyFormView: View {
                             TextField("SNI / servername", text: $proxy.sni)
                                 .autocapitalization(.none)
                                 .disableAutocorrection(true)
+                        } else if proxy.type == "hysteria2" || proxy.type == "tuic" {
+                            // SNI (v0.2.188, G23): hysteria2 / tuic
+                            // always use TLS (no toggle) and read
+                            // `sni` (core) — the old form had no
+                            // SNI field for them at all, so the
+                            // bake branch in yamlLines was
+                            // unreachable from the form.
+                            TextField("SNI", text: $proxy.sni)
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                        }
+                        if proxy.type == "hysteria2" {
+                            // ports (v0.2.188, G24): a port list /
+                            // range like "20000-30000" or
+                            // "8080,8081" — when set, the port
+                            // above may be 0 (the save gate below
+                            // allows it).
+                            TextField("端口列表，如 20000-30000 或 8080,8081", text: $proxy.ports)
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
                         }
                         if proxy.type == "vmess" || proxy.type == "vless" {
                             TextField("网络，如 ws / grpc", text: $proxy.network)
@@ -1396,7 +1459,11 @@ struct CustomProxyFormView: View {
                     }
                     .disabled(proxy.name.trimmingCharacters(in: .whitespaces).isEmpty
                         || proxy.server.trimmingCharacters(in: .whitespaces).isEmpty
-                        || proxy.port <= 0)
+                        // hysteria2 may use `ports:` alone (core:
+                        // port==0 && ports empty is the error) —
+                        // the old gate forced port > 0 for every
+                        // type (v0.2.188, G24).
+                        || (proxy.port <= 0 && !(proxy.type == "hysteria2" && !proxy.ports.trimmingCharacters(in: .whitespaces).isEmpty)))
                 }
             }
         }

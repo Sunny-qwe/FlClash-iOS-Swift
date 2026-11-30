@@ -24,15 +24,41 @@ struct CustomGroup: Codable, Equatable, Identifiable {
     var members: [String]
     /// Provider names used by this group (`use:`).
     var useProviders: [String]
+    /// Per-provider member positions (`use-position:`, v0.2.188):
+    /// provider name -> index among the group's own `proxies`
+    /// (upstream effectiveUsePosition; core group.rs
+    /// `use_position: IndexMap<String, i32>`). Nil = unset.
+    var usePosition: [String: Int]?
     var url: String
     var interval: Int
     var timeout: Int
     var tolerance: Int
-    var lazy: Bool
+    /// Tri-state lazy (v0.2.188, G12): nil = unset (bake nothing,
+    /// core defaults to true — lazy), true = `lazy: true`,
+    /// false = `lazy: false` (test immediately). Before 188 this
+    /// was a plain Bool defaulting to false and bake only wrote
+    /// `lazy: true`, so an imported `lazy: false` never reached
+    /// the core — the group silently became lazy.
+    var lazy: Bool?
+    /// Migration marker for `lazy` (v0.2.188): true when the
+    /// user (or importer) explicitly set a lazy value. Old files
+    /// store `lazy: false` for every untouched group (it was the
+    /// Bool default), so without this marker a stored false
+    /// decodes as nil (unset) — preserving the old effective
+    /// behaviour (bake omitted it, core defaulted to lazy).
+    var lazyExplicit: Bool
     var hidden: Bool
     var disableUDP: Bool
     var filter: String
     var excludeFilter: String
+    /// Exclude a proxy type from `use:` providers (core
+    /// `exclude-type:`, a plain string, v0.2.188). Empty = unset.
+    var excludeType: String
+    /// Include every node / every provider's nodes as members
+    /// (core `include-all-proxies:` / `include-all-providers:`,
+    /// v0.2.188; the legacy `include-all` folds into both).
+    var includeAllProxies: Bool
+    var includeAllProviders: Bool
     var strategy: String
     /// Group icon URL (FlClash custom/icon.dart IconPickerView):
     /// baked as `icon:` on the group. Empty = no icon (the group's
@@ -59,9 +85,12 @@ struct CustomGroup: Codable, Equatable, Identifiable {
 
     init(id: String = UUID().uuidString, name: String = "", type: String = "select",
          members: [String] = [], useProviders: [String] = [],
+         usePosition: [String: Int]? = nil,
          url: String = "", interval: Int = 0, timeout: Int = 0, tolerance: Int = 0,
-         lazy: Bool = false, hidden: Bool = false, disableUDP: Bool = false,
-         filter: String = "", excludeFilter: String = "", strategy: String = "",
+         lazy: Bool? = nil, lazyExplicit: Bool = false, hidden: Bool = false, disableUDP: Bool = false,
+         filter: String = "", excludeFilter: String = "", excludeType: String = "",
+         includeAllProxies: Bool = false, includeAllProviders: Bool = false,
+         strategy: String = "",
          icon: String = "", maxFailedTimes: Int? = nil, expectedStatus: String? = nil,
          emptyFallback: String? = nil, defaultSelected: String? = nil, hashKey: String? = nil,
          policyPriority: String? = nil) {
@@ -70,15 +99,20 @@ struct CustomGroup: Codable, Equatable, Identifiable {
         self.type = type
         self.members = members
         self.useProviders = useProviders
+        self.usePosition = usePosition
         self.url = url
         self.interval = interval
         self.timeout = timeout
         self.tolerance = tolerance
         self.lazy = lazy
+        self.lazyExplicit = lazyExplicit
         self.hidden = hidden
         self.disableUDP = disableUDP
         self.filter = filter
         self.excludeFilter = excludeFilter
+        self.excludeType = excludeType
+        self.includeAllProxies = includeAllProxies
+        self.includeAllProviders = includeAllProviders
         self.strategy = strategy
         self.icon = icon
         self.maxFailedTimes = maxFailedTimes
@@ -93,8 +127,9 @@ struct CustomGroup: Codable, Equatable, Identifiable {
     // key (and no option keys); decodeIfPresent keeps them loading
     // instead of dropping the whole subscription list.
     enum CodingKeys: String, CodingKey {
-        case id, name, type, members, useProviders, url, interval, timeout,
-             tolerance, lazy, hidden, disableUDP, filter, excludeFilter,
+        case id, name, type, members, useProviders, usePosition, url, interval, timeout,
+             tolerance, lazy, lazyExplicit, hidden, disableUDP, filter, excludeFilter,
+             excludeType, includeAllProxies, includeAllProviders,
              strategy, icon, maxFailedTimes, expectedStatus, emptyFallback,
              defaultSelected, hashKey, policyPriority
     }
@@ -106,15 +141,24 @@ struct CustomGroup: Codable, Equatable, Identifiable {
         type = try c.decodeIfPresent(String.self, forKey: .type) ?? "select"
         members = try c.decodeIfPresent([String].self, forKey: .members) ?? []
         useProviders = try c.decodeIfPresent([String].self, forKey: .useProviders) ?? []
+        usePosition = try c.decodeIfPresent([String: Int].self, forKey: .usePosition)
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
         interval = try c.decodeIfPresent(Int.self, forKey: .interval) ?? 0
         timeout = try c.decodeIfPresent(Int.self, forKey: .timeout) ?? 0
         tolerance = try c.decodeIfPresent(Int.self, forKey: .tolerance) ?? 0
-        lazy = try c.decodeIfPresent(Bool.self, forKey: .lazy) ?? false
+        // Lazy migration (v0.2.188, see `lazyExplicit`): a stored
+        // `false` without the marker is the pre-188 untouched
+        // default, i.e. unset — not an explicit "test now".
+        lazyExplicit = try c.decodeIfPresent(Bool.self, forKey: .lazyExplicit) ?? false
+        let lazyRaw = try c.decodeIfPresent(Bool.self, forKey: .lazy)
+        lazy = lazyExplicit ? lazyRaw : (lazyRaw == true ? true : nil)
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         disableUDP = try c.decodeIfPresent(Bool.self, forKey: .disableUDP) ?? false
         filter = try c.decodeIfPresent(String.self, forKey: .filter) ?? ""
         excludeFilter = try c.decodeIfPresent(String.self, forKey: .excludeFilter) ?? ""
+        excludeType = try c.decodeIfPresent(String.self, forKey: .excludeType) ?? ""
+        includeAllProxies = try c.decodeIfPresent(Bool.self, forKey: .includeAllProxies) ?? false
+        includeAllProviders = try c.decodeIfPresent(Bool.self, forKey: .includeAllProviders) ?? false
         strategy = try c.decodeIfPresent(String.self, forKey: .strategy) ?? ""
         icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? ""
         maxFailedTimes = try c.decodeIfPresent(Int.self, forKey: .maxFailedTimes)
@@ -125,8 +169,18 @@ struct CustomGroup: Codable, Equatable, Identifiable {
         policyPriority = try c.decodeIfPresent(String.self, forKey: .policyPriority)
     }
 
-    static let types = ["select", "url-test", "fallback", "load-balance", "smart", "relay", "direct", "reject"]
-    static let strategies = ["consistent-hashing", "round-robin"]
+    /// Group types the core accepts (group.rs GroupKind):
+    /// select / url-test / fallback / load-balance / smart.
+    /// `relay` is refused by the core ("was removed, use
+    /// dialer-proxy instead") and `direct` / `reject` never
+    /// existed as group types — all three were offered by the
+    /// editor before v0.2.188 (G9) and baked straight into a
+    /// config the core rejected whole.
+    static let types = ["select", "url-test", "fallback", "load-balance", "smart"]
+    /// Load-balance strategies the core accepts (group.rs
+    /// LbStrategy): "" (default, consistent-hashing) /
+    /// consistent-hashing / round-robin / sticky-sessions.
+    static let strategies = ["consistent-hashing", "round-robin", "sticky-sessions"]
     static let reservedTargets = ["DIRECT", "REJECT", "REJECT-DROP", "PASS"]
 }
 
@@ -145,6 +199,19 @@ struct CustomDialer: Codable, Equatable, Identifiable {
     }
 }
 
+/// One `proxy-name:` rewrite entry in a provider override
+/// (core OverrideDef.proxy_name): a regex `pattern` and its
+/// replacement `target`, applied to node names in order.
+struct CustomNameRewrite: Codable, Equatable {
+    var pattern: String
+    var target: String
+
+    init(pattern: String = "", target: String = "") {
+        self.pattern = pattern
+        self.target = target
+    }
+}
+
 /// A proxy-provider or rule-provider (FlClash custom/providers.dart).
 struct CustomProvider: Codable, Equatable, Identifiable {
     var id: String
@@ -152,18 +219,34 @@ struct CustomProvider: Codable, Equatable, Identifiable {
     /// "http" or "file".
     var kind: String
     var url: String
+    /// Fetch proxy for an http source (core HttpSource.proxy,
+    /// v0.2.188, G4): the upstream proxy the provider is fetched
+    /// through. Empty = unset.
+    var proxy: String
     var path: String
     var interval: Int
     var healthCheck: Bool
     var filter: String
     var excludeFilter: String
+    /// Exclude a proxy type from the provider (core
+    /// ProxyProviderDef.exclude_type, a plain string, v0.2.188).
+    /// Empty = unset. Rule providers do NOT read this key
+    /// (core RuleProviderDef has no exclude-type) — stored, but
+    /// not baked for rule providers.
+    var excludeType: String
+    /// The dialer proxy this provider's nodes connect through
+    /// (core ProxyProviderDef.dialer_proxy, v0.2.188). Empty =
+    /// unset. Same rule-provider caveat as excludeType.
+    var dialerProxy: String
     /// Upstream _ProviderOption extras (custom/providers.dart:257-291):
     /// health-check url / interval / timeout / lazy / expectedStatus, and proxy
     /// overrides udp / skip-cert-verify / ip-version /
     /// additional-prefix / additional-suffix. Nil = unset (bakes
     /// nothing); healthCheckURL etc. only bake inside the
     /// `health-check:` map, the overrides only under
-    /// `proxy-override:` — both standard mihomo provider keys.
+    /// `override:` — both standard mihomo provider keys.
+    /// (The old bake key `proxy-override` was never read by the
+    /// core; fixed in v0.2.188, G3/G11.)
     var healthCheckURL: String?
     var healthCheckInterval: Int?
     var healthCheckTimeout: Int?
@@ -174,6 +257,26 @@ struct CustomProvider: Codable, Equatable, Identifiable {
     var ipVersion: String?
     var additionalPrefix: String?
     var additionalSuffix: String?
+    /// Override options, second half (core OverrideDef,
+    /// v0.2.188, G5). All optional: nil = the core's own
+    /// default, baked only when set.
+    var tfo: Bool?
+    var mptcp: Bool?
+    var udpOverTcp: Bool?
+    /// Speed limits in bytes/s (core OverrideDef.up/down, strings).
+    var up: String?
+    var down: String?
+    /// Per-node dialer proxy (core OverrideDef.dialer_proxy).
+    var overrideDialerProxy: String?
+    var nameCertVerify: String?
+    var interfaceName: String?
+    var routingMark: Int?
+    /// An expression list (core `override-expr:`): when present
+    /// the core empties the provider with a warning, so it is
+    /// stored and baked verbatim — never silently dropped.
+    var overrideExpr: [String]?
+    /// Name rewrites (core `proxy-name:`, each {pattern, target}).
+    var proxyName: [CustomNameRewrite]?
     /// Rule-provider only (v0.2.148): mihomo `behavior`
     /// (domain / ipcidr / classical) and `format` (yaml / text /
     /// mrs). Nil = unset — the importer stores the source value
@@ -193,22 +296,31 @@ struct CustomProvider: Codable, Equatable, Identifiable {
     var payload: [String]
 
     init(id: String = UUID().uuidString, name: String = "", kind: String = "http",
-         url: String = "", path: String = "", interval: Int = 0,
+         url: String = "", proxy: String = "", path: String = "", interval: Int = 0,
          healthCheck: Bool = false, filter: String = "", excludeFilter: String = "",
+         excludeType: String = "", dialerProxy: String = "",
          healthCheckURL: String? = nil, healthCheckInterval: Int? = nil, healthCheckTimeout: Int? = nil,
          healthCheckLazy: Bool? = nil, expectedStatus: String? = nil,
          udp: Bool? = nil, skipCertVerify: Bool? = nil, ipVersion: String? = nil,
          additionalPrefix: String? = nil, additionalSuffix: String? = nil,
+         tfo: Bool? = nil, mptcp: Bool? = nil, udpOverTcp: Bool? = nil,
+         up: String? = nil, down: String? = nil, overrideDialerProxy: String? = nil,
+         nameCertVerify: String? = nil, interfaceName: String? = nil,
+         routingMark: Int? = nil, overrideExpr: [String]? = nil,
+         proxyName: [CustomNameRewrite]? = nil,
          behavior: String? = nil, format: String? = nil, payload: [String] = []) {
         self.id = id
         self.name = name
         self.kind = kind
         self.url = url
+        self.proxy = proxy
         self.path = path
         self.interval = interval
         self.healthCheck = healthCheck
         self.filter = filter
         self.excludeFilter = excludeFilter
+        self.excludeType = excludeType
+        self.dialerProxy = dialerProxy
         self.healthCheckURL = healthCheckURL
         self.healthCheckInterval = healthCheckInterval
         self.healthCheckTimeout = healthCheckTimeout
@@ -219,6 +331,17 @@ struct CustomProvider: Codable, Equatable, Identifiable {
         self.ipVersion = ipVersion
         self.additionalPrefix = additionalPrefix
         self.additionalSuffix = additionalSuffix
+        self.tfo = tfo
+        self.mptcp = mptcp
+        self.udpOverTcp = udpOverTcp
+        self.up = up
+        self.down = down
+        self.overrideDialerProxy = overrideDialerProxy
+        self.nameCertVerify = nameCertVerify
+        self.interfaceName = interfaceName
+        self.routingMark = routingMark
+        self.overrideExpr = overrideExpr
+        self.proxyName = proxyName
         self.behavior = behavior
         self.format = format
         self.payload = payload
@@ -231,11 +354,14 @@ struct CustomProvider: Codable, Equatable, Identifiable {
     // when one provider lacks them. Every field decodes with
     // decodeIfPresent and the init's defaults.
     enum CodingKeys: String, CodingKey {
-        case id, name, kind, url, path, interval, healthCheck, filter,
-             excludeFilter, healthCheckURL, healthCheckInterval, healthCheckTimeout,
+        case id, name, kind, url, proxy, path, interval, healthCheck, filter,
+             excludeFilter, excludeType, dialerProxy, healthCheckURL,
+             healthCheckInterval, healthCheckTimeout,
              healthCheckLazy, expectedStatus, udp, skipCertVerify,
-             ipVersion, additionalPrefix, additionalSuffix, behavior,
-             format, payload
+             ipVersion, additionalPrefix, additionalSuffix,
+             tfo, mptcp, udpOverTcp, up, down, overrideDialerProxy,
+             nameCertVerify, interfaceName, routingMark, overrideExpr,
+             proxyName, behavior, format, payload
     }
 
     init(from decoder: Decoder) throws {
@@ -244,11 +370,14 @@ struct CustomProvider: Codable, Equatable, Identifiable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "http"
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        proxy = try c.decodeIfPresent(String.self, forKey: .proxy) ?? ""
         path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
         interval = try c.decodeIfPresent(Int.self, forKey: .interval) ?? 0
         healthCheck = try c.decodeIfPresent(Bool.self, forKey: .healthCheck) ?? false
         filter = try c.decodeIfPresent(String.self, forKey: .filter) ?? ""
         excludeFilter = try c.decodeIfPresent(String.self, forKey: .excludeFilter) ?? ""
+        excludeType = try c.decodeIfPresent(String.self, forKey: .excludeType) ?? ""
+        dialerProxy = try c.decodeIfPresent(String.self, forKey: .dialerProxy) ?? ""
         healthCheckURL = try c.decodeIfPresent(String.self, forKey: .healthCheckURL)
         healthCheckInterval = try c.decodeIfPresent(Int.self, forKey: .healthCheckInterval)
         healthCheckTimeout = try c.decodeIfPresent(Int.self, forKey: .healthCheckTimeout)
@@ -259,6 +388,17 @@ struct CustomProvider: Codable, Equatable, Identifiable {
         ipVersion = try c.decodeIfPresent(String.self, forKey: .ipVersion)
         additionalPrefix = try c.decodeIfPresent(String.self, forKey: .additionalPrefix)
         additionalSuffix = try c.decodeIfPresent(String.self, forKey: .additionalSuffix)
+        tfo = try c.decodeIfPresent(Bool.self, forKey: .tfo)
+        mptcp = try c.decodeIfPresent(Bool.self, forKey: .mptcp)
+        udpOverTcp = try c.decodeIfPresent(Bool.self, forKey: .udpOverTcp)
+        up = try c.decodeIfPresent(String.self, forKey: .up)
+        down = try c.decodeIfPresent(String.self, forKey: .down)
+        overrideDialerProxy = try c.decodeIfPresent(String.self, forKey: .overrideDialerProxy)
+        nameCertVerify = try c.decodeIfPresent(String.self, forKey: .nameCertVerify)
+        interfaceName = try c.decodeIfPresent(String.self, forKey: .interfaceName)
+        routingMark = try c.decodeIfPresent(Int.self, forKey: .routingMark)
+        overrideExpr = try c.decodeIfPresent([String].self, forKey: .overrideExpr)
+        proxyName = try c.decodeIfPresent([CustomNameRewrite].self, forKey: .proxyName)
         behavior = try c.decodeIfPresent(String.self, forKey: .behavior)
         format = try c.decodeIfPresent(String.self, forKey: .format)
         payload = try c.decodeIfPresent([String].self, forKey: .payload) ?? []
@@ -276,23 +416,46 @@ struct CustomRule: Codable, Equatable, Identifiable {
     var target: String
     var noResolve: Bool
     var src: Bool
+    /// Core-only flags (v0.2.188, G6): `extended-matching`
+    /// (domain types: also match the subdomain suffixes) and
+    /// `requires-resolve` (SCRIPT: resolve the domain before
+    /// running the script). Imported and baked; the structured
+    /// rule forms do not offer them yet (they survive edits via
+    /// struct copy, like the new override fields).
+    var extendedMatching: Bool
+    var requiresResolve: Bool
 
     init(id: String = UUID().uuidString, type: String = "DOMAIN-SUFFIX",
          content: String = "", target: String = "DIRECT",
-         noResolve: Bool = false, src: Bool = false) {
+         noResolve: Bool = false, src: Bool = false,
+         extendedMatching: Bool = false, requiresResolve: Bool = false) {
         self.id = id
         self.type = type
         self.content = content
         self.target = target
         self.noResolve = noResolve
         self.src = src
+        self.extendedMatching = extendedMatching
+        self.requiresResolve = requiresResolve
     }
 
+    /// All 40 rule types the pin core accepts (rule.rs build_cond
+    /// + parse.rs T0/T1), plus FINAL (a legacy editor alias —
+    /// baked as MATCH, see `text`). Before v0.2.188 only 20 were
+    /// listed, so the other 21 could not be imported or picked in
+    /// the editor (G6).
     static let types = [
         "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX",
-        "GEOSITE", "GEOIP", "IP-CIDR", "IP-CIDR6", "IP-ASN",
-        "SRC-IP-CIDR", "SRC-PORT", "DST-PORT", "PROCESS-NAME",
-        "PROCESS-PATH", "IN-TYPE", "RULE-SET", "MATCH", "FINAL",
+        "DOMAIN-WILDCARD", "GEOSITE", "GEOIP", "SRC-GEOIP",
+        "IP-CIDR", "IP-CIDR6", "IP-ASN", "SRC-IP-ASN",
+        "IP-SUFFIX", "SRC-IP-SUFFIX", "SRC-IP-CIDR",
+        "SRC-PORT", "DST-PORT", "IN-PORT", "DSCP",
+        "PROCESS-NAME", "PROCESS-PATH",
+        "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX",
+        "PROCESS-NAME-WILDCARD", "PROCESS-PATH-WILDCARD",
+        "NETWORK", "UID", "IN-TYPE", "IN-USER", "IN-NAME",
+        "AND", "OR", "NOT", "SUB-RULE", "RULE-SET",
+        "MATCH", "FINAL", "REMATCH-NAME", "SCRIPT",
         // Upstream 165154c: URL-REGEX (regex over the request URL)
         // and USER-AGENT (*? glob, case-sensitive, over the
         // User-Agent header). Both are undecided before the request
@@ -301,8 +464,22 @@ struct CustomRule: Codable, Equatable, Identifiable {
         "URL-REGEX", "USER-AGENT",
     ]
 
+    /// Types whose payload is everything between the type and
+    /// the final target (core split_rule: the payload itself
+    /// holds commas). Plain types split on the first two commas
+    /// only (content = middle, target = next, flags = rest).
+    static let commaPayloadTypes: Set<String> = [
+        "AND", "OR", "NOT", "SUB-RULE",
+        "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX",
+    ]
+
     var text: String {
-        if type == "MATCH" || type == "FINAL" { return "\(type),\(target)" }
+        // FINAL has no core branch (build_cond) — a FINAL line
+        // makes the core reject the whole config. Bake it as
+        // MATCH (same "last rule wins" position); the stored
+        // type stays FINAL so the editor still shows what the
+        // author wrote (G8).
+        if type == "MATCH" || type == "FINAL" { return "MATCH,\(target)" }
         var content = self.content
         // A regex or glob may contain commas; the core accepts
         // quoted payloads for these two types (QUOTED_PAYLOAD).
@@ -312,6 +489,8 @@ struct CustomRule: Codable, Equatable, Identifiable {
         var line = "\(type),\(content),\(target)"
         if noResolve { line += ",no-resolve" }
         if src { line += ",src" }
+        if extendedMatching { line += ",extended-matching" }
+        if requiresResolve { line += ",requires-resolve" }
         return line
     }
 }
@@ -701,6 +880,25 @@ struct RuleProviderRef: Codable, Equatable {
     var fileToken: String
 }
 
+/// One named sub-rule list (core `sub-rules:`, v0.2.188, G7):
+/// `SUB-RULE,<cond>,<name>` rules jump into the named list when
+/// their condition matches. Stored as structured CustomRules so
+/// targets follow renames and bake reuses CustomRule.text.
+/// Synthesized Codable: all three properties have init defaults
+/// (plain `var`, not `let`), so files saved before v0.2.188
+/// without this section decode fine.
+struct CustomSubRule: Codable, Equatable, Identifiable {
+    var id: String
+    var name: String
+    var rules: [CustomRule]
+
+    init(id: String = UUID().uuidString, name: String = "", rules: [CustomRule] = []) {
+        self.id = id
+        self.name = name
+        self.rules = rules
+    }
+}
+
 struct CustomSubscription: Codable, Equatable, Identifiable {
     var id: UUID
     var name: String
@@ -709,6 +907,11 @@ struct CustomSubscription: Codable, Equatable, Identifiable {
     var proxyProviders: [CustomProvider]
     var ruleProviders: [CustomProvider]
     var rules: [CustomRule]
+    /// Named sub-rule lists (core `sub-rules:`, v0.2.188, G7):
+    /// `SUB-RULE,<cond>,<name>` rules jump into the named list
+    /// when their condition matches. Stored as structured rules
+    /// so targets follow renames and bake reuses CustomRule.text.
+    var subRules: [CustomSubRule]
     /// Per-profile scoped sections (v0.2.55, FlClash custom.dart
     /// _MoreSectionsView: DnsView.profile / NtpView / SnifferView /
     /// TunView per profile). Nil = unset: the section bakes
@@ -767,6 +970,7 @@ struct CustomSubscription: Codable, Equatable, Identifiable {
     init(id: UUID = UUID(), name: String = "", groups: [CustomGroup] = [],
          dialers: [CustomDialer] = [], proxyProviders: [CustomProvider] = [],
          ruleProviders: [CustomProvider] = [], rules: [CustomRule] = [],
+         subRules: [CustomSubRule] = [],
          dns: CustomDnsSection? = nil, ntp: CustomNtpSection? = nil,
          sniffer: CustomSnifferSection? = nil, tun: CustomTunSection? = nil,
          selectedMap: [String: String] = [:], scriptId: String? = nil,
@@ -780,6 +984,7 @@ struct CustomSubscription: Codable, Equatable, Identifiable {
         self.proxyProviders = proxyProviders
         self.ruleProviders = ruleProviders
         self.rules = rules
+        self.subRules = subRules
         self.dns = dns
         self.ntp = ntp
         self.sniffer = sniffer
@@ -799,7 +1004,7 @@ struct CustomSubscription: Codable, Equatable, Identifiable {
     // with decodeIfPresent and the init's defaults.
     enum CodingKeys: String, CodingKey {
         case id, name, groups, dialers, proxyProviders, ruleProviders,
-             rules, dns, ntp, sniffer, tun, selectedMap, scriptId,
+             rules, subRules, dns, ntp, sniffer, tun, selectedMap, scriptId,
              exitTargets, providerProfileMap, ruleProviderMap
     }
 
@@ -812,6 +1017,7 @@ struct CustomSubscription: Codable, Equatable, Identifiable {
         proxyProviders = try c.decodeIfPresent([CustomProvider].self, forKey: .proxyProviders) ?? []
         ruleProviders = try c.decodeIfPresent([CustomProvider].self, forKey: .ruleProviders) ?? []
         rules = try c.decodeIfPresent([CustomRule].self, forKey: .rules) ?? []
+        subRules = try c.decodeIfPresent([CustomSubRule].self, forKey: .subRules) ?? []
         dns = try c.decodeIfPresent(CustomDnsSection.self, forKey: .dns)
         ntp = try c.decodeIfPresent(CustomNtpSection.self, forKey: .ntp)
         sniffer = try c.decodeIfPresent(CustomSnifferSection.self, forKey: .sniffer)
@@ -951,6 +1157,11 @@ final class CustomSubscriptionStore: ObservableObject {
     static let ruleProvidersEnd = "# concord-ios 自定义规则提供方 结束"
     static let rulesBegin = "# concord-ios 自定义规则 开始"
     static let rulesEnd = "# concord-ios 自定义规则 结束"
+    /// Sub-rule markers (v0.2.188, G7): the `sub-rules:` block
+    /// holds the named sub-rule lists (one mapping per name,
+    /// each a list of rule strings).
+    static let subRulesBegin = "# concord-ios 自定义子规则 开始"
+    static let subRulesEnd = "# concord-ios 自定义子规则 结束"
     /// Scoped-section markers (v0.2.55). The block between them
     /// holds the baked section PLUS the profile's own section
     /// preserved as `#~ `-prefixed lines (see bakeScopedSection).
@@ -1001,6 +1212,10 @@ final class CustomSubscriptionStore: ObservableObject {
             result, key: "rules:", begin: rulesBegin, end: rulesEnd,
             lines: sub.rules.map { "  - \(CustomProxy.quote($0.text))" }
         )
+        result = bakeSection(
+            result, key: "sub-rules:", begin: subRulesBegin, end: subRulesEnd,
+            lines: sub.subRules.flatMap { subRuleYAML($0) }
+        )
         result = bakeDialers(sub.dialers, into: result)
         result = bakeScopedSection(
             result, key: "dns:", begin: dnsBegin, end: dnsEnd,
@@ -1035,6 +1250,7 @@ final class CustomSubscriptionStore: ObservableObject {
             ("proxy-providers:", proxyProvidersBegin, proxyProvidersEnd),
             ("rule-providers:", ruleProvidersBegin, ruleProvidersEnd),
             ("rules:", rulesBegin, rulesEnd),
+            ("sub-rules:", subRulesBegin, subRulesEnd),
         ] {
             let oldLines = oldText.components(separatedBy: "\n")
             guard let beginIndex = oldLines.firstIndex(of: begin),
@@ -1524,13 +1740,29 @@ final class CustomSubscriptionStore: ObservableObject {
             lines.append("    use:")
             lines.append(contentsOf: group.useProviders.map { "      - \(CustomProxy.quote($0))" })
         }
+        // use-position: (v0.2.188, G2) a mapping provider ->
+        // index among the group's own `proxies` (upstream
+        // effectiveUsePosition: only providers that are also in
+        // `use:` count, positions clamped >= 0 — the core reads
+        // the map as-is, so bake it verbatim).
+        if let usePosition = group.usePosition, !usePosition.isEmpty {
+            lines.append("    use-position:")
+            for (provider, position) in usePosition.sorted(by: { $0.key < $1.key }) {
+                lines.append("      \(CustomProxy.quote(provider)): \(position)")
+            }
+        }
         if !group.url.isEmpty { lines.append("    url: \(CustomProxy.quote(group.url))") }
         if group.interval > 0 { lines.append("    interval: \(group.interval)") }
         if group.timeout > 0 { lines.append("    timeout: \(group.timeout)") }
         if group.tolerance > 0 { lines.append("    tolerance: \(group.tolerance)") }
         if let policyPriority = group.policyPriority, !policyPriority.isEmpty { lines.append("    policy-priority: \(CustomProxy.quote(policyPriority))") }
         if group.type == "load-balance" && !group.strategy.isEmpty { lines.append("    strategy: \(group.strategy)") }
-        if group.lazy { lines.append("    lazy: true") }
+        // Tri-state lazy (v0.2.188, G12): nil = unset (bake
+        // nothing — the core defaults to lazy), otherwise the
+        // stored value, INCLUDING false (test immediately).
+        // Baking `lazy: false` when the user asked for it is the
+        // whole point; the old code only ever wrote `lazy: true`.
+        if let lazy = group.lazy { lines.append("    lazy: \(lazy)") }
         if group.hidden { lines.append("    hidden: true") }
         if group.disableUDP { lines.append("    disable-udp: true") }
         if !group.icon.isEmpty { lines.append("    icon: \(CustomProxy.quote(group.icon))") }
@@ -1541,6 +1773,19 @@ final class CustomSubscriptionStore: ObservableObject {
         if let hashKey = group.hashKey, !hashKey.isEmpty { lines.append("    hash-key: \(CustomProxy.quote(hashKey))") }
         if !group.filter.isEmpty { lines.append("    filter: \(CustomProxy.quote(group.filter))") }
         if !group.excludeFilter.isEmpty { lines.append("    exclude-filter: \(CustomProxy.quote(group.excludeFilter))") }
+        // (v0.2.188, G2) exclude-type / include-all-*.
+        if !group.excludeType.isEmpty { lines.append("    exclude-type: \(CustomProxy.quote(group.excludeType))") }
+        if group.includeAllProxies { lines.append("    include-all-proxies: true") }
+        if group.includeAllProviders { lines.append("    include-all-providers: true") }
+        return lines
+    }
+
+    /// One named sub-rule list (v0.2.188, G7): the name as a
+    /// mapping key, then the rules as a list of rule strings
+    /// (CustomRule.text — FINAL already rewritten to MATCH there).
+    private static func subRuleYAML(_ subRule: CustomSubRule) -> [String] {
+        var lines = ["  \(CustomProxy.quote(subRule.name)):"]
+        lines.append(contentsOf: subRule.rules.map { "    - \(CustomProxy.quote($0.text))" })
         return lines
     }
 
@@ -1894,6 +2139,17 @@ final class CustomSubscriptionStore: ObservableObject {
             for index in copy.groups.indices {
                 copy.groups[index].useProviders = copy.groups[index].useProviders.map { $0 == oldName ? newName : $0 }
                 copy.groups[index].members = copy.groups[index].members.map { $0 == oldName ? newName : $0 }
+                // use-position keys are provider names too
+                // (v0.2.188, G2): follow the rename, unless the
+                // new name already has a position (then leave
+                // the old key — upstream filters it out since
+                // the provider is no longer in `use:`).
+                if var usePosition = copy.groups[index].usePosition,
+                   usePosition[newName] == nil,
+                   let position = usePosition.removeValue(forKey: oldName) {
+                    usePosition[newName] = position
+                    copy.groups[index].usePosition = usePosition
+                }
             }
             for index in copy.dialers.indices {
                 if copy.dialers[index].proxy == oldName { copy.dialers[index].proxy = newName }
@@ -2448,7 +2704,7 @@ final class CustomSubscriptionStore: ObservableObject {
                 // reads `interval` before the source match
                 // (provider.rs parse_rule_provider), so an inline
                 // provider with interval > 0 needs the line too.
-                // (health-check / proxy-override / filter are
+                // (health-check / override / filter are
                 // ignored by the core's rule parse — finish()
                 // only errors on missing fields — so emitting
                 // them here is harmless and matches the old bake.)
@@ -2460,6 +2716,10 @@ final class CustomSubscriptionStore: ObservableObject {
                 } else if provider.kind == "http", !provider.url.isEmpty {
                     lines.append("    type: http")
                     lines.append("    url: \(CustomProxy.quote(provider.url))")
+                    // Fetch proxy (v0.2.188, G4): the core's
+                    // HttpSource.proxy — the upstream proxy the
+                    // provider file is fetched through.
+                    if !provider.proxy.isEmpty { lines.append("    proxy: \(CustomProxy.quote(provider.proxy))") }
                 } else if provider.kind == "file", !provider.path.isEmpty {
                     lines.append("    type: file")
                     lines.append("    path: \(CustomProxy.quote(provider.path))")
@@ -2487,6 +2747,9 @@ final class CustomSubscriptionStore: ObservableObject {
         } else if provider.kind == "http", !provider.url.isEmpty {
             lines.append("    type: http")
             lines.append("    url: \(CustomProxy.quote(provider.url))")
+            // Fetch proxy (v0.2.188, G4) — see the rule-provider
+            // branch above.
+            if !provider.proxy.isEmpty { lines.append("    proxy: \(CustomProxy.quote(provider.proxy))") }
             // v0.2.157 (VPN-on age decrypt): when the mapped
             // profile's stored file is age-encrypted, confine
             // refuses it and this http fallback downloads the
@@ -2549,17 +2812,60 @@ final class CustomSubscriptionStore: ObservableObject {
             if let expected = provider.expectedStatus, !expected.isEmpty { parts.append("expected-status: \(CustomProxy.quote(expected))") }
             lines.append("    health-check: {\(parts.joined(separator: ", "))}")
         }
+        // Override (v0.2.188, G3/G5): the key is `override`
+        // (upstream + core OverrideDef). The old bake key
+        // `proxy-override` was never read by the core, so every
+        // override the user set was silently ignored at apply
+        // time. Fields bake in OverrideDef order; only set
+        // fields are emitted.
         if provider.udp != nil || provider.skipCertVerify != nil || provider.ipVersion != nil
-            || provider.additionalPrefix != nil || provider.additionalSuffix != nil {
-            lines.append("    proxy-override:")
+            || provider.additionalPrefix != nil || provider.additionalSuffix != nil
+            || provider.tfo != nil || provider.mptcp != nil || provider.udpOverTcp != nil
+            || provider.up != nil || provider.down != nil || provider.overrideDialerProxy != nil
+            || provider.nameCertVerify != nil || provider.interfaceName != nil
+            || provider.routingMark != nil || provider.overrideExpr != nil || provider.proxyName != nil {
+            lines.append("    override:")
+            if let tfo = provider.tfo { lines.append("      tfo: \(tfo)") }
+            if let mptcp = provider.mptcp { lines.append("      mptcp: \(mptcp)") }
             if let udp = provider.udp { lines.append("      udp: \(udp)") }
+            if let udpOverTcp = provider.udpOverTcp { lines.append("      udp-over-tcp: \(udpOverTcp)") }
+            if let up = provider.up, !up.isEmpty { lines.append("      up: \(CustomProxy.quote(up))") }
+            if let down = provider.down, !down.isEmpty { lines.append("      down: \(CustomProxy.quote(down))") }
+            if let dialerProxy = provider.overrideDialerProxy, !dialerProxy.isEmpty { lines.append("      dialer-proxy: \(CustomProxy.quote(dialerProxy))") }
             if let skip = provider.skipCertVerify { lines.append("      skip-cert-verify: \(skip)") }
+            if let nameCertVerify = provider.nameCertVerify, !nameCertVerify.isEmpty { lines.append("      name-cert-verify: \(CustomProxy.quote(nameCertVerify))") }
+            if let interfaceName = provider.interfaceName, !interfaceName.isEmpty { lines.append("      interface-name: \(CustomProxy.quote(interfaceName))") }
+            if let routingMark = provider.routingMark { lines.append("      routing-mark: \(routingMark)") }
             if let version = provider.ipVersion, !version.isEmpty { lines.append("      ip-version: \(CustomProxy.quote(version))") }
             if let prefix = provider.additionalPrefix, !prefix.isEmpty { lines.append("      additional-prefix: \(CustomProxy.quote(prefix))") }
             if let suffix = provider.additionalSuffix, !suffix.isEmpty { lines.append("      additional-suffix: \(CustomProxy.quote(suffix))") }
+            // override-expr: a list of expressions. NOTE: when
+            // present the core empties the provider with a
+            // warning (profile.rs) — baked verbatim, never
+            // silently dropped, so the user can see the effect.
+            if let expr = provider.overrideExpr, !expr.isEmpty {
+                lines.append("      override-expr:")
+                lines.append(contentsOf: expr.map { "        - \(CustomProxy.quote($0))" })
+            }
+            if let proxyName = provider.proxyName, !proxyName.isEmpty {
+                lines.append("      proxy-name:")
+                for rewrite in proxyName {
+                    lines.append("        - pattern: \(CustomProxy.quote(rewrite.pattern))")
+                    lines.append("          target: \(CustomProxy.quote(rewrite.target))")
+                }
+            }
         }
         if !provider.filter.isEmpty { lines.append("    filter: \(CustomProxy.quote(provider.filter))") }
         if !provider.excludeFilter.isEmpty { lines.append("    exclude-filter: \(CustomProxy.quote(provider.excludeFilter))") }
+        // exclude-type / dialer-proxy (v0.2.188, G4): proxy
+        // providers only — the core's RuleProviderDef has no
+        // such keys, so baking them for a rule provider would
+        // be dead config (stored, not baked; the importer
+        // notes it).
+        if !isRuleProvider {
+            if !provider.excludeType.isEmpty { lines.append("    exclude-type: \(CustomProxy.quote(provider.excludeType))") }
+            if !provider.dialerProxy.isEmpty { lines.append("    dialer-proxy: \(CustomProxy.quote(provider.dialerProxy))") }
+        }
         return lines
     }
 

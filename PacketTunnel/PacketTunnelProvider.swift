@@ -2603,7 +2603,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if let added = readSharedJSONArray(name: addedRulesFileName) {
             rules.append(contentsOf: added)
         }
+        // FINAL has no core branch (build_cond) — a FINAL line
+        // makes the core reject the whole config. Rewrite it to
+        // MATCH (same "last rule wins" position); the stored
+        // strings keep FINAL so the editor still shows what the
+        // author wrote (v0.2.188, G8). ExtendConfigStore has a
+        // copy of this helper (separate target).
+        rules = rules.map { Self.rewriteFinalRule($0) }
         return rules.isEmpty ? nil : rules
+    }
+
+    /// Rewrite a stored rule line's leading FINAL to MATCH (see
+    /// overlayRules above).
+    private static func rewriteFinalRule(_ line: String) -> String {
+        guard let comma = line.firstIndex(of: ",") else { return line }
+        let head = line[..<comma].trimmingCharacters(in: .whitespaces)
+        guard head.uppercased() == "FINAL" else { return line }
+        return "MATCH" + line[comma...]
     }
 
     // MARK: - Module network + rule providers (module-mitm.json)

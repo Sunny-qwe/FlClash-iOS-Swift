@@ -122,34 +122,46 @@ final class AddedRulesStore: ObservableObject {
     /// the actual matching — the app only recognizes, validates and
     /// offers them. Their payloads may be quoted (the core's
     /// QUOTED_PAYLOAD), because a regex or glob may contain commas.
-    static let knownTypes: Set<String> = [
-        "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX",
-        "GEOSITE", "GEOIP", "IP-CIDR", "IP-CIDR6", "IP-ASN",
-        "SRC-IP-CIDR", "SRC-PORT", "DST-PORT", "PROCESS-NAME",
-        "PROCESS-PATH", "IN-TYPE", "AND", "OR", "NOT", "MATCH",
-        "FINAL", "RULE-SET", "URL-REGEX", "USER-AGENT",
-    ]
+    /// (v0.2.188, G6/G21): the set is CustomRule.types — all 40
+    /// core types plus FINAL — so validation and the structured
+    /// form accept exactly what the core accepts.
+    static let knownTypes: Set<String> = Set(CustomRule.types)
+
+    /// Flags a rule line may carry after its target (core
+    /// split_rule params): no-resolve / src, plus
+    /// extended-matching (domain types) and requires-resolve
+    /// (SCRIPT). The core ignores any other param; the form
+    /// drops it on save, so validation rejects unknown flags
+    /// rather than silently losing them.
+    static let knownFlags: Set<String> = ["no-resolve", "src", "extended-matching", "requires-resolve"]
 
     /// Returns an error message when the rule text is malformed, or
     /// nil when it parses.
     static func validationError(for text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return "规则不能为空" }
-        var parts = trimmed.split(separator: ",", omittingEmptySubsequences: false)
+        let parts = trimmed.split(separator: ",", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-        if parts.last == "no-resolve" { parts.removeLast() }
         guard parts.count >= 2 else { return "规则格式应为 类型,值,策略，例如 DOMAIN-SUFFIX,example.com,PROXY" }
-        guard knownTypes.contains(parts[0].uppercased()) else {
+        let type = parts[0].uppercased()
+        guard knownTypes.contains(type) else {
             return "未知规则类型 \(parts[0])"
         }
-        let type = parts[0].uppercased()
+        if type == "MATCH" || type == "FINAL" {
+            // The core takes items[1] as the target and ignores
+            // the rest — extras are not an error here either.
+            guard !parts[1].isEmpty else { return "MATCH / FINAL 只有策略一个参数" }
+            return nil
+        }
         if type == "URL-REGEX" || type == "USER-AGENT" {
             // The payload may be quoted and may contain commas, so
             // re-split quote-aware (the core's QUOTED_PAYLOAD).
-            var qparts = quotedParts(trimmed)
-            if qparts.last == "no-resolve" { qparts.removeLast() }
-            guard qparts.count == 3, !qparts[1].isEmpty, !qparts[2].isEmpty else {
+            let qparts = quotedParts(trimmed)
+            guard qparts.count >= 3, !qparts[1].isEmpty, !qparts[2].isEmpty else {
                 return "规则格式应为 类型,值,策略，例如 URL-REGEX,^https://example\\.com/,PROXY"
+            }
+            for flag in qparts.dropFirst(3) where !knownFlags.contains(flag) {
+                return "无法识别的标志 \(flag)"
             }
             if type == "URL-REGEX" {
                 let pattern = qparts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\""))
@@ -157,12 +169,29 @@ final class AddedRulesStore: ObservableObject {
             }
             return nil
         }
-        if parts[0].uppercased() == "MATCH" || parts[0].uppercased() == "FINAL" {
-            guard parts.count == 2 else { return "MATCH / FINAL 只有策略一个参数" }
+        if CustomRule.commaPayloadTypes.contains(type) {
+            // AND / OR / NOT / SUB-RULE / DOMAIN-REGEX /
+            // PROCESS-NAME-REGEX / PROCESS-PATH-REGEX (v0.2.188,
+            // G21): the payload is everything between the type
+            // and the final target (core split_rule) — the old
+            // code required exactly 3 comma parts (and stripped
+            // only one trailing no-resolve), so the preset AND
+            // rules could never be saved. These types carry no
+            // flags: a trailing flag would be taken as the
+            // target by the core and fail the whole config.
+            if let last = parts.last, knownFlags.contains(last) {
+                return "逻辑规则（\(type)）不能带标志「\(last)」，最后一项是策略"
+            }
+            guard parts.count >= 3, !parts[parts.count - 1].isEmpty else {
+                return "规则格式应为 类型,负载,策略，例如 AND,((NETWORK,UDP),(DST-PORT,443)),REJECT-DROP"
+            }
             return nil
         }
-        guard parts.count == 3, !parts[1].isEmpty, !parts[2].isEmpty else {
+        guard parts.count >= 3, !parts[1].isEmpty, !parts[2].isEmpty else {
             return "规则格式应为 类型,值,策略，例如 DOMAIN-SUFFIX,example.com,PROXY"
+        }
+        for flag in parts.dropFirst(3) where !knownFlags.contains(flag) {
+            return "无法识别的标志 \(flag)"
         }
         return nil
     }

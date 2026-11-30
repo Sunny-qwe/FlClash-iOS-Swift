@@ -19,7 +19,10 @@ import Foundation
 //   * dns / ntp / sniffer / tun 四个顶层区映射到自定义订阅已有的
 //     per-profile 区（CustomDnsSection 等，上游 _importOverrides）；
 //     区内无法表示的键记入 notes；
-//   * 分组/提供方对象里的未知字段是硬错误（列出字段名）；
+//   * 分组/提供方对象里的未知字段记入 notes（上游 fromJson
+//     忽略未知键；核心 Fields::finish() 只对缺失必填字段报错，
+//     未知键从不是错误——v0.2.188 之前这里是硬错误，见 G2/G4）；
+//   * sub-rules 顶层区映射到 CustomSubRule（v0.2.188，G7）；
 //   * rule-providers 的 behavior / format / payload 现在存入模型
 //     （v0.2.148：CustomProvider.behavior / .format / .payload；
 //     behavior 接受 domain / ipcidr / classical，format 接受
@@ -31,8 +34,11 @@ import Foundation
 //   * mixed-port、mode 等其余顶层配置键与自定义订阅无关，不进模型，
 //     但会列入结果的 ignoredTopLevelKeys，由导入界面向用户展示——
 //     不是静默丢弃；
-//   * 规则按逗号切分（引号内的逗号保留），未知类型、缺少目标、无法识别
-//     的标志一律报错。
+//   * 规则按核心 split_rule 切分（引号内的逗号保留；AND / OR /
+//     NOT / SUB-RULE / DOMAIN-REGEX / PROCESS-*-REGEX 的负载是
+//     中间所有项接回，最后一项是目标；MATCH 只取第 2 项），未知
+//     类型、缺少目标仍报错，未知标志记入 notes（核心忽略未知
+//     参数）；FINAL 回写成 MATCH（核心没有 FINAL 分支）。
 
 struct CustomSubscriptionImportError: LocalizedError {
     let message: String
@@ -285,7 +291,7 @@ enum CustomSubscriptionImporter {
             }
         }
         let knownKeys: Set<String> = ["proxy-groups", "proxy-providers", "rule-providers", "rules",
-                                      "proxies", "dns", "ntp", "sniffer", "tun"]
+                                      "proxies", "sub-rules", "dns", "ntp", "sniffer", "tun"]
         let ignored = top.keys.filter { !knownKeys.contains($0) }.sorted()
 
         // Group renames (upstream freeName for groups): a group
@@ -401,12 +407,64 @@ enum CustomSubscriptionImporter {
                 guard case .string(let text) = item else {
                     throw CustomSubscriptionImportError(message: "规则 #\(idx + 1) 必须是字符串")
                 }
-                var rule = try mapRule(text, index: idx)
-                // A rule target naming an imported node or a group
-                // follows its rename (the resolver tells the two
-                // apart; reserved actions pass through untouched).
-                rule.target = resolveReference(rule.target)
+                let (parsedRule, ruleNotes) = try mapRule(text, index: idx)
+                var rule = parsedRule
+                notes.append(contentsOf: ruleNotes)
+                // A SUB-RULE target names a sub-rule (core:
+                // "sub-rule [X] not found" when it does not
+                // exist) — never a proxy or a group, so the
+                // reference resolver must not touch it (a
+                // sub-rule sharing a group/node name would be
+                // wrongly renamed). Other targets follow renames
+                // as usual.
+                if rule.type != "SUB-RULE" {
+                    rule.target = resolveReference(rule.target)
+                }
                 rules.append(rule)
+            }
+        }
+        // Sub-rule lists (v0.2.188, G7): `sub-rules:` maps a name
+        // to a list of rule lines. The inner lines parse with the
+        // same mapRule (comma-payload types included); a SUB-RULE
+        // inside a sub-rule names another sub-rule, so its target
+        // stays verbatim too.
+        var subRules: [CustomSubRule] = []
+        if let rawSubRules = top["sub-rules"] {
+            guard case .object(let dict) = rawSubRules else {
+                throw CustomSubscriptionImportError(message: "sub-rules 必须是映射")
+            }
+            for name in dict.keys.sorted() {
+                guard case .array(let items) = dict[name] else {
+                    throw CustomSubscriptionImportError(message: "子规则「\(name)」必须是规则列表")
+                }
+                var subRuleRules: [CustomRule] = []
+                for (idx, item) in items.enumerated() {
+                    guard case .string(let line) = item else {
+                        throw CustomSubscriptionImportError(message: "子规则「\(name)」的第 \(idx + 1) 条必须是字符串")
+                    }
+                    let (parsedRule, ruleNotes) = try mapRule(line, index: idx)
+                    var rule = parsedRule
+                    notes.append(contentsOf: ruleNotes)
+                    if rule.type != "SUB-RULE" {
+                        rule.target = resolveReference(rule.target)
+                    }
+                    subRuleRules.append(rule)
+                }
+                subRules.append(CustomSubRule(name: name, rules: subRuleRules))
+            }
+        }
+        // A SUB-RULE target names a sub-rule in this file — the
+        // core rejects the whole config ("sub-rule [X] not
+        // found") when it does not exist. Warn in notes instead
+        // of failing the import: the user may add the sub-rule
+        // in the editor before applying.
+        let subRuleNames = Set(subRules.map { $0.name })
+        for rule in rules where rule.type == "SUB-RULE" && !subRuleNames.contains(rule.target) {
+            notes.append("规则「SUB-RULE,…,\(rule.target)」引用的子规则「\(rule.target)」不在文件中，核心会拒绝整个配置")
+        }
+        for subRule in subRules {
+            for rule in subRule.rules where rule.type == "SUB-RULE" && !subRuleNames.contains(rule.target) {
+                notes.append("子规则「\(subRule.name)」里的规则「SUB-RULE,…,\(rule.target)」引用的子规则「\(rule.target)」不在文件中，核心会拒绝整个配置")
             }
         }
         // Per-profile scoped sections (upstream _importOverrides):
@@ -458,12 +516,13 @@ enum CustomSubscriptionImporter {
             }
         }
         if groups.isEmpty && proxyProviders.isEmpty && ruleProviders.isEmpty && rules.isEmpty
-            && dialers.isEmpty && dns == nil && ntp == nil && sniffer == nil && tun == nil {
+            && subRules.isEmpty && dialers.isEmpty && dns == nil && ntp == nil && sniffer == nil && tun == nil {
             throw CustomSubscriptionImportError(message: "文件中没有找到分组、提供方、规则、拨号器或配置区，无法导入为空订阅")
         }
         let subscription = CustomSubscription(
             name: name, groups: groups, dialers: dialers,
             proxyProviders: proxyProviders, ruleProviders: ruleProviders, rules: rules,
+            subRules: subRules,
             dns: dns, ntp: ntp, sniffer: sniffer, tun: tun)
         return CustomSubscriptionImportResult(
             subscription: subscription, ignoredTopLevelKeys: ignored, notes: notes,
@@ -475,9 +534,11 @@ enum CustomSubscriptionImporter {
     // MARK: - 分组
 
     private static let groupKeys: Set<String> = [
-        "name", "type", "proxies", "use", "url", "interval", "timeout",
+        "name", "type", "proxies", "use", "use-position", "url", "interval", "timeout",
         "tolerance", "lazy", "hidden", "disable-udp", "filter",
-        "exclude-filter", "strategy", "icon", "max-failed-times",
+        "exclude-filter", "exclude-type",
+        "include-all-proxies", "include-all-providers", "include-all",
+        "strategy", "icon", "max-failed-times",
         "expected-status", "empty-fallback", "default-selected", "hash-key",
         // Smart groups (v0.2.60, upstream c4bc31d): policy-priority
         // is stored; the model keys are core-warn-only (the core
@@ -533,9 +594,15 @@ enum CustomSubscriptionImporter {
         guard case .object(let dict) = value else {
             throw CustomSubscriptionImportError(message: "分组 #\(index + 1) 必须是映射")
         }
+        // Unknown keys are notes, not errors (v0.2.188, G2):
+        // upstream fromJson and the core both ignore unknown
+        // keys — the old hard error rejected whole files for a
+        // key the core would have silently dropped. The note
+        // names them so nothing vanishes without a trace.
+        var notes: [String] = []
         let unknown = dict.keys.filter { !groupKeys.contains($0) }.sorted()
-        guard unknown.isEmpty else {
-            throw CustomSubscriptionImportError(message: "分组 #\(index + 1) 含有无法识别的字段：\(unknown.joined(separator: "、"))")
+        if !unknown.isEmpty {
+            notes.append("分组 #\(index + 1) 有 \(unknown.count) 个未知字段未导入：\(unknown.joined(separator: "、"))")
         }
         let name = try stringField(dict, key: "name", context: "分组 #\(index + 1) 的 name")
         guard !name.isEmpty else {
@@ -543,8 +610,14 @@ enum CustomSubscriptionImporter {
         }
         let type = try stringField(dict, key: "type", context: "分组「\(name)」的 type", default: "select")
         guard CustomGroup.types.contains(type) else {
-            throw CustomSubscriptionImportError(message: "分组「\(name)」的类型「\(type)」不受支持")
+            throw CustomSubscriptionImportError(message: "分组「\(name)」的类型「\(type)」不受支持（核心只认 select / url-test / fallback / load-balance / smart；relay 已被核心移除，direct / reject 不是分组类型）")
         }
+        // Tri-state lazy (v0.2.188, G12): nil = unset (bake
+        // nothing — the core defaults to lazy), otherwise the
+        // stored value. `lazyExplicit` marks that the file
+        // actually wrote it, so a stored false is not confused
+        // with the pre-188 untouched default.
+        let lazyValue = try optionalBoolField(dict, key: "lazy", context: "分组「\(name)」的 lazy")
         var group = CustomGroup(
             // The group's own name follows its rename too (a group
             // colliding with a stored proxy / node final was
@@ -558,15 +631,22 @@ enum CustomSubscriptionImporter {
             // resolver tells a group reference from a node one.
             members: try stringListField(dict, key: "proxies", context: "分组「\(name)」的 proxies").map(resolve),
             useProviders: try stringListField(dict, key: "use", context: "分组「\(name)」的 use"),
+            usePosition: try optionalUsePositionField(dict, key: "use-position", context: "分组「\(name)」的 use-position"),
             url: try stringField(dict, key: "url", context: "分组「\(name)」的 url"),
             interval: try intField(dict, key: "interval", context: "分组「\(name)」的 interval"),
             timeout: try intField(dict, key: "timeout", context: "分组「\(name)」的 timeout"),
             tolerance: try intField(dict, key: "tolerance", context: "分组「\(name)」的 tolerance"),
-            lazy: try boolField(dict, key: "lazy", context: "分组「\(name)」的 lazy"),
+            lazy: lazyValue, lazyExplicit: lazyValue != nil,
             hidden: try boolField(dict, key: "hidden", context: "分组「\(name)」的 hidden"),
             disableUDP: try boolField(dict, key: "disable-udp", context: "分组「\(name)」的 disable-udp"),
             filter: try stringField(dict, key: "filter", context: "分组「\(name)」的 filter"),
             excludeFilter: try stringField(dict, key: "exclude-filter", context: "分组「\(name)」的 exclude-filter"),
+            excludeType: try stringField(dict, key: "exclude-type", context: "分组「\(name)」的 exclude-type"),
+            // include-all folds into both (core group.rs: the
+            // legacy key sets include-all-proxies AND
+            // include-all-providers).
+            includeAllProxies: try includeAllField(dict, key: "include-all-proxies", legacyKey: "include-all", context: "分组「\(name)」的 include-all"),
+            includeAllProviders: try includeAllField(dict, key: "include-all-providers", legacyKey: "include-all", context: "分组「\(name)」的 include-all"),
             strategy: try stringField(dict, key: "strategy", context: "分组「\(name)」的 strategy"),
             icon: try stringField(dict, key: "icon", context: "分组「\(name)」的 icon"))
         if let maxFailed = try optionalIntField(dict, key: "max-failed-times", context: "分组「\(name)」的 max-failed-times") {
@@ -584,13 +664,29 @@ enum CustomSubscriptionImporter {
         if let hashKey = try optionalStringField(dict, key: "hash-key", context: "分组「\(name)」的 hash-key") {
             group.hashKey = hashKey
         }
+        // Strategy / hash-key validation (v0.2.188, G10): the
+        // core reads them ONLY for load-balance groups
+        // (group.rs:255-279) and rejects the WHOLE config on a
+        // bad value — fail the import here with the reason
+        // instead of baking a broken config. Other group types
+        // keep the values stored (the core logs and drops them).
+        if type == "load-balance" {
+            if !group.strategy.isEmpty && !["consistent-hashing", "round-robin", "sticky-sessions"].contains(group.strategy) {
+                throw CustomSubscriptionImportError(message: "分组「\(name)」的 strategy「\(group.strategy)」不受支持（只认 consistent-hashing / round-robin / sticky-sessions），否则核心会拒绝整个配置")
+            }
+            if let hashKey = group.hashKey, hashKey != "in-user" {
+                throw CustomSubscriptionImportError(message: "分组「\(name)」的 hash-key「\(hashKey)」不受支持（只认 in-user），否则核心会拒绝整个配置")
+            }
+            if group.strategy == "round-robin" && group.hashKey != nil {
+                throw CustomSubscriptionImportError(message: "分组「\(name)」的 strategy=round-robin 不能带 hash-key（round-robin 不做哈希），否则核心会拒绝整个配置")
+            }
+        }
         if let policyPriority = try optionalStringField(dict, key: "policy-priority", context: "分组「\(name)」的 policy-priority") {
             group.policyPriority = policyPriority
         }
         // Smart model keys (upstream read_smart / ignore_switch):
         // noted only when they ask for something (`false` stays
         // silent, like the core); never stored, never an error.
-        var notes: [String] = []
         let ignoredModelKeys = ["uselightgbm", "collectdata", "sample-rate", "prefer-asn"].filter { key in
             guard let value = dict[key] else { return false }
             return value != .bool(false) && asksForSomething(value)
@@ -605,7 +701,18 @@ enum CustomSubscriptionImporter {
 
     private static let providerKeys: Set<String> = [
         "type", "behavior", "url", "path", "interval", "health-check",
-        "proxy-override", "filter", "exclude-filter",
+        // The override key is `override` (upstream + core); the
+        // old bake key `proxy-override` is still accepted on
+        // import so files our own pre-188 bake produced keep
+        // working (v0.2.188, G3/G11) — bake writes only
+        // `override`. Both keys at once is an error.
+        "override", "proxy-override", "filter", "exclude-filter",
+        "exclude-type", "dialer-proxy", "proxy",
+        // Accepted and noted, not stored (v0.2.188, G4): the
+        // core reads `header` (http source) and `size-limit`
+        // (http source) and `path-in-bundle` (rule providers),
+        // but the model has no place for them yet.
+        "header", "size-limit", "path-in-bundle",
     ]
 
     private static func mapProvider(name: String, value: JSONValue, isRuleProvider: Bool) throws -> (CustomProvider, [String], String?) {
@@ -624,14 +731,22 @@ enum CustomSubscriptionImporter {
         var allowedKeys = providerKeys
         if isRuleProvider {
             allowedKeys.formUnion(["format", "payload"])
+            // path-in-bundle is a rule-provider-only key
+            // (core RuleProviderDef.path_in_bundle, "never
+            // read" — stored nowhere, noted only).
         } else {
             allowedKeys.formUnion(["age-secret-key", "payload"])
+            allowedKeys.subtract(["path-in-bundle"])
         }
-        let unknown = dict.keys.filter { !allowedKeys.contains($0) }.sorted()
-        guard unknown.isEmpty else {
-            throw CustomSubscriptionImportError(message: "提供方「\(name)」含有无法识别的字段：\(unknown.joined(separator: "、"))")
-        }
+        // Unknown keys are notes, not errors (v0.2.188, G4):
+        // upstream fromJson and the core both ignore unknown
+        // keys — the old hard error rejected whole files for a
+        // key the core would have silently dropped.
         var notes: [String] = []
+        let unknown = dict.keys.filter { !allowedKeys.contains($0) }.sorted()
+        if !unknown.isEmpty {
+            notes.append("提供方「\(name)」有 \(unknown.count) 个未知字段未导入：\(unknown.joined(separator: "、"))")
+        }
         // age-secret-key (v0.2.148): proxy providers only. The
         // third return value carries it to the pending list, so
         // the created URL Profile stores it (findOrCreateProvider-
@@ -740,26 +855,62 @@ enum CustomSubscriptionImporter {
             healthCheck: false,
             filter: try stringField(dict, key: "filter", context: "提供方「\(name)」的 filter"),
             excludeFilter: try stringField(dict, key: "exclude-filter", context: "提供方「\(name)」的 exclude-filter"),
+            excludeType: try stringField(dict, key: "exclude-type", context: "提供方「\(name)」的 exclude-type"),
+            dialerProxy: try stringField(dict, key: "dialer-proxy", context: "提供方「\(name)」的 dialer-proxy"),
+            proxy: try stringField(dict, key: "proxy", context: "提供方「\(name)」的 proxy"),
             behavior: behavior, format: format, payload: payload)
-        if let healthCheck = dict["health-check"] {
-            try parseHealthCheck(healthCheck, provider: &provider, name: name)
+        // Accepted but not stored (v0.2.188, G4): the core reads
+        // these keys, but the model has no place for them yet —
+        // noted so the user knows the fetch is not reproduced
+        // exactly (a follow-up, not silent loss).
+        if dict["header"] != nil {
+            notes.append("提供方「\(name)」的 header 未保存（请求头未导入）")
         }
-        if let override = dict["proxy-override"] {
-            try parseProxyOverride(override, provider: &provider, name: name)
+        if dict["size-limit"] != nil {
+            notes.append("提供方「\(name)」的 size-limit 未保存（大小限制未导入）")
+        }
+        if isRuleProvider, dict["path-in-bundle"] != nil {
+            notes.append("提供方「\(name)」的 path-in-bundle 未保存（核心也不读取该字段）")
+        }
+        // Rule providers do not read exclude-type / dialer-proxy
+        // (core RuleProviderDef has no such keys) — stored, but
+        // not baked (see providerYAML); note it so the user is
+        // not surprised when the override has no effect.
+        if isRuleProvider, !provider.excludeType.isEmpty || !provider.dialerProxy.isEmpty {
+            notes.append("提供方「\(name)」是规则提供方，exclude-type / dialer-proxy 不会被核心读取（已保存，导入后编辑页可见）")
+        }
+        if let healthCheck = dict["health-check"] {
+            try parseHealthCheck(healthCheck, provider: &provider, name: name, notes: &notes)
+        }
+        // The override key is `override` (upstream + core); the
+        // old bake key `proxy-override` is accepted for files our
+        // own pre-188 bake produced. Both keys at once is an
+        // error — the two maps would disagree and silently
+        // merging them hides the author's intent.
+        let overrideValue = dict["override"]
+        let legacyOverrideValue = dict["proxy-override"]
+        if overrideValue != nil && legacyOverrideValue != nil {
+            throw CustomSubscriptionImportError(message: "提供方「\(name)」同时有 override 和 proxy-override，请只保留一个")
+        }
+        if let override = overrideValue ?? legacyOverrideValue {
+            try parseProxyOverride(override, provider: &provider, name: name, notes: &notes)
         }
         return (provider, notes, ageSecretKey)
     }
 
     private static let healthCheckKeys: Set<String> = ["enable", "url", "interval", "timeout", "lazy", "expected-status"]
 
-    private static func parseHealthCheck(_ value: JSONValue, provider: inout CustomProvider, name: String) throws {
+    private static func parseHealthCheck(_ value: JSONValue, provider: inout CustomProvider, name: String, notes: inout [String]) throws {
         switch value {
         case .bool(let enabled):
             provider.healthCheck = enabled
         case .object(let dict):
+            // Unknown keys are notes, not errors (v0.2.188):
+            // upstream fromJson and the core both ignore unknown
+            // keys.
             let unknown = dict.keys.filter { !healthCheckKeys.contains($0) }.sorted()
-            guard unknown.isEmpty else {
-                throw CustomSubscriptionImportError(message: "提供方「\(name)」的 health-check 含有无法识别的字段：\(unknown.joined(separator: "、"))")
+            if !unknown.isEmpty {
+                notes.append("提供方「\(name)」的 health-check 有 \(unknown.count) 个未知字段未导入：\(unknown.joined(separator: "、"))")
             }
             provider.healthCheck = try boolField(dict, key: "enable", context: "提供方「\(name)」的 health-check.enable")
             provider.healthCheckURL = try optionalStringField(dict, key: "url", context: "提供方「\(name)」的 health-check.url")
@@ -772,29 +923,87 @@ enum CustomSubscriptionImporter {
         }
     }
 
+    /// All 16 fields of the core's OverrideDef (v0.2.188, G5).
     private static let proxyOverrideKeys: Set<String> = [
-        "udp", "skip-cert-verify", "ip-version", "additional-prefix", "additional-suffix",
+        "tfo", "mptcp", "udp", "udp-over-tcp", "up", "down",
+        "dialer-proxy", "skip-cert-verify", "name-cert-verify",
+        "interface-name", "routing-mark", "ip-version",
+        "additional-prefix", "additional-suffix", "override-expr", "proxy-name",
     ]
 
-    private static func parseProxyOverride(_ value: JSONValue, provider: inout CustomProvider, name: String) throws {
+    private static func parseProxyOverride(_ value: JSONValue, provider: inout CustomProvider, name: String, notes: inout [String]) throws {
         guard case .object(let dict) = value else {
-            throw CustomSubscriptionImportError(message: "提供方「\(name)」的 proxy-override 必须是映射")
+            throw CustomSubscriptionImportError(message: "提供方「\(name)」的 override 必须是映射")
         }
+        // Unknown keys are notes, not errors (v0.2.188).
         let unknown = dict.keys.filter { !proxyOverrideKeys.contains($0) }.sorted()
-        guard unknown.isEmpty else {
-            throw CustomSubscriptionImportError(message: "提供方「\(name)」的 proxy-override 含有无法识别的字段：\(unknown.joined(separator: "、"))")
+        if !unknown.isEmpty {
+            notes.append("提供方「\(name)」的 override 有 \(unknown.count) 个未知字段未导入：\(unknown.joined(separator: "、"))")
         }
-        provider.udp = try optionalBoolField(dict, key: "udp", context: "提供方「\(name)」的 proxy-override.udp")
-        provider.skipCertVerify = try optionalBoolField(dict, key: "skip-cert-verify", context: "提供方「\(name)」的 proxy-override.skip-cert-verify")
-        provider.ipVersion = try optionalStringField(dict, key: "ip-version", context: "提供方「\(name)」的 proxy-override.ip-version")
-        provider.additionalPrefix = try optionalStringField(dict, key: "additional-prefix", context: "提供方「\(name)」的 proxy-override.additional-prefix")
-        provider.additionalSuffix = try optionalStringField(dict, key: "additional-suffix", context: "提供方「\(name)」的 proxy-override.additional-suffix")
+        provider.tfo = try optionalBoolField(dict, key: "tfo", context: "提供方「\(name)」的 override.tfo")
+        provider.mptcp = try optionalBoolField(dict, key: "mptcp", context: "提供方「\(name)」的 override.mptcp")
+        provider.udp = try optionalBoolField(dict, key: "udp", context: "提供方「\(name)」的 override.udp")
+        provider.udpOverTcp = try optionalBoolField(dict, key: "udp-over-tcp", context: "提供方「\(name)」的 override.udp-over-tcp")
+        provider.up = try optionalStringField(dict, key: "up", context: "提供方「\(name)」的 override.up")
+        provider.down = try optionalStringField(dict, key: "down", context: "提供方「\(name)」的 override.down")
+        provider.overrideDialerProxy = try optionalStringField(dict, key: "dialer-proxy", context: "提供方「\(name)」的 override.dialer-proxy")
+        provider.skipCertVerify = try optionalBoolField(dict, key: "skip-cert-verify", context: "提供方「\(name)」的 override.skip-cert-verify")
+        provider.nameCertVerify = try optionalStringField(dict, key: "name-cert-verify", context: "提供方「\(name)」的 override.name-cert-verify")
+        provider.interfaceName = try optionalStringField(dict, key: "interface-name", context: "提供方「\(name)」的 override.interface-name")
+        provider.routingMark = try optionalIntField(dict, key: "routing-mark", context: "提供方「\(name)」的 override.routing-mark")
+        provider.ipVersion = try optionalStringField(dict, key: "ip-version", context: "提供方「\(name)」的 override.ip-version")
+        provider.additionalPrefix = try optionalStringField(dict, key: "additional-prefix", context: "提供方「\(name)」的 override.additional-prefix")
+        provider.additionalSuffix = try optionalStringField(dict, key: "additional-suffix", context: "提供方「\(name)」的 override.additional-suffix")
+        // override-expr: a list of expression strings. NOTE: when
+        // present the core empties the provider with a warning
+        // (profile.rs) — stored and baked verbatim, and the note
+        // says so, so the user is not surprised when the
+        // provider comes out empty.
+        if let exprValue = dict["override-expr"] {
+            guard case .array(let items) = exprValue else {
+                throw CustomSubscriptionImportError(message: "提供方「\(name)」的 override.override-expr 必须是列表")
+            }
+            var expr: [String] = []
+            for item in items {
+                guard case .string(let line) = item else {
+                    throw CustomSubscriptionImportError(message: "提供方「\(name)」的 override.override-expr 里的每一项都必须是字符串")
+                }
+                expr.append(line)
+            }
+            provider.overrideExpr = expr.isEmpty ? nil : expr
+            if provider.overrideExpr != nil {
+                notes.append("提供方「\(name)」的 override-expr 已保存，但核心不支持该字段，应用时会清空该提供方（仅作提示）")
+            }
+        }
+        // proxy-name: a list of {pattern, target} rewrites.
+        if let nameValue = dict["proxy-name"] {
+            guard case .array(let items) = nameValue else {
+                throw CustomSubscriptionImportError(message: "提供方「\(name)」的 override.proxy-name 必须是列表")
+            }
+            var rewrites: [CustomNameRewrite] = []
+            for item in items {
+                guard case .object(let entry) = item,
+                      case .string(let pattern) = entry["pattern"],
+                      case .string(let target) = entry["target"] else {
+                    throw CustomSubscriptionImportError(message: "提供方「\(name)」的 override.proxy-name 里的每一项都必须是 {pattern, target}")
+                }
+                rewrites.append(CustomNameRewrite(pattern: pattern, target: target))
+            }
+            provider.proxyName = rewrites.isEmpty ? nil : rewrites
+        }
     }
 
     // MARK: - 规则
 
-    /// 按逗号切分一条规则（引号内的逗号保留），返回 CustomRule。
-    private static func mapRule(_ text: String, index: Int) throws -> CustomRule {
+    /// 按核心 split_rule（crates/config/src/rule.rs）切分一条
+    /// 规则：纯逗号切分（URL-REGEX / USER-AGENT 的引号负载
+    /// 除外）；MATCH 只取第 2 项为目标，其余忽略；AND / OR /
+    /// NOT / SUB-RULE / DOMAIN-REGEX / PROCESS-NAME-REGEX /
+    /// PROCESS-PATH-REGEX 的负载是中间所有项用逗号接回，最后一
+    /// 项是目标，不带标志；其余类型是 内容 / 目标 / 标志。
+    /// 未知标志按核心处理：接受并记 note（核心忽略未知参数），
+    /// 不致命——但 note 要写清楚该标志在回写时丢了。
+    private static func mapRule(_ text: String, index: Int) throws -> (CustomRule, [String]) {
         var parts: [String] = []
         var current = ""
         var quote: Character? = nil
@@ -820,28 +1029,87 @@ enum CustomSubscriptionImporter {
         guard CustomRule.types.contains(type) else {
             throw CustomSubscriptionImportError(message: "规则 #\(index + 1) 的类型「\(type)」不受支持：\(text)")
         }
-        if type == "MATCH" || type == "FINAL" {
-            guard parts.count == 2 else {
-                throw CustomSubscriptionImportError(message: "规则 #\(index + 1)（\(type)）应为「\(type),目标」：\(text)")
+        var notes: [String] = []
+        // GEOIP,private 警告（v0.2.188，G19）：核心只把 "lan"
+        // 当作私有段（compile.rs / dns matchers），"private"
+        // 不是 ISO 国家码，永远匹配不到。只警告不改写——改写
+        // 会改变作者的原意（也可能是想匹配一个叫 private 的
+        // 国家码集合）；编辑页的校验也会提示。
+        func geoipPrivateNote(_ ruleType: String, _ content: String) {
+            let code = content.trimmingCharacters(in: .whitespaces)
+            let bare = code.hasPrefix("!") ? String(code.dropFirst()) : code
+            if (ruleType == "GEOIP" || ruleType == "SRC-GEOIP") && bare.lowercased() == "private" {
+                notes.append("规则 #\(index + 1) 的 \(ruleType),private 永远不会匹配（核心只认 lan 为私有段），建议改成 \(ruleType),LAN 或 IP-CIDR 私有段")
             }
-            return CustomRule(type: type, content: "", target: parts[1])
+        }
+        if type == "MATCH" || type == "FINAL" {
+            // The core takes items[1] as the target and ignores
+            // the rest — so do we (no error for extras).
+            guard !parts[1].isEmpty else {
+                throw CustomSubscriptionImportError(message: "规则 #\(index + 1)（\(type)）缺少目标：\(text)")
+            }
+            return (CustomRule(type: type, content: "", target: parts[1]), notes)
+        }
+        if CustomRule.commaPayloadTypes.contains(type) {
+            // Logic / regex types carry no flags (core: params
+            // are empty for these types). A trailing known flag
+            // means the author meant it as a flag — take the
+            // previous item as the target and note the dropped
+            // flag, instead of baking the flag as the target
+            // (the core would then fail the whole config with
+            // "proxy [no-resolve] not found").
+            var body = parts
+            let flagNames: Set<String> = ["no-resolve", "src", "extended-matching", "requires-resolve"]
+            while let last = body.last, flagNames.contains(last) {
+                notes.append("规则 #\(index + 1) 的标志「\(last)」在 \(type) 规则上不生效（核心不认），未保存")
+                body.removeLast()
+            }
+            guard body.count >= 3 else {
+                throw CustomSubscriptionImportError(message: "规则 #\(index + 1) 缺少目标：\(text)")
+            }
+            // No quote-stripping here: the core does NOT strip
+            // quotes for these types (plain split + join), so a
+            // quoted payload round-trips verbatim with its quotes.
+            let content = body[1..<(body.count - 1)].joined(separator: ",")
+            let rule = CustomRule(type: type, content: content, target: body[body.count - 1])
+            geoipPrivateNote(type, content)
+            return (rule, notes)
         }
         guard parts.count >= 3 else {
             throw CustomSubscriptionImportError(message: "规则 #\(index + 1) 缺少目标：\(text)")
         }
-        let flags = Array(parts.dropFirst(3))
-        for flag in flags where flag != "no-resolve" && flag != "src" {
-            throw CustomSubscriptionImportError(message: "规则 #\(index + 1) 有无法识别的标志「\(flag)」：\(text)")
-        }
         var content = parts[1]
-        if content.count >= 2 && content.hasPrefix("\"") && content.hasSuffix("\"") {
-            content = String(content.dropFirst().dropLast())
-        }
-        if content.contains(",") && type != "URL-REGEX" && type != "USER-AGENT" {
+        // Only URL-REGEX / USER-AGENT have quoted payloads in
+        // the core (split_quoted strips the quotes); other types
+        // keep quotes as literal characters — and a comma inside
+        // the content means the core would misparse the line
+        // (plain split), so it is a hard error, as before.
+        if type == "URL-REGEX" || type == "USER-AGENT" {
+            if content.count >= 2 && content.hasPrefix("\"") && content.hasSuffix("\"") {
+                content = String(content.dropFirst().dropLast())
+            }
+        } else if content.contains(",") {
             throw CustomSubscriptionImportError(message: "规则 #\(index + 1) 的内容含逗号，无法表示：\(text)")
         }
-        return CustomRule(type: type, content: content, target: parts[2],
-                          noResolve: flags.contains("no-resolve"), src: flags.contains("src"))
+        var noResolve = false
+        var src = false
+        var extendedMatching = false
+        var requiresResolve = false
+        for flag in parts.dropFirst(3) {
+            switch flag {
+            case "no-resolve": noResolve = true
+            case "src": src = true
+            case "extended-matching": extendedMatching = true
+            case "requires-resolve": requiresResolve = true
+            default:
+                notes.append("规则 #\(index + 1) 的标志「\(flag)」未保存（核心忽略该标志）")
+            }
+        }
+        let rule = CustomRule(type: type, content: content, target: parts[2],
+                              noResolve: noResolve, src: src,
+                              extendedMatching: extendedMatching, requiresResolve: requiresResolve)
+        geoipPrivateNote(type, content)
+        return (rule, notes)
     }
 
     // MARK: - 配置区（dns / ntp / sniffer / tun）
@@ -1102,6 +1370,31 @@ enum CustomSubscriptionImporter {
             throw CustomSubscriptionImportError(message: "\(context) 必须是 true/false")
         }
         return flag
+    }
+
+    /// A `use-position:` mapping (provider name -> index among
+    /// the group's own `proxies`, v0.2.188, G2): nil when absent;
+    /// a non-mapping or a non-integer value is a hard error.
+    private static func optionalUsePositionField(_ dict: [String: JSONValue], key: String, context: String) throws -> [String: Int]? {
+        guard let value = dict[key] else { return nil }
+        guard case .object(let map) = value else {
+            throw CustomSubscriptionImportError(message: "\(context) 必须是映射（提供方名: 位置）")
+        }
+        var out: [String: Int] = [:]
+        for (provider, position) in map {
+            out[provider] = try intValue(position, context: "\(context).\(provider)")
+        }
+        return out
+    }
+
+    /// An include-all flag (v0.2.188, G2): true when the key
+    /// itself is true OR the legacy `include-all` is true (the
+    /// core folds the legacy key into both include-all-proxies
+    /// and include-all-providers).
+    private static func includeAllField(_ dict: [String: JSONValue], key: String, legacyKey: String, context: String) throws -> Bool {
+        let direct = try optionalBoolField(dict, key: key, context: context) ?? false
+        let legacy = try optionalBoolField(dict, key: legacyKey, context: context) ?? false
+        return direct || legacy
     }
 
     private static func stringListField(_ dict: [String: JSONValue], key: String, context: String) throws -> [String] {

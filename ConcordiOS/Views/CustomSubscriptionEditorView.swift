@@ -127,6 +127,14 @@ struct CustomSubscriptionEditorView: View {
             issues.append("规则提供方「\(provider.name)」的格式是 domain-set，但匹配方式不是 domain：核心会拒绝整个配置")
         }
         for group in sub.groups {
+            // (v0.2.188, G9): relay / direct / reject are not
+            // group types — the core rejects the whole config on
+            // them. The editor no longer offers them, but data
+            // written before 188 (or imported) may still carry
+            // them — flag instead of silently breaking the apply.
+            if !CustomGroup.types.contains(group.type) {
+                issues.append("分组「\(group.name)」的类型「\(group.type)」核心不支持（relay 已被移除，direct / reject 不是分组类型），请改成 select / url-test / fallback / load-balance / smart")
+            }
             if group.members.isEmpty && group.useProviders.isEmpty {
                 issues.append("分组「\(group.name)」没有成员也没有提供方")
             }
@@ -134,9 +142,36 @@ struct CustomSubscriptionEditorView: View {
                 issues.append("分组「\(group.name)」引用的提供方「\(provider)」不存在")
             }
         }
-        let validTargets = Set(groupNames + CustomGroup.reservedTargets + ["GLOBAL", "COMPATIBLE"])
-        for rule in sub.rules where !validTargets.contains(rule.target) {
-            issues.append("规则「\(rule.text)」的目标「\(rule.target)」不是分组或内置策略")
+        // Rule targets (v0.2.188, G7): a SUB-RULE target names a
+        // sub-rule, not a proxy/group — check it against the
+        // sub-rule names instead of the proxy targets. Other
+        // targets may name a group, a node, or a built-in action.
+        let validTargets = Set(groupNames + fileCandidates + CustomGroup.reservedTargets + ["GLOBAL", "COMPATIBLE"])
+        for rule in sub.rules where rule.type != "SUB-RULE" && !validTargets.contains(rule.target) {
+            issues.append("规则「\(rule.text)」的目标「\(rule.target)」不是分组、节点或内置策略")
+        }
+        for rule in sub.rules where rule.type == "SUB-RULE" && !sub.subRules.contains(where: { $0.name == rule.target }) {
+            issues.append("规则「\(rule.text)」引用的子规则「\(rule.target)」不存在")
+        }
+        // GEOIP,private (v0.2.188, G19): the core only treats
+        // "lan" as the private range — "private" is not an ISO
+        // country code and never matches. Warn, don't rewrite.
+        for rule in sub.rules where rule.type == "GEOIP" || rule.type == "SRC-GEOIP" {
+            let bare = rule.content.hasPrefix("!") ? String(rule.content.dropFirst()) : rule.content
+            if bare.lowercased() == "private" {
+                issues.append("规则「\(rule.text)」的 \(rule.type),private 永远不会匹配（核心只认 lan 为私有段），建议改成 \(rule.type),LAN 或 IP-CIDR 私有段")
+            }
+        }
+        for subRule in sub.subRules {
+            for rule in subRule.rules where rule.type == "SUB-RULE" && !sub.subRules.contains(where: { $0.name == rule.target }) {
+                issues.append("子规则「\(subRule.name)」里的规则「\(rule.text)」引用的子规则「\(rule.target)」不存在")
+            }
+            for rule in subRule.rules where rule.type == "GEOIP" || rule.type == "SRC-GEOIP" {
+                let bare = rule.content.hasPrefix("!") ? String(rule.content.dropFirst()) : rule.content
+                if bare.lowercased() == "private" {
+                    issues.append("子规则「\(subRule.name)」里的规则「\(rule.text)」的 \(rule.type),private 永远不会匹配（核心只认 lan 为私有段），建议改成 \(rule.type),LAN 或 IP-CIDR 私有段")
+                }
+            }
         }
         for rule in sub.rules where rule.type == "RULE-SET" && !rule.content.isEmpty
             && !sub.ruleProviders.contains(where: { ruleSetNames(rule.content, $0.name) }) {
@@ -144,6 +179,22 @@ struct CustomSubscriptionEditorView: View {
         }
         for dialer in sub.dialers where dialer.proxy.isEmpty || dialer.dialer.isEmpty || dialer.proxy == dialer.dialer {
             issues.append("拨号器配置不完整或指向自己")
+        }
+        // Dialer targets (v0.2.188, G18): a dialer whose proxy
+        // or dialer side names nothing is silently skipped by
+        // bake (bakeDialers `continue`) — flag it here so the
+        // user knows instead of wondering why the dialer has no
+        // effect. The set is the same candidate set the dialer
+        // form offers (file nodes + groups + providers +
+        // reserved + GLOBAL / COMPATIBLE).
+        let dialerTargets = Set(memberCandidates + ["GLOBAL", "COMPATIBLE"])
+        for dialer in sub.dialers {
+            if !dialer.proxy.isEmpty && !dialerTargets.contains(dialer.proxy) {
+                issues.append("拨号器「\(dialer.proxy)」的节点不存在，应用时会被跳过")
+            }
+            if !dialer.dialer.isEmpty && !dialerTargets.contains(dialer.dialer) {
+                issues.append("拨号器「\(dialer.proxy)」的拨号代理「\(dialer.dialer)」不存在，应用时会被跳过")
+            }
         }
         for provider in sub.proxyProviders where provider.kind == "http" && provider.url.isEmpty {
             issues.append("代理提供方「\(provider.name)」没有链接")
@@ -747,7 +798,7 @@ struct CustomSubscriptionEditorView: View {
                 var copy = sub
                 for raw in preset.rawRules {
                     guard let parsed = RuleFormDraft.parse(raw) else { continue }
-                    let rule = CustomRule(type: parsed.type, content: parsed.content, target: parsed.target, noResolve: parsed.noResolve, src: parsed.src)
+                    let rule = CustomRule(type: parsed.type, content: parsed.content, target: parsed.target, noResolve: parsed.noResolve, src: parsed.src, extendedMatching: parsed.extendedMatching, requiresResolve: parsed.requiresResolve)
                     if !copy.rules.contains(where: { $0.text == rule.text }) {
                         copy.rules.append(rule)
                     }
@@ -757,7 +808,7 @@ struct CustomSubscriptionEditorView: View {
             .formSheetChrome()
         }
         .sheet(item: $editingRule) { rule in
-            CustomRuleFormView(rule: rule, targets: targetCandidates, ruleProviderNames: ruleProviderCandidates.map { $0.name }) { saved in
+            CustomRuleFormView(rule: rule, targets: targetCandidates, ruleProviderNames: ruleProviderCandidates.map { $0.name }, subRuleNames: sub.subRules.map { $0.name }) { saved in
                 var copy = sub
                 if let index = copy.rules.firstIndex(where: { $0.id == saved.id }) {
                     copy.rules[index] = saved
@@ -1175,7 +1226,33 @@ private struct CustomGroupFormView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    Toggle("用时才测速（lazy）", isOn: $group.lazy)
+                    // Tri-state lazy (v0.2.188, G12): default =
+                    // unset (the core defaults to lazy), "用时才
+                    // 测速" = lazy: true, "立即测速" = lazy: false.
+                    // Picking a value sets lazyExplicit, so a
+                    // stored false is never confused with the
+                    // pre-188 untouched default (which decoded
+                    // as unset).
+                    Picker("测速时机（lazy）", selection: Binding(
+                        get: {
+                            switch group.lazy {
+                            case nil: return 0
+                            case true: return 1
+                            case false: return 2
+                            }
+                        },
+                        set: { choice in
+                            switch choice {
+                            case 1: group.lazy = true; group.lazyExplicit = true
+                            case 2: group.lazy = false; group.lazyExplicit = true
+                            default: group.lazy = nil; group.lazyExplicit = false
+                            }
+                        }
+                    )) {
+                        Text("默认（用时才测速）").tag(0)
+                        Text("用时才测速（lazy: true）").tag(1)
+                        Text("立即测速（lazy: false）").tag(2)
+                    }
                     Toggle("在列表中隐藏", isOn: $group.hidden)
                     Toggle("禁用 UDP", isOn: $group.disableUDP)
                     TextField("过滤表达式 filter", text: $group.filter)
@@ -1234,6 +1311,12 @@ private struct CustomGroupFormView: View {
                     ))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    // (v0.2.188, G2) exclude-type / include-all-*.
+                    TextField("排除类型（exclude-type）", text: $group.excludeType)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Toggle("包含全部节点（include-all-proxies）", isOn: $group.includeAllProxies)
+                    Toggle("包含全部提供方节点（include-all-providers）", isOn: $group.includeAllProviders)
                     if group.type == "select" {
                         TextField("默认选中节点（default-selected）", text: Binding(
                             get: { group.defaultSelected ?? "" },
@@ -1551,6 +1634,19 @@ private struct CustomProviderOptionsView: View {
                     TextField("排除表达式 exclude-filter", text: $provider.excludeFilter)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    // (v0.2.188, G4) exclude-type / dialer-proxy /
+                    // proxy. For rule providers exclude-type and
+                    // dialer-proxy are stored but not baked (the
+                    // core's RuleProviderDef has no such keys).
+                    TextField("排除类型（exclude-type）", text: $provider.excludeType)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("拨号代理（dialer-proxy）", text: $provider.dialerProxy)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("拉取代理（proxy）", text: $provider.proxy)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
                 // Health-check extras (FlClash custom/providers.dart
                 // _ProviderOption: url / interval / timeout / lazy /
@@ -1622,6 +1718,61 @@ private struct CustomProviderOptionsView: View {
                     ))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    // Override, second half (v0.2.188, G5): the
+                    // core's OverrideDef fields beyond the five
+                    // the form offered before. override-expr and
+                    // proxy-name have no editor UI yet (they
+                    // survive edits via struct copy).
+                    Toggle("TCP Fast Open（tfo）", isOn: Binding(
+                        get: { provider.tfo ?? false },
+                        set: { provider.tfo = $0 ? true : nil }
+                    ))
+                    Toggle("MPTCP", isOn: Binding(
+                        get: { provider.mptcp ?? false },
+                        set: { provider.mptcp = $0 ? true : nil }
+                    ))
+                    Toggle("UDP over TCP", isOn: Binding(
+                        get: { provider.udpOverTcp ?? false },
+                        set: { provider.udpOverTcp = $0 ? true : nil }
+                    ))
+                    TextField("上行限速（up，如 1MB/s）", text: Binding(
+                        get: { provider.up ?? "" },
+                        set: { provider.up = $0.isEmpty ? nil : $0 }
+                    ))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    TextField("下行限速（down，如 1MB/s）", text: Binding(
+                        get: { provider.down ?? "" },
+                        set: { provider.down = $0.isEmpty ? nil : $0 }
+                    ))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    TextField("拨号代理（dialer-proxy）", text: Binding(
+                        get: { provider.overrideDialerProxy ?? "" },
+                        set: { provider.overrideDialerProxy = $0.isEmpty ? nil : $0 }
+                    ))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    TextField("证书校验名（name-cert-verify）", text: Binding(
+                        get: { provider.nameCertVerify ?? "" },
+                        set: { provider.nameCertVerify = $0.isEmpty ? nil : $0 }
+                    ))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    TextField("出站网卡（interface-name）", text: Binding(
+                        get: { provider.interfaceName ?? "" },
+                        set: { provider.interfaceName = $0.isEmpty ? nil : $0 }
+                    ))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    HStack {
+                        Text("路由标记（routing-mark）")
+                        Spacer()
+                        TextField("默认", value: $provider.routingMark, format: .number)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 80)
+                    }
                 }
             }
             .font(.footnote.weight(.semibold))
@@ -2182,14 +2333,18 @@ private struct CustomRuleFormView: View {
     /// Rule-provider names for the RULE-SET picker (FlClash
     /// rules.dart:312 customProfileRuleProviderIsValidProvider).
     let ruleProviderNames: [String]
+    /// Sub-rule names for the SUB-RULE target picker (v0.2.188,
+    /// G7): a SUB-RULE target names a sub-rule, not a proxy.
+    let subRuleNames: [String]
     var onSave: (CustomRule) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    init(rule: CustomRule, targets: [String], ruleProviderNames: [String] = [], onSave: @escaping (CustomRule) -> Void) {
+    init(rule: CustomRule, targets: [String], ruleProviderNames: [String] = [], subRuleNames: [String] = [], onSave: @escaping (CustomRule) -> Void) {
         _rule = State(initialValue: rule)
         self.original = rule
         self.targets = targets
         self.ruleProviderNames = ruleProviderNames
+        self.subRuleNames = subRuleNames
         self.onSave = onSave
     }
 
@@ -2227,14 +2382,45 @@ private struct CustomRuleFormView: View {
                                 .foregroundStyle(.red)
                         }
                     }
-                    Picker("策略", selection: $rule.target) {
-                        ForEach(targets, id: \.self) { target in
-                            Text(target).tag(target)
+                    // SUB-RULE target (v0.2.188, G7): a sub-rule
+                    // name, not a proxy — offer the sub-rules as
+                    // a picker (the current target is kept as an
+                    // option when it names nothing, so a dangling
+                    // reference stays visible instead of blanking
+                    // the picker); a text field when there are no
+                    // sub-rules yet, so the name can still be
+                    // typed.
+                    if rule.type == "SUB-RULE" {
+                        if subRuleNames.isEmpty {
+                            TextField("子规则名", text: $rule.target)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        } else {
+                            Picker("子规则", selection: $rule.target) {
+                                ForEach(subRuleNames + (subRuleNames.contains(rule.target) ? [] : [rule.target]), id: \.self) { name in
+                                    Text(name).tag(name)
+                                }
+                            }
+                        }
+                    } else {
+                        Picker("策略", selection: $rule.target) {
+                            ForEach(targets, id: \.self) { target in
+                                Text(target).tag(target)
+                            }
                         }
                     }
                     if rule.type != "MATCH" && rule.type != "FINAL" {
                         Toggle("不解析域名（no-resolve）", isOn: $rule.noResolve)
                         Toggle("匹配源 IP（src）", isOn: $rule.src)
+                        // Core-only flags (v0.2.188, G6): shown
+                        // only where the core reads them (see
+                        // RuleFormSheet for the same pair).
+                        if ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD"].contains(rule.type) {
+                            Toggle("扩展匹配（extended-matching）", isOn: $rule.extendedMatching)
+                        }
+                        if rule.type == "SCRIPT" {
+                            Toggle("先解析域名（requires-resolve）", isOn: $rule.requiresResolve)
+                        }
                     }
                 }
                 Section {

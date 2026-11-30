@@ -291,6 +291,14 @@ struct RuleFormDraft: Identifiable {
     var target: String = "DIRECT"
     var noResolve = false
     var src = false
+    /// Core-only flags (v0.2.188, G6/G21): `extended-matching`
+    /// (domain types) and `requires-resolve` (SCRIPT). Parsed
+    /// and re-baked like no-resolve / src — without them the
+    /// form would accept a rule carrying these flags (the
+    /// validator allows them) and then silently drop them on
+    /// save.
+    var extendedMatching = false
+    var requiresResolve = false
     var originalText: String?
 
     init() {}
@@ -303,6 +311,8 @@ struct RuleFormDraft: Identifiable {
             target = parsed.target
             noResolve = parsed.noResolve
             src = parsed.src
+            extendedMatching = parsed.extendedMatching
+            requiresResolve = parsed.requiresResolve
         } else {
             content = raw
         }
@@ -313,6 +323,8 @@ struct RuleFormDraft: Identifiable {
         var line = "\(type),\(content),\(target)"
         if noResolve { line += ",no-resolve" }
         if src { line += ",src" }
+        if extendedMatching { line += ",extended-matching" }
+        if requiresResolve { line += ",requires-resolve" }
         return line
     }
 
@@ -336,23 +348,27 @@ struct RuleFormDraft: Identifiable {
         var draft = RuleFormDraft()
         draft.type = parts[0].uppercased()
         if draft.type == "MATCH" || draft.type == "FINAL" {
-            guard parts.count == 2 else { return nil }
+            // The core takes items[1] as the target and ignores
+            // the rest — so does this parse (extras drop on save,
+            // exactly as the core drops them at apply time).
             draft.target = parts[1]
             return draft
         }
-        // AND / OR / NOT payloads contain commas of their own
+        // AND / OR / NOT / SUB-RULE / DOMAIN-REGEX /
+        // PROCESS-NAME-REGEX / PROCESS-PATH-REGEX payloads
+        // contain commas of their own
         // ("AND,((NETWORK,UDP),(DST-PORT,443)),REJECT-DROP"), so
         // the content is everything between the type and the final
-        // target, not just parts[1].
-        if draft.type == "AND" || draft.type == "OR" || draft.type == "NOT" {
+        // target, not just parts[1] (core split_rule).
+        if CustomRule.commaPayloadTypes.contains(draft.type) {
             var tail = parts
-            if tail.last == "no-resolve" || tail.last == "src" { tail.removeLast() }
-            if tail.last == "no-resolve" || tail.last == "src" { tail.removeLast() }
+            // A trailing flag on a logic/regex rule is not valid
+            // in the core (the last item is the target) — strip
+            // it for display only; saving re-bakes without it.
+            while let last = tail.last, AddedRulesStore.knownFlags.contains(last) { tail.removeLast() }
             guard tail.count >= 3 else { return nil }
             draft.content = tail[1..<(tail.count - 1)].joined(separator: ",")
             draft.target = tail[tail.count - 1]
-            draft.noResolve = parts.contains("no-resolve")
-            draft.src = parts.contains("src")
             return draft
         }
         guard parts.count >= 3 else { return nil }
@@ -360,6 +376,8 @@ struct RuleFormDraft: Identifiable {
         draft.target = parts[2]
         draft.noResolve = parts.contains("no-resolve")
         draft.src = parts.contains("src")
+        draft.extendedMatching = parts.contains("extended-matching")
+        draft.requiresResolve = parts.contains("requires-resolve")
         return draft
     }
 }
@@ -431,6 +449,20 @@ struct RuleFormSheet: View {
                         .toggleStyle(UpstreamToggleStyle())
                         Toggle("匹配源 IP（src）", isOn: $draft.src)
                         .toggleStyle(UpstreamToggleStyle())
+                        // Core-only flags (v0.2.188, G6/G21):
+                        // extended-matching only has an effect on
+                        // the four domain types, requires-resolve
+                        // only on SCRIPT — shown only there, so a
+                        // toggle never promises an effect the core
+                        // would ignore.
+                        if ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD"].contains(draft.type) {
+                            Toggle("扩展匹配（extended-matching）", isOn: $draft.extendedMatching)
+                            .toggleStyle(UpstreamToggleStyle())
+                        }
+                        if draft.type == "SCRIPT" {
+                            Toggle("先解析域名（requires-resolve）", isOn: $draft.requiresResolve)
+                            .toggleStyle(UpstreamToggleStyle())
+                        }
                     }
                 }
                 Section {

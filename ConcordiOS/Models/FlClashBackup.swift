@@ -385,7 +385,14 @@ struct FlClashRuleParts {
 }
 
 enum FlClashRule {
-    static let commaPayloadActions: Set<String> = ["AND", "OR", "NOT"]
+    static let commaPayloadActions: Set<String> = [
+        "AND", "OR", "NOT",
+        // (v0.2.188, G20): SUB-RULE and the *-REGEX types have
+        // the same comma-payload shape as AND/OR/NOT (core
+        // split_rule) — splitting them on the first two commas
+        // mangled the payload and the target without an error.
+        "SUB-RULE", "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX",
+    ]
 
     static func parse(_ value: String) -> FlClashRuleParts {
         let fields = value.split(separator: ",", omittingEmptySubsequences: false)
@@ -2751,6 +2758,10 @@ enum FlClashRestore {
             "data-ciphers", "data-ciphers-fallback", "auth",
             "comp-lzo", "ping", "ping-restart", "tran-window",
             "handshake-timeout", "mtu", "remote-dns-resolve", "dns",
+            // Hysteria2 ports (v0.2.188, G24): the form now holds
+            // `ports`, so a definition carrying it restores as a
+            // form proxy instead of going raw.
+            "ports",
         ]
         for row in data.customProxies {
             let keys = Set(row.definition.keys)
@@ -2758,13 +2769,23 @@ enum FlClashRestore {
                 let id = FlClashIdMap.stringId(forKey: "proxy", snowflake: row.id)
                     ?? UUID().uuidString
                 FlClashIdMap.record(namespace: "proxy", stringId: id, snowflake: row.id)
+                let proxyType = FlClashJSON.string(row.definition["type"]) ?? "ss"
                 importedForm.append(CustomProxy(
                     id: id,
                     name: FlClashJSON.string(row.definition["name"]) ?? "",
-                    type: FlClashJSON.string(row.definition["type"]) ?? "ss",
+                    type: proxyType,
                     server: FlClashJSON.string(row.definition["server"]) ?? "",
                     port: FlClashJSON.int(row.definition["port"]) ?? 0,
                     password: FlClashJSON.string(row.definition["password"]) ?? "",
+                    // username (v0.2.188, G14): `username` is a
+                    // socks5 / http field (core) — only openvpn
+                    // uses `ovpnUsername` (auth-user-pass). The
+                    // old code mapped it to ovpnUsername for
+                    // every type, and yamlLines never wrote
+                    // ovpnUsername for socks5/http, so the
+                    // username vanished on the next bake.
+                    username: proxyType == "openvpn" ? "" : (FlClashJSON.string(row.definition["username"]) ?? ""),
+                    ports: FlClashJSON.string(row.definition["ports"]) ?? "",
                     uuid: FlClashJSON.string(row.definition["uuid"]) ?? "",
                     cipher: FlClashJSON.string(row.definition["cipher"]) ?? "",
                     tls: FlClashJSON.bool(row.definition["tls"]) ?? false,
@@ -2779,7 +2800,7 @@ enum FlClashRestore {
                     ovpnTlsCrypt: FlClashJSON.string(row.definition["tls-crypt"]) ?? "",
                     ovpnTlsCryptV2: FlClashJSON.string(row.definition["tls-crypt-v2"]) ?? "",
                     ovpnKeyDirection: FlClashJSON.string(row.definition["key-direction"]) ?? "",
-                    ovpnUsername: FlClashJSON.string(row.definition["username"]) ?? "",
+                    ovpnUsername: proxyType == "openvpn" ? (FlClashJSON.string(row.definition["username"]) ?? "") : "",
                     ovpnDataCiphers: FlClashJSON.stringList(row.definition["data-ciphers"]).joined(separator: ", "),
                     ovpnDataCiphersFallback: FlClashJSON.string(row.definition["data-ciphers-fallback"]) ?? "",
                     ovpnAuth: FlClashJSON.string(row.definition["auth"]) ?? "",

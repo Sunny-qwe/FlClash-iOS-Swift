@@ -118,6 +118,21 @@ final class ExtendConfigStore: ObservableObject {
     static let profileRulesBegin = "# concord-ios 扩展附加规则 开始"
     static let profileRulesEnd = "# concord-ios 扩展附加规则 结束"
 
+    /// Rewrite a stored rule line's leading FINAL to MATCH (the
+    /// core has no FINAL branch — build_cond — so a FINAL line
+    /// makes the core reject the whole config). Case-insensitive
+    /// on the type (the core uppercases it too); anything else
+    /// passes through untouched. The stored string keeps FINAL
+    /// so the editor still shows what the author wrote
+    /// (v0.2.188, G8). PacketTunnelProvider has a copy of this
+    /// helper (separate target).
+    static func rewriteFinalRule(_ line: String) -> String {
+        guard let comma = line.firstIndex(of: ",") else { return line }
+        let head = line[..<comma].trimmingCharacters(in: .whitespaces)
+        guard head.uppercased() == "FINAL" else { return line }
+        return "MATCH" + line[comma...]
+    }
+
     /// Bake the per-profile rules into the profile's `rules:`
     /// section (marker-delimited, so re-applying replaces them).
     /// They go at the END of the section, after the profile's own
@@ -129,7 +144,7 @@ final class ExtendConfigStore: ObservableObject {
            let end = lines.firstIndex(of: profileRulesEnd), end >= begin {
             lines.removeSubrange(begin...end)
         }
-        let cleaned = rules.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let cleaned = rules.map { rewriteFinalRule($0.trimmingCharacters(in: .whitespacesAndNewlines)) }.filter { !$0.isEmpty }
         guard !cleaned.isEmpty else { return lines.joined(separator: "\n") }
         var block = [profileRulesBegin]
         block.append(contentsOf: cleaned.map { "  - \($0)" })

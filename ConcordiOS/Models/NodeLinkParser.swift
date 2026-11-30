@@ -282,7 +282,45 @@ enum NodeLinkParser {
             if let pluginName = parts.first, !pluginName.isEmpty {
                 fields.append(("plugin", .string(pluginName)))
                 if parts.count > 1 {
-                    fields.append(("plugin-opts", .string(parts.dropFirst().joined(separator: ";"))))
+                    // plugin-opts MUST be a map (core parse/ss.rs:
+                    // f.object("plugin-opts")) — a string is a
+                    // hard error that rejects the whole node.
+                    // Translate per the core's own link decoder
+                    // (decode.rs): obfs plugin -> {mode, host};
+                    // v2ray-plugin -> {mode, host, path, tls}.
+                    // A bare segment without "=" becomes a key
+                    // with an empty value; unknown plugins keep
+                    // their raw params as a map (the core reads
+                    // plugin-opts as a map for any plugin).
+                    var opts: [String: String] = [:]
+                    for segment in parts.dropFirst() {
+                        let kv = segment.split(separator: "=", maxSplits: 1).map(String.init)
+                        if kv.count == 2 { opts[kv[0]] = kv[1] }
+                        else if kv.count == 1 && !kv[0].isEmpty { opts[kv[0]] = "" }
+                    }
+                    let lowerName = pluginName.lowercased()
+                    if lowerName.contains("obfs") {
+                        var map: [(key: String, value: NodeYamlValue)] = []
+                        if let mode = opts["obfs"] { map.append(("mode", .string(mode))) }
+                        if let host = opts["obfs-host"] { map.append(("host", .string(host))) }
+                        for (key, value) in opts.sorted(by: { $0.key < $1.key }) where key != "obfs" && key != "obfs-host" {
+                            map.append((key, .string(value)))
+                        }
+                        if !map.isEmpty { fields.append(("plugin-opts", .map(map))) }
+                    } else if lowerName.contains("v2ray") {
+                        var map: [(key: String, value: NodeYamlValue)] = []
+                        if let mode = opts["mode"] ?? opts["obfs"] { map.append(("mode", .string(mode))) }
+                        if let host = opts["host"] ?? opts["obfs-host"] { map.append(("host", .string(host))) }
+                        if let path = opts["path"] { map.append(("path", .string(path))) }
+                        if plugin.lowercased().contains("tls") { map.append(("tls", .bool(true))) }
+                        for (key, value) in opts.sorted(by: { $0.key < $1.key }) where key != "mode" && key != "obfs" && key != "host" && key != "obfs-host" && key != "path" && key != "tls" {
+                            map.append((key, .string(value)))
+                        }
+                        if !map.isEmpty { fields.append(("plugin-opts", .map(map))) }
+                    } else {
+                        let map = opts.sorted(by: { $0.key < $1.key }).map { (key: $0.key, value: NodeYamlValue.string($0.value)) }
+                        if !map.isEmpty { fields.append(("plugin-opts", .map(map))) }
+                    }
                 }
             }
         }
@@ -327,8 +365,16 @@ enum NodeLinkParser {
         // means HTTP obfuscation over TCP (Clash http-opts).
         let obfs = ((obj["type"] as? String) ?? "none").lowercased()
         var warnings: [String] = []
-        if obfs != "none" && obfs != "http" {
-            warnings.append("vmess 混淆类型 \(obfs) 不受支持，已忽略")
+        // The core has no obfs field on vmess (its own link
+        // decoder only special-cases type=="http" and drops other
+        // `type` values), so the value is kept as a plain `obfs`
+        // key — unknown keys are safe per Fields::finish() —
+        // with a warning that the core currently ignores it
+        // (v0.2.188, G17). Dropping it silently (the old code)
+        // lost the author's intent with no trace.
+        let keptObfs: String? = (obfs != "none" && obfs != "http") ? obfs : nil
+        if let kept = keptObfs {
+            warnings.append("vmess 混淆类型 \(kept) 核心暂不支持，已保留原值（不影响导入）")
         }
         var fields: [(key: String, value: NodeYamlValue)] = [
             ("name", .string(nodeName)),
@@ -341,6 +387,7 @@ enum NodeLinkParser {
             ("tls", .bool(tls)),
             ("udp", .bool(true)),
         ]
+        if let kept = keptObfs { fields.append(("obfs", .string(kept))) }
         if net != "tcp" { fields.append(("network", .string(net))) }
         let serverName = sni.isEmpty ? host : sni
         if !serverName.isEmpty { fields.append(("servername", .string(serverName))) }
@@ -451,11 +498,11 @@ enum NodeLinkParser {
         let sni = nonEmpty(query["sni"]) ?? ""
         let flow = nonEmpty(query["flow"]) ?? ""
         var warnings: [String] = []
-        // Clash vless has no encryption field: anything other than
-        // "none" is dropped — with a warning, not silently.
-        if let encryption = nonEmpty(query["encryption"]), encryption.lowercased() != "none" {
-            warnings.append("vless encryption=\(encryption) 不受支持，已忽略")
-        }
+        // vless `encryption` is a core field (parse.rs reads it
+        // for vless); the core's own link decoder keeps it
+        // whenever non-empty, INCLUDING "none" — so do we
+        // (v0.2.188, G16). The old code warned and dropped every
+        // non-"none" value.
         if network != "tcp" && network != "ws" && network != "grpc" && network != "http" && network != "h2" {
             warnings.append("vless 传输类型 \(network) 不受支持，已保留原值，核心可能无法使用")
         }
@@ -468,6 +515,10 @@ enum NodeLinkParser {
             ("tls", .bool(security == "tls" || security == "reality")),
             ("udp", .bool(true)),
         ]
+        // encryption kept verbatim (see above): "none" included.
+        if let encryption = nonEmpty(query["encryption"]) {
+            fields.append(("encryption", .string(encryption)))
+        }
         if !sni.isEmpty { fields.append(("servername", .string(sni))) }
         if !flow.isEmpty { fields.append(("flow", .string(flow))) }
         if network != "tcp" { fields.append(("network", .string(network))) }
