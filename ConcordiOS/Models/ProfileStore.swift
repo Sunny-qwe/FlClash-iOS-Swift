@@ -3123,6 +3123,16 @@ final class ProfileStore: ObservableObject {
         if let oldText = oldProfileText(for: profile) {
             result = CustomSubscriptionStore.preserveHandAddedRuleProviders(from: oldText, into: result)
         }
+        // v0.2.212: drop duplicate provider keys. A stale profile
+        // file (baked before the v0.2.200 dedupe) or the
+        // reapplyBakedBlocks path can leave the same name twice
+        // in one section, and the core's YAML parser rejects the
+        // whole config ("mapping key already defined"). Runs
+        // last so it also catches anything the preserve steps
+        // re-introduced. First occurrence wins (host's own
+        // provider outranks a baked duplicate).
+        result = CustomSubscriptionStore.dedupeSectionKeys(result, key: "rule-providers:")
+        result = CustomSubscriptionStore.dedupeSectionKeys(result, key: "proxy-providers:")
         return result.data(using: .utf8) ?? data
     }
 

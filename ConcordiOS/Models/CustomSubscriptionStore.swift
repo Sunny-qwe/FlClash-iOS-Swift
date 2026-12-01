@@ -1559,6 +1559,53 @@ final class CustomSubscriptionStore: ObservableObject {
         lines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("type: file") }
     }
 
+    /// v0.2.212: drop duplicate mapping keys in a provider
+    /// section, keeping the FIRST occurrence. A stale profile
+    /// file (baked before the v0.2.200 dedupe) or the
+    /// reapplyBakedBlocks path can leave the same provider name
+    /// twice in one section (host http + custom file), and the
+    /// core's YAML parser rejects the whole config ("mapping key
+    /// already defined"). The first entry wins — the host's own
+    /// provider outranks a baked duplicate. Marker comments and
+    /// blank lines are kept; only the duplicate entry and its
+    /// children are dropped.
+    static func dedupeSectionKeys(_ text: String, key: String) -> String {
+        var out = text.components(separatedBy: "\n")
+        guard let keyIndex = out.firstIndex(where: { $0 == key || $0.hasPrefix(key + " ") }),
+              out[keyIndex] == key else { return text }
+        let indent = sectionContentIndent(in: out, after: keyIndex)
+        var seen = Set<String>()
+        var kept: [String] = []
+        var idx = keyIndex + 1
+        while idx < out.endIndex {
+            let line = out[idx]
+            if !line.isEmpty, !line.hasPrefix("#"),
+               !line.hasPrefix(" "), !line.hasPrefix("\t") {
+                break
+            }
+            if let name = mappingKeyName(of: line, indent: indent) {
+                if seen.contains(name) {
+                    idx += 1
+                    while idx < out.endIndex {
+                        let child = out[idx]
+                        if child.isEmpty || child.hasPrefix("#") { break }
+                        var childIndent = 0
+                        for ch in child {
+                            if ch == " " || ch == "\t" { childIndent += 1 } else { break }
+                        }
+                        if childIndent > indent { idx += 1 } else { break }
+                    }
+                    continue
+                }
+                seen.insert(name)
+            }
+            kept.append(line)
+            idx += 1
+        }
+        out.replaceSubrange((keyIndex + 1)..<idx, with: kept)
+        return out.joined(separator: "\n")
+    }
+
     /// Extract the proxy-groups: section's items: each item's
     /// name and its full lines (the `- name:` line plus its
     /// deeper-indented children, plus blank/comment lines in
@@ -3279,17 +3326,31 @@ final class CustomSubscriptionStore: ObservableObject {
                 // only errors on missing fields — so emitting
                 // them here is harmless and matches the old bake.)
             } else {
-                if let ref = sub.ruleProviderMap[provider.name],
-                   let confined = confinedRuleProviderFile(ref: ref, subID: sub.id) {
-                    lines.append("    type: file")
-                    lines.append("    path: \(CustomProxy.quote(confined))")
-                } else if provider.kind == "http", !provider.url.isEmpty {
+                // v0.2.212: an http provider bakes as http (its
+                // live URL) FIRST; the confined file is only a
+                // fallback when there is no URL. The file path
+                // depends on the download cache + a copy step +
+                // the core resolving a relative path, and when
+                // any of those breaks the core reports the rule
+                // set as not found and rejects the whole config
+                // (the YouTube case: the custom sub's YouTube
+                // baked as type: file, the core could not resolve
+                // it, rules[0] failed and no proxies loaded).
+                // The core fetches an http provider natively
+                // (standard Clash behaviour, same as upstream
+                // FlClash) and a failed fetch only leaves the
+                // provider empty — it never rejects the config.
+                if provider.kind == "http", !provider.url.isEmpty {
                     lines.append("    type: http")
                     lines.append("    url: \(CustomProxy.quote(provider.url))")
                     // Fetch proxy (v0.2.188, G4): the core's
                     // HttpSource.proxy — the upstream proxy the
                     // provider file is fetched through.
                     if !provider.proxy.isEmpty { lines.append("    proxy: \(CustomProxy.quote(provider.proxy))") }
+                } else if let ref = sub.ruleProviderMap[provider.name],
+                          let confined = confinedRuleProviderFile(ref: ref, subID: sub.id) {
+                    lines.append("    type: file")
+                    lines.append("    path: \(CustomProxy.quote(confined))")
                 } else if provider.kind == "file", !provider.path.isEmpty {
                     lines.append("    type: file")
                     lines.append("    path: \(CustomProxy.quote(provider.path))")
