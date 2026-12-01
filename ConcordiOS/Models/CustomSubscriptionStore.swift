@@ -1876,6 +1876,10 @@ final class CustomSubscriptionStore: ObservableObject {
                 if !["", "[]", "{}", "null", "~"].contains(inline), !inline.hasPrefix("#") {
                     return text
                 }
+                // Empty / comment flow value: this occurrence is
+                // harmless, move on to the next range. (CI run
+                // 46685498458: a guard-else must not fall through.)
+                continue
             }
         }
         let merged = mergedMappingEntries(in: lines, key: key, begin: begin, end: end)
@@ -1962,6 +1966,10 @@ final class CustomSubscriptionStore: ObservableObject {
                 if !["", "[]", "{}", "null", "~"].contains(inline), !inline.hasPrefix("#") {
                     return text
                 }
+                // Empty / comment flow value: this occurrence is
+                // harmless, move on to the next range. (CI run
+                // 46685498458: a guard-else must not fall through.)
+                continue
             }
         }
         var order: [String] = []
