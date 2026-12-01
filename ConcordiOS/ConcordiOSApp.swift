@@ -30,6 +30,11 @@ struct ConcordiOSApp: App {
     // so a backup restore can reload it like the other stores
     // (audit B8); ProxiesView reads the same instance.
     @StateObject private var proxyStyleStore = ProxyStyleStore()
+    // The Proxies page group-order store (v0.2.209): the per-profile
+    // custom group order, read by ProxiesView and written by the
+    // reorder sheet. Lives here so the page and the sheet share one
+    // instance.
+    @StateObject private var proxyGroupOrderStore = ProxyGroupOrderStore()
     // The ClashProvider records store lives here (v0.2.157):
     // the scheduled auto-update runs on this one instance (the
     // 20-minute timer in ContentView) and the Providers page
@@ -131,6 +136,7 @@ struct ConcordiOSApp: App {
                 .environmentObject(themeStore)
                 .environmentObject(fontStore)
                 .environmentObject(proxyStyleStore)
+                .environmentObject(proxyGroupOrderStore)
                 .environmentObject(clashProviderStore)
                 // T-D1 (v0.2.138): the picked app language — the
                 // Tools picker and ContentView's remount read it.

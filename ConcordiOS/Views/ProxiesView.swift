@@ -139,6 +139,10 @@ struct ProxiesView: View {
     @EnvironmentObject private var profileStore: ProfileStore
     @EnvironmentObject private var client: ConcordClient
     @EnvironmentObject private var styleStore: ProxyStyleStore
+    /// The per-profile custom group order (v0.2.209): observed so
+    /// the page re-renders when the reorder sheet saves a new
+    /// order — visibleGroups applies it below.
+    @EnvironmentObject private var groupOrderStore: ProxyGroupOrderStore
     /// Observed so the page re-renders when the outbound mode
     /// changes (v0.2.53 mode filtering): ProxyStore.displayGroups
     /// reads settingsStore.mode, but the store does not publish
@@ -154,6 +158,8 @@ struct ProxiesView: View {
     @State private var searchText = ""
     @State private var isSearching = false
     @State private var showMoreMenu = false
+    /// The group reorder sheet (v0.2.209), opened from the ⋯ menu.
+    @State private var showGroupOrderSheet = false
     @State private var notice: String?
     @State private var scrollTargetName: String?
     @State private var scrollNonce = 0
@@ -282,7 +288,12 @@ struct ProxiesView: View {
             copy.nodes = sortNodes(nodes, groupNames: groupNames)
             out.append(copy)
         }
-        return out
+        // v0.2.209: apply the user's custom group order (stored per
+        // profile, separate from the config). No stored order means
+        // config order, exactly as before. Applied here so every
+        // display path (folderGroups, listGroups, leafNodeEntries,
+        // the tab pills) inherits it.
+        return groupOrderStore.ordered(out, byName: { $0.name }, for: profileStore.activeProfile?.id)
     }
 
     private func keepWhenHidingTimeout(_ node: ProxyNode, in group: ProxyGroup, groupNames: Set<String>) -> Bool {
@@ -876,7 +887,8 @@ struct ProxiesView: View {
                             ProxiesMoreMenuView(
                                 isPresented: $showMoreMenu,
                                 onScrollToSelected: { scrollToSelected(in: selectedGroup) },
-                                canScrollToSelected: selectedGroup?.selectedNodeName != nil
+                                canScrollToSelected: selectedGroup?.selectedNodeName != nil,
+                                onReorderGroups: { showGroupOrderSheet = true }
                             )
                             .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
                             .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
@@ -889,6 +901,10 @@ struct ProxiesView: View {
             }
         }
         .onDisappear { showMoreMenu = false }
+        // v0.2.209: the group reorder sheet (⋯ → 调整分组顺序).
+        .sheet(isPresented: $showGroupOrderSheet) {
+            ProxyGroupOrderSheet()
+        }
     }
 
     /// The opaque nav-bar appearance, applied by plain code —
@@ -1183,6 +1199,61 @@ struct ProxiesView: View {
     /// section is state, and the card sizes itself to the VStack
     /// — the same as FlClash's PopupMenu sizing to its content.
 
+    /// The group reorder sheet (v0.2.209, ⋯ → 调整分组顺序): a
+    /// plain List in permanent edit mode, so the native drag
+    /// handles (≡) reorder rows. The order is the page's display
+    /// order — ALL groups of the active profile, in the order the
+    /// page shows them. A drag saves immediately, so the page
+    /// behind the sheet reflows live; 恢复默认 clears the stored
+    /// order and the list returns to config order. Kept separate
+    /// from the page's ScrollView layout (which has no native
+    /// onMove) so the drag gesture never fights the page's own
+    /// tap/scroll handling.
+    private struct ProxyGroupOrderSheet: View {
+        @EnvironmentObject private var proxyStore: ProxyStore
+        @EnvironmentObject private var profileStore: ProfileStore
+        @EnvironmentObject private var groupOrderStore: ProxyGroupOrderStore
+        @Environment(\.dismiss) private var dismiss
+        @State private var names: [String] = []
+
+        private var profileId: UUID? { profileStore.activeProfile?.id }
+
+        var body: some View {
+            NavigationStack {
+                List {
+                    ForEach(names, id: \.self) { name in
+                        Text(name)
+                    }
+                    .onMove { from, to in
+                        names.move(fromOffsets: from, toOffset: to)
+                        groupOrderStore.saveOrder(names, for: profileId)
+                    }
+                }
+                .environment(\.editMode, .constant(.active))
+                .navigationTitle("proxies.options.reorderGroups".l10n)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("proxies.reorder.reset".l10n) {
+                            groupOrderStore.resetOrder(for: profileId)
+                            names = proxyStore.groups.map { $0.name }
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("common.done".l10n) { dismiss() }
+                    }
+                }
+                .onAppear {
+                    names = groupOrderStore.ordered(
+                        proxyStore.groups.map { $0.name },
+                        byName: { $0 },
+                        for: profileId
+                    )
+                }
+            }
+        }
+    }
+
     /// The ⋯ menu as its own View with its own state — NOT a
     /// computed property on ProxiesView. The menu's level and 风格
     /// expansion used to live in ProxiesView's @State, so every menu
@@ -1205,6 +1276,10 @@ struct ProxiesView: View {
         /// disabled when the group has no selected node.
         let onScrollToSelected: () -> Void
         let canScrollToSelected: Bool
+        /// v0.2.209: opens the group reorder sheet. The menu
+        /// dismisses itself first (the sheet is presented by the
+        /// page, not by the menu overlay).
+        let onReorderGroups: () -> Void
 
         /// The section currently drilled into (v0.2.146 P-D2):
         /// rs.1's PopupMenu opens each section as a SUBMENU,
@@ -1314,6 +1389,27 @@ struct ProxiesView: View {
                                 Image(systemName: "checkmark")
                                     .foregroundStyle(ConcordTheme.accent)
                             }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(UpstreamInkButtonStyle())
+                    // v0.2.209: reorder groups — a direct row (ours,
+                    // upstream has none), not a submenu. Opens the
+                    // reorder sheet; the menu dismisses itself.
+                    Divider()
+                        .padding(.vertical, 4)
+                    Button {
+                        isPresented = false
+                        onReorderGroups()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.system(size: 19, weight: .semibold))
+                                .frame(width: 22)
+                            Text("proxies.options.reorderGroups".l10n)
+                            Spacer()
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
