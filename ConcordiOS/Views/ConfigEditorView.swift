@@ -188,6 +188,14 @@ struct ConfigEditorView: View {
                         }
                     }
                     Toggle("自动换行", isOn: $lineWrap)
+                    // v0.2.208 (auto-format, user-requested): fix
+                    // the whole document's indentation in one tap.
+                    // Pasting a multi-line block re-indents
+                    // automatically too (Coordinator.shouldChangeTextIn).
+                    Button { yamlController.format() } label: {
+                        Label("自动排版", systemImage: "text.alignleft")
+                    }
+                    .disabled(!isLoaded)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 16))
@@ -790,6 +798,8 @@ final class YamlEditorController: ObservableObject {
     var undoHandler: (() -> Void)?
     var redoHandler: (() -> Void)?
     var selectHandler: ((NSRange) -> Void)?
+    /// v0.2.208 (auto-format): re-indent the whole document.
+    var formatHandler: (() -> Void)?
     @Published var canUndo = false
     @Published var canRedo = false
 
@@ -806,6 +816,10 @@ final class YamlEditorController: ObservableObject {
     func undo() { undoHandler?() }
 
     func redo() { redoHandler?() }
+
+    /// Re-indent the whole document (YamlFormatter). Called from
+    /// the ⋯ menu's 自动排版 item.
+    func format() { formatHandler?() }
 }
 
 /// Monospace UITextView with YAML highlighting. The plain text is
@@ -883,6 +897,10 @@ struct YamlEditorView: UIViewRepresentable {
             textView.scrollRangeToVisible(range)
             context.coordinator.refreshUndoState(textView)
         }
+        controller.formatHandler = { [weak textView] in
+            guard let textView else { return }
+            context.coordinator.formatDocument(in: textView)
+        }
         context.coordinator.refreshUndoState(textView)
         return textView
     }
@@ -921,6 +939,12 @@ struct YamlEditorView: UIViewRepresentable {
         var lastFontSize: CGFloat = 16
         var lastLineWrap = true
         private var isApplying = false
+        /// v0.2.208 (auto-format): a multi-line paste just landed.
+        /// The trimmed last non-empty line of the pasted text is the
+        /// anchor used to restore the caret after re-indenting;
+        /// pendingAutoFormatLocation is where the paste started.
+        private var pendingAutoFormatAnchor: String?
+        private var pendingAutoFormatLocation = 0
 
         init(_ parent: YamlEditorView) {
             self.parent = parent
@@ -938,6 +962,31 @@ struct YamlEditorView: UIViewRepresentable {
             // marked text. The next committed edit re-highlights.
             guard textView.markedTextRange == nil else { return }
             rehighlight(textView)
+            // v0.2.208 (auto-format): a multi-line paste landed;
+            // re-indent the whole document so the pasted block
+            // lines up with its new context.
+            if let anchor = pendingAutoFormatAnchor {
+                pendingAutoFormatAnchor = nil
+                autoFormatAfterPaste(anchor: anchor, in: textView)
+            }
+        }
+
+        /// v0.2.208 (auto-format): remember a multi-line paste so
+        /// textViewDidChange can re-indent after it. Typing Return
+        /// (a lone "\n") and IME input are not pastes and are left
+        /// alone. Returns true so the paste proceeds normally and
+        /// stays undoable; the re-indent runs right after it.
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            if text.contains("\n") && text.count > 1 && textView.markedTextRange == nil {
+                let pastedLines = text.split(separator: "\n", omittingEmptySubsequences: false)
+                if let last = pastedLines.reversed().first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                    pendingAutoFormatAnchor = String(last).trimmingCharacters(in: .whitespaces)
+                    pendingAutoFormatLocation = range.location
+                } else {
+                    pendingAutoFormatAnchor = nil
+                }
+            }
+            return true
         }
 
         func refreshUndoState(_ textView: UITextView) {
@@ -970,6 +1019,80 @@ struct YamlEditorView: UIViewRepresentable {
             textView.selectedRange = newCaret
             parent.selectedRange = newCaret
             isApplying = false
+        }
+
+        /// v0.2.208 (auto-format): re-indent the whole document
+        /// (⋯ menu → 自动排版). Only leading whitespace changes, so
+        /// the line count is unchanged; the caret keeps its position
+        /// relative to the line's content.
+        func formatDocument(in textView: UITextView) {
+            let current = textView.text ?? ""
+            let formatted = YamlFormatter.reindent(current)
+            guard formatted != current else { return }
+            let caret = caretKeepingContentOffset(from: current, to: formatted, caret: textView.selectedRange.location)
+            isApplying = true
+            parent.text = formatted
+            lastAppliedText = formatted
+            textView.attributedText = YamlHighlighter.highlighted(formatted, fontSize: parent.fontSize)
+            textView.selectedRange = NSRange(location: caret, length: 0)
+            parent.selectedRange = textView.selectedRange
+            refreshUndoState(textView)
+            isApplying = false
+        }
+
+        /// v0.2.208 (auto-format): re-indent after a multi-line
+        /// paste. The caret goes to the end of the pasted block's
+        /// last line (the anchor), found at or after the paste.
+        private func autoFormatAfterPaste(anchor: String, in textView: UITextView) {
+            let current = textView.text ?? ""
+            let formatted = YamlFormatter.reindent(current)
+            guard formatted != current else { return }
+            let nsFormatted = formatted as NSString
+            var caret = min(pendingAutoFormatLocation, nsFormatted.length)
+            let start = min(pendingAutoFormatLocation, nsFormatted.length)
+            let searchRange = NSRange(location: start, length: nsFormatted.length - start)
+            let found = nsFormatted.range(of: anchor, options: [], range: searchRange)
+            if found.location != NSNotFound {
+                caret = found.location + found.length
+            }
+            isApplying = true
+            parent.text = formatted
+            lastAppliedText = formatted
+            textView.attributedText = YamlHighlighter.highlighted(formatted, fontSize: parent.fontSize)
+            textView.selectedRange = NSRange(location: caret, length: 0)
+            parent.selectedRange = textView.selectedRange
+            refreshUndoState(textView)
+            isApplying = false
+        }
+
+        /// Map a caret offset from `oldText` to `newText` keeping its
+        /// position relative to the line's content: same line index,
+        /// same offset inside the line after its leading spaces.
+        /// Re-indenting never adds or removes lines, so the line
+        /// index is stable.
+        private func caretKeepingContentOffset(from oldText: String, to newText: String, caret: Int) -> Int {
+            let nsOld = oldText as NSString
+            let nsNew = newText as NSString
+            let clamped = min(max(caret, 0), nsOld.length)
+            let lineRange = nsOld.lineRange(for: NSRange(location: clamped, length: 0))
+            // Line index = number of newlines before this line.
+            let before = nsOld.substring(to: lineRange.location)
+            let lineIndex = before.components(separatedBy: "\n").count - 1
+            let oldLine = nsOld.substring(with: lineRange)
+            let oldLeading = oldLine.prefix(while: { $0 == " " }).count
+            let contentOffset = max(0, clamped - lineRange.location - oldLeading)
+            // Find the same line index in the new text.
+            let newLines = newText.components(separatedBy: "\n")
+            guard lineIndex < newLines.count else { return nsNew.length }
+            var newLocation = 0
+            for i in 0..<lineIndex {
+                newLocation += (newLines[i] as NSString).length + 1
+            }
+            let newLine = newLines[lineIndex]
+            let newLeading = newLine.prefix(while: { $0 == " " }).count
+            let newLineLength = (newLine as NSString).length
+            let newCaret = newLocation + newLeading + min(contentOffset, max(0, newLineLength - newLeading))
+            return min(newCaret, nsNew.length)
         }
     }
 }
