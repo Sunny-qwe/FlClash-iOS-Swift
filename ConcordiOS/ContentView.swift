@@ -218,6 +218,30 @@ struct ContentView: View {
     /// tapped tab inside the same 0.3 s ease-out transaction that
     /// slides the page, like FlClash's PageView + dock indicator.
     @Namespace private var tabPillNamespace
+    /// v0.2.203 (dock bounce): jelly + lift pulse for the floating
+    /// pill. Upstream _wobble() (navigation_dock.dart) stretches
+    /// the lens while it travels (_jellyStretch 0.2, _jellySquash
+    /// 0.15, aspect 1.4) and the _jellySpring (stiffness 100,
+    /// ratio 0.4) settles it; SwiftUI has no velocity-driven
+    /// spring, so the pulse is triggered when the selection
+    /// actually changes (.onChange below): stretch at launch,
+    /// spring back as the pill arrives. The token drops a stale
+    /// return when the user taps a second tab before the first
+    /// pulse settles.
+    @State private var pillJelly: CGFloat = 0
+    @State private var pillJellyToken = 0
+
+    private func pulsePillJelly() {
+        pillJellyToken += 1
+        let token = pillJellyToken
+        withAnimation(.easeOut(duration: 0.15)) { pillJelly = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard token == self.pillJellyToken else { return }
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.4)) {
+                self.pillJelly = 0
+            }
+        }
+    }
     // T1: the TrafficStore 1 s timer had no stop() caller and ran
     // forever, even in the background — waking the app every
     // second to RPC a (usually dead) core.
@@ -373,6 +397,12 @@ struct ContentView: View {
         // T-D1 (v0.2.138): remount the tab container on a language
         // change — see the localization property above.
         .id(localization.language)
+        // v0.2.203 (dock bounce): pulse the pill jelly when the
+        // selection actually changes — covers tap, fade, and
+        // programmatic switches, and fires in sync with the pill
+        // (in fade mode the pill moves 0.15 s after the tap, when
+        // selectedTab changes, not when selectTab is called).
+        .onChange(of: selectedTab) { _, _ in pulsePillJelly() }
         .preferredColorScheme(themeStore.colorScheme)
         .environment(\.dynamicTypeSize, themeStore.dynamicTypeSize ?? .large)
         // v0.2.193 (J7): the tick / tab-gate / auto-run lifecycle
@@ -764,6 +794,10 @@ struct ContentView: View {
                         Text(tab.title)
                             .font(.system(size: 8, weight: .semibold))
                     }
+                    // v0.2.203 (dock bounce): same 16% icon magnify
+                    // as the floating bar (upstream _lensMagnify).
+                    .scaleEffect(selectedTab == tab ? 1.16 : 1.0)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.5), value: selectedTab)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                     .foregroundStyle(selectedTab == tab ? ConcordTheme.accent : ConcordTheme.tabUnselected)
@@ -803,6 +837,14 @@ struct ContentView: View {
                         Text(tab.title)
                             .font(.system(size: 10, weight: .semibold))
                     }
+                    // v0.2.203 (dock bounce): upstream _lensMagnify
+                    // 0.16 — the destination under the lens magnifies
+                    // 16% as the lens lifts. The scale is on the
+                    // content only (before .background), so the pill
+                    // itself does not grow; the underdamped spring
+                    // gives the pop its bounce.
+                    .scaleEffect(selectedTab == tab ? 1.16 : 1.0)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.5), value: selectedTab)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
                     .background {
@@ -810,13 +852,33 @@ struct ContentView: View {
                             RoundedRectangle(cornerRadius: 24)
                                 .fill(ConcordTheme.tabSelectedFill)
                                 .matchedGeometryEffect(id: "tabPill", in: tabPillNamespace)
-                                // v0.2.201: upstream's lens travels on a
-                                // spring (navigation_dock.dart _travelSpring
-                                // 400 ms, bounce 0.15), not the page slide's
-                                // easeOut — the pill settles with a slight
-                                // overshoot while the page still slides
+                                // v0.2.203 (dock bounce): upstream's
+                                // lens travels on _travelSpring
+                                // (navigation_dock.dart, 400 ms,
+                                // bounce 0.15) — the pill OVERSHOOTS
+                                // 15% past the target tab and springs
+                                // back. A SwiftUI spring with
+                                // dampingFraction 0.5 overshoots ~16%
+                                // (exp(-pi*0.5/sqrt(1-0.25))); the
+                                // 201 value 0.75 overshoots only ~3%,
+                                // invisible. The page still slides
                                 // 300 ms easeOut.
-                                .animation(.spring(response: 0.4, dampingFraction: 0.75, blendDuration: 0), value: selectedTab)
+                                .animation(.spring(response: 0.4, dampingFraction: 0.5, blendDuration: 0), value: selectedTab)
+                                // v0.2.203 (dock bounce): jelly +
+                                // lift. Upstream _wobble() stretches
+                                // the lens up to 20% longer and
+                                // squashes it up to 15% while it
+                                // travels, and _liftSpring grows it
+                                // 8pt per side while pressed; the
+                                // pulse (pillJelly, see above)
+                                // stretches it 18% longer and
+                                // squashes it 5% shorter — the lift
+                                // growth offsets most of the squash,
+                                // as upstream's does — then springs
+                                // it back. The scale is on the pill
+                                // only, driven by pillJelly's own
+                                // withAnimation, not by selectedTab.
+                                .scaleEffect(x: 1 + 0.18 * pillJelly, y: 1 - 0.05 * pillJelly)
                         }
                     }
                     .foregroundStyle(selectedTab == tab ? ConcordTheme.tabSelectedForeground : ConcordTheme.tabUnselected)

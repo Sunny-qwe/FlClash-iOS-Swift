@@ -749,7 +749,16 @@ struct UpstreamChevron: View {
 /// (IMG_1406: #E4E2E4 / #717786 — NOT the iOS light track + white
 /// knob); ON track is the accent, ON thumb white. 240ms ease-in-out.
 /// Apply to every Toggle on Tools pages. The whole row toggles,
-// the same as upstream's ListItem.toggle.
+/// the same as upstream's ListItem.toggle.
+/// v0.2.203 (switch effects, prism_ui switch.dart): the thumb
+/// GROWS to 40pt on press (_heldThumb, 150 ms easeOutCubic) and
+/// turns WHITE while pressed; a tap lifts it then slides it across
+/// (200 ms tap-lift, then the 240 ms easeInOutCubic slide); the
+/// thumb can be DRAGGED horizontally (linear while dragging, flips
+/// on release at position >= 0.5); a shadow appears while lifted.
+/// The drag gesture is high-priority on the track so it wins over
+/// the row Button's tap; the Button still handles taps on the
+/// label and the gap. Colors are unchanged — only the motion is new.
 /// v0.2.168 (B): `hidesLabel` skips `configuration.label` when the
 /// row already draws the title (e.g. the Network page's
 /// `UpstreamSettingRow(title:) { Toggle(title).labelsHidden() }` —
@@ -771,18 +780,110 @@ struct UpstreamToggleStyle: ToggleStyle {
                     configuration.label
                 }
                 Spacer()
-                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule()
-                        .fill(configuration.isOn ? ConcordTheme.accent : ConcordTheme.toggleTrackOff)
-                        .frame(width: 52, height: 32)
-                    Circle()
-                        .fill(configuration.isOn ? Color.white : ConcordTheme.toggleThumbOff)
-                        .frame(width: 24, height: 24)
-                        .padding(4)
-                }
+                UpstreamSwitchTrack(isOn: configuration.isOn)
             }
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// The switch track + thumb with upstream's press/drag motion
+/// (v0.2.203, prism_ui switch.dart). Only used by
+/// UpstreamToggleStyle, so it lives here; the row Button above
+/// still owns taps on the label and the gap.
+private struct UpstreamSwitchTrack: View {
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// 0 = rest, 1 = fully pressed (thumb 40pt, white, shadow).
+    @State private var pressAmount: CGFloat = 0
+    /// Drag progress 0...1 while the thumb is being dragged; nil
+    /// when the thumb rests on the isOn position.
+    @State private var dragProgress: CGFloat? = nil
+    @State private var dragStartProgress: CGFloat = 0
+    @State private var dragMoved = false
+    /// Token for the 200 ms tap-lift hold: a second tap drops a
+    /// stale hold so the thumb never sticks grown.
+    @State private var pressToken = 0
+
+    /// Thumb diameter: 24pt at rest, 40pt fully pressed.
+    private var thumbDiameter: CGFloat { 24 + 16 * pressAmount }
+    /// Thumb position 0 (off) ... 1 (on): dragging follows the
+    /// finger, otherwise the isOn position.
+    private var progress: CGFloat { dragProgress ?? (isOn ? 1 : 0) }
+    /// Thumb center x in the 52pt track: 16 (off) to 36 (on) —
+    /// a 20pt travel (trackWidth - trackHeight), 4pt padding
+    /// either side at rest.
+    private var thumbCenterX: CGFloat { 16 + 20 * progress }
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                guard isEnabled else { return }
+                if dragProgress == nil {
+                    dragStartProgress = isOn ? 1 : 0
+                    dragMoved = false
+                    withAnimation(.easeOut(duration: 0.15)) { pressAmount = 1 }
+                }
+                let dx = value.translation.width
+                if abs(dx) > 2 { dragMoved = true }
+                dragProgress = min(max(dragStartProgress + dx / 20, 0), 1)
+            }
+            .onEnded { _ in
+                guard isEnabled else { return }
+                let wasDrag = dragMoved
+                let p = dragProgress ?? (isOn ? 1 : 0)
+                dragProgress = nil
+                dragMoved = false
+                if wasDrag {
+                    // Drag release: the thumb drops at once and the
+                    // switch settles by position (upstream flips at
+                    // >= 0.5); no slide is needed when it already
+                    // rests on the target side.
+                    withAnimation(.easeOut(duration: 0.15)) { pressAmount = 0 }
+                    let target = p >= 0.5
+                    if target != isOn {
+                        withAnimation(.easeInOut(duration: 0.24)) { isOn = target }
+                    }
+                } else {
+                    // Tap: flip with the 240 ms slide, keep the
+                    // thumb lifted 200 ms (_tapLift) while it
+                    // slides, then drop it.
+                    withAnimation(.easeInOut(duration: 0.24)) { isOn.toggle() }
+                    pressToken += 1
+                    let token = pressToken
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        guard token == self.pressToken else { return }
+                        withAnimation(.easeOut(duration: 0.15)) { self.pressAmount = 0 }
+                    }
+                }
+            }
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(isOn ? ConcordTheme.accent : ConcordTheme.toggleTrackOff)
+                .frame(width: 52, height: 32)
+            Circle()
+                .fill(isOn ? Color.white : ConcordTheme.toggleThumbOff)
+                .frame(width: thumbDiameter, height: thumbDiameter)
+                // Pressed thumb lerps toward white (upstream
+                // Color.lerp toward white by press); ON it is
+                // white already, so the overlay is invisible there.
+                .overlay(Circle().fill(Color.white.opacity(pressAmount)))
+                .offset(x: thumbCenterX - thumbDiameter / 2)
+                // Shadow while lifted (upstream: alpha 0.2 * lift,
+                // offset 0/2, blur 6).
+                .shadow(color: .black.opacity(0.2 * pressAmount), radius: 6, x: 0, y: 2)
+                // The slide animates on isOn (tap, drag release,
+                // VoiceOver, programmatic); the drag itself does
+                // not (dragProgress changes carry no animation, so
+                // the thumb follows the finger linearly).
+                .animation(.easeInOut(duration: 0.24), value: isOn)
+        }
+        .frame(width: 52, height: 32)
+        .highPriorityGesture(dragGesture)
     }
 }
 
