@@ -3023,7 +3023,7 @@ private struct StatusCardView: View {
                     // loading it shows only the "类型未知" chip —
                     // never the device network type.
                     if let ipType = assessedIpInfo?.qualityType?.label {
-                        PillBadge(text: ipType, tint: .gray, font: .caption1.weight(.semibold))
+                        PillBadge(text: ipType, tint: .gray, font: .caption.weight(.semibold))
                     }
                     if let assessed = assessedIpInfo, let level = assessed.qualityLevel {
                         // D-D3: the quality pill comes from the real
@@ -3033,7 +3033,7 @@ private struct StatusCardView: View {
                     } else {
                         // FlClash _IpChips: quality null and not
                         // loading shows a "类型未知" chip.
-                        PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray, font: .caption1.weight(.semibold))
+                        PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray, font: .caption.weight(.semibold))
                     }
                 }
             // v0.2.115: the retry hint is driven by the PROBE
@@ -3052,7 +3052,7 @@ private struct StatusCardView: View {
                 // "类型未知" chip instead of pulsing skeletons
                 // forever (upstream _IpChips: quality null and not
                 // loading shows only that chip).
-                PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray, font: .caption1.weight(.semibold))
+                PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray, font: .caption.weight(.semibold))
             } else {
                 HStack(spacing: 6) {
                     SkeletonBar(width: 48, height: 28, animated: true)
@@ -3289,7 +3289,7 @@ private struct StatusCardView: View {
             fg = Color(red: 0.72, green: 0.15, blue: 0.12)
         }
         return Text(text)
-            .font(.caption1.weight(.semibold))
+            .font(.caption.weight(.semibold))
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
             .background(bg, in: Capsule())

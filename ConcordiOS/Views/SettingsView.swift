@@ -195,417 +195,461 @@ struct SettingsView: View {
         )
     }
 
+    // 启动与后台 (upstream general.dart _startupItems):
+    // 自动运行 + 按需运行。上游另三行 minimizeOnExit /
+    // exclude(hidden) / showNotificationStopAction 是
+    // Android/桌面专属，iOS 没有底层实现，v0.2.219
+    // 用户决定：直接删掉，不留置灰摆设。
+    private var startupSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UpstreamCardSection(header: "settings.section.startup".l10n) {
+                UpstreamToggleRow(title: "settings.autorun".l10n, isOn: $settingsStore.autoRun)
+                UpstreamDivider(leading: 16)
+                NavigationLink {
+                    OnDemandView()
+                } label: {
+                    UpstreamNavRowContent(icon: "wifi", title: "settings.ondemand".l10n)
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+            }
+            Text("自动运行会在打开应用时启动代理。")
+                .font(.footnote)
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    // 请求 (upstream _requestItems): 用户代理 + 校验 TLS
+    // 证书. The 自动检查更新 toggle lived here until
+    // v0.2.159 — upstream puts it in About → 更新
+    // (about.dart:89-102); removed here, to be added
+    // there by the About agent (AboutView has no 更新
+    // section yet). Behaviour/default unchanged.
+    private var requestSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UpstreamCardSection(header: "请求") {
+                NavigationLink {
+                    UserAgentsView()
+                } label: {
+                    UpstreamNavRowContent(
+                        icon: "globe",
+                        title: "settings.userAgent".l10n,
+                        subtitle: settingsStore.globalUa.isEmpty ? "common.default".l10n : settingsStore.globalUa
+                    )
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+                UpstreamDivider()
+                UpstreamToggleRow(title: "settings.checkCertificate".l10n, isOn: $settingsStore.checkCertificate)
+            }
+            Text("关闭证书校验后，订阅和备份可能遭中间人攻击。")
+                .font(.footnote)
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    // 入站 (upstream _inboundItems): 端口 row (subtitle
+    // = mixed-port number) → form sheet with the same
+    // fields (general/port_form.dart:26-76);
+    // 局域网代理; 外部控制器 toggle + 密钥行（仅开启
+    // 时）+ CORS toggle（仅开启时，general.dart:303-321）
+    // inline; 鉴权子页链接（保留，GeneralAuthView 不动）;
+    // 认证 toggle.
+    private var inboundSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UpstreamCardSection(header: "settings.section.inbound".l10n) {
+                Button { showPortForm = true } label: {
+                    UpstreamNavRowContent(icon: "number", title: "端口", subtitle: "\(settingsStore.mixedPort)")
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+                UpstreamDivider()
+                UpstreamToggleRow(title: "settings.allowLan".l10n, isOn: $settingsStore.allowLan)
+                UpstreamDivider(leading: 16)
+                // B-02 (general.dart:303-321): the external
+                // controller toggle lives inline on this
+                // page upstream, with the secret row and
+                // the CORS toggle only while it is on.
+                // The GeneralAuthView sub-page link below
+                // is kept as well (it holds the auth rows).
+                UpstreamToggleRow(title: "开启外部控制器", isOn: externalControllerBinding)
+                if settingsStore.externalControllerEnabled {
+                    UpstreamDivider(leading: 16)
+                    HStack(spacing: 16) {
+                        Text("控制器密钥")
+                            .font(.body)
+                            .foregroundStyle(Color(.label))
+                        SecureField("控制器密钥", text: $settingsStore.externalControllerSecret)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.body)
+                            .multilineTextAlignment(.trailing)
+                            .onSubmit {
+                                settingsStore.save()
+                                Task { await settingsStore.applyGeneralToCore() }
+                            }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                    UpstreamDivider(leading: 16)
+                    UpstreamToggleRow(title: "允许跨域访问（CORS）", isOn: $settingsStore.externalControllerCors)
+                }
+                UpstreamDivider(leading: 16)
+                NavigationLink {
+                    GeneralAuthView()
+                } label: {
+                    UpstreamNavRowContent(
+                        icon: "key",
+                        title: "settings.externalControllerSecret".l10n,
+                        value: settingsStore.externalControllerSecret.isEmpty ? "common.notset".l10n : settingsStore.externalControllerSecret
+                    )
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+                UpstreamDivider()
+                UpstreamToggleRow(title: "settings.auth".l10n, isOn: $settingsStore.authEnabled)
+            }
+            // v0.2.219: upstream inbound footer is
+            // externalControllerDesc (+ externalControllerCorsDesc
+            // on a second line while the controller is on;
+            // general.dart joins with '\n'). The old port
+            // explainer that lived here moves nowhere — the
+            // port form sheet keeps its own validation help.
+            Text("外部控制器监听 9090 端口。" + (settingsStore.externalControllerEnabled ? "\n允许网页面板从其他网址连接。" : ""))
+                .font(.footnote)
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    // 出站 — KEPT functional (restyle only): upstream
+    // has keep-alive in desktop-only outboundItems
+    // (network.dart:396-425) and IPv6 in the
+    // Android-only VpnSections, but the three
+    // keep-alive keys + IPv6 are real core behaviour
+    // with no other UI in our app, so they stay here.
+    private var outboundSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UpstreamCardSection(header: "settings.section.outbound".l10n) {
+                UpstreamToggleRow(title: "settings.disableKeepAlive".l10n, isOn: $settingsStore.disableKeepAlive)
+                UpstreamDivider(leading: 16)
+                // TCP 保活（核心 keep-alive-idle / interval /
+                // disable-keep-alive；0 = 核心默认）。经
+                // general-overlay.json 下发，下次启动 VPN 或切换出站
+                // 模式时生效。
+                UpstreamStepperRow(title: "settings.keepalive.idleLabel".l10n, valueText: keepAliveIdleText, value: $settingsStore.keepAliveIdle, range: 0...3600, step: 15)
+                UpstreamDivider(leading: 16)
+                UpstreamStepperRow(title: "settings.keepalive.intervalLabel".l10n, valueText: keepAliveIntervalText, value: $settingsStore.keepAliveInterval, range: 0...3600, step: 15)
+                UpstreamDivider(leading: 16)
+                UpstreamToggleRow(title: "IPv6", isOn: $settingsStore.ipv6)
+            }
+            Text("保活空闲 / 间隔为 0 表示用核心默认（空闲 15 秒）。改动在下次启动 VPN 时生效；切换出站模式时也会立即应用。")
+                .font(.footnote)
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    // 连接 (upstream _connectionItems,
+    // general.dart:330-352) — v0.2.219 去重核实：本页
+    // 只有一个 连接 分组、四项（grep 全文件仅一处
+    // settings.section.connection）。参考图里上面那组
+    // 只有三项是滚动长截图拼接重影，不是真实 UI；留
+    // 的就是下面这组完整四项。源码四项（general.dart
+    // _connectionItems）：延迟测试超时（默认 8000 ms，
+    // 选项 constant.dart:101 [500,1000,2000,5000,8000]）、
+    // 始终查找进程（默认关 = strict）、自动关闭连接
+    // （上游默认开，AppSettingProps.closeConnections
+    // @Default(true)）、仅统计代理流量（默认关）。
+    // B-04: the 域名嗅探 master toggle, TCP 并发 and
+    // 统一延迟 do NOT belong here upstream — TCP 并发 /
+    // 统一延迟 live only in the core-override spec
+    // (overrides.dart: 40-72) and stay in the 内核
+    // override card below; the sniffer master is the
+    // per-profile sniffer page's own 状态
+    // (SnifferSettingsView).
+    private var connectionSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UpstreamCardSection(header: "settings.section.connection".l10n) {
+                UpstreamPickerRow(title: "settings.delayTestTimeout".l10n, selection: $settingsStore.delayTestTimeout) {
+                    Text("500 ms").tag(500)
+                    Text("1000 ms").tag(1000)
+                    Text("2000 ms").tag(2000)
+                    Text("5000 ms").tag(5000)
+                    Text("8000 ms").tag(8000)
+                    // A value saved by the old Stepper (500–8000,
+                    // step 500) or the old menu (3000/10000/15000)
+                    // may not be one of the five upstream menu
+                    // options — keep it selectable instead of
+                    // showing a blank picker.
+                    if ![500, 1000, 2000, 5000, 8000].contains(settingsStore.delayTestTimeout) {
+                        Text("\(settingsStore.delayTestTimeout) ms").tag(settingsStore.delayTestTimeout)
+                    }
+                }
+                UpstreamDivider(leading: 16)
+                // NOTED DIFFERENCE (flagged, kept on purpose):
+                // MuYu shows 始终查找进程 as a toggle; ours keeps
+                // the 3-way Picker (默认 strict / 始终 always /
+                // 关闭 off) — collapsing it to a toggle would force
+                // "off" on everyone who never touched it and disable
+                // PROCESS-NAME / PROCESS-PATH rules (config B4).
+                UpstreamPickerRow(title: "查找进程", selection: $settingsStore.findProcessModeSetting) {
+                    Text("settings.findProcess.strict".l10n).tag("strict")
+                    Text("settings.findProcess.always".l10n).tag("always")
+                    Text("settings.findProcess.off".l10n).tag("off")
+                }
+                UpstreamDivider(leading: 16)
+                UpstreamToggleRow(title: "settings.autoCloseConnections".l10n, isOn: $settingsStore.autoCloseConnections)
+                UpstreamDivider(leading: 16)
+                UpstreamToggleRow(title: "settings.onlyStatisticsProxy".l10n, isOn: $settingsStore.onlyStatisticsProxy)
+            }
+            // v0.2.219: upstream _connectionItems has NO
+            // footer — the two custom footnotes that lived
+            // here （查找进程生效值说明、仅统计代理流量
+            // 说明） are deleted. onlyStatisticsProxy still
+            // takes effect immediately (traffic.json is
+            // file-watched by the extension + TrafficStore).
+        }
+    }
+
+    // 核心 (upstream OverrideSection, title
+    // appLocalizations.core = '内核'; the old hardcoded
+    // "核心" was wrong — use the l10n key).
+    private var coreSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UpstreamCardSection(header: "settings.section.core".l10n) {
+                NavigationLink {
+                    HostsView()
+                } label: {
+                    UpstreamNavRowContent(icon: "list.bullet", title: "Hosts", subtitle: hostsSummary)
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+                UpstreamDivider()
+                // FlClash general.dart:360 _coreItems:
+                // appendSystemDns — append the system DNS
+                // servers to dns.nameserver at config build
+                // (task.dart:314). Wired in SettingsStore:
+                // the servers are read from /etc/resolv.conf
+                // and appended to dns.json's nameserver list.
+                UpstreamToggleRow(title: "settings.appendSystemDns".l10n, isOn: $settingsStore.appendSystemDns)
+                UpstreamDivider(leading: 16)
+                NavigationLink {
+                    OverrideView()
+                } label: {
+                    UpstreamNavRowContent(icon: "slider.horizontal.3", title: "settings.addOverride".l10n)
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+            }
+            OverrideSectionEditorCard(section: .general, scope: .constant(nil))
+                .padding(.top, 16) // 8 (group spacing) + 16 = 24, the page's inter-card gap
+            // v0.2.219: upstream override-section footer is
+            // generalOverrideDesc (l10n_zh:2932). The old
+            // 追加系统 DNS explainer is deleted — upstream
+            // has no note for it on this page.
+            Text("添加的项覆写所有配置的对应设置。")
+                .font(.footnote)
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    // 日志与诊断 (upstream _logItems): 日志捕获 only.
+    // The 日志级别 picker lived here until v0.2.159 —
+    // upstream sets the level in the Logs page menu
+    // (logs.dart:76-100); LogsView already has that
+    // submenu (Picker "日志等级" writing
+    // SettingsStore.logLevel), so nothing else to move.
+    // v0.2.219: the missing upstream footer logcatDesc
+    // is added (was absent).
+    private var logsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UpstreamCardSection(header: "settings.section.logs".l10n) {
+                // v0.2.68: the 日志捕获 toggle is back (deleted in
+                // v0.2.40). When it is OFF the Tools → 日志 row is
+                // hidden (ToolsView gates on openLogs); logging
+                // itself is still collected by LogStore either way.
+                UpstreamToggleRow(title: "settings.openLogs".l10n, isOn: $settingsStore.openLogs)
+            }
+            Text("关闭日志捕获会隐藏日志入口。")
+                .font(.footnote)
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    // 配置 — KEPT (restyle only): the only entry to the
+    // global NTP / 嗅探 pages. Upstream has NTP/Sniffer
+    // per-profile only, but our global pages are the
+    // only UI for those settings.
+    private var configSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UpstreamCardSection(header: "settings.section.config".l10n) {
+                NavigationLink {
+                    NtpSettingsView()
+                } label: {
+                    UpstreamNavRowContent(icon: "clock", title: "NTP")
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+                UpstreamDivider()
+                NavigationLink {
+                    SnifferSettingsView()
+                } label: {
+                    UpstreamNavRowContent(icon: "waveform", title: "settings.sniff".l10n)
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+            }
+            Text("settings.sniff.hint".l10n)
+                .font(.footnote)
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    // 图标源 — KEPT (restyle only): NOT a duplicate of
+    // Advanced → 图标集. Evidence: IconPackStore is the
+    // single app-wide name→URL pack that ProxiesView /
+    // Dashboard actually resolve group icons from
+    // (IconPackStore.shared.iconURL); IconSetStore
+    // manages multiple imported packs + a picker whose
+    // selectedPack has no consumer outside IconSetsView.
+    // Removing this section would orphan the live pack.
+    private var iconSourceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UpstreamCardSection(header: "settings.section.iconSource".l10n) {
+                HStack(spacing: 16) {
+                    UpstreamRowIcon(systemName: "link")
+                    TextField("settings.iconSource.urlPlaceholder".l10n, text: $iconPack.urlText)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.body)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                UpstreamDivider(leading: 16)
+                HStack(spacing: 16) {
+                    Button(iconPack.iconCount > 0 ? "common.update".l10n : "common.import".l10n) {
+                        Task { await iconPack.importPack() }
+                    }
+                    // P2-9 (v0.2.218): Tint. The foreground is
+                    // set explicitly: a custom ButtonStyle does
+                    // not inherit the default accent text colour.
+                    .buttonStyle(UpstreamTintButtonStyle())
+                    .foregroundStyle(ConcordTheme.accent)
+                    .disabled(iconPack.isImporting || iconPack.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Spacer()
+                    if iconPack.isImporting {
+                        ProgressView()
+                    } else if iconPack.iconCount > 0 {
+                        Button("common.delete".l10n, role: .destructive) {
+                            iconPack.clearPack()
+                        }
+                        // P2-9 (v0.2.218): Tint; the red is set
+                        // explicitly, as a custom ButtonStyle
+                        // does not honour the destructive role.
+                        .buttonStyle(UpstreamTintButtonStyle())
+                        .foregroundStyle(.red)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                if let name = iconPack.packName, iconPack.iconCount > 0 {
+                    UpstreamDivider(leading: 16)
+                    iconPackValueRow(title: "settings.iconPack.name".l10n, value: name)
+                    UpstreamDivider(leading: 16)
+                    iconPackValueRow(title: "settings.iconPack.count".l10n, value: String(format: "common.count.items".l10n, "\(iconPack.iconCount)"))
+                    if let date = iconPack.fetchedAt {
+                        UpstreamDivider(leading: 16)
+                        iconPackValueRow(title: "settings.iconPack.updated".l10n, value: date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+            }
+            if iconPack.packName == nil || iconPack.iconCount == 0 {
+                Text("settings.iconSource.hint".l10n)
+                    .font(.footnote)
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    .padding(.horizontal, 16)
+            }
+            if let error = iconPack.errorMessage {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 16)
+            } else if let notice = iconPack.noticeMessage {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    // 更多工具 — KEPT (restyle only): without this
+    // section the three pages are unreachable. Upstream
+    // has no such section in Settings, and none of these
+    // three pages has an upstream standalone entry:
+    // RulesView is the global rules-in-force viewer
+    // (upstream shows rules in force only inside the
+    // profile editor / connections); ShortcutsView is
+    // iOS-only (concord:// URL actions); the MITM
+    // capture list upstream lives in the
+    // Connections/Requests HTTP segment (same mitm.query
+    // feed as MitmCaptureListView).
+    private var moreToolsSection: some View {
+        UpstreamCardSection(header: "更多工具") {
+            NavigationLink {
+                RulesView()
+            } label: {
+                UpstreamNavRowContent(icon: "list.bullet.rectangle", title: "规则")
+            }
+            .buttonStyle(UpstreamInkButtonStyle())
+            UpstreamDivider()
+            NavigationLink {
+                ShortcutsView()
+            } label: {
+                UpstreamNavRowContent(icon: "bolt", title: "快捷指令")
+            }
+            .buttonStyle(UpstreamInkButtonStyle())
+            UpstreamDivider()
+            NavigationLink {
+                MitmCaptureListView()
+            } label: {
+                UpstreamNavRowContent(icon: "eye", title: "MITM 拦截记录")
+            }
+            .buttonStyle(UpstreamInkButtonStyle())
+        }
+    }
+
+    // v0.2.219 fixup 4: the body below used to hold all ten
+    // sections inline; the compiler could not type-check
+    // that one expression in reasonable time, so each
+    // section is a separate computed property now.
     var body: some View {
         // No NavigationStack here on purpose: this page is pushed
         // from the Tools tab, whose stack provides the navigation
         // bar.
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                // 启动与后台 (upstream general.dart _startupItems):
-                // 自动运行 + 按需运行。上游另三行 minimizeOnExit /
-                // exclude(hidden) / showNotificationStopAction 是
-                // Android/桌面专属，iOS 没有底层实现，v0.2.219
-                // 用户决定：直接删掉，不留置灰摆设。
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "settings.section.startup".l10n) {
-                        UpstreamToggleRow(title: "settings.autorun".l10n, isOn: $settingsStore.autoRun)
-                        UpstreamDivider(leading: 16)
-                        NavigationLink {
-                            OnDemandView()
-                        } label: {
-                            UpstreamNavRowContent(icon: "wifi", title: "settings.ondemand".l10n)
-                        }
-                        .buttonStyle(UpstreamInkButtonStyle())
-                    }
-                    Text("自动运行会在打开应用时启动代理。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                }
+                startupSection
 
-                // 请求 (upstream _requestItems): 用户代理 + 校验 TLS
-                // 证书. The 自动检查更新 toggle lived here until
-                // v0.2.159 — upstream puts it in About → 更新
-                // (about.dart:89-102); removed here, to be added
-                // there by the About agent (AboutView has no 更新
-                // section yet). Behaviour/default unchanged.
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "请求") {
-                        NavigationLink {
-                            UserAgentsView()
-                        } label: {
-                            UpstreamNavRowContent(
-                                icon: "globe",
-                                title: "settings.userAgent".l10n,
-                                subtitle: settingsStore.globalUa.isEmpty ? "common.default".l10n : settingsStore.globalUa
-                            )
-                        }
-                        .buttonStyle(UpstreamInkButtonStyle())
-                        UpstreamDivider()
-                        UpstreamToggleRow(title: "settings.checkCertificate".l10n, isOn: $settingsStore.checkCertificate)
-                    }
-                    Text("关闭证书校验后，订阅和备份可能遭中间人攻击。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                }
+                requestSection
 
-                // 入站 (upstream _inboundItems): 端口 row (subtitle
-                // = mixed-port number) → form sheet with the same
-                // fields (general/port_form.dart:26-76);
-                // 局域网代理; 外部控制器 toggle + 密钥行（仅开启
-                // 时）+ CORS toggle（仅开启时，general.dart:303-321）
-                // inline; 鉴权子页链接（保留，GeneralAuthView 不动）;
-                // 认证 toggle.
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "settings.section.inbound".l10n) {
-                        Button { showPortForm = true } label: {
-                            UpstreamNavRowContent(icon: "number", title: "端口", subtitle: "\(settingsStore.mixedPort)")
-                        }
-                        .buttonStyle(UpstreamInkButtonStyle())
-                        UpstreamDivider()
-                        UpstreamToggleRow(title: "settings.allowLan".l10n, isOn: $settingsStore.allowLan)
-                        UpstreamDivider(leading: 16)
-                        // B-02 (general.dart:303-321): the external
-                        // controller toggle lives inline on this
-                        // page upstream, with the secret row and
-                        // the CORS toggle only while it is on.
-                        // The GeneralAuthView sub-page link below
-                        // is kept as well (it holds the auth rows).
-                        UpstreamToggleRow(title: "开启外部控制器", isOn: externalControllerBinding)
-                        if settingsStore.externalControllerEnabled {
-                            UpstreamDivider(leading: 16)
-                            HStack(spacing: 16) {
-                                Text("控制器密钥")
-                                    .font(.body)
-                                    .foregroundStyle(Color(.label))
-                                SecureField("控制器密钥", text: $settingsStore.externalControllerSecret)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.body)
-                                    .multilineTextAlignment(.trailing)
-                                    .onSubmit {
-                                        settingsStore.save()
-                                        Task { await settingsStore.applyGeneralToCore() }
-                                    }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                            UpstreamDivider(leading: 16)
-                            UpstreamToggleRow(title: "允许跨域访问（CORS）", isOn: $settingsStore.externalControllerCors)
-                        }
-                        UpstreamDivider(leading: 16)
-                        NavigationLink {
-                            GeneralAuthView()
-                        } label: {
-                            UpstreamNavRowContent(
-                                icon: "key",
-                                title: "settings.externalControllerSecret".l10n,
-                                value: settingsStore.externalControllerSecret.isEmpty ? "common.notset".l10n : settingsStore.externalControllerSecret
-                            )
-                        }
-                        .buttonStyle(UpstreamInkButtonStyle())
-                        UpstreamDivider()
-                        UpstreamToggleRow(title: "settings.auth".l10n, isOn: $settingsStore.authEnabled)
-                    }
-                    // v0.2.219: upstream inbound footer is
-                    // externalControllerDesc (+ externalControllerCorsDesc
-                    // on a second line while the controller is on;
-                    // general.dart joins with '\n'). The old port
-                    // explainer that lived here moves nowhere — the
-                    // port form sheet keeps its own validation help.
-                    Text("外部控制器监听 9090 端口。" + (settingsStore.externalControllerEnabled ? "\n允许网页面板从其他网址连接。" : ""))
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                }
+                inboundSection
 
-                // 出站 — KEPT functional (restyle only): upstream
-                // has keep-alive in desktop-only outboundItems
-                // (network.dart:396-425) and IPv6 in the
-                // Android-only VpnSections, but the three
-                // keep-alive keys + IPv6 are real core behaviour
-                // with no other UI in our app, so they stay here.
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "settings.section.outbound".l10n) {
-                        UpstreamToggleRow(title: "settings.disableKeepAlive".l10n, isOn: $settingsStore.disableKeepAlive)
-                        UpstreamDivider(leading: 16)
-                        // TCP 保活（核心 keep-alive-idle / interval /
-                        // disable-keep-alive；0 = 核心默认）。经
-                        // general-overlay.json 下发，下次启动 VPN 或切换出站
-                        // 模式时生效。
-                        UpstreamStepperRow(title: "settings.keepalive.idleLabel".l10n, valueText: keepAliveIdleText, value: $settingsStore.keepAliveIdle, range: 0...3600, step: 15)
-                        UpstreamDivider(leading: 16)
-                        UpstreamStepperRow(title: "settings.keepalive.intervalLabel".l10n, valueText: keepAliveIntervalText, value: $settingsStore.keepAliveInterval, range: 0...3600, step: 15)
-                        UpstreamDivider(leading: 16)
-                        UpstreamToggleRow(title: "IPv6", isOn: $settingsStore.ipv6)
-                    }
-                    Text("保活空闲 / 间隔为 0 表示用核心默认（空闲 15 秒）。改动在下次启动 VPN 时生效；切换出站模式时也会立即应用。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                }
+                outboundSection
 
-                // 连接 (upstream _connectionItems,
-                // general.dart:330-352) — v0.2.219 去重核实：本页
-                // 只有一个 连接 分组、四项（grep 全文件仅一处
-                // settings.section.connection）。参考图里上面那组
-                // 只有三项是滚动长截图拼接重影，不是真实 UI；留
-                // 的就是下面这组完整四项。源码四项（general.dart
-                // _connectionItems）：延迟测试超时（默认 8000 ms，
-                // 选项 constant.dart:101 [500,1000,2000,5000,8000]）、
-                // 始终查找进程（默认关 = strict）、自动关闭连接
-                // （上游默认开，AppSettingProps.closeConnections
-                // @Default(true)）、仅统计代理流量（默认关）。
-                // B-04: the 域名嗅探 master toggle, TCP 并发 and
-                // 统一延迟 do NOT belong here upstream — TCP 并发 /
-                // 统一延迟 live only in the core-override spec
-                // (overrides.dart: 40-72) and stay in the 内核
-                // override card below; the sniffer master is the
-                // per-profile sniffer page's own 状态
-                // (SnifferSettingsView).
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "settings.section.connection".l10n) {
-                        UpstreamPickerRow(title: "settings.delayTestTimeout".l10n, selection: $settingsStore.delayTestTimeout) {
-                            Text("500 ms").tag(500)
-                            Text("1000 ms").tag(1000)
-                            Text("2000 ms").tag(2000)
-                            Text("5000 ms").tag(5000)
-                            Text("8000 ms").tag(8000)
-                            // A value saved by the old Stepper (500–8000,
-                            // step 500) or the old menu (3000/10000/15000)
-                            // may not be one of the five upstream menu
-                            // options — keep it selectable instead of
-                            // showing a blank picker.
-                            if ![500, 1000, 2000, 5000, 8000].contains(settingsStore.delayTestTimeout) {
-                                Text("\(settingsStore.delayTestTimeout) ms").tag(settingsStore.delayTestTimeout)
-                            }
-                        }
-                        UpstreamDivider(leading: 16)
-                        // NOTED DIFFERENCE (flagged, kept on purpose):
-                        // MuYu shows 始终查找进程 as a toggle; ours keeps
-                        // the 3-way Picker (默认 strict / 始终 always /
-                        // 关闭 off) — collapsing it to a toggle would force
-                        // "off" on everyone who never touched it and disable
-                        // PROCESS-NAME / PROCESS-PATH rules (config B4).
-                        UpstreamPickerRow(title: "查找进程", selection: $settingsStore.findProcessModeSetting) {
-                            Text("settings.findProcess.strict".l10n).tag("strict")
-                            Text("settings.findProcess.always".l10n).tag("always")
-                            Text("settings.findProcess.off".l10n).tag("off")
-                        }
-                        UpstreamDivider(leading: 16)
-                        UpstreamToggleRow(title: "settings.autoCloseConnections".l10n, isOn: $settingsStore.autoCloseConnections)
-                        UpstreamDivider(leading: 16)
-                        UpstreamToggleRow(title: "settings.onlyStatisticsProxy".l10n, isOn: $settingsStore.onlyStatisticsProxy)
-                    }
-                    // v0.2.219: upstream _connectionItems has NO
-                    // footer — the two custom footnotes that lived
-                    // here （查找进程生效值说明、仅统计代理流量
-                    // 说明） are deleted. onlyStatisticsProxy still
-                    // takes effect immediately (traffic.json is
-                    // file-watched by the extension + TrafficStore).
-                }
+                connectionSection
 
-                // 核心 (upstream OverrideSection, title
-                // appLocalizations.core = '内核'; the old hardcoded
-                // "核心" was wrong — use the l10n key).
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "settings.section.core".l10n) {
-                        NavigationLink {
-                            HostsView()
-                        } label: {
-                            UpstreamNavRowContent(icon: "list.bullet", title: "Hosts", subtitle: hostsSummary)
-                        }
-                        .buttonStyle(UpstreamInkButtonStyle())
-                        UpstreamDivider()
-                        // FlClash general.dart:360 _coreItems:
-                        // appendSystemDns — append the system DNS
-                        // servers to dns.nameserver at config build
-                        // (task.dart:314). Wired in SettingsStore:
-                        // the servers are read from /etc/resolv.conf
-                        // and appended to dns.json's nameserver list.
-                        UpstreamToggleRow(title: "settings.appendSystemDns".l10n, isOn: $settingsStore.appendSystemDns)
-                        UpstreamDivider(leading: 16)
-                        NavigationLink {
-                            OverrideView()
-                        } label: {
-                            UpstreamNavRowContent(icon: "slider.horizontal.3", title: "settings.addOverride".l10n)
-                        }
-                        .buttonStyle(UpstreamInkButtonStyle())
-                    }
-                    OverrideSectionEditorCard(section: .general, scope: .constant(nil))
-                        .padding(.top, 16) // 8 (group spacing) + 16 = 24, the page's inter-card gap
-                    // v0.2.219: upstream override-section footer is
-                    // generalOverrideDesc (l10n_zh:2932). The old
-                    // 追加系统 DNS explainer is deleted — upstream
-                    // has no note for it on this page.
-                    Text("添加的项覆写所有配置的对应设置。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                }
+                coreSection
 
-                // 日志与诊断 (upstream _logItems): 日志捕获 only.
-                // The 日志级别 picker lived here until v0.2.159 —
-                // upstream sets the level in the Logs page menu
-                // (logs.dart:76-100); LogsView already has that
-                // submenu (Picker "日志等级" writing
-                // SettingsStore.logLevel), so nothing else to move.
-                // v0.2.219: the missing upstream footer logcatDesc
-                // is added (was absent).
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "settings.section.logs".l10n) {
-                        // v0.2.68: the 日志捕获 toggle is back (deleted in
-                        // v0.2.40). When it is OFF the Tools → 日志 row is
-                        // hidden (ToolsView gates on openLogs); logging
-                        // itself is still collected by LogStore either way.
-                        UpstreamToggleRow(title: "settings.openLogs".l10n, isOn: $settingsStore.openLogs)
-                    }
-                    Text("关闭日志捕获会隐藏日志入口。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                }
+                logsSection
 
-                // 配置 — KEPT (restyle only): the only entry to the
-                // global NTP / 嗅探 pages. Upstream has NTP/Sniffer
-                // per-profile only, but our global pages are the
-                // only UI for those settings.
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "settings.section.config".l10n) {
-                        NavigationLink {
-                            NtpSettingsView()
-                        } label: {
-                            UpstreamNavRowContent(icon: "clock", title: "NTP")
-                        }
-                        .buttonStyle(UpstreamInkButtonStyle())
-                        UpstreamDivider()
-                        NavigationLink {
-                            SnifferSettingsView()
-                        } label: {
-                            UpstreamNavRowContent(icon: "waveform", title: "settings.sniff".l10n)
-                        }
-                        .buttonStyle(UpstreamInkButtonStyle())
-                    }
-                    Text("settings.sniff.hint".l10n)
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                }
+                configSection
 
-                // 图标源 — KEPT (restyle only): NOT a duplicate of
-                // Advanced → 图标集. Evidence: IconPackStore is the
-                // single app-wide name→URL pack that ProxiesView /
-                // Dashboard actually resolve group icons from
-                // (IconPackStore.shared.iconURL); IconSetStore
-                // manages multiple imported packs + a picker whose
-                // selectedPack has no consumer outside IconSetsView.
-                // Removing this section would orphan the live pack.
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "settings.section.iconSource".l10n) {
-                        HStack(spacing: 16) {
-                            UpstreamRowIcon(systemName: "link")
-                            TextField("settings.iconSource.urlPlaceholder".l10n, text: $iconPack.urlText)
-                                .keyboardType(.URL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.body)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                        UpstreamDivider(leading: 16)
-                        HStack(spacing: 16) {
-                            Button(iconPack.iconCount > 0 ? "common.update".l10n : "common.import".l10n) {
-                                Task { await iconPack.importPack() }
-                            }
-                            // P2-9 (v0.2.218): Tint. The foreground is
-                            // set explicitly: a custom ButtonStyle does
-                            // not inherit the default accent text colour.
-                            .buttonStyle(UpstreamTintButtonStyle())
-                            .foregroundStyle(ConcordTheme.accent)
-                            .disabled(iconPack.isImporting || iconPack.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            Spacer()
-                            if iconPack.isImporting {
-                                ProgressView()
-                            } else if iconPack.iconCount > 0 {
-                                Button("common.delete".l10n, role: .destructive) {
-                                    iconPack.clearPack()
-                                }
-                                // P2-9 (v0.2.218): Tint; the red is set
-                                // explicitly, as a custom ButtonStyle
-                                // does not honour the destructive role.
-                                .buttonStyle(UpstreamTintButtonStyle())
-                                .foregroundStyle(.red)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                        if let name = iconPack.packName, iconPack.iconCount > 0 {
-                            UpstreamDivider(leading: 16)
-                            iconPackValueRow(title: "settings.iconPack.name".l10n, value: name)
-                            UpstreamDivider(leading: 16)
-                            iconPackValueRow(title: "settings.iconPack.count".l10n, value: String(format: "common.count.items".l10n, "\(iconPack.iconCount)"))
-                            if let date = iconPack.fetchedAt {
-                                UpstreamDivider(leading: 16)
-                                iconPackValueRow(title: "settings.iconPack.updated".l10n, value: date.formatted(date: .abbreviated, time: .shortened))
-                            }
-                        }
-                    }
-                    if iconPack.packName == nil || iconPack.iconCount == 0 {
-                        Text("settings.iconSource.hint".l10n)
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                            .padding(.horizontal, 16)
-                    }
-                    if let error = iconPack.errorMessage {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 16)
-                    } else if let notice = iconPack.noticeMessage {
-                        Text(notice)
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                            .padding(.horizontal, 16)
-                    }
-                }
+                iconSourceSection
 
-                // 更多工具 — KEPT (restyle only): without this
-                // section the three pages are unreachable. Upstream
-                // has no such section in Settings, and none of these
-                // three pages has an upstream standalone entry:
-                // RulesView is the global rules-in-force viewer
-                // (upstream shows rules in force only inside the
-                // profile editor / connections); ShortcutsView is
-                // iOS-only (concord:// URL actions); the MITM
-                // capture list upstream lives in the
-                // Connections/Requests HTTP segment (same mitm.query
-                // feed as MitmCaptureListView).
-                UpstreamCardSection(header: "更多工具") {
-                    NavigationLink {
-                        RulesView()
-                    } label: {
-                        UpstreamNavRowContent(icon: "list.bullet.rectangle", title: "规则")
-                    }
-                    .buttonStyle(UpstreamInkButtonStyle())
-                    UpstreamDivider()
-                    NavigationLink {
-                        ShortcutsView()
-                    } label: {
-                        UpstreamNavRowContent(icon: "bolt", title: "快捷指令")
-                    }
-                    .buttonStyle(UpstreamInkButtonStyle())
-                    UpstreamDivider()
-                    NavigationLink {
-                        MitmCaptureListView()
-                    } label: {
-                        UpstreamNavRowContent(icon: "eye", title: "MITM 拦截记录")
-                    }
-                    .buttonStyle(UpstreamInkButtonStyle())
-                }
+                moreToolsSection
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
