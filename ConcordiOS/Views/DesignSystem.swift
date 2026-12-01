@@ -780,7 +780,13 @@ struct UpstreamToggleStyle: ToggleStyle {
                     configuration.label
                 }
                 Spacer()
-                UpstreamSwitchTrack(isOn: configuration.isOn)
+                // v0.2.203 (fix, CI round 1): ToggleStyleConfiguration
+                // declares `@Binding var isOn: Bool` — `configuration.isOn`
+                // is the wrapped Bool, `configuration.$isOn` is the
+                // Binding<Bool> the track needs. Passing the Bool
+                // failed to compile ("cannot convert value 'isOn' of
+                // type 'Bool' to expected type 'Binding<Bool>'").
+                UpstreamSwitchTrack(isOn: configuration.$isOn)
             }
         }
         .buttonStyle(.plain)
