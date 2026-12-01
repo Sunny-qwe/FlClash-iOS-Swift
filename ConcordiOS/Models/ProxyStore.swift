@@ -893,7 +893,7 @@ final class ProxyStore: ObservableObject {
         guard !result.groups.isEmpty else {
             throw ConcordClientError.transport("核心未返回策略组（快照为空）")
         }
-        let nodeTypes = Dictionary(uniqueKeysWithValues: result.nodes.map { ($0.name, $0) })
+        let nodeTypes = Dictionary(result.nodes.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         // The core's node list holds only real nodes — a member that is
         // itself a group (a nested Selector / URLTest / Smart /
         // Fallback) is absent from it, so its type used to fall
@@ -905,7 +905,7 @@ final class ProxyStore: ObservableObject {
         // core's /proxies table, where groups ARE proxies (Selector
         // / URLTest / Smart / Fallback), so MuYu never shows
         // "unknown" for a nested group.
-        let groupTypeByName = Dictionary(uniqueKeysWithValues: result.groups.map { ($0.name, Self.normalizedGroupType($0.type)) })
+        let groupTypeByName = Dictionary(result.groups.map { ($0.name, Self.normalizedGroupType($0.type)) }, uniquingKeysWith: { first, _ in first })
         groups = result.groups.map { g in
             // v0.2.57: a never-tested url-test/fallback/smart group
             // reports an empty `now` — live it showed an empty
@@ -991,10 +991,10 @@ final class ProxyStore: ObservableObject {
         // above). A fetch without a profile leaves the profile tag
         // nil, so the records are never trusted for a profile they
         // were not fetched with.
-        corePicks = Dictionary(uniqueKeysWithValues: result.groups.map { g in
+        corePicks = Dictionary(result.groups.map { g in
             (g.name, (now: (g.now ?? "").trimmingCharacters(in: .whitespaces),
                       fixed: (g.fixed ?? "").trimmingCharacters(in: .whitespaces)))
-        })
+        }, uniquingKeysWith: { first, _ in first })
         corePicksProfileID = profileID
         // Latencies are keyed by (testUrl, real node) now (B3):
         // fill each row from its resolved target, not the raw name.
@@ -1011,19 +1011,19 @@ final class ProxyStore: ObservableObject {
     @MainActor
     private func loadLocalGroups(_ local: ProfileStore.LocalProxyGroups, profileID: UUID) -> Bool {
         guard !local.groups.isEmpty else { return false }
-        let typeByName = Dictionary(uniqueKeysWithValues: local.nodes.map { ($0.name, $0.type) })
+        let typeByName = Dictionary(local.nodes.map { ($0.name, $0.type) }, uniquingKeysWith: { first, _ in first })
         // Provider attribution for the offline list (audit C1):
         // a node that came from a proxy-provider shows its provider
         // name, like the live path. Literal nodes have no provider.
-        let providerByName: [String: String] = Dictionary(uniqueKeysWithValues: local.nodes.compactMap { node in
+        let providerByName: [String: String] = Dictionary(local.nodes.compactMap { node in
             node.provider.map { (node.name, $0) }
-        })
+        }, uniquingKeysWith: { first, _ in first })
         // Offline, a member that is itself a group is absent from the
         // parsed node list too, so resolve its type from the parsed
         // groups — same "unknown" fix as the live path above.
         // Normalized like the live path, so a YAML spelling such as
         // "Smart" still matches the UI's "smart".
-        let groupTypeByName = Dictionary(uniqueKeysWithValues: local.groups.map { ($0.name, Self.normalizedGroupType($0.type)) })
+        let groupTypeByName = Dictionary(local.groups.map { ($0.name, Self.normalizedGroupType($0.type)) }, uniquingKeysWith: { first, _ in first })
         groups = local.groups.map { g in
             let pending = pendingSelection(profileID: profileID, group: g.name)
             let type = Self.normalizedGroupType(g.type)

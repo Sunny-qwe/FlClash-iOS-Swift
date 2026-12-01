@@ -1219,7 +1219,8 @@ final class CustomSubscriptionStore: ObservableObject {
         var result = text
         result = bakeSection(
             result, key: "proxy-groups:", begin: groupsBegin, end: groupsEnd,
-            lines: sub.groups.flatMap { groupYAML($0) }
+            lines: sub.groups.flatMap { groupYAML($0) },
+            dedupeNames: Set(sub.groups.map { $0.name })
         )
         result = bakeSection(
             result, key: "proxy-providers:", begin: proxyProvidersBegin, end: proxyProvidersEnd,
@@ -1488,6 +1489,32 @@ final class CustomSubscriptionStore: ObservableObject {
         return name.isEmpty ? nil : name
     }
 
+    /// Extract the group name from a sequence-item line at exactly
+    /// `indent` leading spaces (e.g. `  - name: Apple` or
+    /// `  - name: "Apple"` in a proxy-groups section). Returns the
+    /// unquoted name, or nil when the line is not a `- name:` item
+    /// at that indent. (v0.2.207: removeNamedEntries only handled
+    /// mapping entries, so proxy-groups dedupe was a no-op — the
+    /// `- name:` lines were invisible to mappingKeyName.)
+    private static func sequenceItemName(of line: String, indent: Int) -> String? {
+        guard !line.isEmpty, !line.hasPrefix("#") else { return nil }
+        var count = 0
+        for ch in line {
+            if ch == " " || ch == "\t" { count += 1 } else { break }
+        }
+        guard count == indent else { return nil }
+        let rest = String(line.dropFirst(count))
+        guard rest.hasPrefix("-") else { return nil }
+        let afterDash = rest.dropFirst().trimmingCharacters(in: .whitespaces)
+        guard afterDash.hasPrefix("name:") else { return nil }
+        var value = String(afterDash.dropFirst("name:".count)).trimmingCharacters(in: .whitespaces)
+        if (value.hasPrefix("\"") && value.hasSuffix("\"") && value.count >= 2) ||
+            (value.hasPrefix("'") && value.hasSuffix("'") && value.count >= 2) {
+            value = String(value.dropFirst().dropLast())
+        }
+        return value.isEmpty ? nil : value
+    }
+
     /// Remove host entries (and their child lines) whose mapping
     /// key is in `names`, inside the section that starts at
     /// `keyIndex` (the `key:` line). The section ends at the first
@@ -1514,7 +1541,7 @@ final class CustomSubscriptionStore: ObservableObject {
                !line.hasPrefix(" "), !line.hasPrefix("\t") {
                 break
             }
-            if let name = mappingKeyName(of: line, indent: indent), names.contains(name) {
+            if let name = mappingKeyName(of: line, indent: indent) ?? sequenceItemName(of: line, indent: indent), names.contains(name) {
                 // Skip this entry and its child lines (deeper
                 // indent). Blank/comment lines are not children —
                 // leave them for the outer loop to keep.
@@ -1571,7 +1598,10 @@ final class CustomSubscriptionStore: ObservableObject {
                 // core's YAML parser rejects the baked config
                 // ("mapping key already defined"). Remove the
                 // host's entry first; the custom definition wins.
-                // Only the two provider sections pass dedupeNames.
+                // The provider sections and proxy-groups pass
+                // dedupeNames (v0.2.207: groups too — a host group
+                // with the same name would otherwise be baked a
+                // second time and trap the launch Dictionary).
                 if let names = dedupeNames, !names.isEmpty {
                     removeNamedEntries(&out, after: keyIndex, named: names)
                 }

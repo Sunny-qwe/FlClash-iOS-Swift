@@ -1184,6 +1184,37 @@ final class CustomProxyStore: ObservableObject {
                 lines[proxiesIndex] = "proxies:"
             }
         }
+        // v0.2.207: never bake a local node twice. A node that the
+        // user already imported directly (so it sits literally in
+        // the host profile's `proxies:` section) must not be baked
+        // in again — a baked YAML with a duplicated `- name:` traps
+        // the launch-time Dictionary(uniqueKeysWithValues:) in
+        // ProxyStore (v0.2.206 crash loop, DIY import: 53 names
+        // baked twice). Collect the host's literal proxy names and
+        // drop any local node (form or raw) that already has one.
+        var hostNames: Set<String> = []
+        do {
+            var i = proxiesIndex + 1
+            while i < lines.count {
+                let line = lines[i]
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty && !trimmed.hasPrefix("#") && !line.hasPrefix(" ") && !line.hasPrefix("\t") {
+                    break // next top-level key: end of proxies: section
+                }
+                if trimmed.hasPrefix("- name:") {
+                    let name = Self.exactName(from: trimmed)
+                    if !name.isEmpty { hostNames.insert(name) }
+                }
+                i += 1
+            }
+        }
+        let proxies = proxies.filter { !hostNames.contains($0.name) }
+        let rawProxies = rawProxies.filter { definition in
+            guard case .object(let dict) = definition,
+                  case .string(let name) = dict["name"] else { return true }
+            return !hostNames.contains(name)
+        }
+        guard !proxies.isEmpty || !rawProxies.isEmpty else { return lines.joined(separator: "\n") }
         // v0.2.196: match the host's item indent (same trap as
         // bakeSection — a host whose `proxies:` items sit at 4
         // spaces breaks on 2-space inserts; see
