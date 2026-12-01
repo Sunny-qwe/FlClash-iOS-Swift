@@ -1103,6 +1103,7 @@ enum FlClashShapes {
 // Unit-square outlines, sampled by arc length, starting at the top, clockwise.
 // morphCircle: RoundedPolygon.circle(10 vertices, r 0.5) = true circle.
 // morphStar: cookie9Sided = star(9, inner 0.8, rounding 0.5) rotated -90deg, normalized.
+// cookie12: cookie12Sided = star(12, inner 0.8, rounding 0.5) rotated -90deg, normalized.
 // clover: clover4Leaf = _customPolygon seeds (0.5,0.074) + (0.725,-0.099) r 0.476, reps 4 mirrored, normalized.
     static let morphCircle: [CGPoint] = [
         CGPoint(x: 0.5000, y: 0.0000), CGPoint(x: 0.5174, y: 0.0003), CGPoint(x: 0.5349, y: 0.0012), CGPoint(x: 0.5523, y: 0.0027),
@@ -1197,6 +1198,53 @@ enum FlClashShapes {
         CGPoint(x: 0.3080, y: 0.0856), CGPoint(x: 0.3254, y: 0.0824), CGPoint(x: 0.3424, y: 0.0774), CGPoint(x: 0.3586, y: 0.0704),
         CGPoint(x: 0.3740, y: 0.0616), CGPoint(x: 0.3882, y: 0.0512), CGPoint(x: 0.4017, y: 0.0397), CGPoint(x: 0.4161, y: 0.0295),
         CGPoint(x: 0.4316, y: 0.0209), CGPoint(x: 0.4479, y: 0.0141), CGPoint(x: 0.4649, y: 0.0092), CGPoint(x: 0.4823, y: 0.0062),
+    ]
+    static let cookie12: [CGPoint] = [
+        CGPoint(x: 0.5000, y: 0.0000), CGPoint(x: 0.5180, y: 0.0017), CGPoint(x: 0.5353, y: 0.0067), CGPoint(x: 0.5514, y: 0.0148),
+        CGPoint(x: 0.5658, y: 0.0258), CGPoint(x: 0.5785, y: 0.0386), CGPoint(x: 0.5931, y: 0.0493), CGPoint(x: 0.6093, y: 0.0571),
+        CGPoint(x: 0.6268, y: 0.0618), CGPoint(x: 0.6448, y: 0.0631), CGPoint(x: 0.6627, y: 0.0611), CGPoint(x: 0.6802, y: 0.0565),
+        CGPoint(x: 0.6981, y: 0.0541), CGPoint(x: 0.7161, y: 0.0551), CGPoint(x: 0.7336, y: 0.0595), CGPoint(x: 0.7500, y: 0.0670),
+        CGPoint(x: 0.7647, y: 0.0774), CGPoint(x: 0.7772, y: 0.0904), CGPoint(x: 0.7871, y: 0.1055), CGPoint(x: 0.7940, y: 0.1222),
+        CGPoint(x: 0.7987, y: 0.1397), CGPoint(x: 0.8060, y: 0.1562), CGPoint(x: 0.8161, y: 0.1711), CGPoint(x: 0.8289, y: 0.1839),
+        CGPoint(x: 0.8438, y: 0.1940), CGPoint(x: 0.8603, y: 0.2013), CGPoint(x: 0.8778, y: 0.2060), CGPoint(x: 0.8945, y: 0.2129),
+        CGPoint(x: 0.9096, y: 0.2228), CGPoint(x: 0.9226, y: 0.2353), CGPoint(x: 0.9330, y: 0.2500), CGPoint(x: 0.9405, y: 0.2664),
+        CGPoint(x: 0.9449, y: 0.2839), CGPoint(x: 0.9459, y: 0.3019), CGPoint(x: 0.9435, y: 0.3198), CGPoint(x: 0.9389, y: 0.3373),
+        CGPoint(x: 0.9369, y: 0.3552), CGPoint(x: 0.9382, y: 0.3732), CGPoint(x: 0.9429, y: 0.3907), CGPoint(x: 0.9507, y: 0.4069),
+        CGPoint(x: 0.9614, y: 0.4215), CGPoint(x: 0.9742, y: 0.4342), CGPoint(x: 0.9852, y: 0.4486), CGPoint(x: 0.9933, y: 0.4647),
+        CGPoint(x: 0.9983, y: 0.4820), CGPoint(x: 1.0000, y: 0.5000), CGPoint(x: 0.9983, y: 0.5180), CGPoint(x: 0.9933, y: 0.5353),
+        CGPoint(x: 0.9852, y: 0.5514), CGPoint(x: 0.9742, y: 0.5658), CGPoint(x: 0.9614, y: 0.5785), CGPoint(x: 0.9507, y: 0.5931),
+        CGPoint(x: 0.9429, y: 0.6093), CGPoint(x: 0.9382, y: 0.6268), CGPoint(x: 0.9369, y: 0.6448), CGPoint(x: 0.9389, y: 0.6627),
+        CGPoint(x: 0.9435, y: 0.6802), CGPoint(x: 0.9459, y: 0.6981), CGPoint(x: 0.9449, y: 0.7161), CGPoint(x: 0.9405, y: 0.7336),
+        CGPoint(x: 0.9330, y: 0.7500), CGPoint(x: 0.9226, y: 0.7647), CGPoint(x: 0.9096, y: 0.7772), CGPoint(x: 0.8945, y: 0.7871),
+        CGPoint(x: 0.8778, y: 0.7940), CGPoint(x: 0.8603, y: 0.7987), CGPoint(x: 0.8438, y: 0.8060), CGPoint(x: 0.8289, y: 0.8161),
+        CGPoint(x: 0.8161, y: 0.8289), CGPoint(x: 0.8060, y: 0.8438), CGPoint(x: 0.7987, y: 0.8603), CGPoint(x: 0.7940, y: 0.8778),
+        CGPoint(x: 0.7871, y: 0.8945), CGPoint(x: 0.7772, y: 0.9096), CGPoint(x: 0.7647, y: 0.9226), CGPoint(x: 0.7500, y: 0.9330),
+        CGPoint(x: 0.7336, y: 0.9405), CGPoint(x: 0.7161, y: 0.9449), CGPoint(x: 0.6981, y: 0.9459), CGPoint(x: 0.6802, y: 0.9435),
+        CGPoint(x: 0.6627, y: 0.9389), CGPoint(x: 0.6448, y: 0.9369), CGPoint(x: 0.6268, y: 0.9382), CGPoint(x: 0.6093, y: 0.9429),
+        CGPoint(x: 0.5931, y: 0.9507), CGPoint(x: 0.5785, y: 0.9614), CGPoint(x: 0.5658, y: 0.9742), CGPoint(x: 0.5514, y: 0.9852),
+        CGPoint(x: 0.5353, y: 0.9933), CGPoint(x: 0.5180, y: 0.9983), CGPoint(x: 0.5000, y: 1.0000), CGPoint(x: 0.4820, y: 0.9983),
+        CGPoint(x: 0.4647, y: 0.9933), CGPoint(x: 0.4486, y: 0.9852), CGPoint(x: 0.4342, y: 0.9742), CGPoint(x: 0.4215, y: 0.9614),
+        CGPoint(x: 0.4069, y: 0.9507), CGPoint(x: 0.3907, y: 0.9429), CGPoint(x: 0.3732, y: 0.9382), CGPoint(x: 0.3552, y: 0.9369),
+        CGPoint(x: 0.3373, y: 0.9389), CGPoint(x: 0.3198, y: 0.9435), CGPoint(x: 0.3019, y: 0.9459), CGPoint(x: 0.2839, y: 0.9449),
+        CGPoint(x: 0.2664, y: 0.9405), CGPoint(x: 0.2500, y: 0.9330), CGPoint(x: 0.2353, y: 0.9226), CGPoint(x: 0.2228, y: 0.9096),
+        CGPoint(x: 0.2129, y: 0.8945), CGPoint(x: 0.2060, y: 0.8778), CGPoint(x: 0.2013, y: 0.8603), CGPoint(x: 0.1940, y: 0.8438),
+        CGPoint(x: 0.1839, y: 0.8289), CGPoint(x: 0.1711, y: 0.8161), CGPoint(x: 0.1562, y: 0.8060), CGPoint(x: 0.1397, y: 0.7987),
+        CGPoint(x: 0.1222, y: 0.7940), CGPoint(x: 0.1055, y: 0.7871), CGPoint(x: 0.0904, y: 0.7772), CGPoint(x: 0.0774, y: 0.7647),
+        CGPoint(x: 0.0670, y: 0.7500), CGPoint(x: 0.0595, y: 0.7336), CGPoint(x: 0.0551, y: 0.7161), CGPoint(x: 0.0541, y: 0.6981),
+        CGPoint(x: 0.0565, y: 0.6802), CGPoint(x: 0.0611, y: 0.6627), CGPoint(x: 0.0631, y: 0.6448), CGPoint(x: 0.0618, y: 0.6268),
+        CGPoint(x: 0.0571, y: 0.6093), CGPoint(x: 0.0493, y: 0.5931), CGPoint(x: 0.0386, y: 0.5785), CGPoint(x: 0.0258, y: 0.5658),
+        CGPoint(x: 0.0148, y: 0.5514), CGPoint(x: 0.0067, y: 0.5353), CGPoint(x: 0.0017, y: 0.5180), CGPoint(x: 0.0000, y: 0.5000),
+        CGPoint(x: 0.0017, y: 0.4820), CGPoint(x: 0.0067, y: 0.4647), CGPoint(x: 0.0148, y: 0.4486), CGPoint(x: 0.0258, y: 0.4342),
+        CGPoint(x: 0.0386, y: 0.4215), CGPoint(x: 0.0493, y: 0.4069), CGPoint(x: 0.0571, y: 0.3907), CGPoint(x: 0.0618, y: 0.3732),
+        CGPoint(x: 0.0631, y: 0.3552), CGPoint(x: 0.0611, y: 0.3373), CGPoint(x: 0.0565, y: 0.3198), CGPoint(x: 0.0541, y: 0.3019),
+        CGPoint(x: 0.0551, y: 0.2839), CGPoint(x: 0.0595, y: 0.2664), CGPoint(x: 0.0670, y: 0.2500), CGPoint(x: 0.0774, y: 0.2353),
+        CGPoint(x: 0.0904, y: 0.2228), CGPoint(x: 0.1055, y: 0.2129), CGPoint(x: 0.1222, y: 0.2060), CGPoint(x: 0.1397, y: 0.2013),
+        CGPoint(x: 0.1562, y: 0.1940), CGPoint(x: 0.1711, y: 0.1839), CGPoint(x: 0.1839, y: 0.1711), CGPoint(x: 0.1940, y: 0.1562),
+        CGPoint(x: 0.2013, y: 0.1397), CGPoint(x: 0.2060, y: 0.1222), CGPoint(x: 0.2129, y: 0.1055), CGPoint(x: 0.2228, y: 0.0904),
+        CGPoint(x: 0.2353, y: 0.0774), CGPoint(x: 0.2500, y: 0.0670), CGPoint(x: 0.2664, y: 0.0595), CGPoint(x: 0.2839, y: 0.0551),
+        CGPoint(x: 0.3019, y: 0.0541), CGPoint(x: 0.3198, y: 0.0565), CGPoint(x: 0.3373, y: 0.0611), CGPoint(x: 0.3552, y: 0.0631),
+        CGPoint(x: 0.3732, y: 0.0618), CGPoint(x: 0.3907, y: 0.0571), CGPoint(x: 0.4069, y: 0.0493), CGPoint(x: 0.4215, y: 0.0386),
+        CGPoint(x: 0.4342, y: 0.0258), CGPoint(x: 0.4486, y: 0.0148), CGPoint(x: 0.4647, y: 0.0067), CGPoint(x: 0.4820, y: 0.0017)
     ]
     static let clover: [CGPoint] = [
         CGPoint(x: 0.7007, y: 0.0000), CGPoint(x: 0.7384, y: 0.0027), CGPoint(x: 0.7754, y: 0.0100), CGPoint(x: 0.8112, y: 0.0218),
@@ -1295,12 +1343,131 @@ struct StartToggleMorphShape: Shape {
     }
 }
 
+/// The _StartToggle glyph (AppGlyphs.playPause): the play triangle at
+/// progress 0, the pause bars at 1. The two halves of the triangle lerp
+/// into the two bars (fold = progress clamped 0...1) while the whole
+/// glyph rotates pi/2 * progress about its centre (12, 12) — the turn
+/// uses the UNclamped progress, so the easeOutBack overshoot keeps
+/// turning past 90deg and bounces back, as upstream notes ("past either
+/// end it keeps turning, so it bounces"). Corner radius 1.2
+/// (GlyphVertex). Drawn in the 24x24 glyph space and scaled to the
+/// frame; upstream renders it at 34% of the button size.
+struct PlayPauseMorphShape: Shape {
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let scale = min(rect.width, rect.height) / 24
+        let ox = rect.minX + (rect.width - 24 * scale) / 2
+        let oy = rect.minY + (rect.height - 24 * scale) / 2
+        func map(_ p: CGPoint) -> CGPoint {
+            CGPoint(x: ox + p.x * scale, y: oy + p.y * scale)
+        }
+        let fold = min(max(progress, 0), 1)
+        let turn = CGFloat.pi / 2 * progress
+        func turned(_ p: CGPoint) -> CGPoint {
+            let dx = p.x - 12, dy = p.y - 12
+            let c = cos(turn), s = sin(turn)
+            return map(CGPoint(x: 12 + dx * c - dy * s, y: 12 + dx * s + dy * c))
+        }
+        let radius = 1.2 * scale
+        var path = Path()
+        if fold <= 0 {
+            let tri = [
+                CGPoint(x: 8.3, y: 5.6),
+                CGPoint(x: 18.8, y: 12),
+                CGPoint(x: 8.3, y: 18.4),
+            ]
+            path.addPath(roundedPolygonPath(points: tri.map(turned), radius: radius))
+        } else {
+            let halves: [([CGPoint], [CGPoint])] = [
+                (
+                    [CGPoint(x: 8.3, y: 5.6), CGPoint(x: 18.8, y: 12), CGPoint(x: 18.8, y: 12), CGPoint(x: 8.3, y: 12)],
+                    [CGPoint(x: 5.9, y: 6.9), CGPoint(x: 18.1, y: 6.9), CGPoint(x: 18.1, y: 9.1), CGPoint(x: 5.9, y: 9.1)]
+                ),
+                (
+                    [CGPoint(x: 8.3, y: 12), CGPoint(x: 18.8, y: 12), CGPoint(x: 18.8, y: 12), CGPoint(x: 8.3, y: 18.4)],
+                    [CGPoint(x: 5.9, y: 14.9), CGPoint(x: 18.1, y: 14.9), CGPoint(x: 18.1, y: 17.1), CGPoint(x: 5.9, y: 17.1)]
+                ),
+            ]
+            for (half, bar) in halves {
+                var poly: [CGPoint] = []
+                for i in 0..<bar.count {
+                    let x = half[i].x + (bar[i].x - half[i].x) * fold
+                    let y = half[i].y + (bar[i].y - half[i].y) * fold
+                    poly.append(turned(CGPoint(x: x, y: y)))
+                }
+                path.addPath(roundedPolygonPath(points: poly, radius: radius))
+            }
+        }
+        return path
+    }
+
+    /// A closed polygon with each corner replaced by a quadratic bezier
+    /// from the tangent point on the incoming edge to the tangent point
+    /// on the outgoing edge (control = the vertex), radius clamped to
+    /// half the shortest adjacent edge so a degenerate edge (the two
+    /// middle vertices of a half at fold ~0) can never divide by zero.
+    private func roundedPolygonPath(points: [CGPoint], radius: CGFloat) -> Path {
+        var path = Path()
+        let n = points.count
+        guard n >= 3 else { return path }
+        var t1 = [CGPoint](repeating: .zero, count: n)
+        var t2 = [CGPoint](repeating: .zero, count: n)
+        for i in 0..<n {
+            let prev = points[(i + n - 1) % n]
+            let cur = points[i]
+            let next = points[(i + 1) % n]
+            let e1 = CGPoint(x: cur.x - prev.x, y: cur.y - prev.y)
+            let e2 = CGPoint(x: next.x - cur.x, y: next.y - cur.y)
+            let l1 = max(hypot(e1.x, e1.y), 1e-6)
+            let l2 = max(hypot(e2.x, e2.y), 1e-6)
+            let d = min(min(radius, l1 / 2), l2 / 2)
+            t1[i] = CGPoint(x: cur.x - e1.x / l1 * d, y: cur.y - e1.y / l1 * d)
+            t2[i] = CGPoint(x: cur.x + e2.x / l2 * d, y: cur.y + e2.y / l2 * d)
+        }
+        path.move(to: t1[0])
+        for i in 0..<n {
+            if i > 0 { path.addLine(to: t1[i]) }
+            path.addQuadCurve(to: t2[i], control: points[i])
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
 /// The country badge shape (MaterialShapes.clover4Leaf), drawn in the
 /// unit square; the caller rotates it 45 degrees and centres the glyph
 /// or country code on top, upright.
 struct CloverShape: Shape {
     func path(in rect: CGRect) -> Path {
         let pts = FlClashShapes.clover
+        var path = Path()
+        for (i, p) in pts.enumerated() {
+            let point = CGPoint(x: p.x * rect.width, y: p.y * rect.height)
+            if i == 0 {
+                path.move(to: point)
+            } else {
+                path.addLine(to: point)
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// The card's top-right decoration (MaterialShapes.cookie12Sided),
+/// drawn in the unit square like CloverShape. The caller sizes it to
+/// 240pt, offsets it past the card's top-right corner, and drives its
+/// rotation / scale / colour from morphProgress (upstream
+/// current_outbound.dart _decorationTurn / _decorationGrowth).
+struct Cookie12Shape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let pts = FlClashShapes.cookie12
         var path = Path()
         for (i, p) in pts.enumerated() {
             let point = CGPoint(x: p.x * rect.width, y: p.y * rect.height)

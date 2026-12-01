@@ -2731,9 +2731,13 @@ private struct DashboardTrafficEffects: View {
                 if running {
                     Task { @MainActor in trafficStore.holdServices() }
                 }
-                // Morph circle -> cookie9 over 450ms (easeOutBack, the
-                // forward curve of FlClash's _StartToggle).
-                withAnimation(.timingCurve(0.34, 1.56, 0.64, 1, duration: 0.45)) {
+                // Morph circle -> cookie9 over 450ms (FlClash
+                // _StartToggle CurvedAnimation: curve easeOutBack
+                // forward, reverseCurve easeInCubic back).
+                let morphAnimation: Animation = running
+                    ? .timingCurve(0.34, 1.56, 0.64, 1, duration: 0.45)
+                    : .timingCurve(0.55, 0.055, 0.675, 0.19, duration: 0.45)
+                withAnimation(morphAnimation) {
                     morphProgress = running ? 1 : 0
                 }
                 // The egress IP changes when the VPN toggles: drop the
@@ -2945,6 +2949,23 @@ private struct StatusCardView: View {
         ZStack {
             StatusWaveShape()
                 .fill(waveColor)
+            // v0.2.214: the card's top-right cookie12 decoration
+            // (FlClash current_outbound.dart _decorationTurn /
+            // _decorationGrowth, mobile metrics: 240pt, end -60,
+            // top -66). Rotates 30deg and grows 12% on the same
+            // 450ms morphProgress as the button (unclamped, so the
+            // easeOutBack overshoot carries it too); the colour
+            // lerps from the card tone to primary 10% over the card,
+            // clamped 0...1 like upstream's Color.lerp. Below the
+            // content, above the wave; the card's 34pt clip cuts
+            // the overflow.
+            Cookie12Shape()
+                .fill(decorationColor)
+                .frame(width: 240, height: 240)
+                .rotationEffect(.degrees(30 * Double(morphProgress)))
+                .scaleEffect(1 + 0.12 * morphProgress)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .offset(x: 60, y: -66)
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
@@ -3023,14 +3044,20 @@ private struct StatusCardView: View {
                         StartToggleMorphShape(progress: morphProgress)
                             .fill(ConcordTheme.accent)
                             .rotationEffect(.degrees(Double(morphProgress) * 40))
-                            .shadow(color: ConcordTheme.accent.opacity(0.35), radius: 9, x: 0, y: 6)
-                        Image(systemName: proxyStore.isRunning ? "pause.fill" : "play.fill")
-                            .font(.system(size: 21, weight: .bold))
-                            .foregroundStyle(.white)
+                            .shadow(color: ConcordTheme.accent.opacity(0.30), radius: 14, x: 0, y: 6)
+                        // v0.2.214: the glyph morphs play -> pause
+                        // (AppGlyphs.playPause, 34% of the button)
+                        // instead of swapping SF Symbols.
+                        PlayPauseMorphShape(progress: morphProgress)
+                            .fill(.white)
+                            .frame(width: playButtonSize * 0.34, height: playButtonSize * 0.34)
                     }
                     .frame(width: playButtonSize, height: playButtonSize)
                 }
-                .buttonStyle(UpstreamTintButtonStyle())
+                // v0.2.214: ElasticPress (UpstreamSwellButtonStyle)
+                // instead of the tint fade — the press grows the
+                // button 1/8 with a spring, like upstream.
+                .buttonStyle(UpstreamSwellButtonStyle())
                 // v0.2.146 (D-9): the start is gated on having a
                 // profile (MuYu _StartToggle enabled: hasProfile)
                 // — proxyStore.toggle() does NOT no-op without one,
@@ -3079,6 +3106,15 @@ private struct StatusCardView: View {
         return proxyStore.isRunning
             ? ConcordTheme.accent.opacity(0.14)
             : Color(red: 0.937, green: 0.929, blue: 0.941)
+    }
+
+    /// Decoration tint (v0.2.214, FlClash _StartToggle card
+    /// decoration): the card tone while stopped, primary 10%
+    /// blended over the card while running (upstream
+    /// Color.lerp(tone, alphaBlend(primary 10%, card), progress)).
+    private var decorationColor: Color {
+        let end = ConcordTheme.cardBackground.mixed(with: ConcordTheme.accent, amount: 0.1)
+        return ConcordTheme.cardBackground.mixed(with: end, amount: min(max(morphProgress, 0), 1))
     }
 
     /// Quality pill with the reference's solid pastel colours (the
