@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine // v0.2.205: Timer.publish / .values for the scroll-aware ticks
 import UIKit
 
 // MARK: - Logs (FlClash: LogsView, lib/views/logs.dart)
@@ -336,8 +337,16 @@ struct LogsView: View {
             .task {
                 loadPersistedReports()
                 if logStore.entries.isEmpty { await logStore.refresh() }
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                // v0.2.205: scroll-aware tick — the poll used to
+                // sleep on Task.sleep, which is not run-loop aware:
+                // it fired mid-scroll and published (log refresh)
+                // straight into a scroll frame. A .default-mode
+                // Timer only fires when the run loop is in the
+                // default mode, so the tick pauses while scrolling
+                // and fires once on release — the same v0.2.193
+                // treatment as the TrafficStore timer.
+                let tickTimer = Timer.publish(every: 1.0, on: .main, in: .default).autoconnect()
+                for await _ in tickTimer.values {
                     guard !Task.isCancelled else { break }
                     await logStore.refresh()
                 }

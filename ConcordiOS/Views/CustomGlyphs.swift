@@ -183,55 +183,71 @@ struct GavelIcon: View {
 /// a sine-wave filled path in `color` from the left up to `progress`,
 /// then a thin gray track to the right, with a small solid dot in
 /// `color` at the wave's end.
+/// The M3 Expressive wavy linear indicator, mirroring upstream
+/// FlClash-iOS `_WavyProgressPainter` (lib/views/dashboard/widgets/
+/// profiles.dart) exactly: a stroked wave up to `progress`, a gap,
+/// then a flat track ending in a stop dot at the far right end.
+/// The dot is the STOP dot (right end), never at the wave's leading
+/// edge, and the wave is a stroke, not a fill — so at 1% the bar is
+/// a tiny wavy stub + track + stop dot, never a doubled blob
+/// (v0.2.205: the old fill + leading-edge dot read as two dots).
 struct WavyProgressBar: View {
     var progress: Double
     var color: Color
     var trackColor: Color = Color(.systemGray5)
+
+    // Upstream constants (_WavyProgressPainter).
+    private static let stroke: CGFloat = 4
+    private static let amplitude: CGFloat = 3
+    private static let wavelength: CGFloat = 12
+    private static let gap: CGFloat = 6
+    private static let stop: CGFloat = 4
 
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
             let height = geo.size.height
             let clamped = min(1, max(0, progress))
-            let endX = width * clamped
-            let midY = height * 0.55
-            let amplitude = height * 0.28
-            let wavelength = max(width / 5, 1)
-            let waveY: (CGFloat) -> CGFloat = { x in
-                midY - sin(x / wavelength * 2 * .pi) * amplitude
-            }
-            ZStack(alignment: .topLeading) {
-                // Gray track on the right of the wave end.
-                if endX < width {
-                    Capsule()
-                        .fill(trackColor)
-                        .frame(width: width - endX, height: 2)
-                        .position(x: endX + (width - endX) / 2, y: midY)
-                }
-                // Sine-wave filled area, left up to `progress`.
-                if endX > 0 {
+            let mid = height / 2
+            let start = Self.stroke / 2
+            let end = width - Self.stroke / 2
+            let split = start + (end - start) * clamped
+            ZStack {
+                // Stroked sine wave up to `progress`.
+                if clamped > 0 {
                     Path { path in
-                        path.move(to: CGPoint(x: 0, y: waveY(0)))
-                        let steps = max(8, Int(endX / 2))
-                        for step in 1...steps {
-                            let x = endX * CGFloat(step) / CGFloat(steps)
-                            path.addLine(to: CGPoint(x: x, y: waveY(x)))
+                        path.move(to: CGPoint(x: start, y: mid))
+                        var x = start
+                        while x <= split {
+                            path.addLine(to: CGPoint(
+                                x: x,
+                                y: mid + Self.amplitude * sin((x - start) / Self.wavelength * 2 * .pi)
+                            ))
+                            x += 1
                         }
-                        path.addLine(to: CGPoint(x: endX, y: height))
-                        path.addLine(to: CGPoint(x: 0, y: height))
-                        path.closeSubpath()
                     }
-                    .fill(color)
-                    .frame(width: width, height: height)
+                    .stroke(color, style: StrokeStyle(lineWidth: Self.stroke, lineCap: .round))
                 }
-                // Solid dot at the wave's end.
-                Circle()
-                    .fill(color)
-                    .frame(width: 7, height: 7)
-                    .position(x: min(max(endX, 3.5), max(width - 3.5, 3.5)), y: waveY(endX))
+                // Flat track after the gap.
+                let trackStart = clamped > 0 ? split + Self.gap + Self.stroke : start
+                if trackStart < end - Self.stop {
+                    Path { path in
+                        path.move(to: CGPoint(x: trackStart, y: mid))
+                        path.addLine(to: CGPoint(x: end - Self.stop - Self.gap, y: mid))
+                    }
+                    .stroke(trackColor, style: StrokeStyle(lineWidth: Self.stroke, lineCap: .round))
+                }
+                // Stop dot at the far right end (only while < 100%).
+                if clamped < 1 {
+                    Circle()
+                        .fill(color)
+                        .frame(width: Self.stop, height: Self.stop)
+                        .position(x: end - Self.stop / 2, y: mid)
+                }
             }
             .frame(width: width, height: height)
         }
+        .frame(height: 12)
     }
 }
 

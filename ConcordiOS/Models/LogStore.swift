@@ -28,6 +28,14 @@ final class LogStore: ObservableObject {
 
     let client: ConcordClient
 
+    /// One merge in flight at most (v0.2.205): the Logs page polls
+    /// every second and the toolbar refresh button can fire while a
+    /// poll is running — and the merge now runs in a detached task
+    /// (below), so overlapping runs would compute from the same base
+    /// and apply twice. A skipped tick just refreshes 1 s later.
+    /// Same shape as ConnectionStore.refreshInFlight.
+    private var refreshInFlight = false
+
     init(client: ConcordClient = ConcordClient()) {
         self.client = client
     }
@@ -432,16 +440,9 @@ final class LogStore: ObservableObject {
     /// page show the persisted diagnostics.
     @MainActor
     func refresh() async {
-        // Native iOS VPN diagnostic logs (L-M1): re-read on every
-        // refresh — the files are snapshots the extension rewrites,
-        // and the Logs page's 1 s poll + refresh button are the
-        // reload path (upstream reloads them on resume and via its
-        // iOS-only sync button; the refresh button here does both).
-        // v0.2.193 (J4): change-only publish — the unconditional
-        // assign re-rendered the Logs list every second while
-        // scrolling. ConcordLogEntry is Equatable.
-        let vpnRows = Self.readVpnDiagnosticLogs()
-        if vpnDiagnosticEntries != vpnRows { vpnDiagnosticEntries = vpnRows }
+        guard !refreshInFlight else { return }
+        refreshInFlight = true
+        defer { refreshInFlight = false }
         do {
             let fresh: [ConcordLogEntry]
             if TunnelManager.shared.isRunning {
@@ -466,10 +467,31 @@ final class LogStore: ObservableObject {
                     warnings = []
                 }
             }
+            // v0.2.205: the merge + the diagnostic file read run off
+            // the MainActor (the v0.2.193 J6 / v0.2.172
+            // detached-compute pattern) — they used to build the
+            // dict + sort up to 500 entries AND re-read two files
+            // synchronously (readVpnDiagnosticLogs: Data(contentsOf:)
+            // + JSON decode) inline here, on the main thread, every
+            // second, and the cost grows with the session. Snapshot
+            // the inputs first, compute in a detached task, apply
+            // back here.
+            let currentEntries = entries
+            let computed = await Task.detached(priority: .userInitiated) {
+                (capped: Self.mergeLogEntries(current: currentEntries, fresh: fresh),
+                 vpnRows: Self.readVpnDiagnosticLogs())
+            }.value
+            // Native iOS VPN diagnostic logs (L-M1): re-read on every
+            // refresh — the files are snapshots the extension rewrites,
+            // and the Logs page's 1 s poll + refresh button are the
+            // reload path (upstream reloads them on resume and via its
+            // iOS-only sync button; the refresh button here does both).
+            // v0.2.193 (J4): change-only publish — the unconditional
+            // assign re-rendered the Logs list every second while
+            // scrolling. ConcordLogEntry is Equatable.
+            if vpnDiagnosticEntries != computed.vpnRows { vpnDiagnosticEntries = computed.vpnRows }
             // The stream replays the buffered entries; keep the newest
             // copy of each (id = time + text) and sort oldest first.
-            var merged = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
-            for entry in fresh { merged[entry.id] = entry }
             // v0.2.175 (S7): cap at the newest 500 (the extension
             // side caps the same way) — the merge never removed
             // entries, so the list grew without bound over a
@@ -479,13 +501,24 @@ final class LogStore: ObservableObject {
             // rows past the cap are dropped. ConcordLogEntry is
             // Equatable, so the publish is skipped when nothing
             // moved (the Logs page polls this every second).
-            let sorted = merged.values.sorted { $0.time < $1.time }
-            let capped = sorted.count > 500 ? Array(sorted.suffix(500)) : sorted
-            if entries != capped { entries = capped }
+            if entries != computed.capped { entries = computed.capped }
             if lastError != nil { lastError = nil }
         } catch {
             let message = error.localizedDescription
             if lastError != message { lastError = message }
         }
+    }
+
+    /// The dict-merge + sort + cap, pure (values in, values out) so
+    /// it can run in a detached task (v0.2.205). Same merge as
+    /// before: the stream replays the buffered entries; keep the
+    /// newest copy of each (id = time + text) and sort oldest first.
+    private static func mergeLogEntries(
+        current: [ConcordLogEntry], fresh: [ConcordLogEntry]
+    ) -> [ConcordLogEntry] {
+        var merged = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+        for entry in fresh { merged[entry.id] = entry }
+        let sorted = merged.values.sorted { $0.time < $1.time }
+        return sorted.count > 500 ? Array(sorted.suffix(500)) : sorted
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine // v0.2.205: Timer.publish / .values for the scroll-aware ticks
 import UIKit
 
 // MARK: - IP lookup diagnostics (v0.2.95 Bug 2)
@@ -2574,8 +2575,19 @@ private struct DashboardTrafficEffects: View {
                 // The first tick lands at 1.5 s, then every 1 s,
                 // halfway between the store's ticks.
                 try? await Task.sleep(nanoseconds: 500_000_000)
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                // v0.2.205: scroll-aware tick — the loop used to
+                // sleep on Task.sleep, which is not run-loop aware:
+                // it fired mid-scroll and published (connection /
+                // DNS refresh) straight into a scroll frame. A
+                // .default-mode Timer only fires when the run loop
+                // is in the default mode, so the tick pauses while
+                // scrolling and fires once on release — the same
+                // v0.2.193 treatment as the TrafficStore timer.
+                // First fire 1 s after creation, so ticks still land
+                // at 1.5 s, 2.5 s, … — the half-phase offset above
+                // is unchanged.
+                let tickTimer = Timer.publish(every: 1.0, on: .main, in: .default).autoconnect()
+                for await _ in tickTimer.values {
                     guard !Task.isCancelled else { break }
                     // v0.2.150 (power-saving, upstream
                     // ActivePollingMixin: polls only while foregrounded
@@ -2583,9 +2595,10 @@ private struct DashboardTrafficEffects: View {
                     // invisible on other tabs, and all four tabs stay
                     // mounted — without this gate the loop spent 2
                     // RPCs/s (connection.watch + dns.watch)
-                    // refreshing numbers nobody sees. The 1 s sleep
-                    // keeps running so the loop resumes within 1 s of
-                    // returning; catch-up is covered by
+                    // refreshing numbers nobody sees. The timer keeps
+                    // running (paused while scrolling, v0.2.205) so
+                    // the loop resumes within 1 s of returning;
+                    // catch-up is covered by
                     // ConnectionStore.refresh()'s finished-diff +
                     // ended list. The foreground half reads
                     // TunnelManager.shared.isAppForeground — a live
@@ -3735,8 +3748,17 @@ private struct MemoryCardView: View {
         .concordCard()
         .task {
             await refreshMemorySnapshot()
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
+            // v0.2.205: scroll-aware tick — the loop used to sleep
+            // on Task.sleep, which is not run-loop aware: it fired
+            // mid-scroll and published (memory snapshot) straight
+            // into a scroll frame. A .default-mode Timer only fires
+            // when the run loop is in the default mode, so the tick
+            // pauses while scrolling and fires once on release —
+            // the same v0.2.193 treatment as the TrafficStore timer.
+            // First fire 2 s after creation, as before.
+            let tickTimer = Timer.publish(every: 2.0, on: .main, in: .default).autoconnect()
+            for await _ in tickTimer.values {
+                guard !Task.isCancelled else { break }
                 // FlClash memory_info.dart pauses card polling while
                 // the detail sheet is open (the sheet reads on its own).
                 // v0.2.150 (power-saving, upstream ActivePollingMixin):

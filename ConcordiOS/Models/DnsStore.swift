@@ -52,6 +52,16 @@ final class DnsStore: ObservableObject {
     /// so the dedup is unchanged.
     private var nextSeq: UInt64 = 1
 
+    /// One merge in flight at most (v0.2.205): the Dashboard loop
+    /// and the Connections loop both fire refresh() fire-and-forget,
+    /// so two refreshes can overlap — and the merge now runs in a
+    /// detached task (below), so overlapping runs would compute from
+    /// the same base and apply twice. A skipped tick just refreshes
+    /// 1 s later. A user-initiated (force) refresh bypasses the
+    /// guard — a pull-to-refresh must not silently no-op.
+    /// Same shape as ConnectionStore.refreshInFlight.
+    private var refreshInFlight = false
+
     /// v0.2.111 (DNS freeze, TOCTOU): while the DNS sheet is open,
     /// background refreshes fetch but do NOT publish — a publish
     /// landing mid-presentation is a freeze suspect. The check
@@ -99,6 +109,17 @@ final class DnsStore: ObservableObject {
     /// calls) use the default and defer while suspended.
     @MainActor
     func refresh(force: Bool = false) async {
+        if !force {
+            guard !refreshInFlight else { return }
+            refreshInFlight = true
+        }
+        // Function-scope defer (not inside the if above — a defer
+        // in a nested block fires when that block exits, which would
+        // clear the flag before the merge runs). Only the non-force
+        // path sets the flag, so only it clears it: a force refresh
+        // running alongside a background one must not clear the
+        // flag the background refresh owns.
+        defer { if !force { refreshInFlight = false } }
         do {
             // v0.2.102 (MuYu parity): the query history no longer
             // comes from the extension snapshot only. Tunnel up →
@@ -124,27 +145,25 @@ final class DnsStore: ObservableObject {
                 })
             let cutoff = clearedBeforeTime
             let visible = cutoff > 0 ? fresh.filter { $0.time > cutoff } : fresh
-            // v0.2.111: same merge as before, but each logical
-            // entry keeps a stable sequence number — a fresh
-            // snapshot entry with an id already in the store
-            // inherits the stored entry's seq, a genuinely new
-            // entry gets the next one — so the sheet's
-            // "\(id)-\(seq)" ForEach identity is unique AND
-            // stable across refreshes.
-            var merged: [String: ConcordDnsEntry] = [:]
-            for entry in entries { merged[entry.id] = entry }
-            for entry in visible {
-                var freshEntry = entry
-                if let old = merged[entry.id] {
-                    freshEntry.seq = old.seq
-                } else {
-                    freshEntry.seq = nextSeq
-                    nextSeq += 1
-                }
-                merged[entry.id] = freshEntry
-            }
-            // v0.2.111: cap at the newest 500 (see maxEntries).
-            let sorted = Array(merged.values.sorted { $0.time > $1.time }.prefix(Self.maxEntries))
+            // v0.2.205: the merge runs off the MainActor (the
+            // v0.2.193 J6 / v0.2.172 detached-compute pattern) —
+            // it used to build the dict + sort up to 500 entries
+            // inline here, on the main thread, every second, and
+            // the cost grows with the session. Snapshot the inputs
+            // first, compute in a detached task, apply back here.
+            let currentEntries = entries
+            let startSeq = nextSeq
+            let computed = await Task.detached(priority: .userInitiated) {
+                Self.mergeEntries(current: currentEntries, visible: visible, nextSeq: startSeq)
+            }.value
+            nextSeq = computed.nextSeq
+            // A clear may have landed while the merge ran off the
+            // main thread (the old inline merge had no suspension
+            // point, so no clear could interleave). Re-apply the
+            // live cutoff so a cleared record is never resurrected
+            // by a stale merge.
+            let cutoffNow = clearedBeforeTime
+            let sorted = cutoffNow > 0 ? computed.sorted.filter { $0.time > cutoffNow } : computed.sorted
             if publishSuspended && !force {
                 pendingEntries = sorted
             } else {
@@ -162,6 +181,34 @@ final class DnsStore: ObservableObject {
             let message = error.localizedDescription
             if lastError != message { lastError = message }
         }
+    }
+
+    /// The dict-merge + sort, pure (values in, values out) so it
+    /// can run in a detached task (v0.2.205). Same merge as before
+    /// (v0.2.111): each logical entry keeps a stable sequence
+    /// number — a fresh snapshot entry with an id already in the
+    /// store inherits the stored entry's seq, a genuinely new entry
+    /// gets the next one — so the sheet's "\(id)-\(seq)" ForEach
+    /// identity is unique AND stable across refreshes.
+    private static func mergeEntries(
+        current: [ConcordDnsEntry], visible: [ConcordDnsEntry], nextSeq: UInt64
+    ) -> (sorted: [ConcordDnsEntry], nextSeq: UInt64) {
+        var seq = nextSeq
+        var merged: [String: ConcordDnsEntry] = [:]
+        for entry in current { merged[entry.id] = entry }
+        for entry in visible {
+            var freshEntry = entry
+            if let old = merged[entry.id] {
+                freshEntry.seq = old.seq
+            } else {
+                freshEntry.seq = seq
+                seq += 1
+            }
+            merged[entry.id] = freshEntry
+        }
+        // v0.2.111: cap at the newest 500 (see maxEntries).
+        let sorted = Array(merged.values.sorted { $0.time > $1.time }.prefix(Self.maxEntries))
+        return (sorted, seq)
     }
 
     @MainActor
