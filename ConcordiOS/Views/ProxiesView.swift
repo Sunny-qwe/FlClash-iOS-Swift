@@ -85,6 +85,19 @@ private struct PillsWidthKey: PreferenceKey {
     }
 }
 
+/// Preference key carrying the magnifier button's frame in the header
+/// row's coordinate space (v0.2.215, upstream _measureSearchOrigin):
+/// the search field grows out of this rect. Reported by the magnifier
+/// button's background GeometryReader; stored only while the search is
+/// closed, so the morph origin is the closed-state frame even as the
+/// pill's slot collapses mid-morph.
+private struct MagnifierFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        value = nextValue()
+    }
+}
+
 // MARK: - Proxies nav bar appearance (v0.2.108, rebuilt v0.2.123)
 // The bar is a SOLID page background (opaque, no translucent
 // material, no hairline), matching upstream FlClash's Scaffold
@@ -156,7 +169,34 @@ struct ProxiesView: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @StateObject private var customStore = CustomProxyStore()
     @State private var searchText = ""
-    @State private var isSearching = false
+    /// Morph progress for the top-bar search (v0.2.215, FlClash
+    /// scaffold_search.dart): 0 = closed (magnifier in the pill),
+    /// 1 = open (field spans the bar). ONE value drives the whole
+    /// morph (the 214 pattern): the field rect, the header fades,
+    /// the bolt/cancel ride. Driven by the upstream springs —
+    /// open k=390, close k=600, damping ratio 0.75 — via
+    /// openSearch/closeSearch below. The fade windows are mapped
+    /// onto this progress at the spring's value at each upstream
+    /// window edge (proto_windows.py), so the fades keep upstream's
+    /// real-time relative timing while sharing the one progress.
+    @State private var searchProgress: CGFloat = 0
+    /// The magnifier button's frame in the header row's coordinate
+    /// space, captured while closed (upstream _measureSearchOrigin).
+    /// The field grows out of it. .zero until the first layout.
+    @State private var magnifierFrame: CGRect = .zero
+    /// ⋯ menu open progress (v0.2.215, FlClash PopupMenu spring):
+    /// 0 = closed, 1 = open. The card scales 0.85→1 (anchor
+    /// topTrailing, so it grows from the ⋯ button) and fades with
+    /// it. Open spring k=400, damping 0.754; close ~500ms.
+    @State private var menuProgress: CGFloat = 0
+    /// True while a menu close animation is running; the overlay
+    /// hides when menuProgress reaches ~0 (onChange below).
+    @State private var menuClosing = false
+    /// Shared press state for the search+bolt capsule (v0.2.215):
+    /// pressing either button swells the WHOLE capsule (upstream
+    /// ElasticPress on the TonalButtonGroup), not two independent
+    /// fades — see UpstreamSharedPressButtonStyle.
+    @State private var pillPressed = false
     @State private var showMoreMenu = false
     /// The group reorder sheet (v0.2.209), opened from the ⋯ menu.
     @State private var showGroupOrderSheet = false
@@ -175,8 +215,8 @@ struct ProxiesView: View {
     @State private var groupSearchOpen: Set<String> = []
     @FocusState private var groupSearchFocus: String?
     /// Focus for the page search field (v0.2.56): the field is a
-    /// plain TextField shown only while isSearching, NOT SwiftUI's
-    /// .searchable — see the searchField below.
+    /// plain TextField in the morphing search row, NOT SwiftUI's
+    /// .searchable — see searchFieldPill below.
     @FocusState private var searchFieldFocused: Bool
     /// Tab style: the overflow "More" picker (FlClash group_tabs.dart
     /// _OverflowMenuButton) and the pills strip measurement that
@@ -532,6 +572,26 @@ struct ProxiesView: View {
         .padding(.vertical, 14)
     }
 
+    /// Search no-match empty state (v0.2.215, upstream emphasized
+    /// decelerate): the page-level "没有匹配的节点" fades in and
+    /// scales 0.92→1 on appear, instead of popping in instantly.
+    /// The curve is Material's emphasizedDecelerate
+    /// (cubic 0.05, 0.7, 0.1, 1.0), 0.3s.
+    private struct SearchNoMatchView: View {
+        @State private var appeared = false
+
+        var body: some View {
+            ContentUnavailableView("proxies.empty.noMatchTitle".l10n, systemImage: "magnifyingglass", description: Text("proxies.empty.tryAnotherKeyword".l10n))
+                .opacity(appeared ? 1 : 0)
+                .scaleEffect(appeared ? 1 : 0.92)
+                .onAppear {
+                    withAnimation(.timingCurve(0.05, 0.7, 0.1, 1.0, duration: 0.3)) {
+                        appeared = true
+                    }
+                }
+        }
+    }
+
     /// Raw groups keyed by name, built once per content pass and
     /// threaded to the per-row helpers below, so they stop
     /// re-scanning proxyStore.groups per row. First wins — the
@@ -662,13 +722,19 @@ struct ProxiesView: View {
         NavigationStack {
             GeometryReader { geometry in
                 VStack(spacing: 0) {
-                    // The top inline search field (searchField
-                    // renders nothing while !isSearching): shown on
-                    // the tab page and in the picker sheet alike
-                    // (v0.2.146 P-D1 — the picker has no bottom
-                    // floating bar any more; its magnifier button
-                    // opens this field).
-                    searchField
+                    // Custom top bar (v0.2.215): the NavigationStack
+                    // toolbar cannot host the search morph (the field
+                    // grows out of the magnifier across the whole bar,
+                    // FlClash scaffold_search.dart), so the bar is
+                    // hidden (.toolbar(.hidden) below) and the header
+                    // is a plain 44pt row here: title + pill + ⋯ on
+                    // the tab page, ✕ + title + magnifier + bolt in
+                    // the picker sheet (video f_018). The search row
+                    // lives inside the header and morphs on
+                    // searchProgress. Same 44pt below the safe area
+                    // the nav bar used to occupy, so the ⋯ menu
+                    // overlay's position is unchanged.
+                    headerBar(width: geometry.size.width, topInset: geometry.safeAreaInsets.top)
                     // Direct user-action feedback (v0.2.146 P-D12):
                     // the only notice left on this page. rs.1 has
                     // no delay-test / repair banners (those are
@@ -711,73 +777,12 @@ struct ProxiesView: View {
                 }
                 .background(ConcordTheme.pageBackground)
             }
-            // FlClash pageTitle is 24pt semibold on a tab page
-            // (scaffold.dart:780: compactTitle is false — isCompact
-            // is true only for bottom/form sheets, sheet.dart:42,
-            // and pushed is false at a tab root). SwiftUI's inline
-            // title is fixed at 17pt, so the title is a leading
-            // toolbar item instead. Pushed pages keep their 17pt
-            // inline title (compactTitle is true there).
-            .toolbar {
-                if picker {
-                    // Sheet header (video f_018: TWO separate white
-                    // circles — ✕ left, bolt right — NOT the
-                    // magnifier+bolt capsule, and NO ⋯ menu; the
-                    // old comment claimed the picker drops the ⋯
-                    // but the code still showed moreButton).
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { dismiss() } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Color(.label))
-                                .frame(width: 36, height: 36)
-                                .background(ConcordTheme.cardBackground, in: Circle())
-                        }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                        .accessibilityLabel("common.close".l10n)
-                    }
-                    ToolbarItem(placement: .principal) {
-                        Text("tab.proxies".l10n)
-                            .font(.headline)
-                    }
-                    // P-D1: the picker opens the top inline search
-                    // field from a magnifier circle (same 36pt
-                    // circle as the bolt), like the tab page's
-                    // magnifier opens it from the pill.
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { isSearching = true } label: {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Color(.label))
-                                .frame(width: 36, height: 36)
-                                .background(ConcordTheme.cardBackground, in: Circle())
-                        }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                        .accessibilityLabel("common.search".l10n)
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        pickerBoltButton
-                    }
-                } else {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Text("tab.proxies".l10n)
-                            .font(.system(size: 24, weight: .bold))
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        topBarPill
-                    }
-                    // v0.2.192 (P2): no locate button in the top
-                    // bar — upstream folds it into the ⋯ menu's
-                    // first row (proxies.dart:91-99 + scaffold
-                    // fold: only 1 action slot is left once the
-                    // search lead and the menu take theirs). The
-                    // old comment here claiming upstream puts it
-                    // in the top bar was wrong and is deleted.
-                    ToolbarItem(placement: .topBarTrailing) {
-                        moreButton
-                    }
-                }
-            }
+            // v0.2.215: the system nav bar is hidden — the header is
+            // the custom headerBar above (the toolbar cannot host
+            // the search morph). The page never pushes, so no pushed
+            // page loses its bar. applyNavBarAppearance stays (it
+            // also styles bars of sheets presented from here).
+            .toolbar(.hidden, for: .navigationBar)
             // The picker sheet's background follows the theme page
             // background (v0.2.68, video f_018: the sheet is the
             // same pink-tinted surface as the page, not the neutral
@@ -835,6 +840,15 @@ struct ProxiesView: View {
             .onChange(of: themeStore.pureBlack) { _, _ in
                 applyNavBarAppearance()
             }
+            // v0.2.215: the ⋯ menu close animation runs on
+            // menuProgress; the overlay hides once it settles near 0.
+            // menuClosing guards against a reopen mid-close.
+            .onChange(of: menuProgress) { _, p in
+                if menuClosing && p < 0.02 {
+                    menuClosing = false
+                    showMoreMenu = false
+                }
+            }
         }
         .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
         // v0.2.108: the bar must render the SOLID page colour at
@@ -872,27 +886,30 @@ struct ProxiesView: View {
         // covering the search/bolt/⋯ buttons (IMG_1219: card top
         // ~57pt). With the real inset (~59pt on a Dynamic Island
         // phone) the top is ~59 + 44 + 6 = 109pt, just below the
-        // nav bar (~103pt). The ZStack still ignores the safe area
-        // so the tap catcher covers the whole screen.
+        // custom header (~103pt). The ZStack still ignores the safe
+        // area so the tap catcher covers the whole screen.
+        // v0.2.215: no arrow at the card's top (upstream/MuYu have
+        // none — menuArrow is deleted). The card scales 0.85→1
+        // around its top-trailing corner (grows from the ⋯ button)
+        // and fades on menuProgress; the tap catcher and the menu's
+        // own dismissals both go through closeMenu(), which animates
+        // menuProgress to 0 and hides the overlay when it settles.
         .overlay {
             if showMoreMenu {
                 GeometryReader { geo in
                     ZStack(alignment: .topTrailing) {
                         Color.black.opacity(0.001)
-                            .onTapGesture { showMoreMenu = false }
-                        VStack(alignment: .trailing, spacing: 0) {
-                            menuArrow
-                                .padding(.trailing, 18)
-                                .padding(.bottom, -1)
-                            ProxiesMoreMenuView(
-                                isPresented: $showMoreMenu,
-                                onScrollToSelected: { scrollToSelected(in: selectedGroup) },
-                                canScrollToSelected: selectedGroup?.selectedNodeName != nil,
-                                onReorderGroups: { showGroupOrderSheet = true }
-                            )
-                            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
-                            .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
-                        }
+                            .onTapGesture { closeMenu() }
+                        ProxiesMoreMenuView(
+                            isPresented: menuBinding,
+                            onScrollToSelected: { scrollToSelected(in: selectedGroup) },
+                            canScrollToSelected: selectedGroup?.selectedNodeName != nil,
+                            onReorderGroups: { showGroupOrderSheet = true }
+                        )
+                        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
+                        .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
+                        .scaleEffect(0.85 + 0.15 * menuProgress, anchor: .topTrailing)
+                        .opacity(menuProgress)
                         .padding(.top, geo.safeAreaInsets.top + 44 + 6)
                         .padding(.trailing, 12)
                     }
@@ -900,7 +917,15 @@ struct ProxiesView: View {
                 }
             }
         }
-        .onDisappear { showMoreMenu = false }
+        .onDisappear {
+            // v0.2.215: reset the menu spring too — otherwise a
+            // menu hidden by the page disappearing leaves
+            // menuProgress at 1 and the next open shows the card
+            // fully formed, with no grow animation.
+            showMoreMenu = false
+            menuProgress = 0
+            menuClosing = false
+        }
         // v0.2.209: the group reorder sheet (⋯ → 调整分组顺序).
         .sheet(isPresented: $showGroupOrderSheet) {
             ProxyGroupOrderSheet()
@@ -947,52 +972,343 @@ struct ProxiesView: View {
         applyNavBarAppearance(appearance, to: viewController.presentedViewController)
     }
 
-    // MARK: - Top bar
+    // MARK: - Top bar (custom header + morphing search, v0.2.215)
 
-    /// The page search field (v0.2.56): a plain TextField shown
-    /// ONLY while isSearching, toggled by the top-bar magnifier.
-    /// SwiftUI's .searchable was removed: with no .navigationTitle
-    /// (the 24pt title is a leading toolbar item, per B16) it
-    /// rendered a PERMANENT search row under the bar (IMG_1178 /
-    /// IMG_1179), which MuYu does not have — MuYu's magnifier opens
-    /// the AppBar search field on tap, and it is hidden otherwise.
-    /// Closing clears the query, as MuYu's search does.
-    @ViewBuilder
-    private var searchField: some View {
-        if isSearching {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("proxies.search.placeholder".l10n, text: $searchText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($searchFieldFocused)
-                    .submitLabel(.search)
-                if !searchText.isEmpty {
-                    Button { searchText = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+    /// Clamp to 0...1 (progress math below).
+    private func clamp01(_ x: CGFloat) -> CGFloat { min(max(x, 0), 1) }
+
+    /// Progress of `p` inside the window [a, b] (0 before, 1 after).
+    /// The fade windows are the upstream seconds mapped onto the
+    /// spring progress at each window edge (proto_windows.py).
+    private func window(_ p: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat {
+        clamp01((p - a) / (b - a))
+    }
+
+    /// easeOut (upstream Curves.easeOut) for the slot collapse.
+    private func easeOut(_ t: CGFloat) -> CGFloat {
+        let c = clamp01(t)
+        return 1 - (1 - c) * (1 - c)
+    }
+
+    /// The search springs (FlClash scaffold_search.dart): open k=390,
+    /// close k=600, damping ratio 0.75, mass 1. SwiftUI response is
+    /// 2*pi/sqrt(k) (proto_spring.py: open overshoot 2.8% ~ the ~3%
+    /// upstream, settle ~0.41s to 0.1%; the close spring settles
+    /// ~0.33s, the 0.55s close total is the return timeline).
+    private var searchOpenSpring: Animation {
+        .spring(response: 0.318, dampingFraction: 0.75)
+    }
+    private var searchCloseSpring: Animation {
+        .spring(response: 0.257, dampingFraction: 0.75)
+    }
+    /// The ⋯ menu springs (FlClash PopupMenu): open k=400, damping
+    /// 0.754 (~450ms); close ~500ms (response 0.38, damping 0.9,
+    /// settle 0.1% at 0.51s — proto_spring.py).
+    private var menuOpenSpring: Animation {
+        .spring(response: 0.314, dampingFraction: 0.754)
+    }
+    private var menuCloseSpring: Animation {
+        .spring(response: 0.38, dampingFraction: 0.9)
+    }
+
+    /// Opacities from searchProgress (upstream _SearchFrame, seconds
+    /// mapped to progress at each window edge — proto_windows.py):
+    /// title fades 0–0.08s, actions 0.02–0.08s, magnifier glyph
+    /// 0–0.03s, slot collapses 0–0.08s (easeOut), field fades in
+    /// 0–0.05s, field content fades in 0.07–0.22s. One progress
+    /// drives both directions (the close replays the same windows).
+    private var titleOpacity: CGFloat { 1 - window(searchProgress, 0, 0.55) }
+    private var actionsOpacity: CGFloat { 1 - window(searchProgress, 0.06, 0.55) }
+    private var glyphOpacity: CGFloat { 1 - window(searchProgress, 0, 0.13) }
+    private var slotCollapse: CGFloat { easeOut(window(searchProgress, 0, 0.55)) }
+    private var fieldOpacity: CGFloat { window(searchProgress, 0, 0.29) }
+    private var contentOpacity: CGFloat { window(searchProgress, 0.47, 1.0) }
+
+    /// The bolt's width in the open search row: 44pt in the tab
+    /// header (the bar button size), 36pt in the picker sheet.
+    private var leadWidth: CGFloat { picker ? 36 : 44 }
+
+    /// The field pill's rect in the header row's coordinates: lerps
+    /// from the magnifier's closed frame to the open slot (between
+    /// the bolt and the cancel). `searchProgress` is used UNclamped
+    /// so the spring overshoot (~3%) carries the rect past its end
+    /// and back, like upstream; the fallback is the magnifier's
+    /// closed rect computed from the layout (pill trailing, ⋯ 44,
+    /// gap 8) when the frame has not been captured yet.
+    private func fieldRect(rowWidth: CGFloat) -> CGRect {
+        let slot = CGRect(x: leadWidth + 12, y: 0, width: rowWidth - 56 - (leadWidth + 12), height: 44)
+        let start: CGRect
+        if magnifierFrame != .zero {
+            start = magnifierFrame
+        } else if picker {
+            start = CGRect(x: rowWidth - 80, y: 4, width: 36, height: 36)
+        } else {
+            start = CGRect(x: rowWidth - 140, y: 0, width: 44, height: 44)
+        }
+        let p = searchProgress
+        return CGRect(
+            x: start.minX + p * (slot.minX - start.minX),
+            y: start.minY + p * (slot.minY - start.minY),
+            width: start.width + p * (slot.width - start.width),
+            height: start.height + p * (slot.height - start.height)
+        )
+    }
+
+    /// The custom top bar (v0.2.215): a 44pt row below the safe
+    /// area, replacing the NavigationStack toolbar (which cannot
+    /// host the search morph). The closed-state header fades out on
+    /// searchProgress; the morphing search row grows in over it.
+    /// The row's coordinate space ("proxiesHeader") is where the
+    /// magnifier frame is measured.
+    private func headerBar(width: CGFloat, topInset: CGFloat) -> some View {
+        ZStack {
+            normalHeader
+                .disabled(searchProgress > 0.02)
+            searchRow(rowWidth: width - 32)
+                .allowsHitTesting(searchProgress > 0.5)
+        }
+        .frame(height: 44)
+        .padding(.top, topInset)
+        .padding(.horizontal, 16)
+        .coordinateSpace(name: "proxiesHeader")
+        .onPreferenceChange(MagnifierFrameKey.self) { frame in
+            // Only the exact rest state (progress 0): the first
+            // animation frames already shrink the slot, and storing
+            // one of those would offset the morph origin.
+            if searchProgress == 0 { magnifierFrame = frame }
+        }
+    }
+
+    /// The closed-state header: title + pill + ⋯ on the tab page;
+    /// ✕ + centred title + magnifier + bolt in the picker sheet
+    /// (video f_018: two separate white circles, no ⋯). Each part
+    /// fades on its own window of searchProgress (see the opacity
+    /// helpers above); the whole row is disabled once the search
+    /// starts opening (headerBar).
+    private var normalHeader: some View {
+        Group {
+            if picker {
+                ZStack {
+                    Text("tab.proxies".l10n)
+                        .font(.headline)
+                        .opacity(titleOpacity)
+                    HStack(spacing: 8) {
+                        pickerCloseButton
+                            .opacity(1 - window(searchProgress, 0, 0.064))
+                        Spacer()
+                        pickerMagnifierButton
+                            .opacity(actionsOpacity)
+                        pickerBoltButton
+                            .opacity(actionsOpacity)
                     }
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .accessibilityLabel("proxies.search.clear".l10n)
                 }
-                Button {
-                    isSearching = false
-                    searchText = ""
-                } label: {
-                    Text("common.cancel".l10n)
-                        .font(.subheadline)
+            } else {
+                HStack(spacing: 8) {
+                    Text("tab.proxies".l10n)
+                        .font(.system(size: 24, weight: .bold))
+                        .opacity(titleOpacity)
+                    Spacer()
+                    topBarPill
+                        .opacity(actionsOpacity)
+                    moreButton
+                        .opacity(actionsOpacity)
+                }
+            }
+        }
+    }
+
+    /// The picker sheet's ✕ (video f_018): a standalone 36pt white
+    /// circle on the left. Dismisses the sheet.
+    private var pickerCloseButton: some View {
+        Button { dismiss() } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color(.label))
+                .frame(width: 36, height: 36)
+                .background(ConcordTheme.cardBackground, in: Circle())
+        }
+        .buttonStyle(UpstreamSwellButtonStyle())
+        .accessibilityLabel("common.close".l10n)
+    }
+
+    /// The picker sheet's magnifier (v0.2.146 P-D1): a standalone
+    /// 36pt white circle, like the bolt. Opens the search morph;
+    /// its frame is the morph origin (MagnifierFrameKey). The glyph
+    /// fades fast (glyphOpacity) while the circle fades with the
+    /// other actions.
+    private var pickerMagnifierButton: some View {
+        Button { openSearch() } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color(.label))
+                .opacity(glyphOpacity)
+                .frame(width: 36, height: 36)
+                .background(ConcordTheme.cardBackground, in: Circle())
+        }
+        .buttonStyle(UpstreamSwellButtonStyle())
+        .accessibilityLabel("common.search".l10n)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: MagnifierFrameKey.self,
+                    value: geo.frame(in: .named("proxiesHeader"))
+                )
+            }
+        )
+    }
+
+    /// The morphing search row (v0.2.215): the bolt rides the
+    /// field's leading edge, the field pill grows out of the
+    /// magnifier, the ✕ cancel rides the field's trailing edge
+    /// (upstream _BarSearch: actions lead the field, cancel trails
+    /// it, each grown out of the field's ends). The bolt/cancel
+    /// fade in with the field's content (0.07–0.22s) and slide into
+    /// place as the field grows.
+    private func searchRow(rowWidth: CGFloat) -> some View {
+        let field = fieldRect(rowWidth: rowWidth)
+        let lead = leadWidth
+        let boltX = max(0, field.minX - 12 - lead)
+        let cancelX = min(rowWidth - 44, field.maxX + 12)
+        return ZStack {
+            // Bolt at the field's front (upstream searchActions).
+            searchRowBolt
+                .frame(width: lead, height: lead)
+                .position(x: boltX + lead / 2, y: 22)
+                .opacity(contentOpacity)
+                .scaleEffect(0.8 + 0.2 * contentOpacity)
+            // The field pill itself.
+            searchFieldPill
+                .frame(width: field.width, height: 44)
+                .position(x: field.midX, y: 22)
+                .opacity(fieldOpacity)
+            // ✕ cancel at the field's end (upstream cancel): closes
+            // the search AND clears the query. A bare 44pt icon, as
+            // upstream's IconButton — no white circle.
+            Button { closeSearch() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 19, weight: .semibold))
+                    .imageScale(.medium)
+                    .foregroundStyle(Color(.label))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(UpstreamSwellButtonStyle())
+            .accessibilityLabel("common.cancel".l10n)
+            .position(x: cancelX + 22, y: 22)
+            .opacity(contentOpacity)
+            .scaleEffect(0.8 + 0.2 * contentOpacity)
+        }
+        .frame(width: rowWidth, height: 44)
+    }
+
+    /// The bolt in the open search row (upstream searchActions):
+    /// the same test as the pill's bolt (current group in tab
+    /// style, all groups in list/card style, picker tests all),
+    /// but a standalone button with a swell press.
+    private var searchRowBolt: some View {
+        Group {
+            if picker {
+                pickerBoltButton
+            } else if styleStore.style == .tab {
+                topBarBoltButton(for: selectedGroup, inSearchRow: true)
+            } else {
+                topBarTestAllButton(inSearchRow: true)
+            }
+        }
+    }
+
+    /// The search field pill (v0.2.215, upstream SearchField):
+    /// 44pt full-rounded pill, cardBackground; magnifier 20pt at
+    /// 12pt inset, text starting at 41pt (12 + 20 + 9); clear
+    /// button 24pt only while there is text; placeholder "搜索";
+    /// 256-char cap; Enter submits as search. No "取消" text
+    /// button — the trailing ✕ in the row cancels (see searchRow).
+    /// NOT SwiftUI .searchable (v0.2.56: it rendered a permanent
+    /// row under the bar).
+    private var searchFieldPill: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: 20)
+            TextField("common.search".l10n, text: $searchText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($searchFieldFocused)
+                .submitLabel(.search)
+                .onChange(of: searchText) { _, new in
+                    if new.count > 256 { searchText = String(new.prefix(256)) }
+                }
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
                 }
                 .buttonStyle(UpstreamTintButtonStyle())
+                .accessibilityLabel("proxies.search.clear".l10n)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 10))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .onAppear {
-                DispatchQueue.main.async { self.searchFieldFocused = true }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 12)
+        .opacity(contentOpacity)
+        .background(ConcordTheme.cardBackground, in: Capsule())
+    }
+
+    /// Opens the top-bar search (upstream _SearchMotion.moveTo(open:
+    /// true)): the field grows out of the magnifier on the open
+    /// spring (k=390, damping 0.75) and the field takes focus so the
+    /// keyboard pops (as before). The search row's visibility is
+    /// driven by searchProgress alone, so there is no isSearching
+    /// flag to keep in sync.
+    private func openSearch() {
+        withAnimation(searchOpenSpring) {
+            searchProgress = 1
+        }
+        DispatchQueue.main.async { searchFieldFocused = true }
+    }
+
+    /// Closes the top-bar search (upstream handleExitSearching +
+    /// moveTo(open: false)): clears the query, drops focus, and the
+    /// field shrinks back into the capsule on the close spring
+    /// (k=600, damping 0.75).
+    private func closeSearch() {
+        searchText = ""
+        searchFieldFocused = false
+        withAnimation(searchCloseSpring) {
+            searchProgress = 0
+        }
+    }
+
+    /// The ⋯ menu's isPresented binding, routed through open/close
+    /// so every dismissal (row tap, tap outside) animates the
+    /// spring instead of vanishing.
+    private var menuBinding: Binding<Bool> {
+        Binding(
+            get: { showMoreMenu },
+            set: { newValue in
+                if newValue { openMenu() } else { closeMenu() }
             }
+        )
+    }
+
+    /// Opens the ⋯ menu (FlClash PopupMenu): the card grows from
+    /// the ⋯ button on the open spring (k=400, damping 0.754).
+    private func openMenu() {
+        menuClosing = false
+        showMoreMenu = true
+        withAnimation(menuOpenSpring) {
+            menuProgress = 1
+        }
+    }
+
+    /// Closes the ⋯ menu on the ~500ms close spring; the overlay
+    /// hides when menuProgress settles near 0 (onChange in body).
+    private func closeMenu() {
+        guard showMoreMenu else { return }
+        menuClosing = true
+        withAnimation(menuCloseSpring) {
+            menuProgress = 0
         }
     }
 
@@ -1009,18 +1325,23 @@ struct ProxiesView: View {
     /// page and renders invisible. No dividers between the grouped
     /// buttons. The bolt tests the current group in tab style and
     /// ALL groups in list / card style (MuYu _delayTestAllGroups);
-    /// the search is a magnifier button that presents the search
-    /// field (a plain TextField while isSearching — see
-    /// searchField). Scroll-to-selected is NOT a top-bar button:
+    /// the search is a magnifier button that opens the morphing
+    /// search row (a plain TextField in searchFieldPill — see the
+    /// top-bar section). Scroll-to-selected is NOT a top-bar button:
     /// upstream folds locate into the ⋯ menu's first row
     /// (proxies.dart:91-99 + scaffold fold, v0.2.192 P2/P3);
     /// re-tapping the active group pill scrolls to the selected
-    /// node too.
-    /// the ⋯ has its own item so the arrow points at the ⋯ button.
-    /// Declaration order is left-to-right for trailing items, so
-    /// the pill is declared first and the ⋯ stays rightmost; the
-    /// system spacing between trailing items is 8pt, matching
-    /// barButtonGap.
+    /// node too. (v0.2.192 P2/P3: the ⋯ is a separate button from
+    /// the pill, as upstream's scaffold fold leaves it its own
+    /// slot.)
+    /// v0.2.215 press: the capsule swells as ONE unit when either
+    /// button is pressed (upstream ElasticPress on the
+    /// TonalButtonGroup) — both buttons report into pillPressed via
+    /// UpstreamSharedPressButtonStyle and the capsule scales 1.125,
+    /// instead of two independent tint fades. The magnifier's slot
+    /// collapses (width 44→0, easeOut) and its glyph fades fast
+    /// (glyphOpacity) as the search morphs in; the frame is the
+    /// morph origin (MagnifierFrameKey).
     private var topBarPill: some View {
         HStack(spacing: 0) {
             Button {
@@ -1028,15 +1349,26 @@ struct ProxiesView: View {
                 // stay dead, this line proves whether ANY touch
                 // reaches the page at all (toolbar vs cards).
                 ProxyTapDiagnostics.record("top bar search tapped")
-                isSearching = true
+                openSearch()
             } label: {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 19, weight: .semibold))
                     .imageScale(.medium)
+                    .opacity(glyphOpacity)
                     .frame(width: 44, height: 44)
             }
-            .buttonStyle(UpstreamTintButtonStyle())
+            .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $pillPressed))
             .accessibilityLabel("common.search".l10n)
+            .frame(width: 44 * (1 - slotCollapse), height: 44)
+            .clipped()
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: MagnifierFrameKey.self,
+                        value: geo.frame(in: .named("proxiesHeader"))
+                    )
+                }
+            )
             // MuYu _buildPrimaryAction: the bolt is always present.
             // Tab style tests the current group (FlClash
             // delayTestCurrentGroup); list / card style tests ALL
@@ -1045,10 +1377,27 @@ struct ProxiesView: View {
             if styleStore.style == .tab {
                 topBarBoltButton(for: selectedGroup)
             } else {
-                topBarTestAllButton
+                topBarTestAllButton()
             }
         }
         .background(ConcordTheme.cardBackground, in: Capsule())
+        .scaleEffect(pillPressed ? 1.125 : 1)
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: pillPressed)
+    }
+
+    /// The bolt glyph (or spinner while testing), 44x44. Shared by
+    /// the pill bolt and the search-row bolt.
+    private func boltLabel(testing: Bool) -> some View {
+        Group {
+            if testing {
+                ProgressView()
+            } else {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 19, weight: .semibold))
+                    .imageScale(.medium)
+            }
+        }
+        .frame(width: 44, height: 44)
     }
 
     /// The bolt in list / card style: tests every group (MuYu
@@ -1058,24 +1407,31 @@ struct ProxiesView: View {
     /// delayTestingGroupsProvider.isNotEmpty). While searching
     /// only the search-matching names are tested (v0.2.146 P-F2:
     /// the old no-filter call tested everything even mid-search).
-    private var topBarTestAllButton: some View {
+    /// Press (v0.2.215): in the pill the bolt shares the capsule's
+    /// press state (the whole capsule swells); in the open search
+    /// row it is a standalone button with a swell press.
+    @ViewBuilder
+    private func topBarTestAllButton(inSearchRow: Bool = false) -> some View {
         let testing = !proxyStore.testingGroups.isEmpty
-        return Button {
-            Task { await proxyStore.testLatency(nodeNames: searchMatchedAllNodeNames) }
-        } label: {
-            if testing {
-                ProgressView()
-                    .frame(width: 44, height: 44)
-            } else {
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 19, weight: .semibold))
-                    .imageScale(.medium)
-                    .frame(width: 44, height: 44)
+        if inSearchRow {
+            Button {
+                Task { await proxyStore.testLatency(nodeNames: searchMatchedAllNodeNames) }
+            } label: {
+                boltLabel(testing: testing)
             }
+            .buttonStyle(UpstreamSwellButtonStyle())
+            .disabled(proxyStore.displayGroups.isEmpty || testing)
+            .accessibilityLabel("proxies.testAll".l10n)
+        } else {
+            Button {
+                Task { await proxyStore.testLatency(nodeNames: searchMatchedAllNodeNames) }
+            } label: {
+                boltLabel(testing: testing)
+            }
+            .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $pillPressed))
+            .disabled(proxyStore.displayGroups.isEmpty || testing)
+            .accessibilityLabel("proxies.testAll".l10n)
         }
-        .buttonStyle(UpstreamTintButtonStyle())
-        .disabled(proxyStore.displayGroups.isEmpty || testing)
-        .accessibilityLabel("proxies.testAll".l10n)
     }
 
     /// The picker header's bolt (v0.2.68, video f_018): a
@@ -1083,6 +1439,9 @@ struct ProxiesView: View {
     /// — not the magnifier+bolt capsule, and with no ⋯ menu next
     /// to it. Tests all groups, like the list / card bolt; while
     /// searching only the search-matching names (v0.2.146 P-F2).
+    /// Press (v0.2.215): a standalone circle, so a swell press
+    /// (upstream ElasticPress) — in the header and in the open
+    /// search row alike.
     private var pickerBoltButton: some View {
         let testing = !proxyStore.testingGroups.isEmpty
         return Button {
@@ -1100,23 +1459,9 @@ struct ProxiesView: View {
             .frame(width: 36, height: 36)
             .background(ConcordTheme.cardBackground, in: Circle())
         }
-        .buttonStyle(UpstreamTintButtonStyle())
+        .buttonStyle(UpstreamSwellButtonStyle())
         .disabled(proxyStore.displayGroups.isEmpty || testing)
         .accessibilityLabel("proxies.testAll".l10n)
-    }
-
-    /// The ⋯ menu overlay's arrow: a small triangle at the card's
-    /// top, pointing up at the ⋯ button (MuYu's popup has the
-    /// same arrow). 16 wide, 12 tall, filled with the card colour.
-    private var menuArrow: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 0, y: 12))
-            path.addLine(to: CGPoint(x: 8, y: 0))
-            path.addLine(to: CGPoint(x: 16, y: 12))
-            path.closeSubpath()
-        }
-        .fill(ConcordTheme.cardBackground)
-        .frame(width: 16, height: 12)
     }
 
     /// The ⋯ button toggles the menu overlay (v0.2.72: a custom
@@ -1132,13 +1477,17 @@ struct ProxiesView: View {
     /// v0.2.199: user asked for the white circle — the bare ⋯
     /// looks unfinished next to the white search+bolt pill
     /// (topBarPill) in the same top bar. Deliberate deviation
-    /// from upstream, same as the 198 "+" tonal pills.
+    /// from upstream, same as the 198 "+" tonal pills. KEPT in
+    /// v0.2.215 (do not remove the circle).
+    /// Press (v0.2.215): a swell press (upstream ElasticPress)
+    /// instead of the tint fade. Toggles via openMenu/closeMenu so
+    /// the card animates on its spring both ways.
     private var moreButton: some View {
         Button {
             // v0.2.123 discriminator, as on the search button
             // above: toolbar proof vs group-card proof.
             ProxyTapDiagnostics.record("top bar more tapped")
-            showMoreMenu.toggle()
+            if showMoreMenu { closeMenu() } else { openMenu() }
         } label: {
             Image(systemName: "ellipsis")
                 .rotationEffect(.degrees(90))
@@ -1147,7 +1496,7 @@ struct ProxiesView: View {
                 .frame(width: 44, height: 44)
                 .background(ConcordTheme.cardBackground, in: Circle())
         }
-        .buttonStyle(UpstreamTintButtonStyle())
+        .buttonStyle(UpstreamSwellButtonStyle())
         .accessibilityLabel("common.more".l10n)
     }
 
@@ -1159,24 +1508,31 @@ struct ProxiesView: View {
     /// only the search-matching nodes are tested (FlClash
     /// delayTestPageGroup(matchSearch: true),
     /// providers/actions/proxies.dart:353-375).
-    private func topBarBoltButton(for group: ProxyGroup?) -> some View {
+    /// Press (v0.2.215): in the pill the bolt shares the capsule's
+    /// press state (the whole capsule swells); in the open search
+    /// row it is a standalone button with a swell press.
+    @ViewBuilder
+    private func topBarBoltButton(for group: ProxyGroup?, inSearchRow: Bool = false) -> some View {
         let testing = group.map { proxyStore.testingGroups.contains($0.name) } ?? false
-        return Button {
-            if let group { Task { await proxyStore.testLatency(group: group, nodeNames: searchMatchedNodeNames(forGroupNamed: group.name)) } }
-        } label: {
-            if testing {
-                ProgressView()
-                    .frame(width: 44, height: 44)
-            } else {
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 19, weight: .semibold))
-                    .imageScale(.medium)
-                    .frame(width: 44, height: 44)
+        if inSearchRow {
+            Button {
+                if let group { Task { await proxyStore.testLatency(group: group, nodeNames: searchMatchedNodeNames(forGroupNamed: group.name)) } }
+            } label: {
+                boltLabel(testing: testing)
             }
+            .buttonStyle(UpstreamSwellButtonStyle())
+            .disabled(group == nil || testing)
+            .accessibilityLabel("proxies.testSpeed".l10n)
+        } else {
+            Button {
+                if let group { Task { await proxyStore.testLatency(group: group, nodeNames: searchMatchedNodeNames(forGroupNamed: group.name)) } }
+            } label: {
+                boltLabel(testing: testing)
+            }
+            .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $pillPressed))
+            .disabled(group == nil || testing)
+            .accessibilityLabel("proxies.testSpeed".l10n)
         }
-        .buttonStyle(UpstreamTintButtonStyle())
-        .disabled(group == nil || testing)
-        .accessibilityLabel("proxies.testSpeed".l10n)
     }
 
     // MARK: - ⋯ menu (FlClash PopupMenu, lib/views/proxies/proxies.dart)
@@ -1193,6 +1549,11 @@ struct ProxiesView: View {
     /// style, hidden only in tab style (MuYu changed FlClash's
     /// `type == list` to `type != tab` when it added the card
     /// style, proxies.dart).
+    /// v0.2.215: upstream's submenu is a SECOND card beside the
+    /// root (not a drill-in) — DEFERRED, the drill-in stays: it is
+    /// functionally identical, already animated, and a side-by-side
+    /// card would rework the overlay geometry (v0.2.72/74) for no
+    /// user-visible gain beyond the slide direction.
     /// A plain VStack, NOT a NavigationStack: a NavigationStack
     /// inside a popover reports no usable ideal height, so the card
     /// rendered clipped to ~1 row (v0.2.27). The drilled-in
@@ -1672,7 +2033,7 @@ struct ProxiesView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if searching {
-                ContentUnavailableView("proxies.empty.noMatchTitle".l10n, systemImage: "magnifyingglass", description: Text("proxies.empty.tryAnotherKeyword".l10n))
+                SearchNoMatchView()
             } else {
                 noGroupsView
             }
@@ -1743,7 +2104,7 @@ struct ProxiesView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if visibleGroups.isEmpty && searching {
-                ContentUnavailableView("proxies.empty.noMatchTitle".l10n, systemImage: "magnifyingglass", description: Text("proxies.empty.tryAnotherKeyword".l10n))
+                SearchNoMatchView()
             } else if visibleGroups.isEmpty {
                 noGroupsView
             } else {
@@ -1821,11 +2182,11 @@ struct ProxiesView: View {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if iconFolder == .leafNodes && leafNodeEntries.isEmpty && searching {
-                    ContentUnavailableView("proxies.empty.noMatchTitle".l10n, systemImage: "magnifyingglass", description: Text("proxies.empty.tryAnotherKeyword".l10n))
+                    SearchNoMatchView()
                 } else if iconFolder == .leafNodes && leafNodeEntries.isEmpty {
                     noGroupsView
                 } else if folderGroups.isEmpty && searching {
-                    ContentUnavailableView("proxies.empty.noMatchTitle".l10n, systemImage: "magnifyingglass", description: Text("proxies.empty.tryAnotherKeyword".l10n))
+                    SearchNoMatchView()
                 } else if folderGroups.isEmpty {
                     noGroupsView
                 } else if iconFolder == .leafNodes {

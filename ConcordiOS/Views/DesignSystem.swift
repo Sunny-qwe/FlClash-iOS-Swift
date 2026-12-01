@@ -454,6 +454,25 @@ struct UpstreamSwellButtonStyle: ButtonStyle {
     }
 }
 
+/// A ButtonStyle that reports its pressed state through a binding
+/// instead of painting its own press feedback (v0.2.215): the Proxies
+/// search+bolt capsule swells as ONE unit when either of its two
+/// buttons is pressed (upstream ElasticPress on the TonalButtonGroup),
+/// so the press state is shared and the capsule applies the scale
+/// itself. The two buttons each report into the same binding; the
+/// capsule scales 1.125 while either is held, spring release, exactly
+/// like UpstreamSwellButtonStyle.
+struct UpstreamSharedPressButtonStyle: ButtonStyle {
+    @Binding var pressed: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onChange(of: configuration.isPressed) { _, isPressed in
+                pressed = isPressed
+            }
+    }
+}
+
 /// Upstream-style top-right bar button (v0.2.192): a BARE icon —
 /// 16pt SF Symbol glyph, plain style, 44pt tap frame, no
 /// background. Upstream's `AppBarActionButton` is a bare
