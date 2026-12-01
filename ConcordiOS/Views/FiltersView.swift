@@ -278,14 +278,32 @@ struct FiltersView: View {
         // ALWAYS visible. Tapping it toggles selection (entering
         // selection mode); tapping the text edits when nothing is
         // selected, otherwise toggles selection too.
-        HStack(spacing: 8) {
+        // v0.2.218 P2-5: the round checkbox is a real Checkbox —
+        // press paints a grey fill (Ink) and the check scales in
+        // 0→1 over 150 ms instead of popping. The filled disc +
+        // white check reproduce checkmark.circle.fill, so the
+        // checkmark itself can scale independently (was Tint).
+        let selected = selectedNamed.contains(filter.id)
+        return HStack(spacing: 8) {
             Button {
-                if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
+                if selected { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
             } label: {
-                Image(systemName: selectedNamed.contains(filter.id) ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selectedNamed.contains(filter.id) ? ConcordTheme.accent : .secondary)
+                Image(systemName: "circle")
+                    .foregroundStyle(selected ? ConcordTheme.accent : .secondary)
+                    .background {
+                        if selected { Circle().fill(ConcordTheme.accent) }
+                    }
+                    .overlay {
+                        if selected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.15), value: selected)
             }
-            .buttonStyle(UpstreamTintButtonStyle())
+            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 11))
             Button {
                 if !selectedNamed.isEmpty {
                     if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }

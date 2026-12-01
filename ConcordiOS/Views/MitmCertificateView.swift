@@ -501,8 +501,10 @@ private struct HostnameRowView: View {
             Button(action: { onToggleSelect?() }) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(isSelected ? ConcordTheme.accent : .secondary)
+                        // P2-4 (v0.2.218): animated checkbox — the
+                        // fill fades in and the check draws over
+                        // 150 ms easeOut, not an instant symbol swap.
+                        UpstreamAnimatedCheckmark(isSelected: isSelected)
                         Text(hostnames[index])
                             .foregroundStyle(issue == nil ? Color.primary : Color.red)
                         Spacer()
@@ -1187,6 +1189,8 @@ private struct MitmCertificateDetailSheet: View {
                     Button("移除证书", role: .destructive) {
                         showRemoveConfirm = true
                     }
+                    // v0.2.219 (P4 F): a List section row — Ink.
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
             .navigationTitle("证书详情")
@@ -1194,6 +1198,8 @@ private struct MitmCertificateDetailSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
+                        // v0.2.219 (P4 F): toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
             .alert("移除证书吗？", isPresented: $showRemoveConfirm) {

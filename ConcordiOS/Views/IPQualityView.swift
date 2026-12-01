@@ -415,6 +415,8 @@ struct IPQualityView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
+                        // v0.2.218 P2-6: toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
             .task { await fetch() }

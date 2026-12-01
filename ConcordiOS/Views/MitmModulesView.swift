@@ -910,6 +910,8 @@ struct MitmModuleDetailView: View {
                     // a remote module has no "编辑原文" entry.
                     Button("编辑原文") { showEditorPage = true }
                         .foregroundStyle(Color(.label))
+                        // v0.2.218 P2-6: ListItem ink row — Ink.
+                        .buttonStyle(UpstreamInkButtonStyle())
                 }
                 LabeledContent("上次更新", value: ConcordRelativeTime.string(since: module.lastUpdateTime))
             }
@@ -955,6 +957,8 @@ struct MitmModuleDetailView: View {
                     }
                 }
                     .foregroundStyle(Color(.label))
+                    // v0.2.218 P2-6: List section row — Ink.
+                    .buttonStyle(UpstreamInkButtonStyle())
                 Text("附件按内容命名存在核心资源目录；Map Local 行用 data=文件名引用它。")
                     .font(.footnote)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
@@ -1408,6 +1412,10 @@ struct MitmModuleDetailView: View {
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
             }
+            // v0.2.218 P2-6: List row — Ink. This stacks with the
+            // system List highlight on the row (the task's call:
+            // Ink wins over relying on the system highlight alone).
+            .buttonStyle(UpstreamInkButtonStyle())
         }
     }
 
@@ -1774,6 +1782,10 @@ struct MitmModuleTextEditorView: View {
     @State private var showFind = false
     @State private var findText = ""
     @State private var findIndex = 0
+    /// Shared press for the find prev/next pair (v0.2.218 P2-6):
+    /// upstream puts both chevrons in one TonalButtonGroup, so
+    /// the pair swells as one unit (UpstreamSharedPressButtonStyle).
+    @State private var findBarPressed = false
     @State private var editorFontSize: CGFloat = 14
     @State private var editorWraps = true
 
@@ -1801,6 +1813,8 @@ struct MitmModuleTextEditorView: View {
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
                             Button("取消") { dismiss() }
+                                // v0.2.218 P2-6: toolbar text button — Tint.
+                                .buttonStyle(UpstreamTintButtonStyle())
                         }
                     }
             }
@@ -1854,7 +1868,11 @@ struct MitmModuleTextEditorView: View {
     /// The ⋯ menu (upstream editor.dart:376-440): undo / redo /
     /// font size (标准·大·特大) / auto-wrap.
     private var editorMoreMenu: some View {
-        Menu {
+        // v0.2.219 (P4 F): the raw Menu label had no press
+        // feedback — UpstreamBarButtonMenu wraps it in
+        // UpstreamPressEffect (swell+tint), like every other
+        // top-bar ⋯ menu.
+        UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
             Button { editorController.undo() } label: {
                 Label("撤销", systemImage: "arrow.uturn.backward")
             }
@@ -1879,12 +1897,6 @@ struct MitmModuleTextEditorView: View {
             }
             Toggle("自动换行", isOn: $editorWraps)
             .toggleStyle(UpstreamToggleStyle())
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 16))
-                .foregroundStyle(Color(.label))
-                .frame(width: 44, height: 44)
-                .accessibilityLabel("更多")
         }
     }
 
@@ -1914,14 +1926,24 @@ struct MitmModuleTextEditorView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Button { stepFind(by: -1) } label: {
-                Image(systemName: "chevron.up")
+            // v0.2.218 P2-6: upstream TonalButtonGroup — the pair
+            // is one press unit (SharedPress): either chevron held
+            // swells + tints the pair together. The TextField and
+            // the count stay outside the group, so they never scale.
+            MergedPressEffect(isPressed: findBarPressed, longestSide: 44) {
+                HStack(spacing: 0) {
+                    Button { stepFind(by: -1) } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
+                    .disabled(findMatches.isEmpty)
+                    Button { stepFind(by: 1) } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
+                    .disabled(findMatches.isEmpty)
+                }
             }
-            .disabled(findMatches.isEmpty)
-            Button { stepFind(by: 1) } label: {
-                Image(systemName: "chevron.down")
-            }
-            .disabled(findMatches.isEmpty)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

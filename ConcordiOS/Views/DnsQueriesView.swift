@@ -277,7 +277,9 @@ struct DnsQueriesView: View {
                                 .frame(width: 36, height: 36)
                                 .background(ConcordTheme.cardBackground, in: Circle())
                         }
-                        .buttonStyle(UpstreamInkButtonStyle())
+                        // v0.2.218 P2-5: top-bar IconButtonData —
+                        // swell + tint together (was Ink).
+                        .buttonStyle(UpstreamSwellTintButtonStyle())
                         .accessibilityLabel("清除记录")
                         Menu {
                             Picker("记录", selection: $recordFilter) {
@@ -289,11 +291,18 @@ struct DnsQueriesView: View {
                                 Task { await dnsStore.clearEntries() }
                             }
                         } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Color(.label))
-                                .frame(width: 36, height: 36)
-                                .background(ConcordTheme.cardBackground, in: Circle())
+                            // v0.2.219 (P4 F): a Menu label gets no
+                            // ButtonStyle, so it had zero press
+                            // feedback — the merged swell+tint via
+                            // UpstreamPressEffect, like
+                            // UpstreamBarButtonMenu.
+                            UpstreamPressEffect {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Color(.label))
+                                    .frame(width: 36, height: 36)
+                                    .background(ConcordTheme.cardBackground, in: Circle())
+                            }
                         }
                         .accessibilityLabel("更多操作")
                     }
@@ -473,7 +482,9 @@ struct DnsQueriesView: View {
                 }
             }
         }
-        .buttonStyle(UpstreamTintButtonStyle())
+        // v0.2.218 P2-5: a sheet record row is a ListItem — Ink
+        // (was Tint).
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 
     /// Shared formatter for the sheet rows ("2026-11-20 19:16:48"):
@@ -657,6 +668,32 @@ struct DnsQueriesView: View {
     /// with the filter menu in a row above it — no navigation
     /// title, toolbar, back button or own search box (the parent
     /// page drives dnsStore.searchText from its shared search).
+    /// One status filter chip (v0.2.218 P2-5): an unselected chip
+    /// is a plain capsule — Ink on press; a selected chip has no
+    /// press effect at all (plain), so the accent fill never dims
+    /// or washes. @ViewBuilder because the two branches style the
+    /// same Button with different ButtonStyle types.
+    @ViewBuilder
+    private func recordFilterChip(_ filter: DnsRecordFilter) -> some View {
+        let selected = recordFilter == filter
+        let label = Text(filter.segmentTitle)
+            .font(.caption.weight(selected ? .semibold : .regular))
+            .foregroundStyle(selected ? ConcordTheme.accent : Color(.label))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                selected ? ConcordTheme.accent.opacity(0.15) : Color.secondary.opacity(0.15),
+                in: Capsule()
+            )
+        if selected {
+            Button { recordFilter = filter } label: { label }
+                .buttonStyle(.plain)
+        } else {
+            Button { recordFilter = filter } label: { label }
+                .buttonStyle(UpstreamInkButtonStyle())
+        }
+    }
+
     /// The ⋯ menu's clear-DNS-cache lives on the parent page.
     private var segmentList: some View {
         ScrollViewReader { proxy in
@@ -676,18 +713,7 @@ struct DnsQueriesView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(DnsRecordFilter.allCases, id: \.self) { filter in
-                                Button { recordFilter = filter } label: {
-                                    Text(filter.segmentTitle)
-                                        .font(.caption.weight(recordFilter == filter ? .semibold : .regular))
-                                        .foregroundStyle(recordFilter == filter ? ConcordTheme.accent : Color(.label))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            recordFilter == filter ? ConcordTheme.accent.opacity(0.15) : Color.secondary.opacity(0.15),
-                                            in: Capsule()
-                                        )
-                                }
-                                .buttonStyle(UpstreamTintButtonStyle())
+                                recordFilterChip(filter)
                             }
                         }
                     }
@@ -1020,7 +1046,10 @@ private struct DnsEntryDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
+                    // v0.2.219 (P4 F): the raw Menu label had no
+                    // press feedback — UpstreamBarButtonMenu wraps
+                    // it in UpstreamPressEffect (swell+tint).
+                    UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多操作") {
                         Button("复制域名") {
                             UIPasteboard.general.string = entry.domain
                         }
@@ -1033,16 +1062,12 @@ private struct DnsEntryDetailView: View {
                             dnsStore.searchText = entry.domain
                             dismiss()
                         }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color(.label))
-                            .frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel("更多操作")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
+                        // v0.2.218 P2-6: toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
         }
@@ -1292,6 +1317,8 @@ private struct DnsManualQueryView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
+                        // v0.2.218 P2-6: toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
         }

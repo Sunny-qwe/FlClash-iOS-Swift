@@ -213,6 +213,8 @@ struct BackupView: View {
                                 Button("重置为默认") {
                                     webdavFileName = "backup.zip"
                                 }
+                                // v0.2.218 P2-6: in-row text button — Tint.
+                                .buttonStyle(UpstreamTintButtonStyle())
                                 .font(.footnote)
                             }
                         }
@@ -283,6 +285,12 @@ struct BackupView: View {
                                 .frame(minHeight: 56)
                                 .contentShape(Rectangle())
                             }
+                            // v0.2.219 (P4 F): upstream's local rows
+                            // are ListItem(onTap:) (backup_and_restore
+                            // .dart:215-246) — a plain-text row, i.e.
+                            // Ink. (ShareLink picks the style up
+                            // from the environment like a Button.)
+                            .buttonStyle(UpstreamInkButtonStyle())
                             UpstreamDivider()
                             Text("备份文件：\(backupURL.lastPathComponent)")
                                 .font(.footnote)
@@ -749,6 +757,8 @@ private struct WebDAVFormView: View {
                         Button("删除 WebDAV 账号", role: .destructive) {
                             showDeleteConfirm = true
                         }
+                        // v0.2.218 P2-6: List section row — Ink.
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                 }
             }
@@ -757,6 +767,8 @@ private struct WebDAVFormView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("common.cancel".l10n) { dismiss() }
+                        // v0.2.218 P2-6: toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("common.save".l10n) {
@@ -770,6 +782,8 @@ private struct WebDAVFormView: View {
                         dismiss()
                         onSaved()
                     }
+                    // v0.2.218 P2-6: toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
             .alert("删除这个 WebDAV 账号吗？", isPresented: $showDeleteConfirm) {

@@ -225,18 +225,27 @@ struct ConnectionsView: View {
                                     .frame(width: 36, height: 36)
                                     .background(ConcordTheme.cardBackground, in: Circle())
                             }
-                            .buttonStyle(UpstreamInkButtonStyle())
+                            // v0.2.218 P2-5: top-bar IconButtonData —
+                            // swell + tint together (was Ink).
+                            .buttonStyle(UpstreamSwellTintButtonStyle())
                             .accessibilityLabel("关闭全部活动连接")
                             .disabled(connectionStore.connections.isEmpty)
                         }
                         Menu {
                             filterMenuContent
                         } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Color(.label))
-                                .frame(width: 36, height: 36)
-                                .background(ConcordTheme.cardBackground, in: Circle())
+                            // v0.2.219 (P4 F): a Menu label gets no
+                            // ButtonStyle, so it had zero press
+                            // feedback — the merged swell+tint via
+                            // UpstreamPressEffect, like
+                            // UpstreamBarButtonMenu.
+                            UpstreamPressEffect {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Color(.label))
+                                    .frame(width: 36, height: 36)
+                                    .background(ConcordTheme.cardBackground, in: Circle())
+                            }
                         }
                         .accessibilityLabel("更多操作")
                     }
@@ -638,6 +647,7 @@ struct ConnectionsView: View {
                             Button("加载更多") {
                                 Task { await mitmStore.runQuery(loadMore: true) }
                             }
+                            .buttonStyle(UpstreamSwellButtonStyle())
                             .disabled(mitmStore.isQuerying)
                         }
                     }
@@ -783,6 +793,8 @@ struct ConnectionsView: View {
                             }
                         }
                         Button("清除筛选") { connectionStore.clearFacets() }
+                            // v0.2.218 P2-6: in-row text button — Tint.
+                            .buttonStyle(UpstreamTintButtonStyle())
                             .font(.caption2)
                             .foregroundStyle(ConcordTheme.accent)
                     }
@@ -883,6 +895,8 @@ struct ConnectionsView: View {
                         }
                     }
                 }
+                // v0.2.218 P2-6: List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
                 Button {
                     settingsStore.mitmCapture = false
                     settingsStore.save()
@@ -895,6 +909,8 @@ struct ConnectionsView: View {
                         }
                     }
                 }
+                // v0.2.218 P2-6: List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
                 // v0.2.192 (C-03, upstream l10n_zh.dart:3285):
                 // "保留条数" is upstream's "最多记录条数". The
                 // Picker form is kept (audit allows it).
@@ -1003,6 +1019,10 @@ struct ConnectionsView: View {
                     .foregroundStyle(Color(.label))
                     .frame(width: 30, height: 30)
             }
+            // v0.2.218 P2-5: upstream connection_filter_row.dart
+            // is a TonalButtonTheme compact IconButton (tint, no
+            // swell — not in a group/scaffold).
+            .buttonStyle(UpstreamTintButtonStyle())
             .accessibilityLabel("添加筛选条件")
         }
         .padding(.horizontal)
@@ -1012,20 +1032,29 @@ struct ConnectionsView: View {
     /// One status segment: label + thousands-formatted count
     /// (upstream NumberFormat.decimalPattern('en')). Selected
     /// segments are accent-tinted, like the facet chips.
+    /// v0.2.218 P2-5: an unselected segment is a plain capsule —
+    /// Ink on press; a selected segment has no press effect at
+    /// all (plain). @ViewBuilder because the two branches style
+    /// the same Button with different ButtonStyle types.
+    @ViewBuilder
     private func statusSegmentButton(_ status: ConnectionStatusFilter) -> some View {
         let selected = connectionStore.statusFilter == status
-        return Button { connectionStore.statusFilter = status } label: {
-            Text("\(status.rawValue) \(Self.groupedCount(connectionStore.statusCount(for: status)))")
-                .font(.caption.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? ConcordTheme.accent : Color(.label))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    selected ? ConcordTheme.accent.opacity(0.15) : Color.secondary.opacity(0.15),
-                    in: Capsule()
-                )
+        let label = Text("\(status.rawValue) \(Self.groupedCount(connectionStore.statusCount(for: status)))")
+            .font(.caption.weight(selected ? .semibold : .regular))
+            .foregroundStyle(selected ? ConcordTheme.accent : Color(.label))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                selected ? ConcordTheme.accent.opacity(0.15) : Color.secondary.opacity(0.15),
+                in: Capsule()
+            )
+        if selected {
+            Button { connectionStore.statusFilter = status } label: { label }
+                .buttonStyle(.plain)
+        } else {
+            Button { connectionStore.statusFilter = status } label: { label }
+                .buttonStyle(UpstreamInkButtonStyle())
         }
-        .buttonStyle(UpstreamTintButtonStyle())
     }
 
     /// Thousands-grouped count (upstream `_grouped`).
@@ -1394,12 +1423,16 @@ private struct ConnectionConditionEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                        // v0.2.218 P2-6: toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("添加") {
                         store.conditions.append(draft)
                         dismiss()
                     }
+                    // v0.2.218 P2-6: toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(value.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -1712,18 +1745,17 @@ struct ConnectionDetailView: View {
                 // tracker_selection.dart:53-62): the ⋯ menu is a
                 // bare icon in the sheet's top bar.
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
+                    // v0.2.219 (P4 F): the raw Menu label had no
+                    // press feedback — UpstreamBarButtonMenu wraps
+                    // it in UpstreamPressEffect (swell+tint).
+                    UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多操作") {
                         detailMenuItems(liveConnection)
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color(.label))
-                            .frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel("更多操作")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
+                        // v0.2.218 P2-6: toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
             .alert("\(pendingMitmHostChange?.title ?? "确认")", isPresented: $showMitmHostConfirm) {
@@ -1971,6 +2003,8 @@ struct ConnectionDetailView: View {
                         pendingMitmHostChange = change
                         showMitmHostConfirm = true
                     }
+                    // v0.2.218 P2-6: List section row — Ink.
+                    .buttonStyle(UpstreamInkButtonStyle())
                     if connection.mitmRefused {
                         Text("客户端拒绝了证书")
                             .font(.caption2)

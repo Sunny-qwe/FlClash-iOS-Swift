@@ -186,8 +186,16 @@ struct ScanImportView: View {
                 cameraError = false
                 cameraSessionID = UUID()
             }
-            .buttonStyle(.borderedProminent)
-            .tint(ConcordTheme.accent)
+            // v0.2.218 P2-7: upstream is a TonalButton (tonal
+            // capsule + swell), not a solid prominent button.
+            // Longest side is the capsule's ~72pt width.
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(.label))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(ConcordTheme.tonalFill, in: Capsule())
+            .buttonStyle(UpstreamSwellButtonStyle(longestSide: 72))
         }
     }
 
@@ -247,8 +255,16 @@ struct ScanImportView: View {
                     UIApplication.shared.open(url)
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(ConcordTheme.accent)
+            // v0.2.218 P2-7: upstream is a TonalButton (tonal
+            // capsule + swell), not a solid prominent button.
+            // Longest side is the capsule's ~144pt width.
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(.label))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(ConcordTheme.tonalFill, in: Capsule())
+            .buttonStyle(UpstreamSwellButtonStyle(longestSide: 144))
             Button("直接粘贴链接导入") { dismiss() }
                 .foregroundStyle(.white)
                 // v0.2.216: plain text button = TextButton kind.

@@ -517,7 +517,9 @@ struct LogsView: View {
                         .background(levelColor(entry.level).opacity(0.15), in: Capsule())
                         .foregroundStyle(levelColor(entry.level))
                 }
-                .buttonStyle(UpstreamTintButtonStyle())
+                // P2-9 (v0.2.218): the level pill is an ink TonalChip
+                // (the × button in the filter chip above stays Tint).
+                .buttonStyle(UpstreamInkButtonStyle())
                 // v0.2.128 item 4: the body takes its ideal height, so
                 // the List cannot compress a multi-line row into a
                 // single-line cell (the overlap in video 1). The width

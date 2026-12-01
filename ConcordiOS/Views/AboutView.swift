@@ -345,7 +345,13 @@ struct AboutView: View {
                         }
                         .frame(width: 96, height: 96)
                     }
-                    .buttonStyle(UpstreamTintButtonStyle())
+                    // v0.2.218 P2-7: upstream's logo is a bare
+                    // GestureDetector — no visual feedback on tap,
+                    // only the 5-tap count into developer mode.
+                    // .plain keeps the Button (same action, same
+                    // 96pt hit area) with zero press feedback; the
+                    // counting logic above is untouched.
+                    .buttonStyle(.plain)
                     Text("Lumen")
                         .font(.title2.bold())
                     HStack(spacing: 8) {
@@ -495,8 +501,21 @@ struct AboutView: View {
                     .foregroundStyle(.secondary)
                 if let result = releaseResult, result.isNew,
                    let urlString = result.htmlUrl, let url = URL(string: urlString) {
-                    Link("前往下载新版本", destination: url)
-                        .font(.footnote.weight(.semibold))
+                    // v0.2.219 (E): upstream's update-dialog confirm
+                    // is a TextButton (common.dart
+                    // checkUpdateResultHandle: confirmText =
+                    // goDownload) — tint on press. The system Link
+                    // had no press feedback, so this is a Button
+                    // opening the same URL (the aboutLink pattern);
+                    // the accent foreground keeps the link-blue look.
+                    Button {
+                        _ = openURL(url)
+                    } label: {
+                        Text("前往下载新版本")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .foregroundStyle(ConcordTheme.accent)
+                    .buttonStyle(UpstreamTintButtonStyle())
                 } else if let result = releaseResult, result.isNew {
                     Text("新版本需在 GitHub Actions 重新构建 IPA 后手动安装，本应用内无法直接更新。")
                         .font(.footnote)
@@ -508,6 +527,10 @@ struct AboutView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                     .background(ConcordTheme.accent, in: RoundedRectangle(cornerRadius: 12))
+                    // v0.2.218 P2-9: upstream's dialog confirm is
+                    // a TextButton (tint on press); this had no
+                    // buttonStyle, so it ran SwiftUI's default.
+                    .buttonStyle(UpstreamTintButtonStyle())
             }
             .padding(20)
             .frame(maxWidth: 320)

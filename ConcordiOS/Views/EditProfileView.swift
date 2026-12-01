@@ -152,8 +152,12 @@ struct EditProfileView: View {
             }
             if isURLProfile {
                 Section {
+                    // v0.2.219 (B): this was the only Toggle in the
+                    // file without UpstreamToggleStyle (every other
+                    // toggle row in the app uses it).
                     Toggle("自动更新", isOn: $autoUpdate)
                         .font(.footnote.weight(.semibold))
+                        .toggleStyle(UpstreamToggleStyle())
                     if autoUpdate {
                         HStack(spacing: 8) {
                             Text("更新间隔")

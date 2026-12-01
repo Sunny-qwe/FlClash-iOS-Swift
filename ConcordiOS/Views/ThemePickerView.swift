@@ -21,6 +21,7 @@ import SwiftUI
 struct ThemePickerView: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @EnvironmentObject private var fontStore: FontStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showResetConfirm = false
     /// The custom colour awaiting delete confirmation (upstream
     /// _handleDelete asks first; the old long-press menu deleted
@@ -273,6 +274,14 @@ struct ThemePickerView: View {
                             value: fontStore.selectedFamily ?? "默认"
                         )
                     }
+                    // v0.2.219 (P4): upstream theme.dart:784-860
+                    // _FontFamilyItem is PressSurface (Ink). Same
+                    // pattern as the "添加颜色" NavigationLink in this
+                    // file (:222) and the MITM rows in
+                    // AdvancedConfigView — this is a ScrollView card,
+                    // not a List row, so there is no system highlight
+                    // for the Ink to stack with.
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
 
                 footerSection(header: "文本缩放", footer: nil) {
@@ -284,12 +293,12 @@ struct ThemePickerView: View {
                     // :50-51). In 跟随系统 mode the preview shows
                     // the system scale (1.0 here — the root applies
                     // no override) and the slider is disabled.
-                    Picker("文本缩放", selection: $themeStore.textScaleEnabled) {
-                        Text("跟随系统").tag(false)
-                        Text("自定义").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: themeStore.textScaleEnabled) { _, _ in themeStore.save() }
+                    // v0.2.218 (P2-3): the segmented control is
+                    // self-drawn (textScaleSegmented) — upstream
+                    // SegmentedControl slides its pill; the native
+                    // .segmented picker animates neither the pill
+                    // nor the labels.
+                    textScaleSegmented
                     .padding(.horizontal, 16)
                     .padding(.top, 16)
                     UpstreamDivider(leading: 16)
@@ -301,6 +310,11 @@ struct ThemePickerView: View {
                             .font(.system(size: 17 * effectiveTextScale))
                             .foregroundStyle(Color(.label))
                     }
+                    // v0.2.218 (P2-3): upstream's preview resizes
+                    // over 200 ms (AnimatedSize) when the scale
+                    // changes — the slider drag and the mode switch
+                    // both retarget this animation.
+                    .animation(.easeOut(duration: 0.2), value: effectiveTextScale)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
@@ -332,6 +346,14 @@ struct ThemePickerView: View {
                                 themeStore.save()
                             }
                             .font(.footnote)
+                            // v0.2.219 (E): upstream's text-scale
+                            // reset is ElasticPress (theme.dart
+                            // _ResetButton: TonalButtonTheme +
+                            // ElasticPress around an IconButton) —
+                            // swell, not the SwiftUI default dim.
+                            // The form is ours-only text, the
+                            // primitive is upstream's.
+                            .buttonStyle(UpstreamSwellButtonStyle())
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
@@ -472,6 +494,70 @@ struct ThemePickerView: View {
     /// equivalent on this page).
     private var effectiveTextScale: Double {
         themeStore.textScaleEnabled ? themeStore.textScale : 1.0
+    }
+
+    /// The text-scale mode control, self-drawn (v0.2.218 P2-3):
+    /// upstream SegmentedControl is a track with a pill that
+    /// slides between the segments (AnimatedAlign, 250 ms
+    /// easeOutCubic) while the labels change colour and weight
+    /// in 200 ms — the native .segmented picker animates
+    /// neither. The pill slides on its x offset (the track is
+    /// the tertiary fill; the pill is white in light mode and
+    /// system grey 4 in dark mode, like the native control's
+    /// selected segment). Unselected segments keep Ink; the
+    /// selected segment has none (tapping it changes nothing).
+    private var textScaleSegmented: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color(.tertiarySystemFill))
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(colorScheme == .dark ? Color(.systemGray4) : .white)
+                    .shadow(color: .black.opacity(0.12), radius: 2, x: 0, y: 1)
+                    .frame(width: (geo.size.width - 4) / 2, height: 28)
+                    .offset(x: themeStore.textScaleEnabled ? geo.size.width / 2 + 2 : 2)
+                    // easeOutCubic, 250 ms — the same curve the
+                    // app uses for pill slides (ProxiesView).
+                    .animation(.timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.25), value: themeStore.textScaleEnabled)
+                HStack(spacing: 0) {
+                    textScaleSegment(title: "跟随系统", value: false)
+                    textScaleSegment(title: "自定义", value: true)
+                }
+            }
+        }
+        .frame(height: 32)
+    }
+
+    /// One segment of the text-scale control: the label changes
+    /// colour and weight in 200 ms; an unselected segment is a
+    /// Button with Ink, the selected one a plain Button (no
+    /// feedback — tapping it is a no-op).
+    @ViewBuilder
+    private func textScaleSegment(title: String, value: Bool) -> some View {
+        let selected = themeStore.textScaleEnabled == value
+        let label = Text(title)
+            .font(.subheadline)
+            .fontWeight(selected ? .semibold : .regular)
+            .foregroundStyle(selected ? Color(.label) : .secondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.2), value: themeStore.textScaleEnabled)
+        if selected {
+            Button {
+                guard themeStore.textScaleEnabled != value else { return }
+                themeStore.textScaleEnabled = value
+                themeStore.save()
+            } label: { label }
+                .buttonStyle(.plain)
+        } else {
+            Button {
+                guard themeStore.textScaleEnabled != value else { return }
+                themeStore.textScaleEnabled = value
+                themeStore.save()
+            } label: { label }
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 7))
+        }
     }
 
     /// "#RRGGBB" for a picked colour.

@@ -131,6 +131,8 @@ struct UnifiedImportView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
+                        // v0.2.219 (P4 F): toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
             .task {
@@ -295,7 +297,10 @@ struct UnifiedImportView: View {
         } label: {
             Group {
                 if importer.isImporting {
-                    ProgressView().tint(.white)
+                    // v0.2.218 P2-7: the spinner was white because
+                    // it sat on the solid accent button; the Tint
+                    // button has no fill, so it takes the accent.
+                    ProgressView().tint(ConcordTheme.accent)
                 } else {
                     Text("提交").fontWeight(.semibold)
                 }
@@ -303,8 +308,9 @@ struct UnifiedImportView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 2)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(ConcordTheme.accent)
+        // v0.2.218 P2-7: upstream's submit is a TextButton (tint
+        // on press), not a solid prominent button that darkens.
+        .buttonStyle(UpstreamTintButtonStyle())
         .disabled(!canImport)
     }
 

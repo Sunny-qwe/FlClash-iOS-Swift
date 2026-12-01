@@ -354,6 +354,10 @@ private struct OverrideYamlQuickEditSheet: View {
     @State private var showFind = false
     @State private var findText = ""
     @State private var findIndex = 0
+    /// Shared press for the find prev/next pair (v0.2.218 P2-6):
+    /// upstream puts both chevrons in one TonalButtonGroup, so
+    /// the pair swells as one unit (UpstreamSharedPressButtonStyle).
+    @State private var findBarPressed = false
     @State private var editorFontSize: CGFloat = 14
     @State private var editorWraps = true
     /// The text as opened, for the dirty check on ✓.
@@ -441,6 +445,8 @@ private struct OverrideYamlQuickEditSheet: View {
                 }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                        // v0.2.218 P2-6: toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     UpstreamBarButton(systemName: "magnifyingglass", label: "查找") {
@@ -463,7 +469,11 @@ private struct OverrideYamlQuickEditSheet: View {
     /// The ⋯ menu (upstream editor.dart:376-440): undo / redo /
     /// font size (标准·大·特大) / auto-wrap.
     private var editorMoreMenu: some View {
-        Menu {
+        // v0.2.219 (P4 F): the raw Menu label had no press
+        // feedback — UpstreamBarButtonMenu wraps it in
+        // UpstreamPressEffect (swell+tint), like every other
+        // top-bar ⋯ menu.
+        UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
             Button { editorController.undo() } label: {
                 Label("撤销", systemImage: "arrow.uturn.backward")
             }
@@ -487,12 +497,10 @@ private struct OverrideYamlQuickEditSheet: View {
                 }
             }
             Toggle("自动换行", isOn: $editorWraps)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 16))
-                .foregroundStyle(Color(.label))
-                .frame(width: 44, height: 44)
-                .accessibilityLabel("更多")
+            // v0.2.219 (P4 F): the same menu Toggle in the
+            // MitmModules / Scripts editors already carries the
+            // style; this one was the odd one out.
+            .toggleStyle(UpstreamToggleStyle())
         }
     }
 
@@ -522,14 +530,24 @@ private struct OverrideYamlQuickEditSheet: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Button { stepFind(by: -1) } label: {
-                Image(systemName: "chevron.up")
+            // v0.2.218 P2-6: upstream TonalButtonGroup — the pair
+            // is one press unit (SharedPress): either chevron held
+            // swells + tints the pair together. The TextField and
+            // the count stay outside the group, so they never scale.
+            MergedPressEffect(isPressed: findBarPressed, longestSide: 44) {
+                HStack(spacing: 0) {
+                    Button { stepFind(by: -1) } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
+                    .disabled(findMatches.isEmpty)
+                    Button { stepFind(by: 1) } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
+                    .disabled(findMatches.isEmpty)
+                }
             }
-            .disabled(findMatches.isEmpty)
-            Button { stepFind(by: 1) } label: {
-                Image(systemName: "chevron.down")
-            }
-            .disabled(findMatches.isEmpty)
         }
     }
 
@@ -886,6 +904,11 @@ struct InlineProfileOverrideSection: View {
     @EnvironmentObject private var profileStore: ProfileStore
     @ObservedObject private var store = OverrideStore.shared
     @State private var scope: String? = nil
+    /// v0.2.219 (P4 F): press tracking for the scope row below —
+    /// the LogRowView pattern (LogsView.swift), not a nested Button
+    /// (a Button inside a List row miscalculates row heights).
+    /// Same fix C group made in TunOverrideView:55-103.
+    @State private var scopePressed = false
 
     var body: some View {
         Section("按订阅覆盖") {
@@ -896,6 +919,37 @@ struct InlineProfileOverrideSection: View {
                 }
             }
             .pickerStyle(.menu)
+            // v0.2.219 (P4 F): the in-row Menu Picker gets no
+            // ButtonStyle and no List highlight, so the row had
+            // zero press feedback. Upstream ListItem.options
+            // (list_item.dart:351-359) opens the menu on a tap
+            // anywhere on the row behind a PressSurface, and the
+            // card twin of this row already got Button + Ink in
+            // v0.2.216 (P1-13, below). This page is a List, so the
+            // LogRowView pattern instead: a simultaneous
+            // zero-distance drag tracks the press and an Ink
+            // overlay paints it; the Menu still receives the tap.
+            // A drag past 10pt is a list scroll and drops the Ink.
+            // Corner radius 10 fits the insetGrouped cell (same as
+            // LogRowView; same fix as TunOverrideView:55-103).
+            .overlay {
+                Color(.label)
+                    .opacity(scopePressed ? 0.1 : 0)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+            .animation(scopePressed ? .easeInOut(duration: MotionDuration.seconds(0.2)) : .linear(duration: MotionDuration.seconds(0.2)), value: scopePressed)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if abs(value.translation.width) > 10 || abs(value.translation.height) > 10 {
+                            scopePressed = false
+                        } else if !scopePressed {
+                            scopePressed = true
+                        }
+                    }
+                    .onEnded { _ in scopePressed = false }
+            )
             if scope == nil {
                 Text("选一个订阅，在这里单独覆盖\(section.label)；没有覆盖的订阅用上面的全局设置。")
                     .font(.footnote)
@@ -1034,6 +1088,8 @@ private struct OverrideAddSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                        // v0.2.218 P2-6: toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
         }

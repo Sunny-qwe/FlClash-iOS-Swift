@@ -96,6 +96,8 @@ struct AddedRulesView: View {
                                     .lineLimit(1)
                             }
                             Button("启用") { rulesStore.setRule(rule, disabled: false) }
+                                // v0.2.219 (P4 F): in-row text button — Tint.
+                                .buttonStyle(UpstreamTintButtonStyle())
                                 .font(.footnote.weight(.semibold))
                         }
                     }
@@ -495,12 +497,16 @@ struct RuleFormSheet: View {
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("保存") {
                         onSave(draft)
                         dismiss()
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(validationError != nil || isRuleSetProviderInvalid)
                 }
             }
@@ -553,12 +559,16 @@ struct RulePresetSheetView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("取消") { dismiss() }
+                        // v0.2.219 (P4 F): toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("添加") {
                         for preset in selected { onAdd(preset) }
                         dismiss()
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(selected.isEmpty)
                 }
             }

@@ -146,29 +146,32 @@ struct ConfigEditorView: View {
                     .frame(maxWidth: 200)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showFind.toggle() } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
+                // v0.2.219 (B): bare top-bar icon — upstream
+                // IconButtonData + ElasticPress (pages/editor.dart:
+                // 381-386) is swell+tint; the hand-rolled Button
+                // had no buttonStyle at all.
+                UpstreamBarButton(systemName: "magnifyingglass", label: "查找与替换") {
+                    showFind.toggle()
                 }
-                .accessibilityLabel("查找与替换")
                 .disabled(!isLoaded)
                 .opacity(isLoaded ? 1 : 0.4)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { Task { await validateBeforeSave() } } label: {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
+                // v0.2.219 (B): same — upstream confirmationAction
+                // is an IconButton (pages/editor.dart:388-396).
+                UpstreamBarButton(systemName: "checkmark", label: "保存") {
+                    Task { await validateBeforeSave() }
                 }
-                .accessibilityLabel("保存")
                 .disabled(!isDirty || isWorking)
                 .opacity(isDirty && !isWorking ? 1 : 0.4)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+                // v0.2.219 (B): the ⋯ menu label had no
+                // ButtonStyle (zero feedback); UpstreamBarButtonMenu
+                // applies the merged swell+tint via
+                // UpstreamPressEffect (v0.2.216 C4). Items inside
+                // stay system Menu items.
+                UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
                     Button { yamlController.undo() } label: {
                         Label("撤销", systemImage: "arrow.uturn.backward")
                     }
@@ -203,12 +206,6 @@ struct ConfigEditorView: View {
                         Label("自动排版", systemImage: "text.alignleft")
                     }
                     .disabled(!isLoaded)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
-                        .accessibilityLabel("更多")
                 }
             }
         }
@@ -306,13 +303,22 @@ struct ConfigEditorView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                // v0.2.219 (B): upstream find-bar controls are
+                // IconButtons / FilledButtons in a TonalButtonGroup
+                // (pages/editor.dart:1082-1123) — IconButton state
+                // layer = tint; the group swell has no group to
+                // attach to here (our bar has no tonal pill), so
+                // Tint carries the feedback, as for the other bare
+                // in-content icon buttons (AddedRulesView header).
                 Button { stepFind(by: -1) } label: {
                     Image(systemName: "chevron.up")
                 }
+                .buttonStyle(UpstreamTintButtonStyle())
                 .disabled(findMatches.isEmpty)
                 Button { stepFind(by: 1) } label: {
                     Image(systemName: "chevron.down")
                 }
+                .buttonStyle(UpstreamTintButtonStyle())
                 .disabled(findMatches.isEmpty)
             }
             HStack(spacing: 8) {
@@ -321,8 +327,10 @@ struct ConfigEditorView: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                 Button("替换") { replaceCurrentMatch() }
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(findMatches.isEmpty)
                 Button("全部替换") { replaceAllMatches() }
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(findText.isEmpty || findMatches.isEmpty)
             }
         }

@@ -326,9 +326,9 @@ struct MitmCaptureListView: View {
                             Button("加载更多") {
                                 Task { await mitmStore.runQuery(loadMore: true) }
                             }
-                            // v0.2.216: list text button = TextButton
-                            // kind (upstream has no such control).
-                            .buttonStyle(UpstreamTintButtonStyle())
+                            // v0.2.218 P2-6: upstream TonalButton —
+                            // Swell only (was Tint, v0.2.216).
+                            .buttonStyle(UpstreamSwellButtonStyle())
                             .disabled(mitmStore.isQuerying)
                         }
                     }
@@ -642,14 +642,19 @@ struct MitmExchangeDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
+                    // v0.2.219 (P4 F): the raw Menu label had no
+                    // press feedback — UpstreamBarButtonMenu wraps
+                    // it in UpstreamPressEffect (swell+tint). Also
+                    // `ellipsis` here, never `ellipsis.circle`
+                    // (DesignSystem glyph rule).
+                    UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多操作") {
                         MitmExchangeMenuButtons(summary: summary, detail: detail, model: menuModel)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
+                        // v0.2.218 P2-6: toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
             .task {

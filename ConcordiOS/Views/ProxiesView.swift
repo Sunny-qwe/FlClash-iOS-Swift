@@ -1635,9 +1635,18 @@ struct ProxiesView: View {
                             groupOrderStore.resetOrder(for: profileId)
                             names = proxyStore.groups.map { $0.name }
                         }
+                        // v0.2.219 (E): top-bar text buttons swell +
+                        // tint together (216 P1-8 — the sibling
+                        // reorder sheet in ProfilesView already
+                        // does; this sheet's two buttons ran the
+                        // SwiftUI default). No upstream primitive
+                        // (the sheet is ours-only).
+                        .buttonStyle(UpstreamSwellTintButtonStyle())
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("common.done".l10n) { dismiss() }
+                            // v0.2.219 (E): see the reset button above.
+                            .buttonStyle(UpstreamSwellTintButtonStyle())
                     }
                 }
                 .onAppear {
@@ -2116,7 +2125,8 @@ struct ProxiesView: View {
                     tabGroupGrid(group, width: width, groupsByName: groupsByName)
                         .onChange(of: scrollNonce) { _, _ in
                             if let target = scrollTargetName {
-                                withAnimation { reader.scrollTo(target, anchor: .center) }
+                                // v0.2.218 P2-2: the locate scroll runs on the upstream easeOutCubic curve, 300 ms.
+                                withAnimation(.timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.3)) { reader.scrollTo(target, anchor: .center) }
                             }
                         }
                 }
@@ -2141,7 +2151,8 @@ struct ProxiesView: View {
                     .tabViewStyle(.page(indexDisplayMode: .never))
                     .onChange(of: scrollNonce) { _, _ in
                         if let target = scrollTargetName {
-                            withAnimation { reader.scrollTo(target, anchor: .center) }
+                            // v0.2.218 P2-2: the locate scroll runs on the upstream easeOutCubic curve, 300 ms.
+                            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.3)) { reader.scrollTo(target, anchor: .center) }
                         }
                     }
                 }
@@ -2276,7 +2287,8 @@ struct ProxiesView: View {
                             // Group cards scroll to the top of the
                             // viewport; nodes scroll to the centre.
                             let anchor: UnitPoint = target.hasPrefix("groupHeader:") ? .top : .center
-                            withAnimation { reader.scrollTo(target, anchor: anchor) }
+                            // v0.2.218 P2-2: the locate scroll runs on the upstream easeOutCubic curve, 300 ms.
+                            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.3)) { reader.scrollTo(target, anchor: anchor) }
                         }
                     }
                 }
@@ -2318,7 +2330,8 @@ struct ProxiesView: View {
                         }
                         .onChange(of: scrollNonce) { _, _ in
                             if let target = scrollTargetName {
-                                withAnimation { reader.scrollTo(target, anchor: .center) }
+                                // v0.2.218 P2-2: the locate scroll runs on the upstream easeOutCubic curve, 300 ms.
+                                withAnimation(.timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.3)) { reader.scrollTo(target, anchor: .center) }
                             }
                         }
                     }
@@ -2383,7 +2396,8 @@ struct ProxiesView: View {
                                 // Group cards scroll to the top of
                                 // the viewport; nodes to the centre.
                                 let anchor: UnitPoint = target.hasPrefix("groupHeader:") ? .top : .center
-                                withAnimation { reader.scrollTo(target, anchor: anchor) }
+                                // v0.2.218 P2-2: the locate scroll runs on the upstream easeOutCubic curve, 300 ms.
+                                withAnimation(.timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.3)) { reader.scrollTo(target, anchor: anchor) }
                             }
                         }
                     }
@@ -3378,32 +3392,38 @@ private struct IconGroupCard: View {
             guard let ms = latencyMs else { return .secondary }
             return ConcordTheme.delayColor(for: ms)
         }()
-        return Button(action: onTestLatency) {
-            Group {
-                if testing {
-                    ProgressView()
-                        .frame(width: 14, height: 14)
-                        .scaleEffect(0.7)
-                } else if let ms = latencyMs {
-                    if ms > 0 {
-                        Text("\(ms)")
-                    } else {
-                        Text(ms == -1 ? "proxies.latency.timeout".l10n : "common.failed".l10n)
-                    }
+        // v0.2.218 P2-3: upstream's delay tap is a bare gesture
+        // with no visual feedback, so the pill is no longer a
+        // Button + Ink — a plain view with onTapGesture. The
+        // testing guard lives in the gesture itself: .disabled
+        // does not suppress onTapGesture, so dropping it without
+        // the guard would let taps queue a test mid-test.
+        return Group {
+            if testing {
+                ProgressView()
+                    .frame(width: 14, height: 14)
+                    .scaleEffect(0.7)
+            } else if let ms = latencyMs {
+                if ms > 0 {
+                    Text("\(ms)")
                 } else {
-                    Image(systemName: "bolt")
-                        .font(.system(size: 14))
+                    Text(ms == -1 ? "proxies.latency.timeout".l10n : "common.failed".l10n)
                 }
+            } else {
+                Image(systemName: "bolt")
+                    .font(.system(size: 14))
             }
-            .font(.caption2)
-            .fontWeight(.semibold)
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.15), in: Capsule())
         }
-        .buttonStyle(UpstreamInkButtonStyle())
-        .disabled(testing)
+        .font(.caption2)
+        .fontWeight(.semibold)
+        .foregroundStyle(color)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.15), in: Capsule())
+        .contentShape(Capsule())
+        .onTapGesture {
+            if !testing { onTestLatency() }
+        }
     }
 }
 
@@ -3520,10 +3540,21 @@ private struct ListGroupHeader: View {
                     // whole header used to be one Button, and the
                     // old split left the centre dead). It cannot be
                     // part of a Button — the header now holds a
-                    // TextField — so the Spacer itself takes the tap.
-                    Spacer()
-                        .contentShape(Rectangle())
-                        .onTapGesture { tapAction() }
+                    // TextField — so the gap is its own transparent
+                    // Button with the same Ink as the left part
+                    // (v0.2.218 P2-1). A Button (not a bare
+                    // onTapGesture, and not a zero-duration
+                    // long-press) keeps the correct tap semantics:
+                    // it fires on release, never on a scroll drag
+                    // starting here, and the Ink overlay is the
+                    // press feedback upstream's whole-header Card
+                    // has. The clear label stretches to fill the
+                    // gap, exactly as the Spacer did.
+                    Button(action: { tapAction() }) {
+                        Color.clear
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .buttonStyle(UpstreamInkButtonStyle())
                     expandedHeaderActions
                 }
                 .padding(6)
@@ -3900,10 +3931,12 @@ private struct ProxyNodeCard: View, Equatable {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                    Button(action: onTest) {
-                        DelayText(latencyMs: latencyMs, testing: testing, queued: queued)
-                    }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    // v0.2.218 P2-3: upstream _DelayText is a bare
+                    // GestureDetector — the tap still tests, but
+                    // with no visual feedback, so no Button + Ink.
+                    DelayText(latencyMs: latencyMs, testing: testing, queued: queued)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onTest)
                 }
             } else {
                 HStack {
@@ -3912,10 +3945,12 @@ private struct ProxyNodeCard: View, Equatable {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer()
-                    Button(action: onTest) {
-                        DelayText(latencyMs: latencyMs, testing: testing, queued: queued)
-                    }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    // v0.2.218 P2-3: upstream _DelayText is a bare
+                    // GestureDetector — the tap still tests, but
+                    // with no visual feedback, so no Button + Ink.
+                    DelayText(latencyMs: latencyMs, testing: testing, queued: queued)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onTest)
                 }
             }
         }
@@ -3962,6 +3997,13 @@ extension ConcordTheme {
 /// (ui/delay_color.dart:5-10, common/app_localizations.dart:130-134).
 /// Untested shows the bolt glyph, as in FlClash; queued shows a
 /// clock glyph (rs.1 DelayTestPhase.queued, card.dart:360-372).
+/// v0.2.218 P2-3: the tap is a bare onTapGesture at the call
+/// sites (no Button + Ink), like upstream's bare GestureDetector.
+/// v0.2.218 P2-8: content swaps use upstream's FadeThrough —
+/// see displayKey / the transition at the end of body. (216
+/// P1-6's .id + .opacity cross-fade lives on Dashboard, not
+/// here: this file's DelayText had no transition at all before
+/// this change, so the FadeThrough is added, not upgraded.)
 private struct DelayText: View {
     let latencyMs: Int32?
     /// While this node's test runs (FlClash shows an ActivityIndicator
@@ -4008,6 +4050,37 @@ private struct DelayText: View {
         // upstream sizes the spinner and glyphs by.
         .font(.caption2)
         .fontWeight(.semibold)
+        // v0.2.218 P2-8: upstream _DelayText swaps content with
+        // a FadeThrough (300 ms: new content scales 0.92 -> 1
+        // and fades in, old content fades out in the first
+        // 90 ms). .id re-inserts the view when the displayed
+        // content changes, which is what fires the transition
+        // (a plain content change would not) — the same
+        // .id + .transition + .animation(value:) pattern as
+        // 216 P1-6 on Dashboard, with plain opacity replaced
+        // by the asymmetric FadeThrough. The removal carries
+        // its own 90 ms animation on the transition itself, so
+        // it fades out fast even though the insertion runs the
+        // full 300 ms (if a transition's own animation is ever
+        // ignored, both sides fall back to the 300 ms value
+        // animation — still the FadeThrough shape, just a
+        // slower fade-out).
+        .id(displayKey)
+        .transition(.asymmetric(
+            insertion: .scale(scale: 0.92).combined(with: .opacity).animation(.easeOut(duration: 0.3)),
+            removal: .opacity.animation(.easeOut(duration: 0.09))
+        ))
+        .animation(.easeOut(duration: 0.3), value: displayKey)
+    }
+
+    /// Identity of the currently displayed content (bolt /
+    /// spinner / one latency value): the FadeThrough above
+    /// fires exactly when this changes.
+    private var displayKey: String {
+        if testing { return "testing" }
+        if queued { return "queued" }
+        if let ms = latencyMs { return "ms:\(ms)" }
+        return "bolt"
     }
 }
 

@@ -94,6 +94,7 @@ private struct NodeSourcesRootView: View {
                 } label: {
                     Label("新建自定义订阅", systemImage: "plus")
                 }
+                .buttonStyle(UpstreamInkButtonStyle())
             }
             if sections.isEmpty {
                 Section {
@@ -210,6 +211,7 @@ private struct NodeSourcesEditorView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Button("复制为自定义订阅") { showCopyConfirm = true }
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
             if let sub = customSub {
@@ -230,6 +232,7 @@ private struct NodeSourcesEditorView: View {
                                     selectedGroupNames = Set(localGroups.map { $0.name })
                                 }
                             }
+                            .buttonStyle(UpstreamTintButtonStyle())
                             Spacer()
                             Text("已选 \(selectedGroupNames.count) / \(localGroups.count)")
                                 .font(.footnote)
@@ -258,6 +261,7 @@ private struct NodeSourcesEditorView: View {
                             .buttonStyle(UpstreamInkButtonStyle())
                         }
                         Button("应用分组选择") { applyGroupSelection(to: sub) }
+                            .buttonStyle(UpstreamInkButtonStyle())
                             .disabled(selectedGroupNames.isEmpty)
                         Text("选中的分组会作为成员写进自定义订阅的同名分组；没选中的分组不取节点。")
                             .font(.footnote)
@@ -285,9 +289,11 @@ private struct NodeSourcesEditorView: View {
                     Button { showAddSubscription = true } label: {
                         Label("添加订阅（链接）", systemImage: "link")
                     }
+                    .buttonStyle(UpstreamInkButtonStyle())
                     Button { showExistingPicker = true } label: {
                         Label("附加已有订阅", systemImage: "list.bullet")
                     }
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
                 Section("手动节点") {
                     ForEach(customProxyStore.proxies) { node in
@@ -306,6 +312,7 @@ private struct NodeSourcesEditorView: View {
                     Button { Task { await importClipboardLinks(into: sub) } } label: {
                         Label("从剪贴板导入节点链接", systemImage: "doc.on.clipboard")
                     }
+                    .buttonStyle(UpstreamInkButtonStyle())
                     NavigationLink {
                         CustomProxiesView()
                     } label: {
@@ -326,6 +333,7 @@ private struct NodeSourcesEditorView: View {
                             Text("立即应用")
                         }
                     }
+                    .buttonStyle(UpstreamInkButtonStyle())
                     .disabled(isApplying)
                     if let applyMessage {
                         Text(applyMessage)
@@ -619,6 +627,7 @@ private struct NodeSourcesAddSubscriptionSheet: View {
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("添加") {
@@ -626,6 +635,7 @@ private struct NodeSourcesAddSubscriptionSheet: View {
                         onAdd(url.trimmingCharacters(in: .whitespacesAndNewlines), label.trimmingCharacters(in: .whitespacesAndNewlines), key.isEmpty ? nil : key)
                         dismiss()
                     }
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -666,6 +676,7 @@ private struct NodeSourcesExistingPickerPage: View {
                     Button(selected.count == profiles.count ? "取消全选" : "全选") {
                         selected = selected.count == profiles.count ? [] : Set(profiles.map { $0.id })
                     }
+                    .buttonStyle(UpstreamTintButtonStyle())
                     Spacer()
                     Text("已选 \(selected.count) 个")
                         .font(.footnote)
@@ -676,8 +687,12 @@ private struct NodeSourcesExistingPickerPage: View {
                         if selected.contains(profile.id) { selected.remove(profile.id) } else { selected.insert(profile.id) }
                     } label: {
                         HStack {
-                            Image(systemName: selected.contains(profile.id) ? "checkmark.square.fill" : "square")
-                                .foregroundStyle(selected.contains(profile.id) ? ConcordTheme.accent : .secondary)
+                            // P2-4 (v0.2.218): square checkbox with the
+                            // same 150 ms easeOut fill-fade + check
+                            // draw as the circle variant. Size 13 =
+                            // this list's footnote font, i.e. the SF
+                            // symbol this replaces.
+                            UpstreamAnimatedCheckmark(isSelected: selected.contains(profile.id), kind: .square, size: 13)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(profile.name).font(.headline)
                                 Text(alreadyAttached.contains(profile.name) ? "已附加" : (profile.kind == .url ? "远程订阅" : "本地文件"))
@@ -702,6 +717,7 @@ private struct NodeSourcesExistingPickerPage: View {
                     onPick(profiles.filter { selected.contains($0.id) })
                     dismiss()
                 }
+                .buttonStyle(UpstreamTintButtonStyle())
                 .disabled(selected.isEmpty)
             }
         }

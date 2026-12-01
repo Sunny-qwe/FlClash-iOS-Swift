@@ -102,6 +102,8 @@ struct UserAgentsView: View {
                     settingsStore.save()
                     Task { await settingsStore.applyGeneralToCore() }
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
                 Text("改了 User-Agent 后点这里立即发给核心；否则等下次启动 VPN 时生效。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -207,12 +209,12 @@ struct UserAgentsView: View {
                 HStack {
                     // B-106: upstream SelectionCheck — a 24pt
                     // checkmark, accent colour, no filled circle.
-                    // Unselected rows keep a transparent checkmark
+                    // Unselected rows keep the (empty) check frame
                     // so the labels stay aligned.
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 24))
-                        .foregroundStyle(ConcordTheme.accent)
-                        .opacity(selected == value ? 1 : 0)
+                    // P2-4 (v0.2.218): the check draws progressively
+                    // (trim, 150 ms easeOut) instead of appearing
+                    // instantly via an opacity swap.
+                    UpstreamAnimatedCheckmark(isSelected: selected == value, kind: .plain, size: 24)
                     Text(label)
                         .font(.body)
                         .foregroundStyle(.primary)

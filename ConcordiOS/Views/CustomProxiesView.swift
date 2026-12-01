@@ -118,6 +118,10 @@ struct CustomProxiesView: View {
                 Text("自定义节点会写进当前配置的 proxies: 段，之后可以在代理组里选用。订阅更新后会自动重新写回。保存前先用核心校验节点是否可用。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                // v0.2.219 (B): List-row buttons take the Ink
+                // style like every other row button in the app
+                // (FontPickerView, EditProfileView); the default
+                // style was the only feedback here.
                 Button {
                     let created = customStore.create(name: "未命名自定义订阅")
                     createdSubscriptionID = created.id
@@ -126,6 +130,7 @@ struct CustomProxiesView: View {
                     Label("完整自定义订阅编辑器（分组 / 拨号器 / 提供方 / 规则）", systemImage: "doc.badge.gearshape")
                         .font(.footnote)
                 }
+                .buttonStyle(UpstreamInkButtonStyle())
             }
             Section(header: Text("自定义代理（\(store.proxies.count) 个）").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
                 if !searchText.isEmpty && visibleProxies.isEmpty {
@@ -189,6 +194,7 @@ struct CustomProxiesView: View {
                 } label: {
                     Label("添加代理", systemImage: "plus")
                 }
+                .buttonStyle(UpstreamInkButtonStyle())
                 // v0.2.189 (G36): bulk share links — all custom
                 // nodes, one link per line on the clipboard.
                 Button {
@@ -196,6 +202,7 @@ struct CustomProxiesView: View {
                 } label: {
                     Label("复制全部分享链接", systemImage: "link")
                 }
+                .buttonStyle(UpstreamInkButtonStyle())
                 .disabled(store.proxies.isEmpty)
                 // OpenVPN import (v0.2.155): parses a .ovpn file
                 // or an openvpn:// link into a prefilled form —
@@ -205,6 +212,7 @@ struct CustomProxiesView: View {
                 } label: {
                     Label("导入 OpenVPN 链接", systemImage: "link")
                 }
+                .buttonStyle(UpstreamInkButtonStyle())
                 Button {
                     FileImportPresenter.shared.present { url in
                         handleOvpnPickedFile(.success([url]))
@@ -212,6 +220,7 @@ struct CustomProxiesView: View {
                 } label: {
                     Label("导入 .ovpn 文件", systemImage: "doc.badge.plus")
                 }
+                .buttonStyle(UpstreamInkButtonStyle())
             }
             // "添加到本地"的节点 (rawProxies): the full definition
             // as the core wrote it — ws-opts / grpc-opts /
@@ -1126,7 +1135,10 @@ private struct ProxyQuickEditSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
+                    // v0.2.219 (B): toolbar text button — Tint
+                    // (v0.2.218 P2-6 precedent).
                     Button("取消") { dismiss() }
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("保存") {
@@ -1140,6 +1152,7 @@ private struct ProxyQuickEditSheetView: View {
                             }
                         }
                     }
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(isSaving)
                 }
             }
@@ -1822,6 +1835,9 @@ private struct OpenVPNImportSheetView: View {
                     Button(isImporting ? "导入中…" : "导入") {
                         Task { await importLink() }
                     }
+                    // v0.2.219 (B): Form-row button — Ink, like the
+                    // other row buttons in this file.
+                    .buttonStyle(UpstreamInkButtonStyle())
                     .disabled(isImporting || linkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -1829,7 +1845,10 @@ private struct OpenVPNImportSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    // v0.2.219 (B): toolbar text button — Tint
+                    // (v0.2.218 P2-6 precedent).
                     Button("取消") { dismiss() }
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
         }
@@ -2072,9 +2091,12 @@ struct CustomProxyFormView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
+                    // v0.2.219 (B): toolbar text button — Tint
+                    // (v0.2.218 P2-6 precedent).
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
@@ -2095,6 +2117,7 @@ struct CustomProxyFormView: View {
                             }
                         }
                     }
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
         }
@@ -2590,9 +2613,13 @@ struct CustomProxyFormView: View {
     private func optionRow(_ id: String, title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             content()
+            // v0.2.219 (B): upstream EntryButton.remove is an
+            // IconButton (custom_proxies.dart:1366) — tint; this
+            // text rendering maps to a TextButton, same style.
             Button("移除「\(title)」") { shownOptions.remove(id) }
                 .font(.footnote)
                 .foregroundStyle(.red)
+                .buttonStyle(UpstreamTintButtonStyle())
         }
     }
 
@@ -2914,20 +2941,28 @@ struct RawProxyEditView: View {
                         onDelete()
                         dismiss()
                     }
+                    // v0.2.219 (B): Form-row button — Ink, like the
+                    // other row buttons in this file (the
+                    // destructive role only colours the text).
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
             .navigationTitle("编辑本地节点")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
+                    // v0.2.219 (B): toolbar text button — Tint
+                    // (v0.2.218 P2-6 precedent).
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         if save() { dismiss() }
                     }
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

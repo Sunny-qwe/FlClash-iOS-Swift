@@ -54,6 +54,7 @@ struct VisualConfigView: View {
                             .foregroundStyle(.tertiary)
                     }
                 }
+                .buttonStyle(UpstreamInkButtonStyle())
                 NavigationLink {
                     CustomProxiesView()
                 } label: {

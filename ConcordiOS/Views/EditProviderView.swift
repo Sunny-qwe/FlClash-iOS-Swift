@@ -115,9 +115,13 @@ struct EditProviderView: View {
                         .frame(minHeight: 220)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
+                        // v0.2.219 (B): List-row buttons take the
+                        // Ink style like every other row button in
+                        // the app (FontPickerView, EditProfileView).
                         Button(isSavingText ? "保存中…" : "保存内容") {
                             Task { await saveText() }
                         }
+                        .buttonStyle(UpstreamInkButtonStyle())
                         .disabled(isSavingText || providerText == originalProviderText)
                         Text(text.isEmpty ? "内容为空。" : "共 \(text.count) 个字符。保存后以「\(provider.name)」重新载入（provider.sideLoad）。")
                             .font(.footnote)
@@ -129,6 +133,7 @@ struct EditProviderView: View {
                         Button("读取内容") {
                             Task { await loadText() }
                         }
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                     if let error = ruleStore.lastError {
                         Text(error)
@@ -163,6 +168,7 @@ struct EditProviderView: View {
                         Button(isRenaming ? "重命名中…" : "重命名为「\(trimmedName)」") {
                             Task { await renameRecord() }
                         }
+                        .buttonStyle(UpstreamInkButtonStyle())
                         .disabled(isRenaming || trimmedName.isEmpty || trimmedName == record.label || renameIssue != nil)
                         if let issue = renameIssue {
                             Text(issue)
@@ -175,6 +181,7 @@ struct EditProviderView: View {
                     Button(isSaving ? "保存中…" : "保存") {
                         Task { await save() }
                     }
+                    .buttonStyle(UpstreamInkButtonStyle())
                     .disabled(isSaving || trimmedName.isEmpty || trimmedURL.isEmpty)
                     if let message {
                         Text(message).font(.footnote).foregroundStyle(.secondary)
@@ -204,7 +211,10 @@ struct EditProviderView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    // v0.2.219 (B): toolbar text button — Tint
+                    // (v0.2.218 P2-6 precedent).
                     Button("取消") { dismiss() }
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
         }

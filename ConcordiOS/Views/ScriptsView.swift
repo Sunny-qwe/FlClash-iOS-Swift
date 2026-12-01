@@ -343,6 +343,10 @@ private struct ScriptEditorView: View {
     @State private var showFind = false
     @State private var findText = ""
     @State private var findIndex = 0
+    /// Shared press for the find prev/next pair (v0.2.218 P2-6):
+    /// upstream puts both chevrons in one TonalButtonGroup, so
+    /// the pair swells as one unit (UpstreamSharedPressButtonStyle).
+    @State private var findBarPressed = false
     @State private var editorFontSize: CGFloat = 14
     @State private var editorWraps = true
 
@@ -505,7 +509,11 @@ private struct ScriptEditorView: View {
     /// The ⋯ menu (upstream editor.dart:376-440): undo / redo /
     /// font size (标准·大·特大) / auto-wrap.
     private var editorMoreMenu: some View {
-        Menu {
+        // v0.2.219 (P4 F): the raw Menu label had no press
+        // feedback — UpstreamBarButtonMenu wraps it in
+        // UpstreamPressEffect (swell+tint), like every other
+        // top-bar ⋯ menu.
+        UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
             Button { editorController.undo() } label: {
                 Label("撤销", systemImage: "arrow.uturn.backward")
             }
@@ -530,12 +538,6 @@ private struct ScriptEditorView: View {
             }
             Toggle("自动换行", isOn: $editorWraps)
             .toggleStyle(UpstreamToggleStyle())
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 16))
-                .foregroundStyle(Color(.label))
-                .frame(width: 44, height: 44)
-                .accessibilityLabel("更多")
         }
     }
 
@@ -565,14 +567,24 @@ private struct ScriptEditorView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Button { stepFind(by: -1) } label: {
-                Image(systemName: "chevron.up")
+            // v0.2.218 P2-6: upstream TonalButtonGroup — the pair
+            // is one press unit (SharedPress): either chevron held
+            // swells + tints the pair together. The TextField and
+            // the count stay outside the group, so they never scale.
+            MergedPressEffect(isPressed: findBarPressed, longestSide: 44) {
+                HStack(spacing: 0) {
+                    Button { stepFind(by: -1) } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
+                    .disabled(findMatches.isEmpty)
+                    Button { stepFind(by: 1) } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
+                    .disabled(findMatches.isEmpty)
+                }
             }
-            .disabled(findMatches.isEmpty)
-            Button { stepFind(by: 1) } label: {
-                Image(systemName: "chevron.down")
-            }
-            .disabled(findMatches.isEmpty)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

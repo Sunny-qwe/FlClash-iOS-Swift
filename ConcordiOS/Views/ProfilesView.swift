@@ -716,14 +716,24 @@ struct ProfilesView: View {
                     // there is no note row here either.
                 }
                 Spacer()
-                if updatingIDs.contains(profile.id) {
-                    ProgressView()
-                        .frame(width: 24, height: 24)
-                } else if let updated = profile.updatedAt {
-                    Text(ConcordRelativeTime.string(since: updated))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                // v0.2.218 P2-7: upstream swaps the trailing
+                // spinner / update-time with an AnimatedSwitcher
+                // (300 ms crossfade) — the if/else used to snap.
+                // Grouped so the animation covers only this swap,
+                // not the checkmark next to it.
+                Group {
+                    if updatingIDs.contains(profile.id) {
+                        ProgressView()
+                            .frame(width: 24, height: 24)
+                            .transition(.opacity)
+                    } else if let updated = profile.updatedAt {
+                        Text(ConcordRelativeTime.string(since: updated))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(.easeInOut(duration: MotionDuration.seconds(0.3)), value: updatingIDs.contains(profile.id))
                 if profile.isActive {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 24))
@@ -786,6 +796,14 @@ struct ProfilesView: View {
     }
 
     // MARK: - Reorder sheet (FlClash ReorderableProfilesSheet)
+    //
+    // v0.2.218 P2-7 (accepted gap): upstream scales the dragged
+    // row 1 -> 1.02 easeInOut. This sheet is a List + .onMove
+    // (native reorder); adding .onDrag to a row would hand the
+    // drag to drag-and-drop and break the native reorder, and
+    // there is no built-in "row being dragged" state to scale
+    // against — it needs a custom drag + DropDelegate rewrite of
+    // the sheet, so the scale is left out for now.
 
     private var reorderSheet: some View {
         NavigationStack {
@@ -1410,8 +1428,9 @@ private struct ProfileQRCodeDialog: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button("common.close".l10n) { onClose() }
-                .buttonStyle(.borderedProminent)
-                .tint(ConcordTheme.accent)
+                // v0.2.218 P2-7: a Tint text button, not a solid
+                // prominent one (upstream dialog close = TextButton).
+                .buttonStyle(UpstreamTintButtonStyle())
         }
         .padding(24)
         .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20))

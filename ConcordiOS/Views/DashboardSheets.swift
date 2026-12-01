@@ -238,7 +238,9 @@ private struct SheetActionButton: View {
                     .contentShape(Circle())
             }
         }
-        .buttonStyle(UpstreamInkButtonStyle())
+        // v0.2.218 (P3): upstream's sheet top-bar action is an
+        // IconButton (state-layer tint), not Ink.
+        .buttonStyle(UpstreamTintButtonStyle())
         .disabled(disabled)
         .opacity(disabled ? 0.4 : 1)
         .accessibilityLabel(label)
@@ -572,88 +574,96 @@ struct ServiceStatusSheet: View {
     }
 
     private func serviceRow(_ service: ConcordServiceItem) -> some View {
-        HStack(spacing: 12) {
-            ZStack(alignment: .bottomTrailing) {
-                PackTileImage(
-                    name: service.name,
-                    fallback: serviceTileText(service.name),
-                    fontSize: service.name.lowercased() == "github" ? 13 : 20
-                )
-                .foregroundStyle(Color(.label))
-                // v0.2.158 (upstream service_status.dart:766,545-590):
-                // tile 40pt, glyph 56% of the tile (~22pt) — the
-                // 9pt inset keeps the brand mark off the tile
-                // edges, as upstream's _ServiceBadge does.
-                .padding(9)
-                .frame(width: 40, height: 40)
-                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
-                .shadow(color: .black.opacity(0.05), radius: 4, x: 0, y: 1)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                Circle()
-                    .fill(dashboardServiceStatusColor(service.status))
-                    .frame(width: 8, height: 8)
-                    .overlay(Circle().stroke(Color.white, lineWidth: 2.5))
-                    .offset(x: 2, y: 2)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(serviceDisplayName(service.name))
-                    .font(.subheadline.weight(.semibold))
+        // v0.2.218 (P3): the row is a Button with the row-radius
+        // Ink (16) — the onTapGesture gave zero press feedback.
+        // The inner IP Button keeps its own tap (the inner
+        // control wins), so tapping the IP opens the quality
+        // sheet while tapping the row elsewhere re-checks.
+        Button {
+            guard !trafficStore.isProbingServices else { return }
+            Task { await recheckOne(service) }
+        } label: {
+            HStack(spacing: 12) {
+                ZStack(alignment: .bottomTrailing) {
+                    PackTileImage(
+                        name: service.name,
+                        fallback: serviceTileText(service.name),
+                        fontSize: service.name.lowercased() == "github" ? 13 : 20
+                    )
                     .foregroundStyle(Color(.label))
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    if let flag = flagEmoji(countryCode: service.region) {
-                        Text(flag)
-                    }
-                    // v0.2.139 (Q-D3/Q-M5, upstream
-                    // service_status.dart:498): the address line
-                    // is tappable only when it is a real IP —
-                    // tapping it opens the per-IP quality sheet
-                    // for that IP. The node-name fallback and
-                    // the "—" are plain text (not tappable, like
-                    // upstream). Per the v0.2.128 lesson, a
-                    // Button inside the row's onTapGesture area
-                    // does NOT trigger the row's gesture — only
-                    // its own action.
-                    if let ip = serviceIp(for: service) {
-                        Button {
-                            ipQualitySelection = IpQualitySheetTarget(ip: ip)
-                        } label: {
-                            Text(ip)
+                    // v0.2.158 (upstream service_status.dart:766,545-590):
+                    // tile 40pt, glyph 56% of the tile (~22pt) — the
+                    // 9pt inset keeps the brand mark off the tile
+                    // edges, as upstream's _ServiceBadge does.
+                    .padding(9)
+                    .frame(width: 40, height: 40)
+                    .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
+                    .shadow(color: .black.opacity(0.05), radius: 4, x: 0, y: 1)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    Circle()
+                        .fill(dashboardServiceStatusColor(service.status))
+                        .frame(width: 8, height: 8)
+                        .overlay(Circle().stroke(Color.white, lineWidth: 2.5))
+                        .offset(x: 2, y: 2)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(serviceDisplayName(service.name))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(.label))
+                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        if let flag = flagEmoji(countryCode: service.region) {
+                            Text(flag)
+                        }
+                        // v0.2.139 (Q-D3/Q-M5, upstream
+                        // service_status.dart:498): the address line
+                        // is tappable only when it is a real IP —
+                        // tapping it opens the per-IP quality sheet
+                        // for that IP. The node-name fallback and
+                        // the "—" are plain text (not tappable, like
+                        // upstream). Per the v0.2.128 lesson, a
+                        // Button inside the row's tap area does NOT
+                        // trigger the row's action — only its own.
+                        // v0.2.218 (P3): the IP tap has no press
+                        // visual (plain style) — upstream's touch
+                        // shows nothing either.
+                        if let ip = serviceIp(for: service) {
+                            Button {
+                                ipQualitySelection = IpQualitySheetTarget(ip: ip)
+                            } label: {
+                                Text(ip)
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text(nodeLine(for: service))
                                 .lineLimit(1)
                         }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                    } else {
-                        Text(nodeLine(for: service))
-                            .lineLimit(1)
                     }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                Spacer()
+                Text(trailingText(for: service))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(trailingColor(for: service))
+                    .multilineTextAlignment(.trailing)
             }
-            Spacer()
-            Text(trailingText(for: service))
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(trailingColor(for: service))
-                .multilineTextAlignment(.trailing)
+            .padding(.horizontal, 16)
+            // v0.2.158 (upstream service_status.dart:766): row 64pt =
+            // 40pt tile + 2x12pt — was 68pt (48 + 2x10).
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
-        // v0.2.158 (upstream service_status.dart:766): row 64pt =
-        // 40pt tile + 2x12pt — was 68pt (48 + 2x10).
-        .padding(.vertical, 12)
-        .contentShape(Rectangle())
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 16))
         // v0.2.128 item 10c: the row itself is a rounded card
         // (cardBackground — pure white under default blue, ~5%
         // accent tint under a non-default theme; radius 16,
         // the DNS sheet's row radius).
         .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
-        // Row tap re-checks that one service — as a plain
-        // gesture now (the row is no longer a Button), so a
-        // tap during a sweep is a no-op instead of a disabled
-        // row (upstream's row is never disabled either).
-        .onTapGesture {
-            guard !trafficStore.isProbingServices else { return }
-            Task { await recheckOne(service) }
-        }
+        // Row tap re-checks that one service — a tap during a
+        // sweep is a no-op inside the action instead of a
+        // disabled row (upstream's row is never disabled either).
     }
 
     private func serviceTileText(_ name: String) -> String {
@@ -1290,47 +1300,59 @@ struct ProfileDetailSheet: View {
         let isUpdating = ruleStore.updatingProviderNames.contains(provider.name)
         let previewable = kind != nil && kind != .binary
         let syncable = provider.vehicleType == "HTTP" || ruleStore.isAppRuleSetProvider(provider)
-        return HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(provider.name)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if let expire = providerExpireText(info) {
-                        Text(expire)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(ConcordTheme.accent.opacity(0.12), in: Capsule())
-                            .foregroundStyle(ConcordTheme.accent)
+        // v0.2.219 (P3): upstream views/proxies/providers.dart
+        // _ExternalProviderItem — the row is a
+        // DecorationListItem (onPressed: editor / preview), so
+        // the tap shows the state layer; the onTapGesture
+        // showed nothing. Flat full-width row (dividers, no
+        // card), so the Ink radius is 10 like LogsView flat
+        // rows. A tap while the kind is still loading or the
+        // provider is updating stays a no-op inside the
+        // action, not a disabled row — disabling would also
+        // block the context menu.
+        return Button {
+            guard !isUpdating, previewable else { return }
+            Task { await previewProvider(provider) }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(provider.name)
+                            .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
+                        if let expire = providerExpireText(info) {
+                            Text(expire)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(ConcordTheme.accent.opacity(0.12), in: Capsule())
+                                .foregroundStyle(ConcordTheme.accent)
+                                .lineLimit(1)
+                        }
+                    }
+                    if let info, info.total > 0 {
+                        providerTrafficMeter(info: info)
+                    } else {
+                        Text(countText(for: provider))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                if let info, info.total > 0 {
-                    providerTrafficMeter(info: info)
+                Spacer()
+                if isUpdating {
+                    ProgressView()
+                        .frame(width: 24, height: 24)
                 } else {
-                    Text(countText(for: provider))
+                    Text(updatedText(for: provider))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
-            Spacer()
-            if isUpdating {
-                ProgressView()
-                    .frame(width: 24, height: 24)
-            } else {
-                Text(updatedText(for: provider))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard !isUpdating, previewable else { return }
-            Task { await previewProvider(provider) }
-        }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 10))
         .task {
             _ = await ruleStore.probeProviderFile(provider)
             await ruleStore.loadProviderDetailIfNeeded(provider)
@@ -1460,9 +1482,13 @@ private struct ProviderDumpPreviewSheet: View {
                         UIPasteboard.general.string = text
                         copied = true
                     }
+                    // v0.2.219 (P3): toolbar text button — Tint (218 P2-6).
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
+                        // v0.2.219 (P3): toolbar text button — Tint (218 P2-6).
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
         }
@@ -1700,7 +1726,14 @@ private struct PillSegmentedControl: View {
                         .foregroundStyle(selection == index ? .white : Color(.label))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
+                        // v0.2.218 (P3): the selected background
+                        // fades in over 250 ms easeOut instead of
+                        // switching instantly. (A sliding indicator
+                        // would need a layout restructure — not
+                        // done; the background fade is the cheap
+                        // half of the upstream motion.)
                         .background(selection == index ? ConcordTheme.accent : Color.clear, in: Capsule())
+                        .animation(.easeOut(duration: 0.25), value: selection)
                 }
                 .buttonStyle(UpstreamInkButtonStyle())
             }
@@ -2251,7 +2284,9 @@ struct MemoryDetailSheet: View {
                         .frame(width: 34, height: 34)
                         .contentShape(Circle())
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
+                // v0.2.218 (P3): upstream's sheet top-bar action
+                // is an IconButton (state-layer tint), not Ink.
+                .buttonStyle(UpstreamTintButtonStyle())
                 .disabled(isReleasing || coreBytes == nil || !canRelease)
                 .opacity(isReleasing || coreBytes == nil || !canRelease ? 0.4 : 1)
                 .accessibilityLabel("释放核心内存")
@@ -2345,6 +2380,70 @@ private struct MemoryDetailBar: View {
 // in its NavigationStack style — it is a management list,
 // not a card detail sheet.
 
+/// One service row in the manage sheet (v0.2.219, P3 —
+/// upstream service_status.dart _ServiceManageItem): the
+/// whole row toggles (DecorationListItem onPressed) with a
+/// Switch trailing. A Button inside a List row mis-measures
+/// the cell height (LogsView LogRowView, v0.2.128 item 4),
+/// so the row stays a plain HStack with an onTapGesture and
+/// the same press-tracked Ink state layer (label @ 10%,
+/// easeInOut 200 ms in, linear 200 ms out; a drag past 10pt
+/// is a list scroll and drops the Ink; radius 10 like the
+/// LogsView flat rows). Tapping the Toggle itself toggles
+/// once through its own binding — the row tap does not also
+/// fire there (v0.2.128 lesson). The Toggle keeps the
+/// default iOS switch (not UpstreamToggleStyle): the style
+/// restyles the track and inks only its own frame, and the
+/// row-level Ink already covers the press feedback.
+private struct ServiceManageRow: View {
+    let name: String
+    let statusText: String?
+    let toggle: Binding<Bool>
+    let toggleLocked: Bool
+
+    @State private var pressed = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(name)
+            Spacer()
+            if let statusText {
+                Text(statusText)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            // The last enabled service's toggle is locked
+            // (see toggleBinding's guard in ServiceManageSheet).
+            Toggle("", isOn: toggle)
+                .labelsHidden()
+                .disabled(toggleLocked)
+        }
+        .contentShape(Rectangle())
+        .overlay {
+            Color(.label)
+                .opacity(pressed ? 0.1 : 0)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .allowsHitTesting(false)
+        }
+        .animation(pressed ? .easeInOut(duration: MotionDuration.seconds(0.2)) : .linear(duration: MotionDuration.seconds(0.2)), value: pressed)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if abs(value.translation.width) > 10 || abs(value.translation.height) > 10 {
+                        pressed = false
+                    } else if !pressed {
+                        pressed = true
+                    }
+                }
+                .onEnded { _ in pressed = false }
+        )
+        .onTapGesture {
+            toggle.wrappedValue = !toggle.wrappedValue
+        }
+        .onDisappear { pressed = false }
+    }
+}
+
 struct ServiceManageSheet: View {
     @EnvironmentObject private var trafficStore: TrafficStore
     @Environment(\.dismiss) private var dismiss
@@ -2375,20 +2474,12 @@ struct ServiceManageSheet: View {
             List {
                 Section("服务顺序") {
                     ForEach(order, id: \.self) { name in
-                        HStack(spacing: 8) {
-                            Text(name)
-                            Spacer()
-                            if let service = trafficStore.services.first(where: { $0.name.lowercased() == name.lowercased() }) {
-                                Text(serviceStatusText(service.status))
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            // The last enabled service's toggle is
-                            // locked (see toggleBinding's guard).
-                            Toggle("", isOn: toggleBinding(for: name))
-                                .labelsHidden()
-                                .disabled(isEnabled(name) && enabledCount <= 1)
-                        }
+                        ServiceManageRow(
+                            name: name,
+                            statusText: trafficStore.services.first(where: { $0.name.lowercased() == name.lowercased() }).map { serviceStatusText($0.status) },
+                            toggle: toggleBinding(for: name),
+                            toggleLocked: isEnabled(name) && enabledCount <= 1
+                        )
                     }
                     .onMove { from, to in
                         order.move(fromOffsets: from, toOffset: to)
@@ -2410,6 +2501,8 @@ struct ServiceManageSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
+                        // v0.2.219 (P3): toolbar text button — Tint (218 P2-6).
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
             }
             .onAppear { order = trafficStore.orderedServiceNames }

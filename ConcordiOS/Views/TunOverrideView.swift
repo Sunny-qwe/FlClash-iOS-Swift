@@ -53,6 +53,10 @@ struct TunOverrideView: View {
     @ObservedObject private var store = OverrideStore.shared
     @EnvironmentObject private var profileStore: ProfileStore
     @State private var scope: String? = nil
+    /// v0.2.219 (P4 C): press tracking for the scope row below —
+    /// the LogRowView pattern (LogsView.swift), not a nested Button
+    /// (a Button inside a List row miscalculates row heights).
+    @State private var scopePressed = false
 
     var body: some View {
         List {
@@ -64,6 +68,37 @@ struct TunOverrideView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                // v0.2.219 (P4 C): the in-row Menu Picker gets no
+                // ButtonStyle and no List highlight, so the row had
+                // zero press feedback. Upstream ListItem.options
+                // (list_item.dart:351-359) opens the menu on a tap
+                // anywhere on the row behind a PressSurface, and the
+                // hub's identical scope row already got Button +
+                // Ink in v0.2.216 (P1-13, OverrideView:88). This
+                // page is a List, so the LogRowView pattern instead:
+                // a simultaneous zero-distance drag tracks the press
+                // and an Ink overlay paints it; the Menu still
+                // receives the tap. A drag past 10pt is a list
+                // scroll and drops the Ink. Corner radius 10 fits
+                // the insetGrouped cell (same as LogRowView).
+                .overlay {
+                    Color(.label)
+                        .opacity(scopePressed ? 0.1 : 0)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .allowsHitTesting(false)
+                }
+                .animation(scopePressed ? .easeInOut(duration: MotionDuration.seconds(0.2)) : .linear(duration: MotionDuration.seconds(0.2)), value: scopePressed)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            if abs(value.translation.width) > 10 || abs(value.translation.height) > 10 {
+                                scopePressed = false
+                            } else if !scopePressed {
+                                scopePressed = true
+                            }
+                        }
+                        .onEnded { _ in scopePressed = false }
+                )
             }
             // B-38 (v0.2.192): no "拥塞控制支持" check section —
             // upstream tun.dart:30-35 gates the option silently on

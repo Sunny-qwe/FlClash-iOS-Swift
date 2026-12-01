@@ -98,8 +98,11 @@ struct OnDemandView: View {
                 ForEach(store.excludedSSIDs, id: \.self) { ssid in
                     HStack {
                         if isSelecting {
-                            Image(systemName: selectedSSIDs.contains(ssid) ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(selectedSSIDs.contains(ssid) ? ConcordTheme.accent : .secondary)
+                            // P2-4 (v0.2.218): upstream Checkbox animates
+                            // 150 ms easeOut (fill fades in, check draws
+                            // progressively) instead of swapping the SF
+                            // symbol instantly.
+                            UpstreamAnimatedCheckmark(isSelected: selectedSSIDs.contains(ssid))
                         }
                         Button {
                             if isSelecting {
@@ -149,6 +152,8 @@ struct OnDemandView: View {
                 Button("重新应用按需规则") {
                     Task { await store.apply() }
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
                 if let message = store.applyMessage {
                     Text(message)
                         .font(.footnote)
@@ -215,9 +220,13 @@ struct OnDemandView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { showSSIDEditor = false }
+                            // v0.2.219 (P4 F): toolbar text button — Tint.
+                            .buttonStyle(UpstreamTintButtonStyle())
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") { saveSSIDEditor() }
+                            // v0.2.219 (P4 F): toolbar text button — Tint.
+                            .buttonStyle(UpstreamTintButtonStyle())
                             .disabled(ssidEditorError != nil)
                     }
                 }
@@ -249,7 +258,8 @@ struct OnDemandView: View {
                 Button(selectedSSIDs.count == store.excludedSSIDs.count ? "取消全选" : "全选") {
                     toggleSelectAllSSIDs()
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
+                // P2-9 (v0.2.218): a text button is Tint, not Ink.
+                .buttonStyle(UpstreamTintButtonStyle())
                 .font(.subheadline)
             } else {
                 Button {
@@ -324,6 +334,8 @@ struct OnDemandView: View {
                         Button("加入列表") {
                             _ = store.addSSID(ssid)
                         }
+                        // v0.2.219 (P4 F): in-row text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                     }
                 }
                 Text("加入后默认直连；可以在下面的列表里改动作。")
@@ -342,10 +354,17 @@ struct OnDemandView: View {
                 Button("打开系统设置") {
                     ssidDirect.openSystemSettings()
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
             } else {
                 Button("允许读取 Wi-Fi 名称") {
                     ssidDirect.requestLocationPermission()
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                // (Upstream _buildAuthorizeButton is a FilledButton
+                // in an ElasticButton, but this row renders as a
+                // plain-text List row, so Ink is the row primitive.)
+                .buttonStyle(UpstreamInkButtonStyle())
             }
             Text("没有位置权限也可以手动在下面输入 SSID 加入列表；按需规则本身不需要位置权限。")
                 .font(.footnote)
@@ -378,5 +397,86 @@ struct OnDemandView: View {
             store.setAction(ssid: value, direct: editingSSIDDirect)
         }
         showSSIDEditor = false
+    }
+}
+
+// MARK: - P2-4 animated checkbox (v0.2.218)
+
+/// Upstream's Checkbox animates over 150 ms easeOut: the box fill
+/// fades in and the check path draws progressively. The old code
+/// swapped the SF symbol instantly (checkmark.circle.fill <-> circle),
+/// so the toggle had no motion at all.
+///
+/// One shared view for the four sites (OnDemand SSIDs, MITM
+/// hostnames, NodeSources profiles, UserAgents selection); `kind`
+/// keeps each site's glyph — circle, square, or the plain checkmark
+/// (UserAgents' upstream SelectionCheck). `size` matches the SF
+/// symbol the view replaces: body 17 in the list rows, footnote 13
+/// in NodeSources' footnote-sized list, 24 for UserAgents.
+struct UpstreamAnimatedCheckmark: View {
+    enum Kind {
+        case circle
+        case square
+        case plain
+    }
+
+    var isSelected: Bool
+    var kind: Kind = .circle
+    var size: CGFloat = 17
+    var color: Color = ConcordTheme.accent
+
+    var body: some View {
+        ZStack {
+            if kind != .plain {
+                // Unselected outline, fades out as the fill fades in.
+                CheckBoxShape(kind: kind, size: size)
+                    .stroke(Color.secondary, lineWidth: max(1.2, size * 0.09))
+                    .opacity(isSelected ? 0 : 1)
+                // Selected fill, fades in over the 150 ms.
+                CheckBoxShape(kind: kind, size: size)
+                    .fill(color)
+                    .opacity(isSelected ? 1 : 0)
+            }
+            // The check draws progressively (trim): white on the
+            // fill, accent when there is no box (plain).
+            CheckmarkPath()
+                .trim(from: 0, to: isSelected ? 1 : 0)
+                .stroke(
+                    kind == .plain ? color : Color.white,
+                    style: StrokeStyle(lineWidth: max(1.5, size * 0.12), lineCap: .round, lineJoin: .round)
+                )
+                .frame(width: size * (kind == .plain ? 0.85 : 0.62), height: size * (kind == .plain ? 0.85 : 0.62))
+        }
+        .frame(width: size, height: size)
+        .animation(.easeOut(duration: 0.15), value: isSelected)
+    }
+}
+
+/// The checkbox outline/fill shape for `UpstreamAnimatedCheckmark`.
+private struct CheckBoxShape: Shape {
+    var kind: UpstreamAnimatedCheckmark.Kind
+    var size: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        switch kind {
+        case .circle:
+            return Circle().path(in: rect)
+        case .square:
+            return RoundedRectangle(cornerRadius: size * 0.14, style: .continuous).path(in: rect)
+        case .plain:
+            return Path()
+        }
+    }
+}
+
+/// The check polyline, in unit coordinates, for
+/// `UpstreamAnimatedCheckmark` (trimmed 0 -> 1 as it draws).
+private struct CheckmarkPath: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + rect.width * 0.14, y: rect.minY + rect.height * 0.54))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.40, y: rect.minY + rect.height * 0.76))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.86, y: rect.minY + rect.height * 0.26))
+        return path
     }
 }

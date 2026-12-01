@@ -516,7 +516,9 @@ struct IconSetsView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(UpstreamTintButtonStyle())
+                            // P2-9 (v0.2.218): Ink, like the built-in
+                            // pack row above — the two were inconsistent.
+                            .buttonStyle(UpstreamInkButtonStyle())
                             Spacer()
                             if iconSetStore.syncingIDs.contains(pack.id) {
                                 ProgressView()

@@ -160,7 +160,9 @@ struct ExtendConfigView: View {
                                 .font(.system(.footnote, design: .monospaced))
                                 .lineLimit(2)
                         }
-                        .buttonStyle(UpstreamTintButtonStyle())
+                        // v0.2.218 P2-5: a List rule row — Ink
+                        // (was Tint).
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                     .onDelete { offsets in
                         setDraft { $0.profileRules.remove(atOffsets: offsets) }
@@ -171,9 +173,13 @@ struct ExtendConfigView: View {
                     Button { editingProfileRule = RuleFormDraft() } label: {
                         Label("添加规则", systemImage: "plus")
                     }
+                    // v0.2.218 P2-6: List section row — Ink.
+                    .buttonStyle(UpstreamInkButtonStyle())
                     Button { showProfileRulePresets = true } label: {
                         Label("快捷操作", systemImage: "bolt.circle")
                     }
+                    // v0.2.218 P2-6: List section row — Ink.
+                    .buttonStyle(UpstreamInkButtonStyle())
                     Text("只对当前订阅生效，写进该订阅的规则末尾、匹配目标之前。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)

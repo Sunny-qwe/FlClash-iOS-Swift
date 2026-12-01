@@ -492,6 +492,11 @@ struct SettingsView: View {
                             Button(iconPack.iconCount > 0 ? "common.update".l10n : "common.import".l10n) {
                                 Task { await iconPack.importPack() }
                             }
+                            // P2-9 (v0.2.218): Tint. The foreground is
+                            // set explicitly: a custom ButtonStyle does
+                            // not inherit the default accent text colour.
+                            .buttonStyle(UpstreamTintButtonStyle())
+                            .foregroundStyle(ConcordTheme.accent)
                             .disabled(iconPack.isImporting || iconPack.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             Spacer()
                             if iconPack.isImporting {
@@ -500,6 +505,11 @@ struct SettingsView: View {
                                 Button("common.delete".l10n, role: .destructive) {
                                     iconPack.clearPack()
                                 }
+                                // P2-9 (v0.2.218): Tint; the red is set
+                                // explicitly, as a custom ButtonStyle
+                                // does not honour the destructive role.
+                                .buttonStyle(UpstreamTintButtonStyle())
+                                .foregroundStyle(.red)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -754,6 +764,10 @@ private struct PortFormSheet: View {
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            // v0.2.219 (P4 F): upstream port_form.dart
+                            // is FormRow(title: reset, onPressed:) —
+                            // a tappable row, i.e. Ink.
+                            .buttonStyle(UpstreamInkButtonStyle())
                         }
                         Text("重置后恢复为混合端口 7890，其余端口停用。")
                             .font(.footnote)
@@ -771,6 +785,8 @@ private struct PortFormSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("取消") { dismiss() }
+                        // v0.2.219 (P4 F): toolbar text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -925,7 +941,8 @@ struct ProvidersView: View {
                         }
                     }
                 }
-                .buttonStyle(UpstreamTintButtonStyle())
+                // P2-5 (v0.2.218): a provider row is Ink, not Tint.
+                .buttonStyle(UpstreamInkButtonStyle())
                 .contextMenu {
                     providerMenu(provider)
                 }
@@ -942,6 +959,8 @@ struct ProvidersView: View {
                 Button("common.import".l10n) {
                     Task { await importProvidersFromURLs() }
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
                 .disabled(importURLs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Text("每行一个链接；下载到的内容按链接文件名作为提供方名称（重名时自动加后缀），通过 provider.sideLoad 存到核心。只下载文本内容，失败的链接会汇总在下面。")
                     .font(.footnote)
@@ -962,6 +981,8 @@ struct ProvidersView: View {
                 Button("providers.sideload.load".l10n) {
                     Task { await ruleStore.sideLoadProvider(name: sideLoadName, data: sideLoadText) }
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
                 .disabled(sideLoadName.trimmingCharacters(in: .whitespaces).isEmpty || sideLoadText.isEmpty)
                 // FlClash providers.dart _handleImportFromFile: pick
                 // a file, read its bytes, side-load under the file
@@ -971,6 +992,8 @@ struct ProvidersView: View {
                         handleProviderPickedFile(.success([url]))
                     }
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
                 Text("把提供方文件内容（YAML / MRS / 文本）直接贴进来，核心会把它存到该名称下。只处理本地内容，不联网拉取；从文件导入时名称取文件主名。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -1509,10 +1532,15 @@ struct ResourcesView: View {
                                             updatingItems.remove("iconset:\(pack.id)")
                                         }
                                     }
+                                    // P2-9 (v0.2.218): Tint (menu items;
+                                    // the system menu ignores the style,
+                                    // but the style is specified per audit).
+                                    .buttonStyle(UpstreamTintButtonStyle())
                                     if !pack.url.isEmpty {
                                         Button("复制链接") {
                                             UIPasteboard.general.string = pack.url
                                         }
+                                        .buttonStyle(UpstreamTintButtonStyle())
                                     }
                                 }
                             }
@@ -1556,6 +1584,8 @@ struct ResourcesView: View {
                                             updatingItems.remove("provider:\(provider.name)")
                                         }
                                     }
+                                    // P2-9 (v0.2.218): Tint (menu item).
+                                    .buttonStyle(UpstreamTintButtonStyle())
                                 }
                             }
                         }
@@ -1594,10 +1624,13 @@ struct ResourcesView: View {
                                     Button("同步") {
                                         Task { await scriptStore.update(script) }
                                     }
+                                    // P2-9 (v0.2.218): Tint (menu items).
+                                    .buttonStyle(UpstreamTintButtonStyle())
                                     if let url = script.url, !url.isEmpty {
                                         Button("复制链接") {
                                             UIPasteboard.general.string = url
                                         }
+                                        .buttonStyle(UpstreamTintButtonStyle())
                                     }
                                 }
                             }
@@ -1633,10 +1666,13 @@ struct ResourcesView: View {
                                             updatingItems.remove("module:\(module.id)")
                                         }
                                     }
+                                    // P2-9 (v0.2.218): Tint (menu items).
+                                    .buttonStyle(UpstreamTintButtonStyle())
                                     if let url = module.url, !url.isEmpty {
                                         Button("复制链接") {
                                             UIPasteboard.general.string = url
                                         }
+                                        .buttonStyle(UpstreamTintButtonStyle())
                                     }
                                 }
                             }
@@ -1762,10 +1798,14 @@ struct ResourcesView: View {
                     updatingItems.remove("geo:\(kind.rawValue)")
                 }
             }
+            // P2-9 (v0.2.218): Tint (menu items; the system menu
+            // ignores the style, but the style is specified per audit).
+            .buttonStyle(UpstreamTintButtonStyle())
             Button("编辑 URL") {
                 urlEditText = url
                 urlEditKind = kind
             }
+            .buttonStyle(UpstreamTintButtonStyle())
             // B-18 (resources.dart:321-327): 复制链接 is offered
             // whenever the resource has a URL. A custom URL is
             // copied when set; otherwise the resolved core-default
@@ -1776,6 +1816,7 @@ struct ResourcesView: View {
                     ? (SettingsStore.resolvedGeoURLs()[kind.rawValue.lowercased()] ?? url)
                     : url
             }
+            .buttonStyle(UpstreamTintButtonStyle())
         }
     }
 

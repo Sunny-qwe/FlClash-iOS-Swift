@@ -418,6 +418,62 @@ struct UpstreamBackButton: View {
     }
 }
 
+// MARK: - MotionDuration (v0.2.218 P2-8)
+/// Upstream FlClash zeroes every animation duration when the
+/// system Reduce Motion setting is on. SwiftUI has no global
+/// "zero all durations" switch, so call sites go through this
+/// helper instead of hard-coding a duration / spring.
+/// - `seconds(_:)`: the duration itself, or 0 when Reduce Motion
+///   is on (the change then applies instantly).
+/// - `spring / easeInOut / easeOut / linear`: the Animation, or
+///   nil (also instant) when Reduce Motion is on — both
+///   `.animation(_:value:)` and `withAnimation(_:)` accept nil.
+/// Read from `UIAccessibility.isReduceMotion` at the call site
+/// (a ButtonStyle cannot read @Environment reliably, and the
+/// press primitives below are ButtonStyles). It is re-read on
+/// every render, so a mid-session toggle takes effect on the
+/// next press — good enough for press feedback, which is what
+/// is wired here. NOT wired yet: the dozens of one-off
+/// `.animation` / `withAnimation` calls across the views
+/// (search morph, sheet springs, banner fades, …) — those keep
+/// their hard-coded durations until each call site is moved
+/// over one by one. Wired in v0.2.218: the four press
+/// primitives below (Ink / Tint / Swell / SwellTint) and the
+/// Profiles trailing crossfade.
+enum MotionDuration {
+    /// True while the system Reduce Motion setting is on.
+    static var isReduced: Bool { UIAccessibility.isReduceMotion }
+
+    /// The duration, or 0 when Reduce Motion is on.
+    static func seconds(_ duration: TimeInterval) -> TimeInterval {
+        isReduced ? 0 : duration
+    }
+
+    /// The upstream press spring (stiffness 311, ratio 0.593),
+    /// or nil (instant) when Reduce Motion is on.
+    static func spring(response: TimeInterval = 0.356, dampingFraction: Double = 0.593) -> Animation? {
+        isReduced ? nil : .spring(response: response, dampingFraction: dampingFraction)
+    }
+
+    /// easeInOut with the given duration, or nil (instant) when
+    /// Reduce Motion is on.
+    static func easeInOut(duration: TimeInterval) -> Animation? {
+        isReduced ? nil : .easeInOut(duration: duration)
+    }
+
+    /// easeOut with the given duration, or nil (instant) when
+    /// Reduce Motion is on.
+    static func easeOut(duration: TimeInterval) -> Animation? {
+        isReduced ? nil : .easeOut(duration: duration)
+    }
+
+    /// linear with the given duration, or nil (instant) when
+    /// Reduce Motion is on.
+    static func linear(duration: TimeInterval) -> Animation? {
+        isReduced ? nil : .linear(duration: duration)
+    }
+}
+
 // MARK: - Upstream press effects (v0.2.201; calibrated v0.2.216)
 /// Upstream FlClash press feedback, from prism_ui PressSurface
 /// (FlClash-iOS plugins/prism_ui/lib/press_surface.dart) and
@@ -463,7 +519,8 @@ struct UpstreamInkButtonStyle: ButtonStyle {
                     .allowsHitTesting(false)
             }
             // Press fades in easeInOut 200 ms; release is linear 200 ms.
-            .animation(configuration.isPressed ? .easeInOut(duration: 0.2) : .linear(duration: 0.2), value: configuration.isPressed)
+            // v0.2.218 P2-8: both collapse to 0 under Reduce Motion.
+            .animation(configuration.isPressed ? .easeInOut(duration: MotionDuration.seconds(0.2)) : .linear(duration: MotionDuration.seconds(0.2)), value: configuration.isPressed)
     }
 }
 
@@ -492,7 +549,9 @@ private struct TintPressEffect<Content: View>: View {
                     Color.white.opacity(isPressed ? 0.2 : 0)
                 }
             }
-            .animation(isPressed ? nil : .easeInOut(duration: 0.25), value: isPressed)
+            // v0.2.218 P2-8: the 250 ms release fade collapses to 0
+            // under Reduce Motion (press was already instant).
+            .animation(isPressed ? nil : .easeInOut(duration: MotionDuration.seconds(0.25)), value: isPressed)
     }
 }
 
@@ -509,7 +568,9 @@ struct UpstreamSwellButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? pressedScale : 1)
-            .animation(.spring(response: 0.356, dampingFraction: 0.593), value: configuration.isPressed)
+            // v0.2.218 P2-8: the spring is nil (instant) under
+            // Reduce Motion.
+            .animation(MotionDuration.spring(response: 0.356, dampingFraction: 0.593), value: configuration.isPressed)
     }
 }
 
@@ -555,12 +616,15 @@ struct MergedPressEffect<Content: View>: View {
             .onChange(of: isPressed) { _, pressed in
                 if pressed {
                     withAnimation(nil) { opacity = 0.75 }
-                    withAnimation(.spring(response: 0.356, dampingFraction: 0.593)) {
+                    // v0.2.218 P2-8: the swell spring is nil
+                    // (instant) under Reduce Motion; the opacity
+                    // press was already instant.
+                    withAnimation(MotionDuration.spring(response: 0.356, dampingFraction: 0.593)) {
                         scale = pressedScale
                     }
                 } else {
-                    withAnimation(.easeInOut(duration: 0.25)) { opacity = 1 }
-                    withAnimation(.spring(response: 0.356, dampingFraction: 0.593)) {
+                    withAnimation(.easeInOut(duration: MotionDuration.seconds(0.25))) { opacity = 1 }
+                    withAnimation(MotionDuration.spring(response: 0.356, dampingFraction: 0.593)) {
                         scale = 1
                     }
                 }

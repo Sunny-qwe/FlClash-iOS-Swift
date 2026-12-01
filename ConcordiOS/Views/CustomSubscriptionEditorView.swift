@@ -388,6 +388,8 @@ struct CustomSubscriptionEditorView: View {
                 Button { editingGroup = CustomGroup() } label: {
                     Label("添加代理组", systemImage: "plus")
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
             }
 
             Section("拨号器（\(sub.dialers.count) 个）") {
@@ -412,6 +414,8 @@ struct CustomSubscriptionEditorView: View {
                 Button { editingDialer = CustomDialer() } label: {
                     Label("添加拨号器", systemImage: "plus")
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
             }
 
             Section("代理提供方（\(sub.proxyProviders.count) 个）") {
@@ -436,6 +440,8 @@ struct CustomSubscriptionEditorView: View {
                 Button { pickerDestination = .proxyProviders } label: {
                     Label("添加代理提供方", systemImage: "plus")
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
             }
 
             Section("规则提供方（\(sub.ruleProviders.count) 个）") {
@@ -460,6 +466,8 @@ struct CustomSubscriptionEditorView: View {
                 Button { pickerDestination = .ruleProviders } label: {
                     Label("添加规则提供方", systemImage: "plus")
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
             }
 
             Section("规则（\(sub.rules.count) 条）") {
@@ -511,12 +519,18 @@ struct CustomSubscriptionEditorView: View {
                 Button { editingRule = CustomRule() } label: {
                     Label("添加规则", systemImage: "plus")
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
                 Button { showRulePresets = true } label: {
                     Label("快捷操作", systemImage: "bolt.circle")
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
                 Button { ruleSelectionMode.toggle(); selectedRuleIDs.removeAll() } label: {
                     Label(ruleSelectionMode ? "完成选择" : "多选删除", systemImage: "checkmark.circle")
                 }
+                // v0.2.219 (P4 F): a List section row — Ink.
+                .buttonStyle(UpstreamInkButtonStyle())
                 if ruleSelectionMode && !selectedRuleIDs.isEmpty {
                     Button(role: .destructive) {
                         var copy = sub
@@ -527,6 +541,8 @@ struct CustomSubscriptionEditorView: View {
                     } label: {
                         Label("删除所选（\(selectedRuleIDs.count) 条）", systemImage: "trash")
                     }
+                    // v0.2.219 (P4 F): a List section row — Ink.
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
 
@@ -663,7 +679,10 @@ struct CustomSubscriptionEditorView: View {
             // deletes from the list, not the appBar, but dropping
             // it here would remove a feature).
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+                // v0.2.219 (P4 F): the raw Menu label had no press
+                // feedback — UpstreamBarButtonMenu wraps it in
+                // UpstreamPressEffect (swell+tint).
+                UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
                     Button {
                         renameText = sub.name
                         showRenameAlert = true
@@ -676,12 +695,6 @@ struct CustomSubscriptionEditorView: View {
                     Button(role: .destructive) { showDeleteConfirm = true } label: {
                         Label("删除", systemImage: "trash")
                     }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
-                        .accessibilityLabel("更多")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -694,6 +707,8 @@ struct CustomSubscriptionEditorView: View {
                         }
                     }
                 }
+                // v0.2.219 (P4 F): toolbar text button — Tint.
+                .buttonStyle(UpstreamTintButtonStyle())
                 .disabled(draft == nil)
             }
         }
@@ -1157,6 +1172,8 @@ private struct CustomSubscriptionPreviewPage: View {
                         copied = true
                     }
                 }
+                // v0.2.219 (P4 F): toolbar text button — Tint.
+                .buttonStyle(UpstreamTintButtonStyle())
                 .disabled(bakedText == nil)
             }
         }
@@ -1252,11 +1269,15 @@ private struct CustomGroupFormView: View {
                                 group.icon = url.absoluteString
                             }
                         }
+                        // v0.2.219 (P4 F): in-row text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                         .disabled(group.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || IconPackStore.shared.iconURL(for: group.name) == nil)
                         Spacer()
                         if !group.icon.isEmpty {
                             Button("清除") { group.icon = "" }
+                                // v0.2.219 (P4 F): in-row text button — Tint.
+                                .buttonStyle(UpstreamTintButtonStyle())
                         }
                     }
                     .font(.footnote)
@@ -1304,10 +1325,14 @@ private struct CustomGroupFormView: View {
                             group.members.append(name)
                             customMember = ""
                         }
+                        // v0.2.219 (P4 F): in-row text button — Tint.
+                        .buttonStyle(UpstreamTintButtonStyle())
                         .disabled(customMember.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     if !group.members.isEmpty {
                         Button("清空成员", role: .destructive) { group.members = [] }
+                            // v0.2.219 (P4 F): a List section row — Ink.
+                            .buttonStyle(UpstreamInkButtonStyle())
                     }
                 }
                 Section("提供方") {
@@ -1438,8 +1463,12 @@ private struct CustomGroupFormView: View {
                                 }
                                 Spacer()
                                 Button("用作 filter") { group.filter = preset.regex }
+                                    // v0.2.219 (P4 F): in-row text button — Tint.
+                                    .buttonStyle(UpstreamTintButtonStyle())
                                     .font(.footnote.weight(.semibold))
                                 Button("用作排除") { group.excludeFilter = preset.regex }
+                                    // v0.2.219 (P4 F): in-row text button — Tint.
+                                    .buttonStyle(UpstreamTintButtonStyle())
                                     .font(.footnote.weight(.semibold))
                             }
                         }
@@ -1506,12 +1535,16 @@ private struct CustomGroupFormView: View {
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("保存") {
                         onSave(group)
                         dismiss()
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(group.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -1613,12 +1646,16 @@ private struct CustomDialerFormView: View {
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("保存") {
                         onSave(dialer)
                         dismiss()
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(dialer.proxy.isEmpty || dialer.dialer.isEmpty || dialer.proxy == dialer.dialer || dialerLoops)
                 }
             }
@@ -1868,6 +1905,8 @@ private struct CustomProviderOptionsView: View {
                             } label: {
                                 Label("更新规则内容", systemImage: "arrow.clockwise")
                             }
+                            // v0.2.219 (P4 F): a List section row — Ink.
+                            .buttonStyle(UpstreamInkButtonStyle())
                             if let updatedAt = record.updatedAt {
                                 Text("上次更新：\(updatedAt.formatted(date: .abbreviated, time: .shortened))")
                                     .font(.footnote)
@@ -2056,6 +2095,8 @@ private struct CustomProviderOptionsView: View {
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("保存") {
@@ -2069,6 +2110,8 @@ private struct CustomProviderOptionsView: View {
                         onSave(trimmed)
                         dismiss()
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(nameError != nil || formatError != nil)
                 }
             }
@@ -2349,6 +2392,8 @@ private struct CustomSniffProtocolRow: View {
                     config.ports.append(value)
                     newPort = ""
                 }
+                // v0.2.219 (P4 F): in-row text button — Tint.
+                .buttonStyle(UpstreamTintButtonStyle())
                 .disabled(newPort.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             if let portError {
@@ -2715,6 +2760,8 @@ private struct CustomRuleFormView: View {
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("保存") {
@@ -2726,6 +2773,8 @@ private struct CustomRuleFormView: View {
                         onSave(saved)
                         dismiss()
                     }
+                    // v0.2.219 (P4 F): toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled((rule.type != "MATCH" && rule.type != "FINAL" && rule.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || isRuleSetProviderInvalid)
                 }
             }

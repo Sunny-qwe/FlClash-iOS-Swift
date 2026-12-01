@@ -304,6 +304,8 @@ private struct SniffProtocolDetailView: View {
                                 config.ports.append(value)
                                 newPort = ""
                             }
+                            // v0.2.219 (P4 F): in-row text button — Tint.
+                            .buttonStyle(UpstreamTintButtonStyle())
                             .disabled(newPort.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                         if let portError {

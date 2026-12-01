@@ -50,6 +50,9 @@ struct CustomSubscriptionImportView: View {
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .keyboardType(.URL)
+                        // v0.2.219 (B): List-row buttons take the
+                        // Ink style like every other row button in
+                        // the app (FontPickerView, EditProfileView).
                         Button {
                             Task { await importFromURL() }
                         } label: {
@@ -59,6 +62,7 @@ struct CustomSubscriptionImportView: View {
                                 Label("下载并导入", systemImage: "arrow.down.doc")
                             }
                         }
+                        .buttonStyle(UpstreamInkButtonStyle())
                         .disabled(isLoading || urlText.trimmingCharacters(in: .whitespaces).isEmpty)
                         Button {
                             // v0.2.186: route through FileImportPresenter
@@ -73,6 +77,7 @@ struct CustomSubscriptionImportView: View {
                         } label: {
                             Label("从文件导入（.yaml）", systemImage: "doc")
                         }
+                        .buttonStyle(UpstreamInkButtonStyle())
                         .disabled(isLoading)
                     } header: {
                         Text("来源")
@@ -138,6 +143,7 @@ struct CustomSubscriptionImportView: View {
                         } label: {
                             Label("打开编辑", systemImage: "square.and.pencil")
                         }
+                        .buttonStyle(UpstreamInkButtonStyle())
                     }
                 }
             }
@@ -146,11 +152,15 @@ struct CustomSubscriptionImportView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
+                    // v0.2.219 (B): toolbar text button — Tint
+                    // (v0.2.218 P2-6 precedent).
                     Button("取消") { dismiss() }
+                        .buttonStyle(UpstreamTintButtonStyle())
                 }
                 if result != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("完成") { dismiss() }
+                            .buttonStyle(UpstreamTintButtonStyle())
                     }
                 }
             }
