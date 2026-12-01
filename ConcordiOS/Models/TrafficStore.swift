@@ -240,25 +240,23 @@ final class TrafficStore: ObservableObject {
     /// runs, so there is no second core to ask while the tunnel
     /// is up — the extension probe itself is hardened instead.
     private var consecutiveExtensionProbeFailures = 0
-    /// The core's self-reported RSS (MuYu MemorySnapshot
-    /// coreTotal, v0.2.189 — was the D-42 forced 0): the
-    /// extension core's core.stats `rss` while the tunnel
-    /// runs, the in-app core's core.stats `rss` while the
-    /// VPN is off and AppCore is running, nil when no core
-    /// is running. NOTE: this core's core.stats returns ONLY
-    /// rss (no heap/stack breakdown), so this leg IS the rss
-    /// — never the 9090 number (that is the extension leg).
+    /// The core's self-reported RSS (upstream FlClash
+    /// MemorySnapshot coreTotal, v0.2.202): the extension
+    /// core's rss while the tunnel runs — sourced from GET
+    /// /memory first, core.stats as fallback (both return
+    /// the SAME quantity: engine.memory_stats().rss =
+    /// process RSS via task_info(mach_task_self())) — and
+    /// the in-app core's rss while the VPN is off and
+    /// AppCore is running, nil when no core answers. NOTE:
+    /// this core's core.stats returns ONLY rss (no
+    /// heap/stack breakdown), so this leg IS the rss. There
+    /// is NO extension leg any more (v0.2.202): the old
+    /// /memory leg and the core.stats leg were the same
+    /// extension-process RSS counted twice. The CARD adds
+    /// this leg only while the tunnel runs (see
+    /// MemoryCardView) — VPN-off it IS the app's rss and
+    /// must not be added on top of the app leg.
     @Published var coreMemoryBytes: UInt64?
-    /// The extension process's memory (MuYu MemorySnapshot
-    /// extensionTotal): the tunnel controller's GET /memory
-    /// `inuse` — the extension process's RSS — while the
-    /// tunnel runs, nil otherwise. It is a DIFFERENT source
-    /// from coreMemoryBytes (v0.2.189: the D-42 bug wrote the
-    /// same /memory number into both legs). The two legs are
-    /// close because the core runs inside the extension
-    /// process — the core's memory is part of the
-    /// extension's, not in addition to it.
-    @Published var extensionMemoryBytes: UInt64?
     /// Ticks left to re-baseline the daily-history counters
     /// after an onlyStatisticsProxy flip (v0.2.189, G33) —
     /// see refresh().
@@ -2200,30 +2198,36 @@ final class TrafficStore: ObservableObject {
 
     @MainActor
     func refreshMemory() async {
-        // v0.2.189 (memory card, MuYu MemorySnapshot.resolve):
-        // the core leg is the core's SELF-REPORTED rss
-        // (core.stats), the extension leg is the extension
-        // process's RSS (GET /memory) — two different sources,
-        // never the same number in both legs. This replaces the
-        // D-42 bug: the /memory number was written to BOTH legs
-        // and the core leg forced to 0, so the card showed
-        // 核心 0 B / 扩展 40.3 MB. MuYu's rule when the core
-        // reading fails: a 9090-fallback number belongs to the
-        // extension split, not the core split — so a failed
-        // core.stats keeps the old core value (or nil), never
-        // copies the extension number in. A failed read keeps
-        // the previous value — a transient miss must not blank
-        // a number the card is showing (the 2 s poll retries
-        // it anyway). NOTE: core.stats returns ONLY rss
-        // (crates/api/src/control/lifecycle.rs core_stats) —
-        // the heap/stack breakdown MuYu reads does not exist
-        // in this core's API, so there is no runtimeTotal to
-        // carve out of the app's RSS (see DashboardView
-        // MemoryCardView); the core leg IS the rss.
+        // v0.2.202 (memory card, upstream FlClash
+        // MemorySnapshot — TWO legs only, app + coreTotal,
+        // NO extension leg): GET /memory's `inuse` and
+        // core.stats `rss` are the SAME quantity —
+        // engine.memory_stats().rss = resident_memory() =
+        // the process RSS via task_info(mach_task_self())
+        // on iOS — so the old three-leg card counted the
+        // extension process twice while the tunnel ran
+        // (core leg + extension leg), and counted the app
+        // twice while it was off (the in-app core's rss IS
+        // the app's rss). The core leg is sourced from GET
+        // /memory first — it stays fresh even when the XPC
+        // RPC is stuck (the zombie) — with core.stats as
+        // the fallback; if BOTH fail the leg is UNKNOWN
+        // (nil), never a frozen stale value (the 2026-11-30
+        // memory investigation P0). Best-effort, no
+        // lastError pollution — a failed read on one tick
+        // must not set the error banner (the 2 s poll
+        // retries it anyway). NOTE: core.stats returns ONLY
+        // rss (crates/api/src/control/lifecycle.rs
+        // core_stats) — the heap/stack breakdown upstream
+        // reads does not exist in this core's API, so there
+        // is no runtimeTotal to carve out of the app's RSS;
+        // the core leg IS the rss, and the CARD adds it
+        // only while the tunnel runs (see DashboardView
+        // MemoryCardView).
         if TunnelManager.shared.isRunning {
-            // Extension leg: the extension process's RSS.
-            // The stream's first frame is 0 by design;
-            // memoryRSS skips it and returns the next frame.
+            // Core leg: the extension core's rss. GET
+            // /memory first, core.stats as fallback, nil
+            // when both fail — never freeze a stale value.
             if let rss = await TunnelController.memoryRSS() {
                 // v0.2.179 (F3): change-only guard — the 2 s
                 // poll used to reassign both legs
@@ -2231,19 +2235,15 @@ final class TrafficStore: ObservableObject {
                 // same, so every poll published and re-rendered
                 // the Dashboard tree. Same S1 pattern as
                 // refreshEngineStatus.
-                if Self.memoryDeltaSignificant(old: extensionMemoryBytes, new: rss) { extensionMemoryBytes = rss }
-            }
-            // Core leg: the extension core's self-reported rss.
-            // Best-effort, no lastError pollution — a failed
-            // core.stats on one tick must not set the error
-            // banner (the 2 s poll retries it anyway).
-            if let rss = try? await client.coreStats().rss {
                 if Self.memoryDeltaSignificant(old: coreMemoryBytes, new: rss) { coreMemoryBytes = rss }
+            } else if let rss = try? await client.coreStats().rss {
+                if Self.memoryDeltaSignificant(old: coreMemoryBytes, new: rss) { coreMemoryBytes = rss }
+            } else if coreMemoryBytes != nil {
+                coreMemoryBytes = nil
             }
             return
         }
         // VPN off: the extension process is gone.
-        if extensionMemoryBytes != nil { extensionMemoryBytes = nil }
         if client.mode == .sample {
             do {
                 let rss = try await client.coreStats().rss

@@ -2203,19 +2203,23 @@ struct TrafficStatsSheet: View {
 // Moved from DashboardView.swift unchanged in content, only
 // the chrome changed to the dashboard bottom-sheet style
 // (was a NavigationStack with a "完成" button). App RSS +
-// core RSS are separate processes; the release action calls
-// core.releaseMemory.
+// core RSS are separate processes while the tunnel runs;
+// VPN-off the in-app core runs inside the app process, so
+// its rss IS the app's rss and is never listed or added on
+// top (v0.2.202, upstream FlClash MemorySnapshot — two legs
+// only). The release action calls core.releaseMemory.
 
 struct MemoryDetailSheet: View {
     let appBytes: UInt64
     let coreBytes: UInt64?
-    /// Extension (NetworkExtension process) RSS — the GET
-    /// /memory number the card shows as its extension leg
-    /// (v0.2.189: a DIFFERENT source from coreBytes — the
-    /// D-42 bug wrote the same number into both legs and
-    /// hardcoded the core row to 0). Non-nil only while the
-    /// tunnel runs; nil VPN-off / sample mode.
-    let extensionBytes: UInt64?
+    /// Whether the tunnel is running. VPN-off there is no
+    /// separate core process to list: the in-app core's rss
+    /// is the app's own rss, so the sheet totals app only
+    /// and shows no core row (v0.2.202, upstream two-leg
+    /// model). The release button is unaffected — it still
+    /// releases the in-app core while it runs (see
+    /// MemoryDetailSheetHost).
+    let isTunnelRunning: Bool
     @Binding var isReleasing: Bool
     @Binding var releaseMessage: String?
     let onRelease: () async -> Void
@@ -2227,12 +2231,12 @@ struct MemoryDetailSheet: View {
     /// core — see MemoryDetailSheetHost).
     let canRelease: Bool
 
-    /// v0.2.189: the core leg is the core's self-reported
-    /// core.stats `rss`, always — never 0 while the tunnel
-    /// runs (the D-42 bug). Nil = no core answering.
-    private var hasExtension: Bool { (extensionBytes ?? 0) > 0 }
-    private var coreLeg: UInt64 { coreBytes ?? 0 }
-    private var totalBytes: UInt64 { appBytes + coreLeg + (extensionBytes ?? 0) }
+    /// v0.2.202: the core leg counts only while the tunnel
+    /// runs (its rss is the extension process's rss); VPN-off
+    /// it IS the app's rss, so it contributes 0 to the total.
+    /// Nil = no core answering.
+    private var coreLeg: UInt64 { isTunnelRunning ? (coreBytes ?? 0) : 0 }
+    private var totalBytes: UInt64 { appBytes + coreLeg }
 
     var body: some View {
         DashboardBottomSheet(
@@ -2264,23 +2268,25 @@ struct MemoryDetailSheet: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    // Segmented bar: app + core + extension
-                    // (v0.2.189 — the core leg is the core.stats
-                    // rss, never 0 while the tunnel runs).
-                    MemoryDetailBar(appBytes: appBytes, coreBytes: coreLeg, extensionBytes: extensionBytes ?? 0)
+                    // Segmented bar: app + core
+                    // (v0.2.202 — two legs only, upstream
+                    // MemorySnapshot; no extension segment).
+                    MemoryDetailBar(appBytes: appBytes, coreBytes: coreLeg)
                     VStack(spacing: 0) {
                         memoryRow("总计", value: ConcordFormat.bytes(Int64(totalBytes)))
                         Divider()
                         memoryRow("应用及共享", value: ConcordFormat.bytes(Int64(appBytes)))
-                        Divider()
-                        if let core = coreBytes {
-                            memoryRow("内核", value: ConcordFormat.bytes(Int64(core)))
-                        } else {
-                            memoryRow("内核", value: "核心未运行")
-                        }
-                        if hasExtension {
+                        // v0.2.202: no core row while the
+                        // tunnel is off — the in-app core's
+                        // rss is the app's own rss, already
+                        // counted in the row above.
+                        if isTunnelRunning {
                             Divider()
-                            memoryRow("扩展", value: ConcordFormat.bytes(Int64(extensionBytes ?? 0)))
+                            if let core = coreBytes {
+                                memoryRow("内核", value: ConcordFormat.bytes(Int64(core)))
+                            } else {
+                                memoryRow("内核", value: "核心未运行")
+                            }
                         }
                     }
                     .padding(16)
@@ -2307,25 +2313,23 @@ struct MemoryDetailSheet: View {
     }
 }
 
-/// Three-segment memory bar for the detail sheet (app in accent,
-/// core in the series2 tone, extension in series3, on a soft track;
-/// the extension segment is 0 while the tunnel is down).
+/// Two-segment memory bar for the detail sheet (app in accent,
+/// core in the series2 tone, on a soft track).
+/// v0.2.202: no extension segment — upstream MemorySnapshot
+/// has two legs only (app + coreTotal).
 private struct MemoryDetailBar: View {
     let appBytes: UInt64
     let coreBytes: UInt64
-    let extensionBytes: UInt64
 
     var body: some View {
         GeometryReader { geo in
-            let total = max(1, appBytes + coreBytes + extensionBytes)
+            let total = max(1, appBytes + coreBytes)
             let appWidth = geo.size.width * CGFloat(appBytes) / CGFloat(total)
-            let coreWidth = geo.size.width * CGFloat(coreBytes) / CGFloat(total)
             ZStack(alignment: .leading) {
                 Capsule().fill(ConcordTheme.softFill)
                 HStack(spacing: 2) {
                     Capsule().fill(ConcordTheme.accent).frame(width: max(0, appWidth - 1))
-                    Capsule().fill(ConcordTheme.accent.opacity(0.45)).frame(width: max(0, coreWidth - 1))
-                    Capsule().fill(ConcordTheme.series3).frame(width: max(0, geo.size.width - appWidth - coreWidth - 1))
+                    Capsule().fill(ConcordTheme.accent.opacity(0.45)).frame(width: max(0, geo.size.width - appWidth - 1))
                 }
             }
         }

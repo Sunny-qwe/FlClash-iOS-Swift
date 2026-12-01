@@ -2086,19 +2086,16 @@ private enum DashboardCardID: String, CaseIterable {
 private struct MemoryBar: View {
     let appBytes: UInt64
     let coreBytes: UInt64
-    let extensionBytes: UInt64
 
     var body: some View {
         GeometryReader { geo in
-            let total = max(1, appBytes + coreBytes + extensionBytes)
+            let total = max(1, appBytes + coreBytes)
             let appWidth = geo.size.width * CGFloat(appBytes) / CGFloat(total)
-            let coreWidth = geo.size.width * CGFloat(coreBytes) / CGFloat(total)
             ZStack(alignment: .leading) {
                 Capsule().fill(ConcordTheme.softFill)
                 HStack(spacing: 2) {
                     Capsule().fill(ConcordTheme.accent).frame(width: max(0, appWidth - 1))
-                    Capsule().fill(ConcordTheme.accent.opacity(0.45)).frame(width: max(0, coreWidth - 1))
-                    Capsule().fill(ConcordTheme.series3).frame(width: max(0, geo.size.width - appWidth - coreWidth - 1))
+                    Capsule().fill(ConcordTheme.accent.opacity(0.45)).frame(width: max(0, geo.size.width - appWidth - 1))
                 }
             }
         }
@@ -3665,31 +3662,28 @@ private struct MemoryCardView: View {
     let bigNumberSize: CGFloat
     let onOpenDetail: () -> Void
 
-    /// v0.2.189 (memory card, MuYu MemorySnapshot.resolve):
-    /// the three legs — app RSS (task_info), the active core's
-    /// self-reported RSS (core.stats), and the extension
-    /// process's RSS (GET /memory). VPN-on the core leg is the
-    /// extension core's core.stats `rss` (NOT 0 — the D-42 bug
-    /// forced it to 0 and put the same /memory number in both
-    /// legs); VPN-off it is the in-app core's rss while AppCore
-    /// is running, nil (0 here) while it is not, and there is
-    /// no extension process. NOTE: this core's core.stats
-    /// returns ONLY rss (no heap/stack breakdown), so the core
-    /// leg IS the rss — and the core runs inside the extension
-    /// process, so the core + extension legs overlap (the
-    /// core's memory is part of the extension's, not in
-    /// addition to it); the total is MuYu's formula (app +
-    /// core + extension), the sum of the legs.
+    /// v0.2.202 (memory card, upstream FlClash
+    /// MemorySnapshot — TWO legs only, app + coreTotal,
+    /// NO extension leg): GET /memory's `inuse` and
+    /// core.stats `rss` are the SAME quantity — the
+    /// extension process's RSS — so the old card counted
+    /// the extension process twice while the tunnel ran.
+    /// VPN-off the core leg is the in-app core's rss while
+    /// AppCore is running, nil (0 here) while it is not —
+    /// and the in-app core runs INSIDE the app process, so
+    /// that rss IS the app's rss: the card adds the core
+    /// leg ONLY while the tunnel runs, never on top of the
+    /// app leg. NOTE: this core's core.stats returns ONLY
+    /// rss (no heap/stack breakdown), so the core leg IS
+    /// the rss; the total is upstream's formula (app +
+    /// core), the sum of DISTINCT processes, each counted
+    /// once.
     private var coreLegBytes: UInt64 {
-        trafficStore.coreMemoryBytes ?? 0
-    }
-
-    private var extensionLegBytes: UInt64 {
-        proxyStore.isRunning ? (trafficStore.extensionMemoryBytes ?? 0) : 0
+        proxyStore.isRunning ? (trafficStore.coreMemoryBytes ?? 0) : 0
     }
 
     private var memoryTotalBytes: UInt64 {
-        appMemoryBytes + coreLegBytes + extensionLegBytes
+        appMemoryBytes + coreLegBytes
     }
 
     var body: some View {
@@ -3707,15 +3701,17 @@ private struct MemoryCardView: View {
                         .font(.system(size: bigNumberSize, weight: .bold))
                         .foregroundStyle(Color(.label))
                 }
-                MemoryBar(appBytes: appMemoryBytes, coreBytes: coreLegBytes, extensionBytes: extensionLegBytes)
+                MemoryBar(appBytes: appMemoryBytes, coreBytes: coreLegBytes)
                 HStack(spacing: 16) {
                     memoryLegend(dot: ConcordTheme.accent, label: "dashboard.memory.app".l10n, bytes: appMemoryBytes)
-                    memoryLegend(dot: memoryCoreColor, label: "dashboard.memory.core".l10n, bytes: coreLegBytes)
-                    // MuYu shows the extension leg only when it is
-                    // > 0 — with the tunnel down there is no
-                    // extension process, so no third row.
-                    if extensionLegBytes > 0 {
-                        memoryLegend(dot: ConcordTheme.series3, label: "扩展", bytes: extensionLegBytes)
+                    // v0.2.202 (upstream _MemorySummary): the
+                    // core row shows only when a core value
+                    // exists — tunnel off the core IS the app
+                    // (same rss, must not be listed twice) and
+                    // tunnel on with an unknown core there is
+                    // no number to show.
+                    if proxyStore.isRunning, let core = trafficStore.coreMemoryBytes {
+                        memoryLegend(dot: memoryCoreColor, label: "dashboard.memory.core".l10n, bytes: core)
                     }
                 }
                 // VPN-off and no core answering (the in-app core
@@ -3814,7 +3810,11 @@ private struct MemoryDetailSheetHost: View {
         MemoryDetailSheet(
             appBytes: appMemoryBytes,
             coreBytes: trafficStore.coreMemoryBytes,
-            extensionBytes: trafficStore.extensionMemoryBytes,
+            // v0.2.202: the sheet totals app + core only
+            // while the tunnel runs — VPN-off the in-app
+            // core's rss IS the app's rss, so no separate
+            // core row (upstream MemorySnapshot, two legs).
+            isTunnelRunning: TunnelManager.shared.isRunning,
             isReleasing: $isReleasing,
             releaseMessage: $releaseMessage,
             onRelease: {
