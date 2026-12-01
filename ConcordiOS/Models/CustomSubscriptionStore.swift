@@ -1257,6 +1257,19 @@ final class CustomSubscriptionStore: ObservableObject {
             result, key: "tun:", begin: tunBegin, end: tunEnd,
             lines: sub.tun.map { tunYAML($0) } ?? []
         )
+        // v0.2.219 (P0): single-map merge. bakeSection removes a
+        // host entry only when the section it sees is the one
+        // bakeSection found first — a stale file with two
+        // `rule-providers:` sections, or a block carried in by
+        // reapplyBakedBlocks (which bakes without dedupeNames),
+        // could still hand the core two entries for one name
+        // ("mapping key already defined" / a file entry the core
+        // cannot resolve while the host http entry sits beside
+        // it). Consolidating here means EVERY bake caller gets
+        // one section, one entry per name — the upstream
+        // single-map shape — instead of relying on the last
+        // reapply step to catch it.
+        result = Self.consolidateProviderSections(result)
         result = bakeProfileStoreSelected(result)
         return result
     }
@@ -1569,42 +1582,714 @@ final class CustomSubscriptionStore: ObservableObject {
     /// provider outranks a baked duplicate. Marker comments and
     /// blank lines are kept; only the duplicate entry and its
     /// children are dropped.
+    ///
+    /// v0.2.219 (P0): this now delegates to the single-map
+    /// merge (consolidateProviderSections): the old body only
+    /// scanned the FIRST top-level section, kept the first
+    /// occurrence unconditionally (so a verified downloaded file
+    /// lost to a host http entry, and an unverified file entry
+    /// could survive when it was first), and never touched
+    /// proxy-groups. See consolidateMappingSection for the
+    /// precedence that replaces "first wins".
     static func dedupeSectionKeys(_ text: String, key: String) -> String {
-        var out = text.components(separatedBy: "\n")
-        guard let keyIndex = out.firstIndex(where: { $0 == key || $0.hasPrefix(key + " ") }),
-              out[keyIndex] == key else { return text }
-        let indent = sectionContentIndent(in: out, after: keyIndex)
-        var seen = Set<String>()
-        var kept: [String] = []
-        var idx = keyIndex + 1
-        while idx < out.endIndex {
-            let line = out[idx]
-            if !line.isEmpty, !line.hasPrefix("#"),
-               !line.hasPrefix(" "), !line.hasPrefix("\t") {
-                break
-            }
-            if let name = mappingKeyName(of: line, indent: indent) {
-                if seen.contains(name) {
-                    idx += 1
-                    while idx < out.endIndex {
-                        let child = out[idx]
-                        if child.isEmpty || child.hasPrefix("#") { break }
-                        var childIndent = 0
-                        for ch in child {
-                            if ch == " " || ch == "\t" { childIndent += 1 } else { break }
-                        }
-                        if childIndent > indent { idx += 1 } else { break }
+        switch key {
+        case "rule-providers:":
+            return consolidateMappingSection(text, key: key, begin: ruleProvidersBegin, end: ruleProvidersEnd)
+        case "proxy-providers:":
+            return consolidateMappingSection(text, key: key, begin: proxyProvidersBegin, end: proxyProvidersEnd)
+        case "proxy-groups:":
+            return consolidateProxyGroups(text)
+        default:
+            // Any other mapping section: first wins, no
+            // file/http ranking (no provider semantics here).
+            return consolidateMappingSection(text, key: key, begin: "", end: "")
+        }
+    }
+
+    // MARK: - v0.2.219 single-map merge (P0, bake fix)
+    //
+    // Upstream FlClash has no bake layer at all: a profile is
+    // one YAML document whose `rule-providers:` /
+    // `proxy-providers:` / `proxy-groups:` is a single map /
+    // list the core reads as-is (Dart downloads the profile,
+    // the core fetches http providers itself, FlClash only
+    // rewrites `path` to profiles/<id>/<type>/<md5(name@url)>).
+    // iOS adds bake() on top, and bake could emit the same name
+    // twice in one map (host http + custom file — the 2026-12-01
+    // failure: the baked config held 68 rule-provider entries
+    // with Apple / Google / Microsoft / Disney / TikTok /
+    // Netflix / Telegram / OpenAI / Gemini / Copilot / Claude
+    // twice, and YouTube only as an unverified `type: file`
+    // whose confined file the core could not resolve, so
+    // rules[0] failed and the whole config was rejected).
+    // The merge below is the last step of bake() and of
+    // reapplyLocalOverrides, so no caller can hand the core a
+    // duplicated map again, whatever path produced the text.
+    //
+    // Merge rule (one entry per name, per section):
+    //   1. A VERIFIED file entry wins: `type: file` whose
+    //      `path:` exists on disk under the App Group (or an
+    //      absolute path) and is non-empty. The file is content
+    //      already downloaded by the app (URLSession, system
+    //      trust store) — on networks where the core's own TLS
+    //      client cannot fetch, it is the only copy that works.
+    //   2. Otherwise an http entry wins over an unverified file
+    //      / bare-type entry: the core fetches http itself and
+    //      a failed fetch only empties that provider, while an
+    //      unresolvable file entry rejects the whole config
+    //      (the YouTube case — v0.2.212's http-first bake).
+    //   3. Otherwise the first occurrence wins; a tie between
+    //      a marker-block (custom-subscription) entry and a host
+    //      entry goes to the custom entry (bakeSection's
+    //      "custom definition wins").
+    // The merged section keeps host entries first (original
+    // order), then the surviving custom entries in one canonical
+    // marker block at the end — the layout bakeSection already
+    // produces, so a later re-bake still finds one block. A
+    // flow-style section (`key: {...}`) is left untouched: its
+    // entries cannot be split line-by-line without guessing.
+
+    /// One parsed mapping entry (a `  Name:` header plus its
+    /// deeper-indented field lines). `prefix` holds non-marker
+    /// comment lines that preceded the entry; marker lines
+    /// themselves are represented by `inCustom` instead.
+    private struct ParsedMappingEntry {
+        var name: String
+        var lines: [String]
+        var prefix: [String]
+        var rank: Int
+        var inCustom: Bool
+    }
+
+    /// One parsed proxy-groups item (a `  - name: X` line, or a
+    /// flow `- { name: X, ... }` line, plus deeper children).
+    private struct ParsedGroupEntry {
+        var name: String
+        var lines: [String]
+        var prefix: [String]
+        var inCustom: Bool
+    }
+
+    /// Merge every top-level `rule-providers:` /
+    /// `proxy-providers:` section into one, dedupe
+    /// `proxy-groups:` by group name, and return the text.
+    /// Idempotent: merging an already-merged text changes
+    /// nothing except dropping blank lines inside the merged
+    /// sections (cosmetic).
+    static func consolidateProviderSections(_ text: String) -> String {
+        var result = text
+        result = consolidateMappingSection(result, key: "rule-providers:", begin: ruleProvidersBegin, end: ruleProvidersEnd)
+        result = consolidateMappingSection(result, key: "proxy-providers:", begin: proxyProvidersBegin, end: proxyProvidersEnd)
+        result = consolidateProxyGroups(result)
+        return result
+    }
+
+    /// Line ranges of every top-level occurrence of `key:`
+    /// (header line plus following blank / comment / indented
+    /// lines, up to the next column-0 non-comment line or EOF).
+    private static func topLevelSectionRanges(in lines: [String], key: String) -> [Range<Int>] {
+        var out: [Range<Int>] = []
+        var idx = 0
+        while idx < lines.endIndex {
+            let line = lines[idx]
+            if line == key || line.hasPrefix(key + " ") {
+                var end = idx + 1
+                while end < lines.endIndex {
+                    let next = lines[end]
+                    if next.isEmpty || next.hasPrefix("#") || next.hasPrefix(" ") || next.hasPrefix("\t") {
+                        end += 1
+                    } else {
+                        break
                     }
+                }
+                out.append(idx..<end)
+                idx = end
+            } else {
+                idx += 1
+            }
+        }
+        return out
+    }
+
+    /// The unquoted value of a `key: value` field line
+    /// (single/double quotes stripped, trailing inline comment
+    /// stripped when the value is unquoted). Nil when the line
+    /// carries no such field.
+    private static func fieldValue(_ lines: [String], key: String) -> String? {
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix(key + ":") else { continue }
+            var value = String(trimmed.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces)
+            if value.hasPrefix("\"") || value.hasPrefix("'") {
+                return unquoteYAMLString(value)
+            }
+            if let hash = value.firstIndex(of: "#") {
+                value = String(value[..<hash]).trimmingCharacters(in: .whitespaces)
+            }
+            return value.isEmpty ? nil : value
+        }
+        return nil
+    }
+
+    /// Strip one pair of surrounding single/double quotes.
+    private static func unquoteYAMLString(_ value: String) -> String {
+        let v = value.trimmingCharacters(in: .whitespaces)
+        if (v.hasPrefix("\"") && v.hasSuffix("\"") && v.count >= 2) ||
+            (v.hasPrefix("'") && v.hasSuffix("'") && v.count >= 2) {
+            return String(v.dropFirst().dropLast())
+        }
+        return v
+    }
+
+    /// True when a baked `path:` points at a file the core can
+    /// actually read: it exists and is non-empty. Relative paths
+    /// resolve under the App Group container (the extension
+    /// core's home); absolute paths are checked as-is. False
+    /// when the App Group is unavailable and the path is
+    /// relative — unverifiable, so the entry must not outrank
+    /// an http one.
+    private static func providerFileIsUsable(path: String) -> Bool {
+        let url: URL
+        if path.hasPrefix("/") {
+            url = URL(fileURLWithPath: path)
+        } else if path.hasPrefix("~") {
+            return false
+        } else {
+            guard let root = appGroupURL else { return false }
+            url = root.appendingPathComponent(path)
+        }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? NSNumber else { return false }
+        return size.intValue > 0
+    }
+
+    /// Precedence rank of one provider entry's lines (see the
+    /// merge rule above): 2 = verified file, 1 = http,
+    /// 0 = unverified file / bare type / anything else.
+    private static func providerEntryRank(_ lines: [String]) -> Int {
+        var isFile = false
+        var isHttp = false
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("type: file") { isFile = true }
+            if trimmed.hasPrefix("type: http") { isHttp = true }
+        }
+        if isFile,
+           let path = fieldValue(lines, key: "path"),
+           providerFileIsUsable(path: path) {
+            return 2
+        }
+        if isHttp { return 1 }
+        return 0
+    }
+
+    /// Parse every entry of every top-level occurrence of a
+    /// mapping section, merged by name with the v0.2.219 rule.
+    /// Returns the winning entries in first-appearance order,
+    /// the total entry count (unique count < total means
+    /// duplicates existed), and the section ranges found.
+    private static func mergedMappingEntries(
+        in lines: [String], key: String, begin: String, end: String
+    ) -> (order: [String], best: [String: ParsedMappingEntry], total: Int, ranges: [Range<Int>]) {
+        let ranges = topLevelSectionRanges(in: lines, key: key)
+        var order: [String] = []
+        var best: [String: ParsedMappingEntry] = [:]
+        var total = 0
+        for range in ranges {
+            guard lines[range.lowerBound] == key else { continue }
+            let indent = sectionContentIndent(in: lines, after: range.lowerBound)
+            var inCustom = false
+            var prefix: [String] = []
+            var current: ParsedMappingEntry?
+            func flush() {
+                guard var entry = current else { return }
+                // Rank now: the entry's lines are complete at
+                // flush time, so the comparison below sees the
+                // real ranks (a verified file must beat an http
+                // entry even when the http entry came first).
+                entry.rank = providerEntryRank(entry.lines)
+                total += 1
+                if let existing = best[entry.name] {
+                    if entry.rank > existing.rank ||
+                        (entry.rank == existing.rank && entry.inCustom && !existing.inCustom) {
+                        best[entry.name] = entry
+                    }
+                } else {
+                    best[entry.name] = entry
+                    order.append(entry.name)
+                }
+                current = nil
+            }
+            for idx in (range.lowerBound + 1)..<range.upperBound {
+                let line = lines[idx]
+                if line.isEmpty { continue }
+                if line.hasPrefix("#") {
+                    if !begin.isEmpty, line == begin {
+                        flush()
+                        inCustom = true
+                        prefix = []
+                        continue
+                    }
+                    if !end.isEmpty, line == end {
+                        flush()
+                        inCustom = false
+                        prefix = []
+                        continue
+                    }
+                    // Any other comment belongs to the next entry.
+                    prefix.append(line)
                     continue
                 }
-                seen.insert(name)
+                if let name = mappingKeyName(of: line, indent: indent) {
+                    flush()
+                    current = ParsedMappingEntry(
+                        name: name, lines: [line], prefix: prefix,
+                        rank: 0, inCustom: inCustom)
+                    prefix = []
+                } else if var entry = current {
+                    entry.lines.append(line)
+                    current = entry
+                }
+                // A line at/below the section indent that is
+                // neither a header nor a child (e.g. a stray
+                // flow line) is dropped with its entry — it
+                // cannot be attributed to any provider.
             }
-            kept.append(line)
-            idx += 1
+            flush()
         }
-        out.replaceSubrange((keyIndex + 1)..<idx, with: kept)
-        return out.joined(separator: "\n")
+        return (order, best, total, ranges)
     }
+
+    /// Merge all top-level occurrences of one mapping section
+    /// (`rule-providers:` / `proxy-providers:`) into a single
+    /// section at the first occurrence, one entry per name.
+    /// A flow-style occurrence with a non-empty value bails out
+    /// unchanged — its entries cannot be split safely.
+    private static func consolidateMappingSection(_ text: String, key: String, begin: String, end: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+        let ranges = topLevelSectionRanges(in: lines, key: key)
+        guard !ranges.isEmpty else { return text }
+        for range in ranges {
+            let header = lines[range.lowerBound]
+            guard header == key else {
+                let inline = String(header.dropFirst(key.count)).trimmingCharacters(in: .whitespaces)
+                if !["", "[]", "{}", "null", "~"].contains(inline), !inline.hasPrefix("#") {
+                    return text
+                }
+            }
+        }
+        let merged = mergedMappingEntries(in: lines, key: key, begin: begin, end: end)
+        var section: [String] = [key]
+        var hostLines: [String] = []
+        var customLines: [String] = []
+        for name in merged.order {
+            guard let entry = merged.best[name] else { continue }
+            let block = entry.prefix + entry.lines
+            if entry.inCustom {
+                customLines.append(contentsOf: block)
+            } else {
+                hostLines.append(contentsOf: block)
+            }
+        }
+        section.append(contentsOf: hostLines)
+        if !customLines.isEmpty, !begin.isEmpty, !end.isEmpty {
+            section.append(begin)
+            section.append(contentsOf: customLines)
+            section.append(end)
+        }
+        // Remove every occurrence (last first, so earlier
+        // indices stay valid), then insert the merged section
+        // where the first one was.
+        for range in ranges.reversed() {
+            lines.removeSubrange(range)
+        }
+        lines.insert(contentsOf: section, at: ranges[0].lowerBound)
+        return lines.joined(separator: "\n")
+    }
+
+    /// The name of a flow-style group item (`- { name: X, ... }`).
+    /// Nil when the line is not a flow item with a readable name.
+    private static func flowGroupName(of line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("- {") || trimmed.hasPrefix("-{"),
+              trimmed.hasSuffix("}") else { return nil }
+        guard let range = trimmed.range(of: "name:") else { return nil }
+        var value = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+        if value.hasPrefix("\"") || value.hasPrefix("'") {
+            let quote = value.first!
+            let afterOpen = value.dropFirst()
+            guard let close = afterOpen.firstIndex(of: quote) else { return nil }
+            return String(afterOpen[..<close])
+        }
+        if let comma = value.firstIndex(of: ",") {
+            value = String(value[..<comma]).trimmingCharacters(in: .whitespaces)
+        } else if let brace = value.firstIndex(of: "}") {
+            value = String(value[..<brace]).trimmingCharacters(in: .whitespaces)
+        }
+        return value.isEmpty ? nil : value
+    }
+
+    /// True when the line is a flow-style sequence item
+    /// (`- { name: X, ... }`, with or without a space after `-`).
+    private static func isFlowSequenceItem(_ line: String, indent: Int) -> Bool {
+        guard !line.isEmpty, !line.hasPrefix("#") else { return false }
+        var count = 0
+        for ch in line {
+            if ch == " " || ch == "\t" { count += 1 } else { break }
+        }
+        guard count == indent else { return false }
+        let rest = String(line.dropFirst(count))
+        return rest.hasPrefix("- {") || rest.hasPrefix("-{")
+    }
+
+    /// Merge all top-level `proxy-groups:` sections into one,
+    /// one item per group name. A marker-block (custom) item
+    /// wins a tie with a host item; otherwise the first
+    /// occurrence wins (group order is display order, so host
+    /// items keep their relative order, custom items move to
+    /// the end in one marker block — the layout bakeSection
+    /// already produces). A flow-style section bails out
+    /// unchanged.
+    private static func consolidateProxyGroups(_ text: String) -> String {
+        let key = "proxy-groups:"
+        var lines = text.components(separatedBy: "\n")
+        let ranges = topLevelSectionRanges(in: lines, key: key)
+        guard !ranges.isEmpty else { return text }
+        for range in ranges {
+            let header = lines[range.lowerBound]
+            guard header == key else {
+                let inline = String(header.dropFirst(key.count)).trimmingCharacters(in: .whitespaces)
+                if !["", "[]", "{}", "null", "~"].contains(inline), !inline.hasPrefix("#") {
+                    return text
+                }
+            }
+        }
+        var order: [String] = []
+        var best: [String: ParsedGroupEntry] = [:]
+        for range in ranges {
+            guard lines[range.lowerBound] == key else { continue }
+            let indent = sectionContentIndent(in: lines, after: range.lowerBound)
+            var inCustom = false
+            var prefix: [String] = []
+            var current: ParsedGroupEntry?
+            func flush() {
+                guard let entry = current else { return }
+                if let existing = best[entry.name] {
+                    if entry.inCustom && !existing.inCustom {
+                        best[entry.name] = entry
+                    }
+                } else {
+                    best[entry.name] = entry
+                    order.append(entry.name)
+                }
+                current = nil
+            }
+            for idx in (range.lowerBound + 1)..<range.upperBound {
+                let line = lines[idx]
+                if line.isEmpty { continue }
+                if line.hasPrefix("#") {
+                    if line == groupsBegin {
+                        flush()
+                        inCustom = true
+                        prefix = []
+                        continue
+                    }
+                    if line == groupsEnd {
+                        flush()
+                        inCustom = false
+                        prefix = []
+                        continue
+                    }
+                    prefix.append(line)
+                    continue
+                }
+                if isSequenceItem(line, indent: indent) || isFlowSequenceItem(line, indent: indent),
+                   let name = sequenceItemName(of: line, indent: indent) ?? flowGroupName(of: line) {
+                    flush()
+                    current = ParsedGroupEntry(name: name, lines: [line], prefix: prefix, inCustom: inCustom)
+                    prefix = []
+                } else if var entry = current {
+                    entry.lines.append(line)
+                    current = entry
+                }
+            }
+            flush()
+        }
+        var section: [String] = [key]
+        var hostLines: [String] = []
+        var customLines: [String] = []
+        for name in order {
+            guard let entry = best[name] else { continue }
+            let block = entry.prefix + entry.lines
+            if entry.inCustom {
+                customLines.append(contentsOf: block)
+            } else {
+                hostLines.append(contentsOf: block)
+            }
+        }
+        section.append(contentsOf: hostLines)
+        if !customLines.isEmpty {
+            section.append(groupsBegin)
+            section.append(contentsOf: customLines)
+            section.append(groupsEnd)
+        }
+        for range in ranges.reversed() {
+            lines.removeSubrange(range)
+        }
+        lines.insert(contentsOf: section, at: ranges[0].lowerBound)
+        return lines.joined(separator: "\n")
+    }
+
+    /// Pre-apply text gate (v0.2.219, P0 standard 3): the problems
+    /// `config.validate` CANNOT see, checked on the baked bytes
+    /// before anything is handed to the core. Each string names
+    /// the missing / duplicated thing, so the caller can surface
+    /// it verbatim instead of letting the core reject the whole
+    /// config with one opaque error. Empty = clean. Checks:
+    ///   - duplicate top-level sections (`rule-providers:` twice);
+    ///   - duplicate entry names inside one section;
+    ///   - every RULE-SET referenced by `rules:` defined in
+    ///     `rule-providers:` (the YouTube failure);
+    ///   - every rule's target (group / proxy / DIRECT / …)
+    ///     exists, and every SUB-RULE target is a defined
+    ///     sub-rule list;
+    ///   - every `type: file` rule provider has a `path:` that
+    ///     exists and is non-empty where it can be checked
+    ///     (relative paths need the App Group; without it the
+    ///     check is skipped, never a false block).
+    /// A flow-style section yields no entries for its own kind
+    /// and is skipped for that check rather than guessed at.
+    static func bakedTextIssues(_ text: String) -> [String] {
+        var issues: [String] = []
+        let lines = text.components(separatedBy: "\n")
+        // Duplicate top-level sections.
+        for key in ["rule-providers:", "proxy-providers:", "proxy-groups:", "rules:"] {
+            let ranges = topLevelSectionRanges(in: lines, key: key)
+            if ranges.count > 1 {
+                issues.append("配置里有 \(ranges.count) 个 \(key) 段（应为 1 个），核心会拒绝重复的顶层键")
+            }
+        }
+        // Duplicate entries + unusable file providers.
+        let ruleProviders = mergedMappingEntries(in: lines, key: "rule-providers:", begin: ruleProvidersBegin, end: ruleProvidersEnd)
+        if ruleProviders.total > ruleProviders.order.count {
+            var counts: [String: Int] = [:]
+            for range in ruleProviders.ranges {
+                guard lines[range.lowerBound] == "rule-providers:" else { continue }
+                let indent = sectionContentIndent(in: lines, after: range.lowerBound)
+                for idx in (range.lowerBound + 1)..<range.upperBound {
+                    if let name = mappingKeyName(of: lines[idx], indent: indent) {
+                        counts[name, default: 0] += 1
+                    }
+                }
+            }
+            let dupes = counts.filter { $0.value > 1 }.map { $0.key }.sorted()
+            if !dupes.isEmpty {
+                issues.append("rule-providers 里重复定义：\(dupes.joined(separator: "、"))")
+            }
+        }
+        let proxyProviders = mergedMappingEntries(in: lines, key: "proxy-providers:", begin: proxyProvidersBegin, end: proxyProvidersEnd)
+        if proxyProviders.total > proxyProviders.order.count {
+            var counts: [String: Int] = [:]
+            for range in proxyProviders.ranges {
+                guard lines[range.lowerBound] == "proxy-providers:" else { continue }
+                let indent = sectionContentIndent(in: lines, after: range.lowerBound)
+                for idx in (range.lowerBound + 1)..<range.upperBound {
+                    if let name = mappingKeyName(of: lines[idx], indent: indent) {
+                        counts[name, default: 0] += 1
+                    }
+                }
+            }
+            let dupes = counts.filter { $0.value > 1 }.map { $0.key }.sorted()
+            if !dupes.isEmpty {
+                issues.append("proxy-providers 里重复定义：\(dupes.joined(separator: "、"))")
+            }
+        }
+        // File providers that the core cannot read.
+        for name in ruleProviders.order {
+            guard let entry = ruleProviders.best[name] else { continue }
+            let trimmed = entry.lines.map { $0.trimmingCharacters(in: .whitespaces) }
+            guard trimmed.contains(where: { $0.hasPrefix("type: file") }) else { continue }
+            guard let path = fieldValue(entry.lines, key: "path") else {
+                issues.append("规则提供方「\(name)」是 file 类型但没有 path，核心无法加载")
+                continue
+            }
+            if path.hasPrefix("/") {
+                if !providerFileIsUsable(path: path) {
+                    issues.append("规则提供方「\(name)」的文件不存在或为空：\(path)")
+                }
+            } else if !path.hasPrefix("~"), appGroupURL != nil, !providerFileIsUsable(path: path) {
+                issues.append("规则提供方「\(name)」的文件不存在或为空：\(path)（核心会报 rule set [\(name)] not found）")
+            }
+        }
+        // Referenced rule sets / rule targets.
+        let definedRuleSets = Set(ruleProviders.order)
+        let (groupNames, proxyNames, subRuleNames) = bakedNameSets(in: lines)
+        let targets: Set<String> = ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"]
+        guard let rulesRange = topLevelSectionRanges(in: lines, key: "rules:").first,
+              lines[rulesRange.lowerBound] == "rules:" else {
+            return issues
+        }
+        var missingSets: [String] = []
+        var missingTargets: [String] = []
+        for idx in (rulesRange.lowerBound + 1)..<rulesRange.upperBound {
+            guard let parsed = parseRuleLine(lines[idx]) else { continue }
+            if parsed.type == "RULE-SET" {
+                if !definedRuleSets.contains(parsed.name) && !missingSets.contains(parsed.name) {
+                    missingSets.append(parsed.name)
+                }
+            } else if parsed.type == "SUB-RULE" {
+                if !subRuleNames.contains(parsed.target) && !missingTargets.contains(parsed.target) {
+                    missingTargets.append("子规则「\(parsed.target)」")
+                }
+            }
+            if parsed.type != "RULE-SET", parsed.type != "SUB-RULE", !parsed.target.isEmpty,
+               !targets.contains(parsed.target),
+               !groupNames.contains(parsed.target), !proxyNames.contains(parsed.target),
+               !missingTargets.contains(parsed.target) {
+                missingTargets.append(parsed.target)
+            }
+            // A RULE-SET rule's target is a group/proxy too.
+            if parsed.type == "RULE-SET", !parsed.target.isEmpty,
+               !targets.contains(parsed.target),
+               !groupNames.contains(parsed.target), !proxyNames.contains(parsed.target),
+               !missingTargets.contains(parsed.target) {
+                missingTargets.append(parsed.target)
+            }
+        }
+        for name in missingSets {
+            issues.append("规则引用了未定义的规则集「\(name)」（rule-providers 里没有它，核心会拒绝整个配置）")
+        }
+        for name in missingTargets {
+            issues.append("规则指向了不存在的分组/节点「\(name)」")
+        }
+        return issues
+    }
+
+    /// Group names, proxy names and sub-rule-list names defined
+    /// in `text` (block and flow styles; a flow-style section
+    /// yields nothing for its own kind).
+    private static func bakedNameSets(in lines: [String]) -> (groups: Set<String>, proxies: Set<String>, subRules: Set<String>) {
+        var groups = Set<String>()
+        var proxies = Set<String>()
+        var subRules = Set<String>()
+        if let range = topLevelSectionRanges(in: lines, key: "proxy-groups:").first,
+           lines[range.lowerBound] == "proxy-groups:" {
+            let indent = sectionContentIndent(in: lines, after: range.lowerBound)
+            for idx in (range.lowerBound + 1)..<range.upperBound {
+                let line = lines[idx]
+                if isSequenceItem(line, indent: indent) || isFlowSequenceItem(line, indent: indent) {
+                    if let name = sequenceItemName(of: line, indent: indent) ?? flowGroupName(of: line) {
+                        groups.insert(name)
+                    }
+                }
+            }
+        }
+        if let range = topLevelSectionRanges(in: lines, key: "proxies:").first,
+           lines[range.lowerBound] == "proxies:" {
+            let indent = sectionContentIndent(in: lines, after: range.lowerBound)
+            for idx in (range.lowerBound + 1)..<range.upperBound {
+                let line = lines[idx]
+                if isSequenceItem(line, indent: indent) || isFlowSequenceItem(line, indent: indent) {
+                    if let name = sequenceItemName(of: line, indent: indent) ?? flowGroupName(of: line) {
+                        proxies.insert(name)
+                    }
+                }
+            }
+        }
+        if let range = topLevelSectionRanges(in: lines, key: "sub-rules:").first,
+           lines[range.lowerBound] == "sub-rules:" {
+            let indent = sectionContentIndent(in: lines, after: range.lowerBound)
+            for idx in (range.lowerBound + 1)..<range.upperBound {
+                if let name = mappingKeyName(of: lines[idx], indent: indent) {
+                    subRules.insert(name)
+                }
+            }
+        }
+        return (groups, proxies, subRules)
+    }
+
+    /// Parse one `rules:` line into (type, name, target): the
+    /// RULE-SET / SUB-RULE name is field 2, the target is field
+    /// 3 (field 2 for MATCH / FINAL). Quoted lines are
+    /// unquoted first. Nil for blank / comment / non-rule lines.
+    private static func parseRuleLine(_ rawLine: String) -> (type: String, name: String, target: String)? {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("- ") else { return nil }
+        var rest = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        if (rest.hasPrefix("\"") && rest.hasSuffix("\"") && rest.count >= 2) ||
+            (rest.hasPrefix("'") && rest.hasSuffix("'") && rest.count >= 2) {
+            rest = String(rest.dropFirst().dropLast())
+        }
+        let fields = rest.split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let type = fields.first, !type.isEmpty else { return nil }
+        let upper = type.uppercased()
+        if upper == "MATCH" || upper == "FINAL" {
+            return (type: upper, name: "", target: fields.count > 1 ? fields[1] : "")
+        }
+        guard fields.count >= 3 else { return nil }
+        return (type: upper, name: fields[1], target: fields[2])
+    }
+
+    /// Download-first for rule providers (v0.2.219, P0
+    /// standard 2): before a config that bakes `sub` is handed
+    /// to the core, every mapped rule provider's content must
+    /// already be downloaded and confined to the path the baked
+    /// YAML points at. Providers whose ClashProvider content
+    /// file AND confined file both exist non-empty are skipped
+    /// (steady state: stat checks only, no download). Anything
+    /// else throws an NSError naming the provider and the
+    /// failure — the caller must surface it and abort the
+    /// switch/apply instead of baking a file entry the core
+    /// cannot resolve and falling back to the no-proxy default.
+    /// Unmapped providers (http / inline / hand-written file
+    /// path) are untouched: http is fetched natively by the
+    /// core (a failed fetch only empties that provider), inline
+    /// needs no file.
+    @MainActor
+    static func ensureRuleProviderFiles(for sub: CustomSubscription) async throws {
+        guard let root = appGroupURL else {
+            throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "App Group 容器不可用，无法为规则提供方准备本地文件"])
+        }
+        let clashStore = ClashProviderStore()
+        for provider in sub.ruleProviders {
+            guard let ref = sub.ruleProviderMap[provider.name] else { continue }
+            guard let record = clashStore.provider(id: ref.clashProviderId) else {
+                throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "规则提供方「\(provider.name)」的下载记录已丢失，请重新导入该提供方后再切换"])
+            }
+            let confinedRelative = "providers/\(sub.id.uuidString)/rules/\(ref.fileToken)"
+            let confinedURL = root.appendingPathComponent(confinedRelative)
+            let confinedUsable: Bool = {
+                guard let attrs = try? FileManager.default.attributesOfItem(atPath: confinedURL.path),
+                      let size = attrs[.size] as? NSNumber else { return false }
+                return size.intValue > 0
+            }()
+            let contentUsable: Bool = {
+                guard let url = ClashProviderStore.contentFileURL(for: record),
+                      let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                      let size = attrs[.size] as? NSNumber else { return false }
+                return size.intValue > 0
+            }()
+            if confinedUsable && contentUsable { continue }
+            do {
+                guard try await clashStore.downloadContentIfStillExists(for: record) != nil else {
+                    throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "规则提供方「\(provider.name)」的下载记录在下载过程中被删除"])
+                }
+            } catch {
+                throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "规则提供方「\(provider.name)」下载失败：\(error.localizedDescription)，配置未应用"])
+            }
+            guard confinedRuleProviderFile(ref: ref, subID: sub.id) != nil,
+                  providerFileIsUsable(path: confinedRelative) else {
+                throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "规则提供方「\(provider.name)」内容已下载，但无法写入核心读取路径 \(confinedRelative)，配置未应用"])
+            }
+        }
+    }
+
 
     /// Extract the proxy-groups: section's items: each item's
     /// name and its full lines (the `- name:` line plus its

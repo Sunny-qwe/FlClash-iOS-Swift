@@ -1757,6 +1757,22 @@
         }
       }
     },
+    "dashboard.vpn.disabled": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停用"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disabled"
+          }
+        }
+      }
+    },
     "common.failed": {
       "localizations": {
         "zh-Hans": {
@@ -3474,13 +3490,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Geo 资源"
+            "value": "Geo"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Geo Resources"
+            "value": "Geo"
           }
         }
       }

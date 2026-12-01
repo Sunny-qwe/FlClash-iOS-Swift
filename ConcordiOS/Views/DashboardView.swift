@@ -318,25 +318,6 @@ struct DashboardView: View {
 
     // MARK: - Derived data
 
-    /// v0.2.115: MuYu _vpnSubtitle parity — a failed start
-    /// appends the reason (proxyStore.startError is set only
-    /// when a start attempt fails and cleared on success/stop).
-    private var tunnelStatusText: String {
-        switch tunnelManager.status {
-        case .connected: return "dashboard.status.connected".l10n
-        case .connecting: return "dashboard.status.connecting".l10n
-        case .disconnecting: return "dashboard.status.disconnecting".l10n
-        case .disconnected:
-            if let startError = proxyStore.startError, !startError.isEmpty {
-                return "\("dashboard.status.disconnectedDetail".l10n): \(startError)"
-            }
-            return "dashboard.status.disconnected".l10n
-        case .reasserting: return "dashboard.status.reasserting".l10n
-        case .invalid: return "dashboard.status.invalid".l10n
-        @unknown default: return "common.unknown".l10n
-        }
-    }
-
     private func modeShortLabel(_ mode: OutboundMode) -> String {
         switch mode {
         case .rule: return "common.rule".l10n
@@ -381,7 +362,8 @@ struct DashboardView: View {
     /// switch on the dashboard — so these are the standard
     /// (non-compact) values, kept as named constants for the
     /// card layouts that read them.
-    private var stackSpacing: CGFloat { 12 }
+    /// v0.2.219: 8, not 12 — upstream `cardSpacingOf` mobile is 8.
+    private var stackSpacing: CGFloat { 8 }
     private var playButtonSize: CGFloat { 88 }
     private var bigNumberSize: CGFloat { 25 }
     private var statNumberSize: CGFloat { 24 }
@@ -717,9 +699,29 @@ struct DashboardView: View {
     // MARK: - Body
 
     var body: some View {
-        dashboardScrollContent
-            .concordPageBackground()
-            .refreshable { await refreshAll() }
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                // v0.2.219 (D7): the title row is a FIXED 56pt
+                // toolbar (upstream ScaffoldBar slot 72, visible
+                // toolbar 56: title + actions centred, centre
+                // T+28), NOT a row inside the ScrollView — the old
+                // in-scroll title scrolled away and sat 6pt too
+                // high (title centre T+34, card top T+68, upstream
+                // T+28 / T+84). The scroll content below starts
+                // 28pt under the bar, so the first card lands at
+                // T+84 (upstream contentTopPadding). The bar is
+                // opaque page background: scrolled content clips
+                // at its bottom edge instead of fading under it
+                // (upstream's floating bar) — rest positions match,
+                // the scroll fade is a known minor difference.
+                titleRow
+                    .frame(height: 56)
+                    .padding(.top, geometry.safeAreaInsets.top)
+                    .padding(.horizontal, 16)
+                dashboardScrollContent
+            }
+        }
+        .concordPageBackground()
         // v0.2.69: the tunnel bookkeeping, engine refresh and
         // service probing that used to live in this view's .task /
         // .onChange now live in DashboardTrafficEffects (below),
@@ -777,12 +779,14 @@ struct DashboardView: View {
     // below is one small property or helper; behaviour is
     // unchanged, only the grouping moved.
 
-    /// The scrolling card list: title row, the inline edit panel,
-    /// the ordered cards, and the start-error line.
+    /// The scrolling card list: the inline edit panel, the
+    /// ordered cards, and the start-error line. The title row is
+    /// a fixed toolbar in body (v0.2.219 D7), not scrolled.
+    /// Content top 28: below the 56pt bar the first card lands at
+    /// T+84 (upstream contentTopPadding = appBarInset 72 + gap 12).
     private var dashboardScrollContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: stackSpacing) {
-                titleRow
                 // v0.2.85: inline edit panel (upstream `_editing`)
                 // sits above the cards, which stay visible below
                 // so toggles and reordering apply live.
@@ -793,9 +797,10 @@ struct DashboardView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.top, 28)
             .padding(.bottom, ConcordTheme.tabBarClearance)
         }
+        .refreshable { await refreshAll() }
     }
 
     /// The TrafficStore-observing leaf (v0.2.69): tunnel
@@ -974,7 +979,7 @@ struct DashboardView: View {
             // v0.2.192 (D2): upstream dashboard.dart:66-70 —
             // the title becomes editDashboard while editing.
             Text(isEditingDashboard ? "dashboard.edit.title".l10n : "tab.dashboard".l10n)
-                .font(.system(size: 24, weight: .bold))
+                .font(.system(size: 24, weight: .semibold))
             Spacer()
             // v0.2.86: upstream dashboard.dart statusActions —
             // the faults badge first, then the live-status pill
@@ -1088,7 +1093,7 @@ struct DashboardView: View {
                 .foregroundStyle(.secondary)
         }
         .font(.footnote.weight(.semibold))
-        .concordCard()
+        .concordDashboardCard(horizontal: 20, vertical: 18)
     }
 
     /// Moves one card one slot up (-1) or down (+1) in the
@@ -1169,7 +1174,7 @@ struct DashboardView: View {
             // v0.2.68: the waveform moved INSIDE each speed panel
             // (SpeedPanelAreaWaveform) — no separate sparkline here.
         }
-        .concordCard()
+        .concordDashboardCard(horizontal: 20, vertical: 18)
     }
 
     // MARK: - Traffic statistics card (MuYu TrafficStatisticsCard, D-M8)
@@ -1195,7 +1200,7 @@ struct DashboardView: View {
             TrafficCardContent(bigNumberSize: bigNumberSize)
         }
         .buttonStyle(UpstreamInkButtonStyle())
-        .concordCard()
+        .concordDashboardCard(horizontal: 20, vertical: 18)
     }
 
     // MARK: - Outbound mode card
@@ -1241,7 +1246,7 @@ struct DashboardView: View {
                 .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 26))
             }
         }
-        .concordCard()
+        .concordDashboardCard(horizontal: 20, vertical: 18)
     }
 
     /// Corner radii for one segment of the connected mode pill:
@@ -1279,48 +1284,73 @@ struct DashboardView: View {
         // keeps its own tap (the inner control wins), so
         // tapping the switch toggles once; tapping the card
         // elsewhere flips the same enable flag.
-        Button { Task { await proxyStore.setVpnEnabled(!proxyStore.vpnEnabled) } } label: {
-            HStack(spacing: 12) {
-                VpnBadge(enabled: proxyStore.isRunning)
+        // v0.2.219 (D6, upstream network_takeover.dart VpnCard):
+        // the badge AND the subtitle bind the SETTING
+        // (vpnEnabled), like upstream — the old subtitle bound the
+        // live tunnel state, so the card read "已断开" while its
+        // own switch was ON. Flipping the switch also starts/stops
+        // the tunnel now (setVpnAndTunnel, the play button's
+        // toggle()): upstream's platform VPN follows the setting
+        // via vpnOptions, so a setting-only switch left the card
+        // and the status card disagreeing after every flip.
+        Button { Task { await setVpnAndTunnel(!proxyStore.vpnEnabled) } } label: {
+            HStack(spacing: 14) {
+                VpnBadge(enabled: proxyStore.vpnEnabled)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("VPN")
-                        .font(.system(size: 14, weight: .semibold))
-                    // D3: the subtitle follows the real tunnel status
-                    // ("连接中" while connecting), not the isRunning
-                    // boolean — isRunning is only true once connected,
-                    // so the old text claimed "已连接" during connecting.
-                    Text(tunnelStatusText)
-                        .font(.caption2)
+                        .font(.system(size: 16, weight: .semibold))
+                    // v0.2.219 (D6): the subtitle binds the SETTING
+                    // (upstream VpnCard: enabled ? "已启用" :
+                    // "已停用"), NOT the live tunnel state — the old
+                    // live subtitle read "已断开" while the card's
+                    // own switch was ON. The live state lives on
+                    // the status card (play button), as upstream.
+                    Text(proxyStore.vpnEnabled ? "common.enabled".l10n : "dashboard.vpn.disabled".l10n)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Toggle("", isOn: Binding(
                     get: { proxyStore.vpnEnabled },
-                    set: { newValue in Task { await proxyStore.setVpnEnabled(newValue) } }
+                    set: { newValue in Task { await setVpnAndTunnel(newValue) } }
                 ))
                 // v0.2.216 (C5): the row draws its own title
                 // ("VPN" above), so the Toggle's label is hidden.
                 .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                 .labelsHidden()
-                // MuYu video: the switch follows the theme accent
-                // (magenta under the magenta theme, blue under the
-                // default blue theme). v0.2.115: the switch binds to
-                // the PERSISTENT vpnEnabled flag (upstream
-                // network_takeover.dart `tun.enable`), NOT to the live
-                // tunnel state — it stays on across tunnel stops and
-                // app restarts, and the status card's play button is
-                // the start/stop control. Flipping it only flips the
-                // persisted setting — setVpnEnabled is setting-only
-                // (MuYu _setVpn literal) and does NOT start/stop the
-                // tunnel; a failed start still lands in
-                // proxyStore.startError via the play button.
+                // MuYu video: the switch follows the theme accent.
+                // v0.2.219 (D6): the switch binds to the PERSISTENT
+                // vpnEnabled flag (upstream network_takeover.dart
+                // `tun.enable`), and flipping it ALSO starts/stops
+                // the tunnel (setVpnAndTunnel) — upstream's
+                // platform VPN follows the setting via vpnOptions,
+                // so a setting-only switch left the card and the
+                // status card disagreeing. A failed start still
+                // lands in proxyStore.startError, as via the play
+                // button. The flag itself stays on across tunnel
+                // stops and app restarts; it never auto-starts the
+                // tunnel at launch.
                 .tint(ConcordTheme.accent)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
-        .concordCard(padding: 12)
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 34))
+        .concordDashboardCard(horizontal: 20, vertical: 16)
+    }
+
+    /// v0.2.219 (D6): flip the VPN setting AND the tunnel together,
+    /// like the status card's play button — upstream's platform VPN
+    /// follows vpnSetting.enable via vpnOptions, so the switch is
+    /// not a dead setting. No launch auto-start is added here: the
+    /// flag alone never starts the tunnel at launch.
+    private func setVpnAndTunnel(_ enabled: Bool) async {
+        await proxyStore.setVpnEnabled(enabled)
+        if enabled && !proxyStore.isRunning {
+            await proxyStore.toggle()
+        } else if !enabled && proxyStore.isRunning {
+            await proxyStore.toggle()
+        }
     }
 
     /// Intranet IP card (v0.2.146, D-45, upstream
@@ -1472,8 +1502,8 @@ struct DashboardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
-        .concordCard()
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 34))
+        .concordDashboardCard(horizontal: 20, vertical: 18)
         // v0.2.145: tapping the card opens the profile-detail
         // sheet (upstream profiles.dart:53 showProfileDetailSheet),
         // with the stats, subscription and providers sliver — the
@@ -1592,8 +1622,8 @@ struct DashboardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
-        .concordCard()
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 34))
+        .concordDashboardCard(horizontal: 20, vertical: 18)
         // v0.2.64: the whole card opens the sheet — the header
         // Button alone left the count figure and group circles
         // dead, which is exactly the "only the chevron works"
@@ -1672,7 +1702,7 @@ struct DashboardView: View {
                 DnsQueriesStatCell(statNumberSize: statNumberSize, statsDestination: $statsDestination)
             }
         }
-        .concordCard()
+        .concordDashboardCard(horizontal: 20, vertical: 18)
     }
 
     // MARK: - Memory card (FlClash memory_info.dart)
@@ -2893,6 +2923,56 @@ private struct DashboardTrafficEffects: View {
 /// subscribes to either for the card. The root passes its @State
 /// values as plain lets; callbacks that touch root state come in
 /// as closures.
+/// Wrap layout for the status card's IP chips (v0.2.219, upstream
+/// _IpChips Wrap + ClipRect): items flow left to right and wrap onto
+/// the next row when they run out of width; runSpacing defaults to
+/// the row height, so with the caller's fixed 28pt frame + .clipped()
+/// the second row sits exactly at the clip boundary and is fully
+/// hidden, never half shown.
+private struct ChipsWrapLayout: Layout {
+    var spacing: CGFloat = 6
+    var runSpacing: CGFloat = 28
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+        var rowWidth: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for sub in subviews {
+            let size = sub.sizeThatFits(.unspecified)
+            if rowWidth > 0 && rowWidth + spacing + size.width > maxWidth {
+                width = max(width, rowWidth)
+                height += rowHeight + runSpacing
+                rowWidth = 0
+                rowHeight = 0
+            }
+            rowWidth += (rowWidth > 0 ? spacing : 0) + size.width
+            rowHeight = max(rowHeight, size.height)
+        }
+        width = max(width, rowWidth)
+        height += rowHeight
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for sub in subviews {
+            let size = sub.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + runSpacing
+                rowHeight = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
 private struct StatusCardView: View {
     @EnvironmentObject private var trafficStore: TrafficStore
     @EnvironmentObject private var proxyStore: ProxyStore
@@ -2926,14 +3006,24 @@ private struct StatusCardView: View {
     private var chipsSlot: some View {
         Group {
             if ipInfo != nil {
-                HStack(spacing: 8) {
+                // v0.2.219 (D4): upstream _IpChips is a Wrap
+                // (spacing 6, runSpacing = height) inside a fixed
+                // 28pt ClipRect — chips that do not fit wrap onto a
+                // second line that is fully clipped, never half
+                // shown. The old HStack let the second chip run
+                // under the play button and show half-cut (fig2:
+                // "质量 普通" half visible). Chip labels are
+                // caption1 12pt semibold, h-padding 12 (upstream
+                // chip metrics); the shared PillBadge default stays
+                // caption2 11pt for the other badges.
+                ChipsWrapLayout(spacing: 6, runSpacing: 28) {
                     // v0.2.126: upstream _IpChips shows the EXIT IP's
                     // type (机房/住宅/… from the assessed lookup)
                     // only when known; when quality is null and not
                     // loading it shows only the "类型未知" chip —
                     // never the device network type.
                     if let ipType = assessedIpInfo?.qualityType?.label {
-                        PillBadge(text: ipType, tint: .gray)
+                        PillBadge(text: ipType, tint: .gray, font: .caption1.weight(.semibold))
                     }
                     if let assessed = assessedIpInfo, let level = assessed.qualityLevel {
                         // D-D3: the quality pill comes from the real
@@ -2943,7 +3033,7 @@ private struct StatusCardView: View {
                     } else {
                         // FlClash _IpChips: quality null and not
                         // loading shows a "类型未知" chip.
-                        PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray)
+                        PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray, font: .caption1.weight(.semibold))
                     }
                 }
             // v0.2.115: the retry hint is driven by the PROBE
@@ -2962,7 +3052,7 @@ private struct StatusCardView: View {
                 // "类型未知" chip instead of pulsing skeletons
                 // forever (upstream _IpChips: quality null and not
                 // loading shows only that chip).
-                PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray)
+                PillBadge(text: "dashboard.outbound.unknownType".l10n, tint: .gray, font: .caption1.weight(.semibold))
             } else {
                 HStack(spacing: 6) {
                     SkeletonBar(width: 48, height: 28, animated: true)
@@ -2971,6 +3061,7 @@ private struct StatusCardView: View {
             }
         }
         .frame(height: 28, alignment: .leading)
+        .clipped()
     }
 
     /// Org cell (FlClash _Cells): a pulsing skeleton while the
@@ -2983,15 +3074,18 @@ private struct StatusCardView: View {
     private var orgValue: some View {
         Group {
             if let org = ipInfo?.org ?? ipInfo?.isp ?? ipAsn {
+                // v0.2.219: 15pt semibold (upstream _Cells _CellText
+                // subheadline), not 14pt. The old size squeezed the
+                // org against the play button with the IP.
                 Text(org)
-                    .font(.system(size: 14))
+                    .font(.system(size: 15))
                     .fontWeight(.semibold)
                     .lineLimit(1)
             } else if ipInfo == nil && !trafficStore.outboundIpFailureSettled && !ipEnrichmentFailed {
-                SkeletonBar(width: 96, height: 14, animated: true)
+                SkeletonBar(width: 96, height: 15, animated: true)
             } else {
                 Text("—")
-                    .font(.system(size: 14))
+                    .font(.system(size: 15))
                     .fontWeight(.semibold)
             }
         }
@@ -2999,18 +3093,21 @@ private struct StatusCardView: View {
 
     var body: some View {
         ZStack {
-            StatusWaveShape()
-                .fill(waveColor)
-            // v0.2.214: the card's top-right cookie12 decoration
+            // v0.2.219: upstream has NO wave layer — the card's
+            // only background decoration is this single cookie12
             // (FlClash current_outbound.dart _decorationTurn /
             // _decorationGrowth, mobile metrics: 240pt, end -60,
-            // top -66). Rotates 30deg and grows 12% on the same
-            // 450ms morphProgress as the button (unclamped, so the
-            // easeOutBack overshoot carries it too); the colour
-            // lerps from the card tone to primary 10% over the card,
-            // clamped 0...1 like upstream's Color.lerp. Below the
-            // content, above the wave; the card's 34pt clip cuts
-            // the overflow.
+            // top -66). The old StatusWaveShape layer painted a
+            // grey wave under the cookie; stopped-light the white
+            // cookie over the grey wave read as a double image /
+            // ghosting (fig2). Removed; the decoration colour now
+            // lerps from the card TONE (decorationColor), like
+            // upstream's Color.lerp(tone, ...). Rotates 30deg and
+            // grows 12% on the same 450ms morphProgress as the
+            // button (unclamped, so the easeOutBack overshoot
+            // carries it too), clamped 0...1 like upstream's
+            // Color.lerp. Below the content; the card's 34pt clip
+            // cuts the overflow.
             Cookie12Shape()
                 .fill(decorationColor)
                 .frame(width: 240, height: 240)
@@ -3153,31 +3250,29 @@ private struct StatusCardView: View {
         }
     }
 
-    /// Wave fill (_StatusWavePainter colours): v0.2.68 running is
-    /// the theme accent at low opacity (was blue-gray #E4EBFB);
-    /// not running #EFEDF0 in light mode; white 6% / #262F3E dark.
-    private var waveColor: Color {
-        if colorScheme == .dark {
-            return proxyStore.isRunning
-                ? Color(red: 0.149, green: 0.184, blue: 0.243)
-                : Color.white.opacity(0.06)
-        }
-        return proxyStore.isRunning
-            ? ConcordTheme.accent.opacity(0.14)
-            : Color(red: 0.937, green: 0.929, blue: 0.941)
-    }
-
-    /// Decoration tint (v0.2.214, FlClash _StartToggle card
-    /// decoration): the card tone while stopped, primary 10%
-    /// blended over the card while running (upstream
-    /// Color.lerp(tone, alphaBlend(primary 10%, card), progress)).
+    /// Decoration tint (v0.2.214, fixed v0.2.219, FlClash
+    /// _StartToggle card decoration): upstream
+    /// Color.lerp(tone, alphaBlend(primary 10%, card), progress)
+    /// — the STOPPED end is the card TONE, not the card colour.
+    /// The old code lerped from cardBackground (pure white in
+    /// light mode) over the grey wave: the white cookie read as a
+    /// second ghost layer (fig2). Light tone #EFEDF0 is the
+    /// measured FlClash block tone; dark tone is white 6%
+    /// composited over the dark card #1C1C1F = (0.163, 0.163,
+    /// 0.173) as a SOLID colour (the translucent white 6% only
+    /// works as a fill — inside .mixed it would lerp the alpha
+    /// and vanish at progress 0).
     private var decorationColor: Color {
+        let tone: Color = colorScheme == .dark
+            ? Color(red: 0.163, green: 0.163, blue: 0.173)
+            : Color(red: 0.937, green: 0.929, blue: 0.941)
         let end = ConcordTheme.cardBackground.mixed(with: ConcordTheme.accent, amount: 0.1)
-        return ConcordTheme.cardBackground.mixed(with: end, amount: min(max(morphProgress, 0), 1))
+        return tone.mixed(with: end, amount: min(max(morphProgress, 0), 1))
     }
 
     /// Quality pill with the reference's solid pastel colours (the
-    /// shared PillBadge is paler); 13pt like the other pills.
+    /// shared PillBadge is paler); 12pt caption1 semibold,
+    /// h-padding 12 — upstream _IpChips chip metrics (v0.2.219).
     /// Levels are the IP-quality ones (IPQualityView): 优 green,
     /// 普通 amber, 风险 red.
     private func qualityPill(text: String, level: IpQualityLevel) -> some View {
@@ -3194,8 +3289,8 @@ private struct StatusCardView: View {
             fg = Color(red: 0.72, green: 0.15, blue: 0.12)
         }
         return Text(text)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 10)
+            .font(.caption1.weight(.semibold))
+            .padding(.horizontal, 12)
             .padding(.vertical, 5)
             .background(bg, in: Capsule())
             .foregroundStyle(fg)
@@ -3237,15 +3332,17 @@ private struct StatusIpSlotView: View {
             if let ip = dashboardDisplayIp(coreIp: trafficStore.outboundIp) {
                 // FlClash _IpText: hideIp masks the IP as "*****
                 // (current_outbound.dart _ipMask).
-                // v0.2.68: 24pt bold, like the video (was 18pt semibold).
+                // v0.2.219: 22pt bold (AppTextStyle.title2). The old
+                // 24pt was 2pt too big and squeezed the IP against
+                // the 88pt play button (fig2).
                 Text(settingsStore.hideIp ? "*****" : ip)
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 22, weight: .bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             } else if isFailed {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("dashboard.outbound.probeFailed".l10n)
-                        .font(.system(size: 24, weight: .bold))
+                        .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(.red)
                         .lineLimit(1)
                     // v0.2.119 (Fix 1): the recorded reason was
@@ -3278,7 +3375,7 @@ private struct StatusUptimeText: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             Text(startedAt.map { ConcordFormat.uptimeHMS(seconds: max(0, Int64(Date().timeIntervalSince($0)))) } ?? "—")
-                .font(.system(size: 14))
+                .font(.system(size: 15))
                 .fontWeight(.semibold)
         }
     }
@@ -3587,7 +3684,7 @@ private struct IntranetIpCardView: View {
             .padding(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 12))
             .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 20))
         }
-        .concordCard()
+        .concordDashboardCard(horizontal: 20, vertical: 18)
         .task { refreshIp() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             refreshIp()
@@ -3679,8 +3776,8 @@ private struct ServicesCardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
-        .concordCard()
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 34))
+        .concordDashboardCard(horizontal: 20, vertical: 18)
         // v0.2.64: the whole card opens the 服务状态 sheet —
         // tapping anywhere on the card shows the drawer, not
         // just the title/chevron.
@@ -3875,7 +3972,7 @@ private struct MemoryCardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(UpstreamInkButtonStyle())
-        .concordCard()
+        .concordDashboardCard(horizontal: 20, vertical: 18)
         .task {
             await refreshMemorySnapshot()
             // v0.2.205: scroll-aware tick — the loop used to sleep

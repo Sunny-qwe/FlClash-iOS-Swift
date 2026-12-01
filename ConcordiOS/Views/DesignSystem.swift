@@ -340,11 +340,34 @@ extension Color {
 
 struct ConcordCardModifier: ViewModifier {
     var padding: CGFloat = 16
+    /// v0.2.219: card corner radius. Default 28 (ConcordTheme
+    /// .cardRadius) — the radius the app's list/group cards use.
+    /// Dashboard cards pass 34 (upstream DashboardCorner
+    /// .mobileCard) via concordDashboardCard below.
+    var radius: CGFloat = ConcordTheme.cardRadius
 
     func body(content: Content) -> some View {
         content
             .padding(padding)
-            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: ConcordTheme.cardRadius))
+            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: radius))
+            .shadow(color: ConcordTheme.cardShadow, radius: 10, x: 0, y: 3)
+    }
+}
+
+/// v0.2.219: same card, asymmetric padding — upstream cards do not
+/// all share one inset (dashboard VpnCard is 20 horizontal /
+/// 16 vertical, dashboardCardPadding). The uniform modifier above
+/// stays the default; this one is only for cards whose upstream
+/// padding is asymmetric.
+struct ConcordCardInsetsModifier: ViewModifier {
+    var insets: EdgeInsets
+    /// v0.2.219: see ConcordCardModifier.radius.
+    var radius: CGFloat = ConcordTheme.cardRadius
+
+    func body(content: Content) -> some View {
+        content
+            .padding(insets)
+            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: radius))
             .shadow(color: ConcordTheme.cardShadow, radius: 10, x: 0, y: 3)
     }
 }
@@ -353,6 +376,25 @@ extension View {
     /// White card, corner radius 28, soft shadow.
     func concordCard(padding: CGFloat = 16) -> some View {
         modifier(ConcordCardModifier(padding: padding))
+    }
+
+    /// White card with asymmetric padding (v0.2.219, see
+    /// ConcordCardInsetsModifier — upstream VpnCard padding).
+    func concordCard(horizontal: CGFloat, vertical: CGFloat) -> some View {
+        modifier(ConcordCardInsetsModifier(insets: EdgeInsets(top: vertical, leading: horizontal, bottom: vertical, trailing: horizontal)))
+    }
+
+    /// Dashboard card (v0.2.219): upstream DashboardCard radius is
+    /// 34 on mobile (DashboardCorner.mobileCard, 32 desktop) — NOT
+    /// the 28 the list/group cards use. Same padding/shadow as
+    /// concordCard; only the radius differs.
+    func concordDashboardCard(padding: CGFloat = 16) -> some View {
+        modifier(ConcordCardModifier(padding: padding, radius: 34))
+    }
+
+    /// Dashboard card with asymmetric padding (upstream VpnCard).
+    func concordDashboardCard(horizontal: CGFloat, vertical: CGFloat) -> some View {
+        modifier(ConcordCardInsetsModifier(insets: EdgeInsets(top: vertical, leading: horizontal, bottom: vertical, trailing: horizontal), radius: 34))
     }
 
     /// The app-wide page background.
@@ -1225,6 +1267,11 @@ struct PillBadge: View {
     /// When true, a 6pt dot is drawn before the text (FlClash chips
     /// show a dot while running).
     var dot: Bool = false
+    /// v0.2.219: the _IpChips chips are caption1 12pt semibold
+    /// (upstream AppTextStyle.caption1), while the status pill and
+    /// the other badges stay caption2 11pt — the default keeps
+    /// every existing call site identical.
+    var font: Font = .caption2.weight(.semibold)
 
     var body: some View {
         HStack(spacing: 6) {
@@ -1234,7 +1281,7 @@ struct PillBadge: View {
                     .frame(width: 6, height: 6)
             }
             Text(text)
-                .font(.caption2.weight(.semibold))
+                .font(font)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)

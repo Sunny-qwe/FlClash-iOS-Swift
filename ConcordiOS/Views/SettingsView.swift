@@ -188,6 +188,9 @@ struct SettingsView: View {
                     settingsStore.externalControllerSecret = ""
                 }
                 settingsStore.save()
+                // v0.2.219: live-apply (upstream patches the running
+                // core on toggle; previously this only saved).
+                Task { await settingsStore.applyGeneralToCore() }
             }
         )
     }
@@ -199,8 +202,10 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 // 启动与后台 (upstream general.dart _startupItems):
-                // 自动运行 + 按需运行. "退出时最小化" is desktop-only
-                // upstream (iOS has no system tray) — correctly absent.
+                // 自动运行 + 按需运行。上游另三行 minimizeOnExit /
+                // exclude(hidden) / showNotificationStopAction 是
+                // Android/桌面专属，iOS 没有底层实现，v0.2.219
+                // 用户决定：直接删掉，不留置灰摆设。
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: "settings.section.startup".l10n) {
                         UpstreamToggleRow(title: "settings.autorun".l10n, isOn: $settingsStore.autoRun)
@@ -279,7 +284,10 @@ struct SettingsView: View {
                                     .autocorrectionDisabled()
                                     .font(.body)
                                     .multilineTextAlignment(.trailing)
-                                    .onSubmit { settingsStore.save() }
+                                    .onSubmit {
+                                        settingsStore.save()
+                                        Task { await settingsStore.applyGeneralToCore() }
+                                    }
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
@@ -301,7 +309,13 @@ struct SettingsView: View {
                         UpstreamDivider()
                         UpstreamToggleRow(title: "settings.auth".l10n, isOn: $settingsStore.authEnabled)
                     }
-                    Text("端口 0 表示停用；启用的端口须在 1024–49151 之间且互不冲突。HTTP / redir 在 iOS 上一般用不到，FlClash 仍在 iOS 上提供这两项，这里同样提供。改动在下次启动 VPN 时生效；切换出站模式时也会立即应用。")
+                    // v0.2.219: upstream inbound footer is
+                    // externalControllerDesc (+ externalControllerCorsDesc
+                    // on a second line while the controller is on;
+                    // general.dart joins with '\n'). The old port
+                    // explainer that lived here moves nowhere — the
+                    // port form sheet keeps its own validation help.
+                    Text("外部控制器监听 9090 端口。" + (settingsStore.externalControllerEnabled ? "\n允许网页面板从其他网址连接。" : ""))
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
@@ -334,27 +348,37 @@ struct SettingsView: View {
                 }
 
                 // 连接 (upstream _connectionItems,
-                // general.dart:330-352): 延迟测试超时, 查找进程,
-                // 自动关闭连接, 仅统计代理流量. B-04: the 域名嗅探
-                // master toggle, TCP 并发 and 统一延迟 do NOT
-                // belong here upstream — TCP 并发 / 统一延迟 live
-                // only in the core-override spec (overrides.dart:
-                // 40-72) and stay in the 核心 override card below;
-                // the sniffer master is the per-profile sniffer
-                // page's own 状态 (SnifferSettingsView).
+                // general.dart:330-352) — v0.2.219 去重核实：本页
+                // 只有一个 连接 分组、四项（grep 全文件仅一处
+                // settings.section.connection）。参考图里上面那组
+                // 只有三项是滚动长截图拼接重影，不是真实 UI；留
+                // 的就是下面这组完整四项。源码四项（general.dart
+                // _connectionItems）：延迟测试超时（默认 8000 ms，
+                // 选项 constant.dart:101 [500,1000,2000,5000,8000]）、
+                // 始终查找进程（默认关 = strict）、自动关闭连接
+                // （上游默认开，AppSettingProps.closeConnections
+                // @Default(true)）、仅统计代理流量（默认关）。
+                // B-04: the 域名嗅探 master toggle, TCP 并发 and
+                // 统一延迟 do NOT belong here upstream — TCP 并发 /
+                // 统一延迟 live only in the core-override spec
+                // (overrides.dart: 40-72) and stay in the 内核
+                // override card below; the sniffer master is the
+                // per-profile sniffer page's own 状态
+                // (SnifferSettingsView).
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: "settings.section.connection".l10n) {
                         UpstreamPickerRow(title: "settings.delayTestTimeout".l10n, selection: $settingsStore.delayTestTimeout) {
-                            Text("3000 ms").tag(3000)
+                            Text("500 ms").tag(500)
+                            Text("1000 ms").tag(1000)
+                            Text("2000 ms").tag(2000)
                             Text("5000 ms").tag(5000)
                             Text("8000 ms").tag(8000)
-                            Text("10000 ms").tag(10000)
-                            Text("15000 ms").tag(15000)
                             // A value saved by the old Stepper (500–8000,
-                            // step 500) may not be one of the five menu
+                            // step 500) or the old menu (3000/10000/15000)
+                            // may not be one of the five upstream menu
                             // options — keep it selectable instead of
                             // showing a blank picker.
-                            if ![3000, 5000, 8000, 10000, 15000].contains(settingsStore.delayTestTimeout) {
+                            if ![500, 1000, 2000, 5000, 8000].contains(settingsStore.delayTestTimeout) {
                                 Text("\(settingsStore.delayTestTimeout) ms").tag(settingsStore.delayTestTimeout)
                             }
                         }
@@ -375,27 +399,19 @@ struct SettingsView: View {
                         UpstreamDivider(leading: 16)
                         UpstreamToggleRow(title: "settings.onlyStatisticsProxy".l10n, isOn: $settingsStore.onlyStatisticsProxy)
                     }
-                    Text("\("settings.findProcess.explainerPrefix".l10n)\(settingsStore.findProcessMode ?? "common.unknown".l10n)\("settings.findProcess.explainerSuffix".l10n)")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
-                    Text("仅统计代理流量：打开后流量统计只计代理流量，直连流量不计入（上游 getTraffic 参数）。切换后立即生效：扩展重新订阅流量流，今日统计按切换后的口径重新累计（切换瞬间不计入，避免跳变）。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
+                    // v0.2.219: upstream _connectionItems has NO
+                    // footer — the two custom footnotes that lived
+                    // here （查找进程生效值说明、仅统计代理流量
+                    // 说明） are deleted. onlyStatisticsProxy still
+                    // takes effect immediately (traffic.json is
+                    // file-watched by the extension + TrafficStore).
                 }
 
-                // 核心 (upstream OverrideSection with
-                // _generalOverrideSpec): Hosts row (subtitle 无 / N
-                // 条), 追加系统 DNS, 添加覆盖 link, then the 通用
-                // override keys in their own card below (test-url /
-                // unified-delay / tcp-concurrent / ipv6). The editor
-                // is OverrideSectionEditorCard, not the Section
-                // version: a SwiftUI Section only renders inside a
-                // List/Form, so embedding it in this card's VStack
-                // would risk the key rows not rendering at all.
+                // 核心 (upstream OverrideSection, title
+                // appLocalizations.core = '内核'; the old hardcoded
+                // "核心" was wrong — use the l10n key).
                 VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "核心") {
+                    UpstreamCardSection(header: "settings.section.core".l10n) {
                         NavigationLink {
                             HostsView()
                         } label: {
@@ -420,7 +436,11 @@ struct SettingsView: View {
                     }
                     OverrideSectionEditorCard(section: .general, scope: .constant(nil))
                         .padding(.top, 16) // 8 (group spacing) + 16 = 24, the page's inter-card gap
-                    Text("追加系统 DNS：打开后，系统当前用的 DNS 服务器会追加到 DNS 上游列表末尾（订阅自带的解析服务器优先）。改动随 DNS 设置保存，下次启动 VPN 或点「应用 DNS 设置」后生效。")
+                    // v0.2.219: upstream override-section footer is
+                    // generalOverrideDesc (l10n_zh:2932). The old
+                    // 追加系统 DNS explainer is deleted — upstream
+                    // has no note for it on this page.
+                    Text("添加的项覆写所有配置的对应设置。")
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
@@ -432,12 +452,20 @@ struct SettingsView: View {
                 // (logs.dart:76-100); LogsView already has that
                 // submenu (Picker "日志等级" writing
                 // SettingsStore.logLevel), so nothing else to move.
-                UpstreamCardSection(header: "settings.section.logs".l10n) {
-                    // v0.2.68: the 日志捕获 toggle is back (deleted in
-                    // v0.2.40). When it is OFF the Tools → 日志 row is
-                    // hidden (ToolsView gates on openLogs); logging
-                    // itself is still collected by LogStore either way.
-                    UpstreamToggleRow(title: "settings.openLogs".l10n, isOn: $settingsStore.openLogs)
+                // v0.2.219: the missing upstream footer logcatDesc
+                // is added (was absent).
+                VStack(alignment: .leading, spacing: 8) {
+                    UpstreamCardSection(header: "settings.section.logs".l10n) {
+                        // v0.2.68: the 日志捕获 toggle is back (deleted in
+                        // v0.2.40). When it is OFF the Tools → 日志 row is
+                        // hidden (ToolsView gates on openLogs); logging
+                        // itself is still collected by LogStore either way.
+                        UpstreamToggleRow(title: "settings.openLogs".l10n, isOn: $settingsStore.openLogs)
+                    }
+                    Text("关闭日志捕获会隐藏日志入口。")
+                        .font(.footnote)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        .padding(.horizontal, 16)
                 }
 
                 // 配置 — KEPT (restyle only): the only entry to the
@@ -591,9 +619,18 @@ struct SettingsView: View {
         .concordNavBarBackground()
         .onChange(of: settingsStore.mode) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.logLevel) { _, _ in settingsStore.save() }
-        .onChange(of: settingsStore.allowLan) { _, _ in settingsStore.save() }
-        .onChange(of: settingsStore.externalControllerCors) { _, _ in settingsStore.save() }
-        .onChange(of: settingsStore.ipv6) { _, _ in settingsStore.save() }
+        .onChange(of: settingsStore.allowLan) { _, _ in
+            settingsStore.save()
+            Task { await settingsStore.applyGeneralToCore() }
+        }
+        .onChange(of: settingsStore.externalControllerCors) { _, _ in
+            settingsStore.save()
+            Task { await settingsStore.applyGeneralToCore() }
+        }
+        .onChange(of: settingsStore.ipv6) { _, _ in
+            settingsStore.save()
+            Task { await settingsStore.applyGeneralToCore() }
+        }
         .onChange(of: settingsStore.tunEnabled) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.autoRun) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.autoCloseConnections) { _, value in
@@ -606,6 +643,19 @@ struct SettingsView: View {
         }
         .onChange(of: settingsStore.autoCheckUpdate) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.openLogs) { _, _ in settingsStore.save() }
+        // v0.2.219 (live-apply): upstream patches the running core
+        // the moment a general-page value changes; these fields
+        // previously only saved (autosave) and waited for the next
+        // VPN start. applyGeneralToCore no-ops while the tunnel is
+        // off / in sample mode. Not listed here on purpose:
+        // delayTestTimeout (live-read per test), onlyStatisticsProxy
+        // (traffic.json is file-watched), keep-alive idle/interval
+        // (steppers — a reload per tap would spam; they apply at
+        // the next start / next apply, like before).
+        .onChange(of: settingsStore.authEnabled) { _, _ in Task { await settingsStore.applyGeneralToCore() } }
+        .onChange(of: settingsStore.appendSystemDns) { _, _ in Task { await settingsStore.applyGeneralToCore() } }
+        .onChange(of: settingsStore.findProcessModeSetting) { _, _ in Task { await settingsStore.applyGeneralToCore() } }
+        .onChange(of: settingsStore.disableKeepAlive) { _, _ in Task { await settingsStore.applyGeneralToCore() } }
         .onAppear { hostsSummaryCache = Self.readHostsSummary() }
         .sheet(isPresented: $showPortForm) {
             PortFormSheet(
@@ -614,7 +664,13 @@ struct SettingsView: View {
                 httpPort: $httpPort,
                 redirPort: $redirPort,
                 tproxyPort: $tproxyPort,
-                onSave: { settingsStore.save() }
+                onSave: {
+                    settingsStore.save()
+                    // v0.2.219: live-apply — the overlay ports take
+                    // effect on the next config re-apply, so apply
+                    // now instead of waiting for the next VPN start.
+                    Task { await settingsStore.applyGeneralToCore() }
+                }
             )
         }
     }
@@ -1449,24 +1505,29 @@ struct ResourcesView: View {
                                 intervalDraft = "\(Int(geoAutoUpdateHours))"
                                 showIntervalDialog = true
                             } label: {
-                                UpstreamNavRowContent(
-                                    icon: "clock",
+                                // v0.2.219: upstream ListItem is
+                                // title + subtitle only — no leading
+                                // icon, no chevron (resources.dart
+                                // _updateInterval row; reference
+                                // 1000086799). ResourceMenuRow with
+                                // showMenu false renders exactly
+                                // that (title/subtitle, 16/10,
+                                // minHeight 56).
+                                ResourceMenuRow(
                                     title: "resources.geo.interval".l10n,
-                                    subtitle: "\(Int(geoAutoUpdateHours)) \("resources.geo.hours".l10n)"
-                                )
+                                    subtitle: "\(Int(geoAutoUpdateHours)) \("resources.geo.hours".l10n)",
+                                    showMenu: false
+                                ) {
+                                    EmptyView()
+                                }
                             }
                             .buttonStyle(UpstreamInkButtonStyle())
                         }
                     }
-                    // v0.2.157: the same switch + interval also drives
-                    // the scheduled rule-provider auto-update (upstream
-                    // resources.dart autoUpdate gates providers on the
-                    // geo switch) — no separate provider switch exists
-                    // upstream, so none is added here.
-                    Text("打开后，规则提供方的内容也会按同一间隔自动更新（上次更新时间见提供方页）。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
+                    // v0.2.219: upstream has no footnote under this
+                    // card (resources.dart, reference 1000086799) —
+                    // the explainer line is removed. The switch
+                    // itself still drives the same setting.
                     if let geoIntervalIssue {
                         Text(geoIntervalIssue)
                             .font(.footnote)
@@ -1492,10 +1553,9 @@ struct ResourcesView: View {
                             geoRow(kind: kind)
                         }
                     }
-                    Text("concord 的 geo.update 支持 MMDB、ASN、GEOSITE 三种（上游 FlClash 的 GeoResource 也是这三种）。更新在后台进行，完成后文件会出现在容器里。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .padding(.horizontal, 16)
+                    // v0.2.219: upstream has no footnote under the
+                    // Geo card either (resources.dart, reference
+                    // 1000086799) — the explainer line is removed.
                     if let geoURLIssue {
                         Text(geoURLIssue)
                             .font(.footnote)
@@ -1508,14 +1568,13 @@ struct ResourcesView: View {
                 // Remote sets get a sync menu; local (file-imported)
                 // packs have no source URL and no update action.
                 VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "resources.section.iconSets".l10n) {
-                        if iconSetStore.importedPacks.isEmpty {
-                            // B-19: empty states use the NullStatus
-                            // shape (ContentUnavailableView), not a
-                            // footnote line.
-                            ContentUnavailableView("暂无已导入的图标集", systemImage: "square.stack.3d.up")
-                                .padding(.vertical, 8)
-                        } else {
+                    // v0.2.219: upstream generateSliverSection
+                    // returns an empty sliver for an empty list —
+                    // the section (header included) is hidden, no
+                    // "暂无" empty state (reference 1000086799
+                    // shows only 自动更新 + Geo).
+                    if !iconSetStore.importedPacks.isEmpty {
+                        UpstreamCardSection(header: "resources.section.iconSets".l10n) {
                             ForEach(Array(iconSetStore.importedPacks.enumerated()), id: \.element.id) { index, pack in
                                 if index > 0 { UpstreamDivider(leading: 16) }
                                 ResourceMenuRow(
@@ -1564,11 +1623,10 @@ struct ResourcesView: View {
                 // = last-update or 未知, trailing chip = entry count,
                 // menu: 同步.
                 VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "规则集") {
-                        if ruleStore.ruleProviders.isEmpty {
-                            ContentUnavailableView("resources.noRuleProviders".l10n, systemImage: "list.bullet.rectangle")
-                                .padding(.vertical, 8)
-                        } else {
+                    // v0.2.219: empty section hidden, like upstream
+                    // generateSliverSection (see iconSets above).
+                    if !ruleStore.ruleProviders.isEmpty {
+                        UpstreamCardSection(header: "规则集") {
                             ForEach(Array(ruleStore.ruleProviders.enumerated()), id: \.element.id) { index, provider in
                                 if index > 0 { UpstreamDivider(leading: 16) }
                                 ResourceMenuRow(
@@ -1608,11 +1666,10 @@ struct ResourcesView: View {
                 // not a total-count row. Remote scripts get a sync
                 // menu; local scripts are plain rows.
                 VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "脚本") {
-                        if scriptStore.scripts.isEmpty {
-                            ContentUnavailableView("暂无 MITM 脚本", systemImage: "scroll")
-                                .padding(.vertical, 8)
-                        } else {
+                    // v0.2.219: empty section hidden, like upstream
+                    // generateSliverSection (see iconSets above).
+                    if !scriptStore.scripts.isEmpty {
+                        UpstreamCardSection(header: "脚本") {
                             ForEach(Array(scriptStore.scripts.enumerated()), id: \.element.id) { index, script in
                                 if index > 0 { UpstreamDivider(leading: 16) }
                                 ResourceMenuRow(
@@ -1647,11 +1704,10 @@ struct ResourcesView: View {
                 // MITM 模块 (upstream _ModuleItem): title, subtitle =
                 // last-update or 未知, menu: 同步 / 复制链接.
                 VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "resources.section.mitmModules".l10n) {
-                        if mitmModuleStore.modules.isEmpty {
-                            ContentUnavailableView("resources.noMitmModules".l10n, systemImage: "lock.shield")
-                                .padding(.vertical, 8)
-                        } else {
+                    // v0.2.219: empty section hidden, like upstream
+                    // generateSliverSection (see iconSets above).
+                    if !mitmModuleStore.modules.isEmpty {
+                        UpstreamCardSection(header: "resources.section.mitmModules".l10n) {
                             ForEach(Array(mitmModuleStore.modules.enumerated()), id: \.element.id) { index, module in
                                 if index > 0 { UpstreamDivider(leading: 16) }
                                 ResourceMenuRow(
@@ -1746,10 +1802,33 @@ struct ResourcesView: View {
         }
     }
 
-    /// Upstream _ResourceItem subtitle: last-update time, or 未知.
+    /// Upstream _ResourceItem subtitle (v0.2.219): RELATIVE
+    /// last-update time — LastUpdateTimeText /
+    /// getLastUpdateTimeDesc (刚刚 / N 分钟前 / N 小时前 /
+    /// N 天前 / N 个月前 / N 年前), or 未知 when there is none
+    /// (epoch ≤ 0 counts as none). The old absolute "更新于
+    /// <date>" matched neither upstream nor the reference
+    /// (10 小时前 / 1 天前 / 未知). Upstream re-ticks every
+    /// minute; ours is computed per render (zh only — the
+    /// l10n yearsAgo/monthsAgo strings are not wired here).
     private func updatedSubtitle(_ updatedAt: Int64?) -> String {
-        guard let updatedAt else { return "common.unknown".l10n }
-        return "\("common.updatedAt".l10n) \(Date(timeIntervalSince1970: TimeInterval(updatedAt)).formatted(date: .abbreviated, time: .shortened))"
+        guard let updatedAt, updatedAt > 0 else { return "common.unknown".l10n }
+        let seconds = Int(Date().timeIntervalSince(Date(timeIntervalSince1970: TimeInterval(updatedAt))))
+        if seconds < 60 { return "刚刚" }
+        if seconds < 3600 { return "\(seconds / 60) 分钟前" }
+        if seconds < 86_400 { return "\(seconds / 3600) 小时前" }
+        let days = seconds / 86_400
+        if days < 30 { return "\(days) 天前" }
+        if days < 365 { return "\(days / 30) 个月前" }
+        return "\(days / 365) 年前"
+    }
+
+    /// Upstream TrafficShow (`'$value$unit'`, no space):
+    /// `8.1MB`, `4.2MB` (reference) — ConcordFormat.bytes
+    /// inserts a space (`8.1 MB`).
+    private func noSpaceTraffic(_ value: Int64) -> String {
+        let split = ConcordBytes.split(value)
+        return "\(split.number)\(split.unit)"
     }
 
     /// The Geo file on disk for one kind, matched by filename
@@ -1787,7 +1866,7 @@ struct ResourcesView: View {
         return ResourceMenuRow(
             title: kind.title,
             subtitle: updatedSubtitle(file?.modified.map { Int64($0.timeIntervalSince1970) }),
-            chip: file.map { ConcordFormat.bytes($0.size) },
+            chip: file.map { noSpaceTraffic($0.size) },
             isUpdating: updatingItems.contains("geo:\(kind.rawValue)")
         ) {
             Button("同步") {
@@ -1857,32 +1936,63 @@ struct ResourcesView: View {
         urlEditKind = nil
     }
 
-    /// Updates one provider (provider.update) and refreshes the
-    /// provider list so the new time/count show up.
+    /// Updates one provider and refreshes the provider list so the
+    /// new time/count show up (upstream proxies.dart updateProvider
+    /// via RuleStore.updateProvider: a remote-backed rule set is
+    /// re-downloaded + side-loaded, HTTP providers pull from their
+    /// URL, File providers are re-read by the core, and with the
+    /// VPN off the in-app core runs it. The direct
+    /// client.providerUpdate call this replaced did none of that:
+    /// a remote-backed rule set's 同步 only re-read its stale local
+    /// file, and it failed outright with the VPN off).
     private func updateProvider(_ provider: ConcordProviderInfo) async {
         do {
-            try await client.providerUpdate(name: provider.name)
+            try await ruleStore.updateProviderThrowing(provider)
             await ruleStore.refresh()
-            ruleStore.providerActionMessage = "\("providers.updated".l10n) \(provider.name)"
         } catch {
             ruleStore.lastError = error.localizedDescription
         }
     }
 
     /// Updates every updatable resource, one after another, and
-    /// reports how many failed instead of stopping at the first.
+    /// reports how many failed instead of stopping at the first
+    /// (upstream resources.dart ResourcesAction.updateAll: the
+    /// three Geo files, remote icon sets, remote rule providers,
+    /// scripts with a URL, remote MITM modules — failures
+    /// collected, never aborting the rest. v0.2.219 wiring fix:
+    /// this loop used to cover only providers + modules + Geo —
+    /// icon sets and scripts were never updated by 全部更新 even
+    /// though their rows each have a working 同步 menu — and the
+    /// provider loop called client.providerUpdate directly,
+    /// bypassing RuleStore (see updateProvider). Modules are
+    /// remote-only here, like upstream; a local module has
+    /// nothing to fetch).
     private func updateAllResources() async {
         isUpdatingAll = true
         defer { isUpdatingAll = false }
         var failures: [String] = []
         for provider in ruleStore.providers {
             do {
-                try await client.providerUpdate(name: provider.name)
+                try await ruleStore.updateProviderThrowing(provider)
             } catch {
                 failures.append(provider.name)
             }
         }
-        for module in mitmModuleStore.modules {
+        for pack in iconSetStore.importedPacks where pack.isRemote {
+            let before = iconSetStore.lastError
+            await iconSetStore.syncPack(pack)
+            if iconSetStore.lastError != nil && iconSetStore.lastError != before {
+                failures.append(pack.name)
+            }
+        }
+        for script in scriptStore.scripts where script.isRemote {
+            let before = scriptStore.lastError
+            await scriptStore.update(script)
+            if scriptStore.lastError != nil && scriptStore.lastError != before {
+                failures.append(script.label)
+            }
+        }
+        for module in mitmModuleStore.modules where module.isRemote {
             let before = mitmModuleStore.lastError
             await mitmModuleStore.update(module)
             if mitmModuleStore.lastError != nil && mitmModuleStore.lastError != before {

@@ -9,7 +9,9 @@ import Combine // v0.2.205: Timer.publish / .values for the scroll-aware ticks
 // diffing snapshots — see ConnectionStore.recentConnections). The
 // HTTP segment is the all-connections MITM exchange list
 // (mitm.query); the DNS segment is the dns.watch list. There is no
-// sort control and no grouping upstream (log order, newest first).
+// sort control upstream (log order, newest first), but there IS
+// per-minute grouping: RecordMinuteList headers each minute's
+// records (v0.2.219).
 
 // MARK: - HTTP segment status filter (v0.2.192, C-05)
 //
@@ -276,11 +278,14 @@ struct ConnectionsView: View {
         )
     }
 
-    /// host:port for the bold row line (host when known, else the
-    /// destination "ip:port" the store already built).
-    private static func hostPort(_ connection: LiveConnection) -> String {
+    /// The row title (upstream TrackerInfoItem, v0.2.219): the
+    /// host when known, else the destination ip:port. (The old
+    /// hostPort always appended `:port`, so a domain row read
+    /// `example.com:443` — upstream and the reference show the
+    /// bare domain, the port only on bare-IP rows.)
+    private static func rowTitle(_ connection: LiveConnection) -> String {
         if let host = connection.host, !host.isEmpty {
-            return "\(host):\(connection.destinationPort)"
+            return host
         }
         return connection.destination
     }
@@ -312,7 +317,7 @@ struct ConnectionsView: View {
                         contentStack
                     }
                     .background(ConcordTheme.pageBackground)
-                    ConnectionFloatingSearchBar(text: $connectionStore.searchText, prompt: "搜索域名、规则、进程或 field:值") {
+                    ConnectionFloatingSearchBar(text: $connectionStore.searchText, prompt: "搜索") {
                         searchSubmitted()
                     }
                 }
@@ -328,11 +333,20 @@ struct ConnectionsView: View {
                     contentStack
                         .padding(.top, 4)
                         .background(ConcordTheme.pageBackground)
-                        .upstreamNavBar(title: "连接")
+                        // v0.2.219: pushed page title is upstream
+                        // PageLabel.requests ("请求", requests.dart
+                        // Scaffold title) — "连接" is only the
+                        // segment name. The MuYu sheet header below
+                        // keeps its own title.
+                        .upstreamNavBar(title: "请求")
                         .toolbar {
                             pageToolbar
                         }
-                    DockedSearchBar(text: $connectionStore.searchText, prompt: "搜索域名、规则、进程或 field:值") {
+                    // v0.2.219: prompt is upstream's bare "搜索"
+                    // (reference 1000086798; upstream
+                    // _buildDockedSearch passes no hintText, so
+                    // the field shows the plain search hint).
+                    DockedSearchBar(text: $connectionStore.searchText, prompt: "搜索") {
                         searchSubmitted()
                     }
                     .padding(.horizontal, 16)
@@ -555,7 +569,12 @@ struct ConnectionsView: View {
         }
         .frame(height: 40)
         .padding(.horizontal)
-        .padding(.vertical, 4)
+        // v0.2.219: upstream _buildHeader is top _headerTop (4,
+        // carried by contentStack's .padding(.top, 4)) then a
+        // 12pt Column gap to the filter row — so no top padding
+        // here and 12 below (was 4/4: top 8, gap 4).
+        .padding(.top, 0)
+        .padding(.bottom, 12)
     }
 
     /// Corner radii for one segment of the connected bar (MuYu
@@ -800,6 +819,11 @@ struct ConnectionsView: View {
                     }
                     .padding(.horizontal)
                 }
+                // v0.2.219: upstream ConditionFilterRow's Column
+                // spacing is 8 between the filter row and the
+                // condition block (4 already comes from the row's
+                // bottom padding).
+                .padding(.top, 4)
                 .padding(.bottom, 4)
             }
         }
@@ -992,32 +1016,70 @@ struct ConnectionsView: View {
         .background(Color.secondary.opacity(0.15), in: Capsule())
     }
 
-    /// Status segment bar (upstream ConditionFilterRow,
-    /// connection_filter_row.dart): a horizontally scrollable row
-    /// of compact segment buttons `全部 N` / `活动 N` / `失败 N`
-    /// with the unfiltered held totals, tapping filters the list;
-    /// the `+` button opens the add-condition editor (upstream
+    /// The status filter row (upstream ConditionFilterRow,
+    /// connection_filter_row.dart — v0.2.219 rewrites the old
+    /// three-pill row to match it): ONE status menu button — the
+    /// current status + its held count + picker chevron — opening
+    /// a menu of every status with its count and a checkmark on
+    /// the current one, and a tonal ＋ button opening the
+    /// add-condition editor (upstream
     /// connection_condition_form.dart: field picker, value
-    /// suggestions with counts, exclude toggle).
+    /// suggestions with counts, exclude toggle). Menu button:
+    /// full pill (Card, AppShape.full), height 36
+    /// (TonalButtonSize.section.button), padding start 14 /
+    /// end 10, inner spacing 6; label subheadline emphasized
+    /// onSurface, count subheadline tabular onSurfaceVariant,
+    /// picker glyph 16. The ＋ is a section-size tonal circle
+    /// (36pt, icon 20). Counts are the held totals
+    /// (statusCount), not search/facet-filtered.
     private var statusFilterBar: some View {
         HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(ConnectionStatusFilter.allCases) { status in
-                        statusSegmentButton(status)
+            Menu {
+                ForEach(ConnectionStatusFilter.allCases) { status in
+                    Button { connectionStore.statusFilter = status } label: {
+                        HStack {
+                            Text(status.rawValue)
+                            Spacer()
+                            Text(Self.groupedCount(connectionStore.statusCount(for: status)))
+                            if connectionStore.statusFilter == status {
+                                Image(systemName: "checkmark")
+                            }
+                        }
                     }
                 }
+            } label: {
+                // v0.2.219 (P4 F): a Menu label gets no
+                // ButtonStyle, so the press feedback is the merged
+                // swell+tint via UpstreamPressEffect, like the
+                // sheet header's ⋯ menu.
+                UpstreamPressEffect {
+                    HStack(spacing: 6) {
+                        Text(connectionStore.statusFilter.rawValue)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color(.label))
+                        Text(Self.groupedCount(connectionStore.statusCount(for: connectionStore.statusFilter)))
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    }
+                    .frame(height: 36)
+                    .padding(.leading, 14)
+                    .padding(.trailing, 10)
+                    .background(ConcordTheme.cardBackground, in: Capsule())
+                }
             }
+            .accessibilityLabel("筛选状态")
             Button {
                 showConditionEditor = true
             } label: {
-                // v0.2.192 (C-08, upstream
-                // connection_filter_row.dart:52-66): the ＋
-                // add-condition button is a bare icon, no grey circle.
                 Image(systemName: "plus")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Color(.label))
-                    .frame(width: 30, height: 30)
+                    .frame(width: 36, height: 36)
+                    .background(ConcordTheme.tonalFill, in: Circle())
             }
             // v0.2.218 P2-5: upstream connection_filter_row.dart
             // is a TonalButtonTheme compact IconButton (tint, no
@@ -1027,34 +1089,6 @@ struct ConnectionsView: View {
         }
         .padding(.horizontal)
         .padding(.bottom, 4)
-    }
-
-    /// One status segment: label + thousands-formatted count
-    /// (upstream NumberFormat.decimalPattern('en')). Selected
-    /// segments are accent-tinted, like the facet chips.
-    /// v0.2.218 P2-5: an unselected segment is a plain capsule —
-    /// Ink on press; a selected segment has no press effect at
-    /// all (plain). @ViewBuilder because the two branches style
-    /// the same Button with different ButtonStyle types.
-    @ViewBuilder
-    private func statusSegmentButton(_ status: ConnectionStatusFilter) -> some View {
-        let selected = connectionStore.statusFilter == status
-        let label = Text("\(status.rawValue) \(Self.groupedCount(connectionStore.statusCount(for: status)))")
-            .font(.caption.weight(selected ? .semibold : .regular))
-            .foregroundStyle(selected ? ConcordTheme.accent : Color(.label))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                selected ? ConcordTheme.accent.opacity(0.15) : Color.secondary.opacity(0.15),
-                in: Capsule()
-            )
-        if selected {
-            Button { connectionStore.statusFilter = status } label: { label }
-                .buttonStyle(.plain)
-        } else {
-            Button { connectionStore.statusFilter = status } label: { label }
-                .buttonStyle(UpstreamInkButtonStyle())
-        }
     }
 
     /// Thousands-grouped count (upstream `_grouped`).
@@ -1069,10 +1103,11 @@ struct ConnectionsView: View {
         groupedNumberFormatter.string(from: NSNumber(value: count)) ?? "\(count)"
     }
 
-    /// The connection list: one flat list with per-minute
-    /// separator rows (upstream RecordMinuteList). Upstream has
-    /// no sort and no grouping — the list is log order, newest
-    /// first (see ConnectionStore.displayedConnections).
+    /// The connection list (upstream RecordMinuteList): log
+    /// order, newest first (see
+    /// ConnectionStore.displayedConnections), grouped per
+    /// minute — a header above each minute's card (v0.2.219).
+    /// Upstream has no sort control.
     @ViewBuilder
     private func connectionList(_ list: [LiveConnection]) -> some View {
         // v0.2.128 item 1 (sheet) + v0.2.163 (page, IMG_1412):
@@ -1083,8 +1118,8 @@ struct ConnectionsView: View {
         // white card. The DNS sheet was converted to ScrollView +
         // LazyVStack for exactly this class of layout problem
         // (v0.2.102); both branches use it now: no top padding, one
-        // rounded card per row, the zero-height drag bridge first
-        // in sheet mode only. Live rows lose swipe-to-disconnect
+        // rounded card per minute's rows (v0.2.219), the zero-height
+        // drag bridge first in sheet mode only. Live rows lose swipe-to-disconnect
         // (a List feature); the long-press menu's 断开连接 and the
         // detail header's close button keep the function.
         ScrollView {
@@ -1098,15 +1133,31 @@ struct ConnectionsView: View {
                     )
                     .frame(height: 0)
                 }
-                // Flat list with per-minute separator rows
-                // (upstream RecordMinuteList): after each
-                // minute's records, a footnote row `HH:mm  N`
-                // (today) or `MM-DD HH:mm  N`.
+                // Per-minute groups (upstream RecordMinuteList /
+                // record_minute_list.dart): in the reversed list a
+                // header closes its minute's records, so on screen
+                // it sits ABOVE its rows — `HH:mm  N` (today) or
+                // `MM-DD HH:mm  N` — with that minute's rows in
+                // one card under it and hairline dividers between
+                // rows (reference 1000086798). The old code put
+                // the header after its rows (below them on screen)
+                // and gave every row its own card.
                 ForEach(Array(connectionStore.minuteGroups(list).enumerated()), id: \.offset) { item in
-                    ForEach(item.element.rows) { connection in
-                        connectionCardButton(connection, isLive: connectionStore.isLive(connection.id))
+                    VStack(alignment: .leading, spacing: 0) {
+                        minuteSeparatorRow(item.element)
+                        VStack(spacing: 0) {
+                            ForEach(Array(item.element.rows.enumerated()), id: \.element.id) { rowIndex, connection in
+                                if rowIndex > 0 {
+                                    // Divider starts where the row
+                                    // title starts: 16 card padding
+                                    // + 40 well + 12 spacing = 68.
+                                    UpstreamDivider(leading: 68)
+                                }
+                                connectionRowButton(connection, isLive: connectionStore.isLive(connection.id))
+                            }
+                        }
+                        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
                     }
-                    minuteSeparatorRow(item.element)
                 }
             }
             .padding(.horizontal, 16)
@@ -1115,19 +1166,21 @@ struct ConnectionsView: View {
         }
     }
 
-    /// One row as a rounded card (sheet mode since v0.2.128 item 1,
-    /// page mode since v0.2.163): the same Button (tap → detail)
-    /// as the former List row, but the row is a card
-    /// (cardBackground, radius 16 — the DNS sheet's row radius)
-    /// and there are no swipe actions (a List feature). The
-    /// long-press menu's 断开连接 and the detail header's close
-    /// button keep the disconnect function for live rows.
-    private func connectionCardButton(_ connection: LiveConnection, isLive: Bool) -> some View {
+    /// One row as a button (tap → detail) inside its minute's
+    /// card (upstream TrackerInfoItem in the RecordMinuteList):
+    /// padded 16 / 10 / 16 / 12 (upstream DecorationListItem,
+    /// record.dart). There are no swipe actions (a List
+    /// feature); the long-press menu's 断开连接 and the detail
+    /// header's close button keep the disconnect function for
+    /// live rows. (v0.2.219: the per-row 16-radius card from
+    /// v0.2.128/v0.2.163 is gone — the reference shows one card
+    /// per minute with dividers, not one card per row.)
+    private func connectionRowButton(_ connection: LiveConnection, isLive: Bool) -> some View {
         Button { openDetail(connection, isLive: isLive) } label: {
             connectionRow(connection, isLive: isLive)
-                .padding(12)
+                .padding(EdgeInsets(top: 10, leading: 16, bottom: 12, trailing: 16))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(Rectangle())
         }
         .buttonStyle(UpstreamInkButtonStyle())
         .contextMenu { rowContextMenu(connection, isLive: isLive) }
@@ -1185,70 +1238,82 @@ struct ConnectionsView: View {
         }
     }
 
-    /// Per-minute separator row (upstream RecordMinuteHeader,
-    /// record_minute_list.dart): the minute label, emphasized,
-    /// followed by the count in that minute.
+    /// Per-minute header (upstream RecordMinuteHeader,
+    /// record_minute_list.dart): the minute label, emphasized
+    /// tabular, two spaces, then the count — padding top 14 /
+    /// bottom 6, colour onSurfaceVariant. Sits above its
+    /// minute's card (see connectionList).
     private func minuteSeparatorRow(_ group: ConnectionMinuteGroup) -> some View {
-        Text("\(ConnectionStore.minuteLabel(group.minute))  \(group.rows.count)")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+        (Text(ConnectionStore.minuteLabel(group.minute))
+            .font(.footnote.weight(.semibold))
+            + Text("  \(group.rows.count)")
+            .font(.footnote))
+            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+            .monospacedDigit()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
-            .listRowBackground(ConcordTheme.cardBackground)
+            .padding(.top, 14)
+            .padding(.bottom, 6)
     }
 
-    /// One connection row (upstream tracker_info_item.dart):
-    /// 40pt app well leading; title host (else destination
-    /// ip:port); subtitle `process · chains.last · lifetime`,
-    /// ticking every second on the 1 s poll (failed dials show
-    /// `process · failure-kind`, error-red, with no lifetime);
-    /// failure chip, `×N` repeats and MITM label after the
-    /// subtitle; trailing ONE combined (up+down)/s line + total
-    /// below while active, the total as the only line when closed.
-    /// No rule, no chain capsules, no source line on the mobile
-    /// row — those live in the detail / timeline.
+    /// One connection row (upstream tracker_info_item.dart
+    /// TrackerInfoItem, v0.2.219): 40pt app well leading; title
+    /// = host, else destination ip:port (the `:port` is only
+    /// shown when there is no host — TrackerInfoItem, not
+    /// TrackerTargetText's secondary `:port`); subtitle is a
+    /// RecordLabelLine under the title (gap 4): the picked node
+    /// (chains.last) + lifetime chips, then the failure / `×N`
+    /// / MITM labels — a failed dial shows only the labels
+    /// (trackerLabels). NO process on the row (it lives in the
+    /// detail headline). Trailing ONE combined (up+down)/s line
+    /// + total below while active, the total as the only line
+    /// when closed (TrackerTraffic). No rule, no chain capsules,
+    /// no source line on the mobile row — those live in the
+    /// detail / timeline.
     private func connectionRow(_ connection: LiveConnection, isLive: Bool) -> some View {
         HStack(alignment: .top, spacing: 12) {
             ConnectionAppWell(connection: connection, isLive: isLive)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(Self.hostPort(connection))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(Self.rowTitle(connection))
                     .font(.subheadline)
                     .lineLimit(1)
-                HStack(spacing: 6) {
-                    Text(rowSubtitle(connection, isLive: isLive))
-                        .font(.caption)
-                        .foregroundStyle(connection.failureKind != nil ? .red : .secondary)
-                        .lineLimit(1)
-                    rowLabels(connection)
-                }
+                rowLabelLine(connection, isLive: isLive)
+                    .padding(.top, 4)
             }
             Spacer(minLength: 8)
             rowTraffic(connection, isLive: isLive)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 2)
     }
 
-    /// The row subtitle (upstream tracker_info_item.dart:105-150
-    /// + tracker_texts.dart trackerLifetimeText). The lifetime
-    /// ticks because the 1 s poll re-publishes the store and this
-    /// row re-renders.
-    private func rowSubtitle(_ connection: LiveConnection, isLive: Bool) -> String {
-        if let failureKind = connection.failureKind {
-            return [connection.process, ConcordConnectionFailure.label(for: failureKind)]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        }
-        let lifetime: String
-        if isLive {
-            lifetime = timelineLiveLifetime(start: connection.start, now: Date())
-        } else {
-            let endedAt = connection.endedAt.map {
-                Date(timeIntervalSince1970: TimeInterval($0) / 1000)
+    /// The subtitle label line (upstream tracker_info_item.dart
+    /// + tracker_texts.dart trackerLabels, v0.2.219): node +
+    /// lifetime chips, then the failure / `×N` / MITM labels. A
+    /// failed dial shows only the labels (no node, no lifetime).
+    /// The lifetime ticks because the 1 s poll re-publishes the
+    /// store and this row re-renders.
+    private func rowLabelLine(_ connection: LiveConnection, isLive: Bool) -> some View {
+        HStack(spacing: 4) {
+            if connection.failureKind == nil {
+                if let node = connection.chains.last, !node.isEmpty {
+                    rowLabelChip(node, tone: .secondary)
+                }
+                rowLabelChip(rowLifetimeText(connection, isLive: isLive), tone: .secondary)
             }
-            lifetime = timelineLifetimeText(start: connection.start, endedAt: endedAt, now: Date())
+            rowLabels(connection)
         }
-        return [connection.process, connection.chains.last, lifetime]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The lifetime chip text (upstream trackerLifetimeText /
+    /// trackerDurationText): live `M:SS` ticking, closed `0 s`
+    /// / `1.5 min` / `1.2 h`.
+    private func rowLifetimeText(_ connection: LiveConnection, isLive: Bool) -> String {
+        if isLive {
+            return timelineLiveLifetime(start: connection.start, now: Date())
+        }
+        let endedAt = connection.endedAt.map {
+            Date(timeIntervalSince1970: TimeInterval($0) / 1000)
+        }
+        return timelineLifetimeText(start: connection.start, endedAt: endedAt, now: Date())
     }
 
     /// The row labels (upstream tracker_texts.dart trackerLabels):
@@ -1276,29 +1341,39 @@ struct ConnectionsView: View {
     }
 
     /// The trailing traffic (upstream tracker_info_item.dart
-    /// TrackerTraffic): active → ONE combined `(up+down)/s` line
-    /// (emphasized) + total below; closed → the total as the
-    /// only line.
+    /// TrackerTraffic + trackerSpeedText, v0.2.219): active →
+    /// ONE combined `(up+down)/s` line (emphasized) + total
+    /// below; closed → the total as the only line. Values are
+    /// upstream TrafficShow (`value+unit`, no space: `41B`,
+    /// `1.8KB`) — ConcordFormat.bytes inserts a space.
     @ViewBuilder
     private func rowTraffic(_ connection: LiveConnection, isLive: Bool) -> some View {
         let total = connection.upload + connection.download
         if isLive {
             VStack(alignment: .trailing, spacing: 2) {
-                Text(ConcordFormat.rate(Int64(connection.upSpeed + connection.downSpeed)))
+                Text("\(Self.upstreamTraffic(Int64(connection.upSpeed + connection.downSpeed)))/s")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color(.label))
                     .monospacedDigit()
-                Text(ConcordFormat.bytes(total))
+                Text(Self.upstreamTraffic(total))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
         } else {
-            Text(ConcordFormat.bytes(total))
+            Text(Self.upstreamTraffic(total))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
+    }
+
+    /// Upstream TrafficShow (`'$value$unit'`): one decimal,
+    /// trailing `.0` stripped, no space (`41B`, `1.8KB`,
+    /// `8.1MB`) — ConcordFormat.bytes inserts a space.
+    private static func upstreamTraffic(_ value: Int64) -> String {
+        let split = ConcordBytes.split(value)
+        return "\(split.number)\(split.unit)"
     }
 }
 
@@ -2105,6 +2180,9 @@ private struct ConnectionFloatingSearchBar: View {
         .background(ConcordTheme.cardBackground, in: Capsule())
         .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
         .padding(.horizontal, 16)
-        .padding(.bottom, 12)
+        // v0.2.219: 16, not 12 — upstream
+        // BottomInsetScope.dockedSearchMargin is 16, same as the
+        // page-mode DockedSearchBar.
+        .padding(.bottom, 16)
     }
 }

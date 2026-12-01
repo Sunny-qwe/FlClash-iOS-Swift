@@ -12,11 +12,12 @@ import SwiftUI
 // the mapped proxy provider in every custom subscription and
 // re-applies the active profile when it bakes one of them.
 //
-// Honest gaps, stated in the UI:
-// - Auto-update is stored and updateDueProfiles() honors the
-//   per-profile switch + interval; the 20-minute timer that calls
-//   it is wired by another worker — until then manual 更新 remains
-//   the path (the page still says so below).
+// Wiring (v0.2.219 audit, all verified in code):
+// - Auto-update: updateProfileMeta persists the per-profile switch
+//   + interval; ProfileStore.updateDueProfiles() fires when a URL
+//   profile is due (updatedAt + interval, default 1440 min) and
+//   ContentView drives it with a 20-minute timer + a launch check
+//   behind the global auto-update switch (default on).
 // - The age key is stored per profile and never logged; it is now
 //   consumed on download / update / file upload via the core's
 //   config.decrypt (ProfileStore), which needs a running tunnel.
@@ -44,6 +45,9 @@ struct EditProfileView: View {
     @State private var isSaving = false
     @State private var showAutoUpdatePrompt = false
     @State private var showDiscardAlert = false
+    /// v0.2.219: age-key visibility (upstream FormRowSecretTextField
+    /// eye toggle, form_row.dart:230-294).
+    @State private var ageRevealed = false
 
     init(profile: Profile) {
         self.profile = profile
@@ -116,142 +120,181 @@ struct EditProfileView: View {
     }
 
     var body: some View {
-        List {
-            if let validationError {
-                Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let validationError {
                     Text(validationError)
                         .font(.footnote)
                         .foregroundStyle(.red)
+                        .padding(.horizontal, 16)
                 }
-            }
-            Section {
-                fieldRow(label: "名称", invalid: isNameInvalid, error: isNameInvalid ? (duplicateNameIssue ?? "请填写名称") : nil) {
-                    TextField("必填", text: $name)
-                        .font(.footnote.weight(.semibold))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                }
-                if isURLProfile {
-                    fieldRow(label: "链接", invalid: isURLInvalid, error: isURLInvalid ? "订阅链接无效，应为 http(s) 链接" : nil) {
-                        TextField("必填", text: $urlString)
-                            .font(.footnote.weight(.semibold))
-                            .textInputAutocapitalization(.never)
+                // v0.2.219 (upstream edit.dart:304-322 + screenshot):
+                // one card, horizontal FormRow rows — title left,
+                // field right-aligned, 17pt body (FormRowTextField
+                // textAlign end). Labels are upstream l10n (名称 /
+                // URL / age 私钥).
+                UpstreamCardSection(header: nil) {
+                    fieldRow(label: "名称", invalid: isNameInvalid, error: isNameInvalid ? (duplicateNameIssue ?? "请填写名称") : nil) {
+                        TextField("必填", text: $name)
+                            .font(.body)
+                            .multilineTextAlignment(.trailing)
                             .autocorrectionDisabled()
-                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
                     }
-                }
-                fieldRow(label: "age 私钥") {
-                    SecureField("可选", text: $ageSecretKey)
-                        .font(.footnote.weight(.semibold))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                Text("私钥仅保存在本机，不会被记录到日志。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            if isURLProfile {
-                Section {
-                    // v0.2.219 (B): this was the only Toggle in the
-                    // file without UpstreamToggleStyle (every other
-                    // toggle row in the app uses it).
-                    Toggle("自动更新", isOn: $autoUpdate)
-                        .font(.footnote.weight(.semibold))
-                        .toggleStyle(UpstreamToggleStyle())
-                    if autoUpdate {
-                        HStack(spacing: 8) {
-                            Text("更新间隔")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(isIntervalInvalid ? .red : .primary)
-                            Spacer()
-                            TextField("必填", text: $intervalText)
-                                .font(.footnote.weight(.semibold))
-                                .keyboardType(.numberPad)
+                    if isURLProfile {
+                        UpstreamDivider(leading: 16)
+                        fieldRow(label: "URL", invalid: isURLInvalid, error: isURLInvalid ? "订阅链接无效，应为 http(s) 链接" : nil) {
+                            TextField("必填", text: $urlString)
+                                .font(.body)
                                 .multilineTextAlignment(.trailing)
-                                .frame(width: 100)
-                                .foregroundStyle(isIntervalInvalid ? .red : .primary)
-                            Text("分钟")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        if isIntervalInvalid {
-                            Text("请填写有效的自动更新间隔（分钟）")
-                                .font(.footnote)
-                                .foregroundStyle(.red)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
                         }
                     }
-                    Text("开启后应用会每 20 分钟检查一次，到期的订阅会自动更新；也可随时手动点「更新」立即同步订阅。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Section {
-                Button { showEditor = true } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("配置文件")
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                            Text(fileSubtitle)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                    UpstreamDivider(leading: 16)
+                    fieldRow(label: "age 私钥") {
+                        HStack(spacing: 8) {
+                            Group {
+                                if ageRevealed {
+                                    TextField("可选", text: $ageSecretKey)
+                                        .font(.body)
+                                        .multilineTextAlignment(.trailing)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                } else {
+                                    SecureField("可选", text: $ageSecretKey)
+                                        .font(.body)
+                                        .multilineTextAlignment(.trailing)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                }
+                            }
+                            Button { ageRevealed.toggle() } label: {
+                                Image(systemName: ageRevealed ? "eye.slash" : "eye")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(UpstreamTintButtonStyle())
+                            .accessibilityLabel(ageRevealed ? "隐藏私钥" : "显示私钥")
                         }
+                    }
+                }
+            if isURLProfile {
+                UpstreamCardSection(header: nil) {
+                    // Upstream FormRow (edit.dart:324-328): the row
+                    // toggles; trailing Switch (52x32 upstream
+                    // track, UpstreamToggleStyle). The label tap
+                    // toggles via gesture — wrapping the Toggle in
+                    // a Button would double-toggle (the style is
+                    // itself a Button).
+                    HStack(spacing: 16) {
+                        Text("自动更新")
+                            .font(.body)
+                            .foregroundStyle(Color(.label))
+                            .onTapGesture { autoUpdate.toggle() }
                         Spacer()
-                        Text(formattedFileSize)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
+                        Toggle("自动更新", isOn: $autoUpdate)
+                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
-                    .padding(.vertical, 4)
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
-                .contextMenu {
-                    Button { showEditor = true } label: {
-                        Label("编辑", systemImage: "square.and.pencil")
-                            .font(.subheadline)
-                    }
-                    Button {
-                        // v0.2.186: picked through FileImportPresenter
-                        // (v0.2.177) — SwiftUI's .fileImporter orphans
-                        // its coordinator here, so the pick never fires.
-                        FileImportPresenter.shared.present { url in
-                            handlePickedFile(.success(url))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 56)
+                    if autoUpdate {
+                        UpstreamDivider(leading: 16)
+                        fieldRow(label: "自动更新间隔", invalid: isIntervalInvalid, error: isIntervalInvalid ? "请填写有效的自动更新间隔（分钟）" : nil) {
+                            HStack(spacing: 4) {
+                                TextField("必填", text: $intervalText)
+                                    .font(.body)
+                                    .keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .foregroundStyle(isIntervalInvalid ? .red : .primary)
+                                Text("分钟")
+                                    .font(.body)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                    } label: {
-                        Label("上传", systemImage: "square.and.arrow.up")
-                            .font(.subheadline)
                     }
-                }
-                if pendingFileData != nil {
-                    Text("已选择新文件，保存后才会替换原配置文件。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.accent)
                 }
             }
+                // v0.2.219 (upstream _ProfileFileItem, edit.dart:
+                // 534-606): title 配置, subtitle = last update time
+                // under the title, trailing size + disclosure. The
+                // size is traffic-style with no space ("44.3KB").
+                // The staged-file note is gone: upstream shows the
+                // staged size in this same row instead.
+                UpstreamCardSection(header: nil) {
+                    Button { showEditor = true } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("配置")
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                Text(fileSubtitle)
+                                    .font(.subheadline)
+                                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                            }
+                            Spacer()
+                            Text(formattedFileSize)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            UpstreamChevron()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 56)
+                    }
+                    .buttonStyle(UpstreamInkButtonStyle())
+                    .contextMenu {
+                        Button { showEditor = true } label: {
+                            Label("编辑", systemImage: "square.and.pencil")
+                                .font(.subheadline)
+                        }
+                        Button {
+                            // v0.2.186: picked through FileImportPresenter
+                            // (v0.2.177) — SwiftUI's .fileImporter orphans
+                            // its coordinator here, so the pick never fires.
+                            FileImportPresenter.shared.present { url in
+                                handlePickedFile(.success(url))
+                            }
+                        } label: {
+                            Label("上传", systemImage: "square.and.arrow.up")
+                                .font(.subheadline)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            // v0.2.66: tab-bar clearance for pushed pages
+            .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
-        // v0.2.66: tab-bar clearance for pushed pages
-        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
-        .navigationTitle("编辑")
-        .navigationBarTitleDisplayMode(.inline)
+        .background(ConcordTheme.pageBackground)
         .navigationBarBackButtonHidden(true)
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                UpstreamBackButton {
-                    // v0.2.192 (C-37, upstream edit.dart:336-352
-                    // PopGuard): the back guard fires ONLY when a
-                    // file is staged — edited fields alone do not
-                    // ask (upstream's PopGuard watches _fileData).
-                    if pendingFileData != nil {
-                        showDiscardAlert = true
-                    } else {
-                        dismiss()
+                HStack(spacing: 16) {
+                    UpstreamBackButton {
+                        // v0.2.192 (C-37, upstream edit.dart:336-352
+                        // PopGuard): the back guard fires ONLY when a
+                        // file is staged — edited fields alone do not
+                        // ask (upstream's PopGuard watches _fileData).
+                        if pendingFileData != nil {
+                            showDiscardAlert = true
+                        } else {
+                            dismiss()
+                        }
                     }
+                    Text("编辑")
+                        .font(.system(size: 24, weight: .semibold))
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "checkmark", label: "保存") {
+                // v0.2.219: the ✓ is a tonal circle, as in the
+                // reference shot (upstream confirmationAction).
+                UpstreamBarButton(systemName: "checkmark", label: "保存", tonal: true) {
                     Task { await save() }
                 }
                 .disabled(isSaving)
@@ -297,6 +340,13 @@ struct EditProfileView: View {
         .task {
             fileInfo = profileStore.profileFileInfo(profile)
         }
+        // v0.2.219 audit: re-read the file row on every return
+        // from the config editor (upstream _editProfileFile refreshes
+        // _fileInfoNotifier when the editor pops with new data); a
+        // .task alone does not reliably re-run on pop.
+        .onAppear {
+            fileInfo = profileStore.profileFileInfo(profile)
+        }
     }
 
     private var fileSubtitle: String {
@@ -306,24 +356,41 @@ struct EditProfileView: View {
         return "未知"
     }
 
+    /// File size the way upstream shows it (traffic.show, no space:
+    /// "44.3KB", not ByteCountFormatter's "44.3 KB").
     private var formattedFileSize: String {
-        ByteCountFormatter.string(fromByteCount: Int64(displayedFileSize), countStyle: .file)
+        let bytes = displayedFileSize
+        if bytes < 1024 { return "\(bytes)B" }
+        if bytes < 1024 * 1024 { return String(format: "%.1fKB", Double(bytes) / 1024) }
+        if bytes < 1024 * 1024 * 1024 { return String(format: "%.1fMB", Double(bytes) / (1024 * 1024)) }
+        return String(format: "%.1fGB", Double(bytes) / (1024 * 1024 * 1024))
     }
 
+    /// One horizontal FormRow (v0.2.219, upstream form_row.dart:
+    /// FormRow — title left, max ~50% of the row, trailing field
+    /// right-aligned in a row-height box; 56pt minimum row height).
     @ViewBuilder
     private func fieldRow<Content: View>(label: String, invalid: Bool = false, error: String? = nil, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(invalid ? .red : .secondary)
-            content()
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 16) {
+                Text(label)
+                    .font(.body)
+                    .foregroundStyle(invalid ? .red : .primary)
+                    .frame(maxWidth: 160, alignment: .leading)
+                content()
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 56)
             if let error {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(.red)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
             }
         }
-        .padding(.vertical, 4)
     }
 
     /// Upload stages the file until save (FlClash stages _fileData

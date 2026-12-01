@@ -1981,8 +1981,6 @@ extension FlClashExport {
             "fileName": dav.fileName.isEmpty ? "backup.zip" : dav.fileName,
         ]
         let networkProps: [String: Any] = [
-            "systemProxy": settings.systemProxy,
-            "bypassDomain": settings.bypassDomain,
             "pacMode": false,
             "pacScript": "",
             "bypassPrivateRoute": settings.bypassPrivateRoute,
@@ -1995,7 +1993,6 @@ extension FlClashExport {
         ]
         let vpnProps: [String: Any] = [
             "enable": true,
-            "systemProxy": settings.systemProxy,
             "ipv6": settings.ipv6,
             "allowBypass": true,
             "dnsHijacking": settings.dnsHijack,
@@ -2285,10 +2282,6 @@ enum FlClashConfigApply {
             if let v = FlClashJSON.string(dav["fileName"]) { defaults.set(v, forKey: "ConcordiOS.webdav.fileName") }
         }
         if let network = FlClashJSON.dict(config["networkProps"]) {
-            if let v = FlClashJSON.bool(network["systemProxy"]) { settings.systemProxy = v }
-            if let list = FlClashJSON.array(network["bypassDomain"]) {
-                settings.bypassDomain = list.compactMap { FlClashJSON.string($0) }
-            }
             if let v = FlClashJSON.bool(network["bypassPrivateRoute"]) { settings.bypassPrivateRoute = v }
             if let v = FlClashJSON.bool(network["appendSystemDns"]) { settings.appendSystemDns = v }
             if let auth = FlClashJSON.dict(network["authentication"]) {
@@ -2298,7 +2291,6 @@ enum FlClashConfigApply {
             }
         }
         if let vpn = FlClashJSON.dict(config["vpnProps"]) {
-            if let v = FlClashJSON.bool(vpn["systemProxy"]) { settings.systemProxy = v }
             if let v = FlClashJSON.bool(vpn["ipv6"]) { settings.ipv6 = v }
             if let v = FlClashJSON.bool(vpn["dnsHijacking"]) { settings.dnsHijack = v }
             // accessControlProps: kept when the backup has none,

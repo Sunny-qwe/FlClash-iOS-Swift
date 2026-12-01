@@ -70,19 +70,36 @@ struct ConfigEditorView: View {
     @State private var selectedRange = NSRange(location: 0, length: 0)
     @StateObject private var yamlController = YamlEditorController()
     /// Find + find-and-replace bar (FlClash editor.dart:340-341,406,
-    /// 593-594 FindController).
+    /// 593-594 FindController; FindPanel editor.dart:1216-1227 has
+    /// two toggles: match case and regex — wired here too, v0.2.219
+    /// audit: literal mode is case-insensitive by default, as
+    /// upstream's FindController is until match case is on).
     @State private var showFind = false
     @State private var findText = ""
     @State private var replaceText = ""
     @State private var findIndex = 0
+    @State private var matchCase = false
+    @State private var useRegex = false
     /// v0.2.192 (C-35, upstream editor.dart:397-440 + enum.dart:
     /// 419-422): the editor's font size (标准 16 / 大 18 /
-    /// 特大 20) and line wrap, persisted in UserDefaults like
+    /// 超大 20) and line wrap, persisted in UserDefaults like
     /// the other editor prefs. Upstream stores both in the app
     /// settings (editorFontSize / editorLineWrap, config.dart:
     /// 301-302); the FlClash backup key is "editorFontSize".
     @AppStorage("ConcordiOS.editorFontSize") private var fontSizeRaw = "standard"
     @AppStorage("ConcordiOS.editorLineWrap") private var lineWrap = true
+    /// v0.2.219: the ⋯ menu is a custom overlay, not a SwiftUI Menu:
+    /// upstream's PopupMenu renders the font-size submenu as a second
+    /// card IN FRONT of the parent menu — header "Tt 大小 ∨", divider,
+    /// 标准 ✓ / 大 / 超大 with the check on the selected row's right
+    /// (1000086797_12_6ily.jpg). A nested SwiftUI Menu shows no such
+    /// header and dismisses the parent; the custom overlay keeps the
+    /// parent visible behind the submenu, as in the shot.
+    @State private var showOverflowMenu = false
+    @State private var showFontSubmenu = false
+    /// Shared press state for the search+save capsule (upstream
+    /// TonalButtonGroup: one ElasticPress for the whole pill).
+    @State private var capsulePressed = false
 
     private var editorFontSize: EditorFontSize {
         EditorFontSize(rawValue: fontSizeRaw) ?? .standard
@@ -125,89 +142,56 @@ struct ConfigEditorView: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
         .toolbar {
-            // v0.2.191 P3 (upstream editor.dart:376-461): the top
-            // bar holds ONLY the editable title (titleWidget =
-            // _EditorTitleField, a borderless TextField), one
-            // search icon (iconActions), one ✓ save
-            // (confirmationAction, enabled only when dirty), and
-            // the ⋯ menu (undo / redo). No white circles, no
-            // header card below. The old leading 放弃修改 button
-            // goes with it (upstream has no discard button;
-            // discarding is still possible by leaving the page and
-            // choosing 丢弃草稿 on re-entry). The old 4-circle bar
-            // (v0.2.165 D) is reversed.
-            ToolbarItem(placement: .principal) {
-                TextField("未命名", text: $editorTitle)
-                    .font(.headline)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 200)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.219 (B): bare top-bar icon — upstream
-                // IconButtonData + ElasticPress (pages/editor.dart:
-                // 381-386) is swell+tint; the hand-rolled Button
-                // had no buttonStyle at all.
-                UpstreamBarButton(systemName: "magnifyingglass", label: "查找与替换") {
-                    showFind.toggle()
-                }
-                .disabled(!isLoaded)
-                .opacity(isLoaded ? 1 : 0.4)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.219 (B): same — upstream confirmationAction
-                // is an IconButton (pages/editor.dart:388-396).
-                UpstreamBarButton(systemName: "checkmark", label: "保存") {
-                    Task { await validateBeforeSave() }
-                }
-                .disabled(!isDirty || isWorking)
-                .opacity(isDirty && !isWorking ? 1 : 0.4)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.219 (B): the ⋯ menu label had no
-                // ButtonStyle (zero feedback); UpstreamBarButtonMenu
-                // applies the merged swell+tint via
-                // UpstreamPressEffect (v0.2.216 C4). Items inside
-                // stay system Menu items.
-                UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
-                    Button { yamlController.undo() } label: {
-                        Label("撤销", systemImage: "arrow.uturn.backward")
-                    }
-                    .disabled(!yamlController.canUndo)
-                    Button { yamlController.redo() } label: {
-                        Label("重做", systemImage: "arrow.uturn.forward")
-                    }
-                    .disabled(!yamlController.canRedo)
-                    // v0.2.192 (C-35, upstream editor.dart:397-440):
-                    // font-size submenu + line-wrap toggle.
-                    Menu("字体大小") {
-                        ForEach(EditorFontSize.allCases, id: \.self) { size in
-                            Button {
-                                fontSizeRaw = size.rawValue
-                            } label: {
-                                HStack {
-                                    Text(size.label)
-                                    Spacer()
-                                    if editorFontSize == size {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Toggle("自动换行", isOn: $lineWrap)
-                    // v0.2.208 (auto-format, user-requested): fix
-                    // the whole document's indentation in one tap.
-                    // Pasting a multi-line block re-indents
-                    // automatically too (Coordinator.shouldChangeTextIn).
-                    Button { yamlController.format() } label: {
-                        Label("自动排版", systemImage: "text.alignleft")
-                    }
-                    .disabled(!isLoaded)
+            // v0.2.219 (upstream editor.dart:376-461 + scaffold.dart):
+            // the bar is a 44pt back circle + the editable title on
+            // the left, the search+save TonalButtonGroup capsule
+            // (88x44 — the first two actions grouped,
+            // scaffold_actions.dart _maxGroupedActions = 2) and the
+            // standalone ⋯ button on the right, all on the bar's
+            // centreline (56pt bar, title 24pt/30 semibold).
+            // iOS note: UINavigationBar's content height is 44pt,
+            // not upstream's 56pt — the buttons (44pt) and the 24pt
+            // title are exact; only the bar itself is 12pt shorter,
+            // so the capsule's top sits at the bar's top instead of
+            // 6pt below it. The centreline matches.
+            ToolbarItem(placement: .topBarLeading) {
+                HStack(spacing: 16) {
+                    UpstreamBackButton()
+                    TextField("未命名", text: $editorTitle)
+                        .font(.system(size: 24, weight: .semibold))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: 150)
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                // 12pt between the capsule and the ⋯ button:
+                // upstream _searchFieldGap (scaffold_search.dart:33).
+                HStack(spacing: 12) {
+                    searchSaveCapsule
+                    Button { showOverflowMenu.toggle() } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Color(.label))
+                            .frame(width: 44, height: 44)
+                            .background(ConcordTheme.tonalFill, in: Circle())
+                            .accessibilityLabel("更多")
+                    }
+                    .buttonStyle(UpstreamSwellTintButtonStyle())
+                }
+            }
+        }
+        .overlay {
+            if showOverflowMenu {
+                overflowMenuOverlay
+            }
+        }
+        .onDisappear {
+            showOverflowMenu = false
+            showFontSubmenu = false
         }
         .task { load() }
         .alert("保存并应用吗？", isPresented: $showSaveConfirm) {
@@ -229,6 +213,190 @@ struct ConfigEditorView: View {
         } message: {
             Text("上次离开编辑器时还有未保存的修改。")
         }
+    }
+
+    /// The search+save capsule (v0.2.219): upstream groups the first
+    /// two bar actions into one TonalButtonGroup pill
+    /// (scaffold_actions.dart: _maxGroupedActions = 2,
+    /// _SelectionButtons / _foldBarActions) — 88x44, tonal fill, one
+    /// shared press. Modelled on UpstreamBarButtonGroup
+    /// (DesignSystem.swift), which cannot express the per-glyph dim
+    /// upstream shows (the ✓ is grey while the text is clean,
+    /// 1000086795_10_8hes.jpg) and lives in DesignSystem.swift,
+    /// frozen for this task — so the capsule lives here with the same
+    /// 44pt frames / 16pt glyphs / shared press. Selecting a size in
+    /// the ⋯ menu changes editorFontSize (16/18/20), which
+    /// YamlEditorView re-highlights at (C-35, unchanged).
+    private var searchSaveCapsule: some View {
+        MergedPressEffect(isPressed: capsulePressed, longestSide: 88) {
+            HStack(spacing: 0) {
+                Button { showFind.toggle() } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel("查找与替换")
+                }
+                .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $capsulePressed))
+                .disabled(!isLoaded)
+                .opacity(isLoaded ? 1 : 0.4)
+                Button { Task { await validateBeforeSave() } } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel("保存")
+                }
+                .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $capsulePressed))
+                .disabled(!isDirty || isWorking)
+                .opacity(isDirty && !isWorking ? 1 : 0.4)
+            }
+            .background(ConcordTheme.tonalFill, in: Capsule())
+        }
+    }
+
+    /// The ⋯ menu + font-size submenu (v0.2.219, upstream
+    /// editor.dart:397-440 + 1000086796_11_892p.jpg /
+    /// 1000086797_12_6ily.jpg). Parent card, in upstream order:
+    /// 撤销 / 重做 (grey while unavailable) / 大小 > / 自动换行
+    /// (✓ while on) / 自动排版. The font-size submenu is a second
+    /// card IN FRONT of the parent (same trailing edge, 210pt wide
+    /// vs the parent's 190pt), header "Tt 大小 ∨" (tap = back),
+    /// hairline divider, then 标准 / 大 / 超大 with the check on the
+    /// selected row's right. Rows are 48pt; cards are 20pt-radius
+    /// with a popup shadow. Tapping a row runs it and closes the
+    /// menu, as a Flutter PopupMenuItem does.
+    private var overflowMenuOverlay: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    showFontSubmenu = false
+                    showOverflowMenu = false
+                }
+            VStack(spacing: 0) {
+                overflowMenuRow(glyph: "arrow.uturn.backward", label: "撤销", disabled: !yamlController.canUndo) {
+                    yamlController.undo()
+                }
+                overflowMenuRow(glyph: "arrow.uturn.forward", label: "重做", disabled: !yamlController.canRedo) {
+                    yamlController.redo()
+                }
+                Button { showFontSubmenu = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "textformat.size")
+                            .font(.system(size: 16))
+                            .frame(width: 20)
+                        Text("大小")
+                            .font(.system(size: 17))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(Color(.label))
+                    .padding(.horizontal, 16)
+                    .frame(height: 48)
+                }
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 12))
+                overflowMenuRow(glyph: "arrow.turn.down.right", label: "自动换行", checked: lineWrap) {
+                    lineWrap.toggle()
+                }
+                // v0.2.208 (auto-format, user-requested): not
+                // upstream — kept last, after the upstream items.
+                overflowMenuRow(glyph: "text.alignleft", label: "自动排版", disabled: !isLoaded) {
+                    yamlController.format()
+                }
+            }
+            .frame(width: 190)
+            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: .black.opacity(0.2), radius: 16, x: 0, y: 4)
+            .padding(.top, 8)
+            .padding(.trailing, 16)
+            .opacity(showFontSubmenu ? 0.6 : 1)
+            if showFontSubmenu {
+                VStack(spacing: 0) {
+                    Button { showFontSubmenu = false } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "textformat.size")
+                                .font(.system(size: 16))
+                                .frame(width: 20)
+                            Text("大小")
+                                .font(.system(size: 17, weight: .semibold))
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .foregroundStyle(Color(.label))
+                        .padding(.horizontal, 16)
+                        .frame(height: 48)
+                    }
+                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 12))
+                    Rectangle()
+                        .fill(Color(.label).opacity(0.14))
+                        .frame(height: 1 / UIScreen.main.scale)
+                        .padding(.horizontal, 16)
+                    ForEach(EditorFontSize.allCases, id: \.self) { size in
+                        Button {
+                            fontSizeRaw = size.rawValue
+                            showFontSubmenu = false
+                            showOverflowMenu = false
+                        } label: {
+                            HStack(spacing: 12) {
+                                Text(size.label)
+                                    .font(.system(size: 17))
+                                Spacer()
+                                if editorFontSize == size {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 14, weight: .semibold))
+                                }
+                            }
+                            .foregroundStyle(Color(.label))
+                            .padding(.horizontal, 16)
+                            .frame(height: 48)
+                        }
+                        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 12))
+                    }
+                }
+                .frame(width: 210)
+                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .shadow(color: .black.opacity(0.2), radius: 16, x: 0, y: 4)
+                // Aligned with the 大小 row: two 48pt rows down.
+                .padding(.top, 104)
+                .padding(.trailing, 16)
+            }
+        }
+    }
+
+    /// One 48pt row of the custom ⋯ menu: 16pt glyph, 17pt label,
+    /// optional trailing ✓. Unavailable rows are greyed (upstream
+    /// PopupMenuItem with onPressed nil, 1000086796_11_892p.jpg).
+    @ViewBuilder
+    private func overflowMenuRow(glyph: String, label: String, disabled: Bool = false, checked: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            showOverflowMenu = false
+            showFontSubmenu = false
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: glyph)
+                    .font(.system(size: 16))
+                    .frame(width: 20)
+                Text(label)
+                    .font(.system(size: 17))
+                Spacer()
+                if checked {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+            }
+            .foregroundStyle(Color(.label))
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+        }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 12))
+        .disabled(disabled)
+        .opacity(disabled ? 0.35 : 1)
     }
 
     // v0.2.191 P3: the header card is gone (upstream EditorPage
@@ -277,17 +445,29 @@ struct ConfigEditorView: View {
 
     // MARK: - Find + replace
 
-    /// All matches of the find text (case-insensitive, literal).
+    /// All matches of the find text: regex mode (upstream
+    /// FindController.isRegex) or literal mode, case-sensitive only
+    /// when the match-case toggle is on.
     private var findMatches: [NSRange] {
         guard !findText.isEmpty else { return [] }
+        if useRegex {
+            guard let regex = try? NSRegularExpression(pattern: findText, options: matchCase ? [] : .caseInsensitive) else { return [] }
+            return regex.matches(in: text, options: [], range: NSRange(location: 0, length: (text as NSString).length)).map { $0.range }
+        }
         var out: [NSRange] = []
         var searchFrom = text.startIndex
+        let options: String.CompareOptions = matchCase ? [] : [.caseInsensitive]
         while searchFrom < text.endIndex,
-              let range = text.range(of: findText, options: [.caseInsensitive], range: searchFrom..<text.endIndex) {
+              let range = text.range(of: findText, options: options, range: searchFrom..<text.endIndex) {
             out.append(NSRange(range, in: text))
             searchFrom = range.upperBound
         }
         return out
+    }
+
+    /// True while regex mode is on but the pattern does not compile.
+    private var isRegexInvalid: Bool {
+        useRegex && !findText.isEmpty && (try? NSRegularExpression(pattern: findText)) == nil
     }
 
     private var findBar: some View {
@@ -299,9 +479,19 @@ struct ConfigEditorView: View {
                     .textInputAutocapitalization(.never)
                     .onChange(of: findText) { _, _ in findIndex = 0; jumpToFindMatch() }
                 if !findText.isEmpty {
-                    Text(findMatches.isEmpty ? "无匹配" : "\(findIndex + 1)/\(findMatches.count)")
+                    Text(isRegexInvalid ? "正则无效" : (findMatches.isEmpty ? "无匹配" : "\(findIndex + 1)/\(findMatches.count)"))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isRegexInvalid ? .red : .secondary)
+                }
+                // v0.2.219 audit: upstream FindPanel's two toggles
+                // (editor.dart:1216-1227) — match case ("Aa") and
+                // regex (".*"). Selected = accent fill, as upstream's
+                // selected IconButton (primary background).
+                findOptionToggle(label: "Aa", selected: matchCase, accessibilityLabel: "区分大小写") {
+                    matchCase.toggle()
+                }
+                findOptionToggle(label: ".*", selected: useRegex, accessibilityLabel: "正则表达式") {
+                    useRegex.toggle()
                 }
                 // v0.2.219 (B): upstream find-bar controls are
                 // IconButtons / FilledButtons in a TonalButtonGroup
@@ -320,6 +510,13 @@ struct ConfigEditorView: View {
                 }
                 .buttonStyle(UpstreamTintButtonStyle())
                 .disabled(findMatches.isEmpty)
+                // v0.2.219 audit: upstream FindPanel closes with Esc
+                // (editor.dart:1056-1060) — iPhone has no Esc key, so
+                // the bar gets an explicit × button instead.
+                Button { showFind = false } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(UpstreamTintButtonStyle())
             }
             HStack(spacing: 8) {
                 TextField("替换为", text: $replaceText)
@@ -337,6 +534,8 @@ struct ConfigEditorView: View {
         .concordCard(padding: 12)
         .padding(.vertical, 4)
         .padding(.horizontal, 16)
+        .onChange(of: matchCase) { _, _ in findIndex = 0; jumpToFindMatch() }
+        .onChange(of: useRegex) { _, _ in findIndex = 0; jumpToFindMatch() }
     }
 
     private func jumpToFindMatch() {
@@ -362,7 +561,33 @@ struct ConfigEditorView: View {
 
     private func replaceAllMatches() {
         guard !findText.isEmpty else { return }
-        text = text.replacingOccurrences(of: findText, with: replaceText, options: [.caseInsensitive])
+        if useRegex {
+            guard let regex = try? NSRegularExpression(pattern: findText, options: matchCase ? [] : .caseInsensitive) else { return }
+            // escapedTemplate: the replacement is literal text, not
+            // a template ($1 must stay "$1").
+            text = regex.stringByReplacingMatches(in: text, options: [], range: NSRange(location: 0, length: (text as NSString).length), withTemplate: NSRegularExpression.escapedTemplate(for: replaceText))
+        } else if matchCase {
+            text = text.replacingOccurrences(of: findText, with: replaceText)
+        } else {
+            text = text.replacingOccurrences(of: findText, with: replaceText, options: [.caseInsensitive])
+        }
+    }
+
+    /// One FindPanel option toggle (upstream _FindOptionToggle,
+    /// editor.dart:1287-1326): selected = accent fill, unselected =
+    /// plain. Text labels ("Aa" match case, ".*" regex) — SF Symbols
+    /// has no match-case / regex glyphs.
+    private func findOptionToggle(label: String, selected: Bool, accessibilityLabel: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(selected ? .white : .secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(selected ? ConcordTheme.accent : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(UpstreamTintButtonStyle())
+        .accessibilityLabel(accessibilityLabel)
     }
 
     // MARK: - Key completion (FlClash clash_completion.dart,
@@ -721,7 +946,7 @@ enum YamlClashKeys {
 /// Editor font sizes (v0.2.192, C-35 — upstream
 /// EditorFontSize, enum.dart:419-422: standard 16 / large 18 /
 /// extraLarge 20). The labels are upstream l10n (标准 / 大 /
-/// 特大， editor.dart:415-417).
+/// 超大， editor.dart:415-417, l10n_zh.dart extraLarge => '超大').
 enum EditorFontSize: String, CaseIterable {
     case standard
     case large
@@ -739,72 +964,203 @@ enum EditorFontSize: String, CaseIterable {
         switch self {
         case .standard: return "标准"
         case .large: return "大"
-        case .extraLarge: return "特大"
+        case .extraLarge: return "超大"
         }
     }
 }
 
+/// YAML highlighting, upstream colours (v0.2.219).
+///
+/// Upstream renders the editor with highlight.js through CodeForge
+/// (editor.dart:988-1015 `_highlightTheme`): the `atom-one-dark` /
+/// `atom-one-light` palettes (re_highlight), with `attr` / `property`
+/// remapped to `name`. For YAML the scopes that occur are:
+///   key (`attr` → `name`)  |  plain + quoted string  |  `true` /
+///   `false` / `null` (`literal`)  |  number  |  comment  |  list
+///   dash (`bullet`).
+/// Dark — root #abb2bf, key #e06c75, string #98c379, literal #56b6c2,
+/// number #d19a66, comment #5c6370 italic, bullet #61aeee.
+/// Light — root #383a42, key #e45649, string #50a14f, literal #0184bb,
+/// number #986801, comment #a0a1a7 italic, bullet #4078f2.
+/// Deviations, both deliberate: the editor background stays
+/// ConcordTheme.pageBackground (the app-wide page surface, not
+/// upstream `colorScheme.surface` / atom-one #282c34 / #fafafa), and
+/// a quoted value that is all digits ('7890') takes the number
+/// colour — the reference shots show it orange while other quoted
+/// strings are green, which is what highlight.js's YAML grammar
+/// produces. '#' inside a quoted string is treated as a comment
+/// start only when the quote scan says so — a known simplification.
 enum YamlHighlighter {
-    static func highlighted(_ text: String, fontSize: CGFloat = 16) -> NSAttributedString {
+    private struct Palette {
+        let root: UIColor
+        let key: UIColor
+        let string: UIColor
+        let literal: UIColor
+        let number: UIColor
+        let comment: UIColor
+        let bullet: UIColor
+    }
+
+    private static func palette(dark: Bool) -> Palette {
+        if dark {
+            return Palette(
+                root: UIColor(red: 0xab / 255, green: 0xb2 / 255, blue: 0xbf / 255, alpha: 1),
+                key: UIColor(red: 0xe0 / 255, green: 0x6c / 255, blue: 0x75 / 255, alpha: 1),
+                string: UIColor(red: 0x98 / 255, green: 0xc3 / 255, blue: 0x79 / 255, alpha: 1),
+                literal: UIColor(red: 0x56 / 255, green: 0xb6 / 255, blue: 0xc2 / 255, alpha: 1),
+                number: UIColor(red: 0xd1 / 255, green: 0x9a / 255, blue: 0x66 / 255, alpha: 1),
+                comment: UIColor(red: 0x5c / 255, green: 0x63 / 255, blue: 0x70 / 255, alpha: 1),
+                bullet: UIColor(red: 0x61 / 255, green: 0xae / 255, blue: 0xee / 255, alpha: 1)
+            )
+        }
+        return Palette(
+            root: UIColor(red: 0x38 / 255, green: 0x3a / 255, blue: 0x42 / 255, alpha: 1),
+            key: UIColor(red: 0xe4 / 255, green: 0x56 / 255, blue: 0x49 / 255, alpha: 1),
+            string: UIColor(red: 0x50 / 255, green: 0xa1 / 255, blue: 0x4f / 255, alpha: 1),
+            literal: UIColor(red: 0x01 / 255, green: 0x84 / 255, blue: 0xbb / 255, alpha: 1),
+            number: UIColor(red: 0x98 / 255, green: 0x68 / 255, blue: 0x01 / 255, alpha: 1),
+            comment: UIColor(red: 0xa0 / 255, green: 0xa1 / 255, blue: 0xa7 / 255, alpha: 1),
+            bullet: UIColor(red: 0x40 / 255, green: 0x78 / 255, blue: 0xf2 / 255, alpha: 1)
+        )
+    }
+
+    /// A quoted value that is all digits ('7890') is a number in
+    /// the reference shots; any other quoted value is a string.
+    private static func isQuotedNumber(_ inner: String) -> Bool {
+        !inner.isEmpty && inner.allSatisfy { $0.isNumber || $0 == "." || $0 == "-" }
+            && inner.contains(where: { $0.isNumber })
+    }
+
+    /// Offset of the comment '#' in a line, or nil: '#' at the line
+    /// start, or ' #' after content, and never inside quotes.
+    private static func commentStartOffset(in line: String) -> Int? {
+        var inSingle = false
+        var inDouble = false
+        var previous: Character = " "
+        var idx = 0
+        for ch in line {
+            if inSingle {
+                if ch == "'" { inSingle = false }
+            } else if inDouble {
+                if ch == "\"" { inDouble = false }
+            } else if ch == "'" {
+                inSingle = true
+            } else if ch == "\"" {
+                inDouble = true
+            } else if ch == "#" && (previous == " " || previous == "\t" || idx == 0) {
+                return idx
+            }
+            previous = ch
+            idx += 1
+        }
+        return nil
+    }
+
+    static func highlighted(_ text: String, fontSize: CGFloat = 16, colorScheme: ColorScheme = .light) -> NSAttributedString {
+        let palette = palette(dark: colorScheme == .dark)
         let result = NSMutableAttributedString(string: text)
         let nsText = text as NSString
         let full = NSRange(location: 0, length: nsText.length)
         let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         result.addAttribute(.font, value: font, range: full)
-        result.addAttribute(.foregroundColor, value: UIColor.label, range: full)
+        result.addAttribute(.foregroundColor, value: palette.root, range: full)
         guard nsText.length > 0 else { return result }
+        let italicFont: UIFont = {
+            let descriptor = font.fontDescriptor.withSymbolicTraits(.traitItalic) ?? font.fontDescriptor
+            return UIFont(descriptor: descriptor, size: fontSize)
+        }()
 
-        let keyPattern = try? NSRegularExpression(pattern: #"^(\s*)(- )?([\w.\-]+)(:)"#, options: [])
-        let scalarPattern = try? NSRegularExpression(pattern: #":\s*(true|false|null|~|-?\d[\w.:-]*)\s*$"#, options: [])
-        let quotedPattern = try? NSRegularExpression(pattern: #"(['\"]).*?\1"#, options: [])
+        let quotedPattern = try? NSRegularExpression(pattern: #"(['\"])[^\n]*?\1"#, options: [])
+        // A key: `word:` at a line start, after `- `, or after `{ ` —
+        // the colon must be followed by a space or end of line, so
+        // `https://` and `12:30` never match.
+        let keyPattern = try? NSRegularExpression(pattern: #"([\w.\-\"']+):(?=[ \t]|$)"#, options: [])
+        let boolPattern = try? NSRegularExpression(pattern: #"\b(true|false|null)\b"#, options: [])
+        // Dotted numbers / IPs / ports; not when followed by `/`
+        // (`198.18.0.1/16` is a plain string, not a number).
+        let numberPattern = try? NSRegularExpression(pattern: #"-?\b\d+(\.\d+)*(:\d+)?\b(?!/)"#, options: [])
+        // A plain scalar after `:` or `- `: up to `,`, `}` or `#`.
+        let scalarPattern = try? NSRegularExpression(pattern: #"(?::|-)\s*([^\s,\]}#][^,\]}#]*)"#, options: [])
+        let dashPattern = try? NSRegularExpression(pattern: #"^(\s*)-(?=[ \t])"#, options: [])
 
         nsText.enumerateSubstrings(in: full, options: [.byLines]) { _, lineRange, _, _ in
             let line = nsText.substring(with: lineRange)
-            // Comment: '#' at line start, or ' #' after content.
-            let commentStart: Int?
-            if line.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
-                commentStart = line.firstIndex(of: "#").map { line.distance(from: line.startIndex, to: $0) }
-            } else if let hashRange = line.range(of: " #") {
-                commentStart = line.distance(from: line.startIndex, to: hashRange.lowerBound) + 1
-            } else {
-                commentStart = nil
-            }
+            let commentStart = commentStartOffset(in: line)
             let codeEnd = commentStart ?? line.count
             if let start = commentStart {
                 let range = NSRange(location: lineRange.location + start, length: lineRange.length - start)
                 if range.length > 0 {
-                    result.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: range)
+                    result.addAttribute(.foregroundColor, value: palette.comment, range: range)
+                    result.addAttribute(.font, value: italicFont, range: range)
                 }
             }
             guard codeEnd > 0 else { return }
             let codeRange = NSRange(location: lineRange.location, length: min(codeEnd, lineRange.length))
             let code = nsText.substring(with: codeRange)
-            // Key + list dash.
-            if let match = keyPattern?.firstMatch(in: code, options: [], range: NSRange(location: 0, length: (code as NSString).length)) {
-                let keyRange = match.range(at: 3)
-                if keyRange.location != NSNotFound {
-                    let shifted = NSRange(location: codeRange.location + keyRange.location, length: keyRange.length)
-                    result.addAttribute(.foregroundColor, value: UIColor.systemBlue, range: shifted)
-                }
-                let dashRange = match.range(at: 2)
-                if dashRange.location != NSNotFound {
-                    let shifted = NSRange(location: codeRange.location + dashRange.location, length: dashRange.length)
-                    result.addAttribute(.foregroundColor, value: UIColor.systemOrange, range: shifted)
+            let codeNSString = code as NSString
+            var claimed: [NSRange] = []
+            func overlapsClaimed(_ range: NSRange) -> Bool {
+                claimed.contains { NSIntersectionRange($0, range).length > 0 }
+            }
+            func shift(_ range: NSRange) -> NSRange {
+                NSRange(location: codeRange.location + range.location, length: range.length)
+            }
+            // List dash.
+            if let match = dashPattern?.firstMatch(in: code, options: [], range: NSRange(location: 0, length: codeNSString.length)) {
+                let dashRange = match.range(at: 0)
+                let trimmed = (codeNSString.substring(with: dashRange) as NSString)
+                    .range(of: "-", options: [])
+                if trimmed.location != NSNotFound {
+                    let shifted = shift(NSRange(location: dashRange.location + trimmed.location, length: 1))
+                    result.addAttribute(.foregroundColor, value: palette.bullet, range: shifted)
+                    claimed.append(shifted)
                 }
             }
-            // Quoted strings.
-            quotedPattern?.enumerateMatches(in: code, options: [], range: NSRange(location: 0, length: (code as NSString).length)) { match, _, _ in
+            // Quoted strings (numeric-looking ones are numbers).
+            quotedPattern?.enumerateMatches(in: code, options: [], range: NSRange(location: 0, length: codeNSString.length)) { match, _, _ in
                 guard let match else { return }
-                let shifted = NSRange(location: codeRange.location + match.range.location, length: match.range.length)
-                result.addAttribute(.foregroundColor, value: UIColor.systemGreen, range: shifted)
+                let shifted = shift(match.range)
+                let inner = codeNSString.substring(with: NSRange(location: match.range.location + 1, length: max(0, match.range.length - 2)))
+                result.addAttribute(.foregroundColor, value: isQuotedNumber(inner) ? palette.number : palette.string, range: shifted)
+                claimed.append(shifted)
             }
-            // Bare scalars (true/false/null/numbers) after a colon.
-            if let match = scalarPattern?.firstMatch(in: code, options: [], range: NSRange(location: 0, length: (code as NSString).length)) {
+            // Keys.
+            keyPattern?.enumerateMatches(in: code, options: [], range: NSRange(location: 0, length: codeNSString.length)) { match, _, _ in
+                guard let match else { return }
+                let keyRange = match.range(at: 1)
+                guard keyRange.location != NSNotFound, !overlapsClaimed(shift(keyRange)) else { return }
+                result.addAttribute(.foregroundColor, value: palette.key, range: shift(keyRange))
+                claimed.append(shift(keyRange))
+            }
+            // true / false / null.
+            boolPattern?.enumerateMatches(in: code, options: [], range: NSRange(location: 0, length: codeNSString.length)) { match, _, _ in
+                guard let match else { return }
+                guard !overlapsClaimed(shift(match.range)) else { return }
+                result.addAttribute(.foregroundColor, value: palette.literal, range: shift(match.range))
+                claimed.append(shift(match.range))
+            }
+            // Numbers.
+            numberPattern?.enumerateMatches(in: code, options: [], range: NSRange(location: 0, length: codeNSString.length)) { match, _, _ in
+                guard let match else { return }
+                guard !overlapsClaimed(shift(match.range)) else { return }
+                result.addAttribute(.foregroundColor, value: palette.number, range: shift(match.range))
+                claimed.append(shift(match.range))
+            }
+            // Plain scalars after `:` / `- ` (rule, info, fake-ip…).
+            scalarPattern?.enumerateMatches(in: code, options: [], range: NSRange(location: 0, length: codeNSString.length)) { match, _, _ in
+                guard let match else { return }
                 let valueRange = match.range(at: 1)
-                if valueRange.location != NSNotFound {
-                    let shifted = NSRange(location: codeRange.location + valueRange.location, length: valueRange.length)
-                    result.addAttribute(.foregroundColor, value: UIColor.systemOrange, range: shifted)
-                }
+                guard valueRange.location != NSNotFound, !overlapsClaimed(shift(valueRange)) else { return }
+                let token = codeNSString.substring(with: valueRange).trimmingCharacters(in: .whitespaces)
+                guard !token.isEmpty,
+                      !token.hasPrefix("[") && !token.hasPrefix("{"),
+                      !token.hasPrefix("'") && !token.hasPrefix("\"") else { return }
+                // Group 1 starts at the token's first character, so
+                // the trimmed token starts at valueRange.location;
+                // only trailing spaces (before EOL) are dropped.
+                let trimmedRange = NSRange(location: valueRange.location, length: (token as NSString).length)
+                result.addAttribute(.foregroundColor, value: palette.string, range: shift(trimmedRange))
+                claimed.append(shift(trimmedRange))
             }
         }
         return result
@@ -847,7 +1203,16 @@ final class YamlEditorController: ObservableObject {
 /// Monospace UITextView with YAML highlighting. The plain text is
 /// the source of truth (bound to ConfigEditorView); the attributed
 /// form is derived and never written back.
+/// v0.2.219: a line-number + fold gutter (upstream CodeForge,
+/// editor.dart _lineNumberStyle 12pt + fold chevrons) is drawn in a
+/// 52pt strip inside the text view, and foldable mapping blocks can
+/// be collapsed. The text view shows the *display* text (full text
+/// minus folded lines); the Coordinator maps edits, carets and
+/// find/select ranges between display and full text.
 struct YamlEditorView: UIViewRepresentable {
+    /// Gutter width: numbers right-aligned ending ~36pt, fold
+    /// chevron ~46pt, text at inset 60pt (reference shots).
+    static let gutterWidth: CGFloat = 52
     @Binding var text: String
     @Binding var selectedRange: NSRange
     var controller: YamlEditorController
@@ -892,13 +1257,35 @@ struct YamlEditorView: UIViewRepresentable {
         textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
         // v0.2.66: bottom inset clears the floating tab bar so the last YAML lines
         // are not hidden behind it on pushed pages.
-        textView.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8 + ConcordTheme.pushedPageClearance, right: 8)
+        // v0.2.219: left 60pt leaves room for the line-number +
+        // fold gutter (52pt gutter + 8pt gap, like the reference
+        // shots: numbers end ~36pt, chevron ~46pt, text ~60pt);
+        // right 16pt is upstream's innerPadding (editor.dart:
+        // _innerPadding right 16); lineFragmentPadding 0 so the
+        // text starts exactly at the inset.
+        textView.textContainerInset = UIEdgeInsets(top: 8, left: 60, bottom: 8 + ConcordTheme.pushedPageClearance, right: 16)
+        textView.textContainer.lineFragmentPadding = 0
         textView.delegate = context.coordinator
-        textView.attributedText = YamlHighlighter.highlighted(text, fontSize: fontSize)
+        textView.attributedText = YamlHighlighter.highlighted(text, fontSize: fontSize, colorScheme: colorScheme)
         context.coordinator.lastAppliedText = text
+        // v0.2.219: no folds yet, so the display text is the full
+        // text; computeDisplay also seeds the identity lineMap.
+        context.coordinator.displayText = context.coordinator.computeDisplay(fullText: text)
         context.coordinator.lastFontSize = fontSize
         context.coordinator.lastLineWrap = lineWrap
+        context.coordinator.lastColorScheme = colorScheme
+        context.coordinator.textView = textView
         Self.applyWrap(textView, lineWrap: lineWrap)
+        // v0.2.219: the gutter lives inside the text view so it
+        // scrolls with the text. Its height tracks the content
+        // height (Coordinator.syncGutter).
+        let gutter = YamlGutterView()
+        gutter.coordinator = context.coordinator
+        gutter.frame = CGRect(x: 0, y: 0, width: YamlEditorView.gutterWidth, height: textView.contentSize.height)
+        textView.addSubview(gutter)
+        context.coordinator.gutterView = gutter
+        let gutterTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.gutterTapped(_:)))
+        gutter.addGestureRecognizer(gutterTap)
         controller.insertHandler = { [weak textView] range, replacement in
             guard let textView else { return }
             context.coordinator.replace(range: range, with: replacement, in: textView)
@@ -915,9 +1302,9 @@ struct YamlEditorView: UIViewRepresentable {
         }
         controller.selectHandler = { [weak textView] range in
             guard let textView else { return }
-            textView.selectedRange = range
-            textView.scrollRangeToVisible(range)
-            context.coordinator.refreshUndoState(textView)
+            // v0.2.219: find jumps are in FULL-text coordinates;
+            // Coordinator.select unfolds first, then selects.
+            context.coordinator.select(range, in: textView)
         }
         controller.formatHandler = { [weak textView] in
             guard let textView else { return }
@@ -931,6 +1318,15 @@ struct YamlEditorView: UIViewRepresentable {
         // Theme switch (accent / light-dark): re-apply the page
         // background so the editor keeps blending with the page.
         textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        // v0.2.219: a light/dark switch also re-highlights — the
+        // atom-one palette is per-scheme.
+        if context.coordinator.lastColorScheme != colorScheme {
+            context.coordinator.lastColorScheme = colorScheme
+            let caret = textView.selectedRange
+            textView.attributedText = YamlHighlighter.highlighted(textView.text ?? "", fontSize: fontSize, colorScheme: colorScheme)
+            textView.selectedRange = caret
+            context.coordinator.syncGutter(in: textView)
+        }
         // v0.2.192 (C-35): a font-size / wrap change re-highlights
         // at the new size and re-applies the wrap mode.
         if context.coordinator.lastFontSize != fontSize || context.coordinator.lastLineWrap != lineWrap {
@@ -939,17 +1335,26 @@ struct YamlEditorView: UIViewRepresentable {
             textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
             Self.applyWrap(textView, lineWrap: lineWrap)
             let caret = textView.selectedRange
-            textView.attributedText = YamlHighlighter.highlighted(text, fontSize: fontSize)
+            textView.attributedText = YamlHighlighter.highlighted(textView.text ?? "", fontSize: fontSize, colorScheme: colorScheme)
             textView.selectedRange = caret
             context.coordinator.lastAppliedText = text
+            context.coordinator.syncGutter(in: textView)
         }
         // External change (load / discard / draft restore): the
-        // binding moved without a user edit, so re-highlight.
+        // binding moved without a user edit, so re-highlight. The
+        // whole document is new, so any folds are dropped — their
+        // line numbers no longer mean anything.
         if context.coordinator.lastAppliedText != text {
-            let caret = textView.selectedRange
-            textView.attributedText = YamlHighlighter.highlighted(text, fontSize: fontSize)
-            textView.selectedRange = caret
+            context.coordinator.foldedHeaders.removeAll()
+            let fullCaret = context.coordinator.displayCaretToFull(textView.selectedRange, in: textView, fullText: context.coordinator.lastAppliedText)
+            let display = context.coordinator.computeDisplay(fullText: text)
+            context.coordinator.displayText = display
+            textView.attributedText = YamlHighlighter.highlighted(display, fontSize: fontSize, colorScheme: colorScheme)
+            textView.selectedRange = context.coordinator.fullCaretToDisplay(fullCaret, in: textView)
             context.coordinator.lastAppliedText = text
+            context.coordinator.syncGutter(in: textView)
+        } else {
+            context.coordinator.syncGutter(in: textView)
         }
     }
 
@@ -960,6 +1365,18 @@ struct YamlEditorView: UIViewRepresentable {
         /// updateUIView only re-highlights when they change.
         var lastFontSize: CGFloat = 16
         var lastLineWrap = true
+        /// v0.2.219: the colour scheme last highlighted with (the
+        /// atom-one palette is per-scheme).
+        var lastColorScheme: ColorScheme = .light
+        /// v0.2.219 (folding): full-text line indexes of collapsed
+        /// mapping headers. The text view shows the display text
+        /// (full text minus folded lines); `lineMap` maps each
+        /// display line to its full-text line.
+        var foldedHeaders: Set<Int> = []
+        var displayText = ""
+        var lineMap: [Int] = []
+        weak var textView: UITextView?
+        weak var gutterView: YamlGutterView?
         private var isApplying = false
         /// v0.2.208 (auto-format): a multi-line paste just landed.
         /// The flag is set in shouldChangeTextIn; the caret is
@@ -976,16 +1393,34 @@ struct YamlEditorView: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             guard !isApplying else { return }
-            let plain = textView.text ?? ""
-            lastAppliedText = plain
-            parent.text = plain
-            parent.selectedRange = textView.selectedRange
+            // v0.2.219 (folding): the text view shows the DISPLAY
+            // text (full text minus folded lines). Map the edit back
+            // to full text with a line diff anchored on the unchanged
+            // prefix/suffix lines, so folded blocks survive edits
+            // made elsewhere in the document. The caret is mapped
+            // BEFORE the conversion — the mapping changes with it.
+            // fullText() also refreshes displayText/lineMap; when
+            // the edit dropped a fold its hidden lines become
+            // visible, so the display text is re-rendered below.
+            let display = textView.text ?? ""
+            let fullCaret = displayCaretToFull(textView.selectedRange, in: textView)
+            let full = fullText(fromDisplay: display, oldDisplay: displayText)
+            lastAppliedText = full
+            parent.text = full
+            parent.selectedRange = fullCaret
             refreshUndoState(textView)
+            if displayText != display {
+                isApplying = true
+                textView.attributedText = YamlHighlighter.highlighted(displayText, fontSize: parent.fontSize, colorScheme: parent.colorScheme)
+                textView.selectedRange = fullCaretToDisplay(fullCaret, in: textView)
+                isApplying = false
+            }
             // Do not re-highlight while an IME is composing (pinyin
             // etc.): replacing the attributed text would drop the
             // marked text. The next committed edit re-highlights.
             guard textView.markedTextRange == nil else { return }
             rehighlight(textView)
+            syncGutter(in: textView)
             // v0.2.208 (auto-format): a multi-line paste landed;
             // re-indent the whole document so the pasted block
             // lines up with its new context. The caret is the
@@ -1015,18 +1450,25 @@ struct YamlEditorView: UIViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
-            parent.selectedRange = textView.selectedRange
+            // v0.2.219: selectedRange is in FULL-text coordinates
+            // (completion + find use parent.text); map the display
+            // caret through the fold mapping.
+            parent.selectedRange = displayCaretToFull(textView.selectedRange, in: textView)
         }
 
         private func rehighlight(_ textView: UITextView) {
             let caret = textView.selectedRange
             isApplying = true
-            textView.attributedText = YamlHighlighter.highlighted(textView.text ?? "", fontSize: parent.fontSize)
+            textView.attributedText = YamlHighlighter.highlighted(textView.text ?? "", fontSize: parent.fontSize, colorScheme: parent.colorScheme)
             textView.selectedRange = caret
             isApplying = false
         }
 
         func replace(range: NSRange, with replacement: String, in textView: UITextView) {
+            // v0.2.219: completion + find ranges are in FULL-text
+            // coordinates (parent.text); unfold first so display ==
+            // full and the range lands where the caller meant.
+            unfoldAll(in: textView)
             let current = textView.text ?? ""
             guard let swiftRange = Range(range, in: current) else { return }
             var newText = current
@@ -1034,7 +1476,8 @@ struct YamlEditorView: UIViewRepresentable {
             isApplying = true
             parent.text = newText
             lastAppliedText = newText
-            textView.attributedText = YamlHighlighter.highlighted(newText, fontSize: parent.fontSize)
+            displayText = newText
+            textView.attributedText = YamlHighlighter.highlighted(newText, fontSize: parent.fontSize, colorScheme: parent.colorScheme)
             let newCaret = NSRange(location: range.location + (replacement as NSString).length, length: 0)
             textView.selectedRange = newCaret
             parent.selectedRange = newCaret
@@ -1046,6 +1489,9 @@ struct YamlEditorView: UIViewRepresentable {
         /// the line count is unchanged; the caret keeps its position
         /// relative to the line's content.
         func formatDocument(in textView: UITextView) {
+            // v0.2.219: re-indenting works on the FULL text; unfold
+            // first so no folded lines are lost.
+            unfoldAll(in: textView)
             let current = textView.text ?? ""
             let formatted = YamlFormatter.reindent(current)
             guard formatted != current else { return }
@@ -1053,7 +1499,8 @@ struct YamlEditorView: UIViewRepresentable {
             isApplying = true
             parent.text = formatted
             lastAppliedText = formatted
-            textView.attributedText = YamlHighlighter.highlighted(formatted, fontSize: parent.fontSize)
+            displayText = formatted
+            textView.attributedText = YamlHighlighter.highlighted(formatted, fontSize: parent.fontSize, colorScheme: parent.colorScheme)
             textView.selectedRange = NSRange(location: caret, length: 0)
             parent.selectedRange = textView.selectedRange
             refreshUndoState(textView)
@@ -1069,6 +1516,9 @@ struct YamlEditorView: UIViewRepresentable {
         /// duplicate line later in the file and throw the view
         /// to the end of the document (v0.2.211).
         private func autoFormatAfterPaste(in textView: UITextView) {
+            // v0.2.219: the re-indent works on the FULL text; unfold
+            // first so no folded lines are lost.
+            unfoldAll(in: textView)
             let current = textView.text ?? ""
             let formatted = YamlFormatter.reindent(current)
             guard formatted != current else { return }
@@ -1076,7 +1526,8 @@ struct YamlEditorView: UIViewRepresentable {
             isApplying = true
             parent.text = formatted
             lastAppliedText = formatted
-            textView.attributedText = YamlHighlighter.highlighted(formatted, fontSize: parent.fontSize)
+            displayText = formatted
+            textView.attributedText = YamlHighlighter.highlighted(formatted, fontSize: parent.fontSize, colorScheme: parent.colorScheme)
             textView.selectedRange = NSRange(location: caret, length: 0)
             parent.selectedRange = textView.selectedRange
             textView.scrollRangeToVisible(textView.selectedRange)
@@ -1113,5 +1564,375 @@ struct YamlEditorView: UIViewRepresentable {
             let newCaret = newLocation + newLeading + min(contentOffset, max(0, newLineLength - newLeading))
             return min(newCaret, nsNew.length)
         }
+
+        // MARK: - Folding (v0.2.219)
+
+        /// Display text for a full text + the current folds; also
+        /// refreshes `lineMap` (display line -> full line).
+        func computeDisplay(fullText: String) -> String {
+            let lines = fullText.components(separatedBy: "\n")
+            var hidden = Set<Int>()
+            for header in foldedHeaders {
+                guard header < lines.count else { continue }
+                let end = YamlFold.foldEnd(lines: lines, header: header)
+                if end > header {
+                    for i in (header + 1)...end { hidden.insert(i) }
+                }
+            }
+            var out: [String] = []
+            var map: [Int] = []
+            for (i, line) in lines.enumerated() where !hidden.contains(i) {
+                out.append(line)
+                map.append(i)
+            }
+            lineMap = map
+            return out.joined(separator: "\n")
+        }
+
+        /// Rebuild the display text from the current full text and
+        /// apply it to the text view, keeping the caret (mapped
+        /// through the fold mapping).
+        func applyDisplayText(in textView: UITextView) {
+            let fullCaret = displayCaretToFull(textView.selectedRange, in: textView)
+            let display = computeDisplay(fullText: parent.text)
+            displayText = display
+            isApplying = true
+            textView.attributedText = YamlHighlighter.highlighted(display, fontSize: parent.fontSize, colorScheme: parent.colorScheme)
+            textView.selectedRange = fullCaretToDisplay(fullCaret, in: textView)
+            parent.selectedRange = fullCaret
+            isApplying = false
+            syncGutter(in: textView)
+        }
+
+        /// Unfold everything and show the full text. Find, completion
+        /// insert and re-indent all work in full-text coordinates, so
+        /// they unfold first rather than mapping ranges.
+        func unfoldAll(in textView: UITextView) {
+            guard !foldedHeaders.isEmpty else { return }
+            foldedHeaders.removeAll()
+            applyDisplayText(in: textView)
+        }
+
+        /// Select a FULL-text range (find jumps): unfold first, then
+        /// select and scroll it into view.
+        func select(_ range: NSRange, in textView: UITextView) {
+            unfoldAll(in: textView)
+            textView.selectedRange = range
+            textView.scrollRangeToVisible(range)
+            refreshUndoState(textView)
+        }
+
+        /// Map an edited display text back to full text. A line diff
+        /// anchored on the unchanged prefix/suffix display lines: the
+        /// changed display span replaces the corresponding full span
+        /// (folded lines inside the span go with it — deleting a
+        /// folded header deletes its hidden block, like VS Code).
+        /// Also refreshes displayText/lineMap from the new full text.
+        func fullText(fromDisplay newDisplay: String, oldDisplay: String) -> String {
+            let oldD = oldDisplay.components(separatedBy: "\n")
+            let newD = newDisplay.components(separatedBy: "\n")
+            let oldF = parent.text.components(separatedBy: "\n")
+            var prefix = 0
+            while prefix < min(oldD.count, newD.count) && oldD[prefix] == newD[prefix] { prefix += 1 }
+            var suffix = 0
+            while suffix < min(oldD.count - prefix, newD.count - prefix)
+                    && oldD[oldD.count - 1 - suffix] == newD[newD.count - 1 - suffix] {
+                suffix += 1
+            }
+            let newMiddle = Array(newD[prefix..<(newD.count - suffix)])
+            let startFull: Int
+            if prefix < lineMap.count {
+                startFull = lineMap[prefix]
+            } else {
+                startFull = oldF.count
+            }
+            let lastReplacedDisplay = oldD.count - suffix - 1
+            let endFull: Int
+            if lastReplacedDisplay >= prefix && lastReplacedDisplay < lineMap.count {
+                endFull = lineMap[lastReplacedDisplay] + 1
+            } else {
+                endFull = startFull
+            }
+            let clampedStart = min(max(startFull, 0), oldF.count)
+            let clampedEnd = min(max(endFull, clampedStart), oldF.count)
+            var newFull = oldF
+            newFull.replaceSubrange(clampedStart..<clampedEnd, with: newMiddle)
+            // Adjust folds: headers inside the replaced span are
+            // dropped; headers after it shift by the line delta.
+            let delta = newMiddle.count - (clampedEnd - clampedStart)
+            var newFolds = Set<Int>()
+            for header in foldedHeaders {
+                if header < clampedStart {
+                    newFolds.insert(header)
+                } else if header >= clampedEnd {
+                    newFolds.insert(header + delta)
+                }
+            }
+            foldedHeaders = newFolds
+            let joined = newFull.joined(separator: "\n")
+            displayText = computeDisplay(fullText: joined)
+            return joined
+        }
+
+        /// Map a display-text range to full-text coordinates
+        /// (display line -> full line via lineMap, column kept).
+        /// `fullText` is the full text the display was derived from
+        /// (defaults to the current binding); updateUIView passes
+        /// the OLD full text, since the binding already holds the
+        /// new one when it runs.
+        func displayCaretToFull(_ range: NSRange, in textView: UITextView, fullText: String? = nil) -> NSRange {
+            let displayLines = (textView.text ?? "").components(separatedBy: "\n")
+            let fullLines = (fullText ?? parent.text).components(separatedBy: "\n")
+            guard !lineMap.isEmpty else { return range }
+            var offset = range.location
+            var dLine = 0
+            while dLine < displayLines.count - 1 && offset > (displayLines[dLine] as NSString).length {
+                offset -= (displayLines[dLine] as NSString).length + 1
+                dLine += 1
+            }
+            let column = min(offset, (displayLines[dLine] as NSString).length)
+            let fLine = dLine < lineMap.count ? lineMap[dLine] : fullLines.count - 1
+            var fullOffset = 0
+            for i in 0..<min(fLine, fullLines.count) { fullOffset += (fullLines[i] as NSString).length + 1 }
+            let lineLength = fLine < fullLines.count ? (fullLines[fLine] as NSString).length : 0
+            fullOffset += min(column, lineLength)
+            var fullLength = 0
+            if range.length > 0 {
+                let end = displayCaretToFull(NSRange(location: range.location + range.length, length: 0), in: textView)
+                fullLength = max(0, end.location - fullOffset)
+            }
+            return NSRange(location: fullOffset, length: fullLength)
+        }
+
+        /// Map a full-text range to display-text coordinates. A caret
+        /// inside a folded block lands at the end of its header line.
+        func fullCaretToDisplay(_ range: NSRange, in textView: UITextView) -> NSRange {
+            let fullLines = parent.text.components(separatedBy: "\n")
+            let displayLines = (textView.text ?? "").components(separatedBy: "\n")
+            var offset = range.location
+            var fLine = 0
+            while fLine < fullLines.count - 1 && offset > (fullLines[fLine] as NSString).length {
+                offset -= (fullLines[fLine] as NSString).length + 1
+                fLine += 1
+            }
+            let column = min(offset, (fullLines[fLine] as NSString).length)
+            if let dLine = lineMap.firstIndex(of: fLine) {
+                var dOffset = 0
+                for i in 0..<min(dLine, displayLines.count) { dOffset += (displayLines[i] as NSString).length + 1 }
+                dOffset += min(column, (displayLines[dLine] as NSString).length)
+                var dLength = 0
+                if range.length > 0 {
+                    let end = fullCaretToDisplay(NSRange(location: range.location + range.length, length: 0), in: textView)
+                    dLength = max(0, end.location - dOffset)
+                }
+                return NSRange(location: dOffset, length: dLength)
+            }
+            if let header = foldedHeaders.filter({ $0 < fLine }).max(),
+               let dLine = lineMap.firstIndex(of: header) {
+                var dOffset = 0
+                for i in 0..<min(dLine, displayLines.count) { dOffset += (displayLines[i] as NSString).length + 1 }
+                dOffset += (displayLines[dLine] as NSString).length
+                return NSRange(location: dOffset, length: 0)
+            }
+            return NSRange(location: (textView.text as NSString?)?.length ?? 0, length: 0)
+        }
+
+        /// Display line index of a character offset in the display text.
+        private func displayLineIndex(at offset: Int, in textView: UITextView) -> Int {
+            let display = textView.text ?? ""
+            let ns = display as NSString
+            let clamped = min(max(offset, 0), ns.length)
+            var line = 0
+            var idx = 0
+            while idx < clamped {
+                let found = ns.range(of: "\n", options: [], range: NSRange(location: idx, length: clamped - idx))
+                guard found.location != NSNotFound else { break }
+                line += 1
+                idx = found.location + 1
+            }
+            return line
+        }
+
+        /// Resize the gutter to the content height and redraw it.
+        func syncGutter(in textView: UITextView) {
+            guard let gutter = gutterView else { return }
+            var frame = gutter.frame
+            frame.size.height = max(textView.contentSize.height, textView.bounds.height)
+            gutter.frame = frame
+            gutter.setNeedsDisplay()
+        }
+
+        /// Rows the gutter draws: (display line, first-fragment y,
+        /// fragment height, foldable, folded). From the TextKit 2
+        /// layout manager, so wrapped lines report their real first
+        /// row. Drawing needs the whole document (the gutter is a
+        /// full-height subview that scrolls); a tap only needs the
+        /// visible rows.
+        func gutterRows(in textView: UITextView, limitToVisible: Bool = false) -> [(line: Int, y: CGFloat, height: CGFloat, foldable: Bool, folded: Bool)] {
+            guard let layoutManager = textView.textLayoutManager else { return [] }
+            let docRange = layoutManager.documentRange
+            var rows: [(line: Int, y: CGFloat, height: CGFloat, foldable: Bool, folded: Bool)] = []
+            var seen = Set<Int>()
+            let visibleBottom = limitToVisible ? textView.contentOffset.y + textView.bounds.height + 40 : .greatestFiniteMagnitude
+            let topInset = textView.textContainerInset.top
+            layoutManager.enumerateTextLayoutFragments(from: docRange.startLocation, options: [.ensuresLayout, .ensuresExtraLineFragment]) { fragment in
+                let y = topInset + fragment.layoutFragmentFrame.minY
+                if y > visibleBottom { return false }
+                let offset = layoutManager.offset(from: docRange.startLocation, to: fragment.rangeInElement.location)
+                let dLine = displayLineIndex(at: offset, in: textView)
+                guard !seen.contains(dLine) else { return true }
+                seen.insert(dLine)
+                let fullLine = dLine < lineMap.count ? lineMap[dLine] : dLine
+                rows.append((line: dLine, y: y, height: max(fragment.layoutFragmentFrame.height, 1), foldable: YamlFold.isFoldableHeader(fullLine: fullLine, in: parent.text), folded: foldedHeaders.contains(fullLine)))
+                return true
+            }
+            return rows
+        }
+
+        /// Tap on the gutter: toggle the fold of the foldable header
+        /// on the tapped row; taps elsewhere do nothing.
+        @objc func gutterTapped(_ gesture: UITapGestureRecognizer) {
+            guard let textView, let gutter = gutterView else { return }
+            let point = gesture.location(in: gutter)
+            let rows = gutterRows(in: textView, limitToVisible: true)
+            guard let row = rows.last(where: { point.y >= $0.y - 4 }) else { return }
+            let fullLine = row.line < lineMap.count ? lineMap[row.line] : row.line
+            guard YamlFold.isFoldableHeader(fullLine: fullLine, in: parent.text) else { return }
+            if foldedHeaders.contains(fullLine) {
+                foldedHeaders.remove(fullLine)
+            } else {
+                foldedHeaders.insert(fullLine)
+            }
+            applyDisplayText(in: textView)
+        }
+    }
+}
+
+/// Fold helpers for the YAML editor (v0.2.219): a foldable header is
+/// a `key:` line with an empty value whose block follows — either
+/// deeper-indented lines, or `- ` items at the same indent (YAML
+/// sequences may sit at the parent key's indent, as in `proxies:`).
+/// The block runs until a non-blank line that is neither deeper nor
+/// a same-indent `- ` item; trailing blank lines stay visible.
+enum YamlFold {
+    static func indent(of line: String) -> Int {
+        var count = 0
+        for ch in line {
+            if ch == " " { count += 1 }
+            else if ch == "\t" { count += 2 }
+            else { break }
+        }
+        return count
+    }
+
+    static func isFoldableHeader(fullLine: Int, in fullText: String) -> Bool {
+        let lines = fullText.components(separatedBy: "\n")
+        guard fullLine < lines.count else { return false }
+        let trimmed = lines[fullLine].trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { return false }
+        // Strip a trailing comment, then require `key:` and nothing else.
+        let withoutComment: String
+        if let hash = trimmed.range(of: " #") {
+            withoutComment = String(trimmed[..<hash.lowerBound])
+        } else {
+            withoutComment = trimmed
+        }
+        guard withoutComment.hasSuffix(":") else { return false }
+        let key = String(withoutComment.dropLast())
+        guard !key.isEmpty, key.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." || $0 == "\"" || $0 == "'" }) else { return false }
+        return foldEnd(lines: lines, header: fullLine) > fullLine
+    }
+
+    /// Last line index of the block under `header` (== header when
+    /// there is no block).
+    static func foldEnd(lines: [String], header: Int) -> Int {
+        guard header < lines.count else { return header }
+        let headerIndent = indent(of: lines[header])
+        var end = header
+        var i = header + 1
+        while i < lines.count {
+            let line = lines[i]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                i += 1
+                continue
+            }
+            let ind = indent(of: line)
+            if ind > headerIndent || (ind == headerIndent && trimmed.hasPrefix("- ")) {
+                end = i
+                i += 1
+            } else {
+                break
+            }
+        }
+        return end
+    }
+}
+
+/// The line-number + fold gutter (v0.2.219). A subview of the
+/// UITextView, so it scrolls with the text; 52pt wide, drawn from
+/// the coordinator's fragment rows (12pt tabular numbers, upstream
+/// editor.dart _lineNumberStyle; chevron on foldable lines; a thin
+/// indent guide under expanded foldable blocks, as in the shots).
+private final class YamlGutterView: UIView {
+    weak var coordinator: YamlEditorView.Coordinator?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        guard let coordinator, let textView = coordinator.textView else { return }
+        let rows = coordinator.gutterRows(in: textView)
+        let numberFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let numberColor = UIColor.secondaryLabel
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .right
+        let attrs: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: numberColor, .paragraphStyle: paragraph]
+        for row in rows {
+            let number = "\(row.line + 1)" as NSString
+            let numberRect = CGRect(x: 8, y: row.y + (row.height - 12) / 2, width: 26, height: 12)
+            number.draw(in: numberRect, withAttributes: attrs)
+            // Fold chevron: ⌄ expanded, > collapsed.
+            if row.foldable {
+                let center = CGPoint(x: 45, y: row.y + row.height / 2)
+                let path = UIBezierPath()
+                if row.folded {
+                    path.move(to: CGPoint(x: center.x - 3, y: center.y - 5))
+                    path.addLine(to: CGPoint(x: center.x + 3, y: center.y))
+                    path.addLine(to: CGPoint(x: center.x - 3, y: center.y + 5))
+                } else {
+                    path.move(to: CGPoint(x: center.x - 5, y: center.y - 3))
+                    path.addLine(to: CGPoint(x: center.x, y: center.y + 3))
+                    path.addLine(to: CGPoint(x: center.x + 5, y: center.y - 3))
+                }
+                numberColor.setStroke()
+                path.lineWidth = 2
+                path.lineCapStyle = .round
+                path.lineJoinStyle = .round
+                path.stroke()
+            }
+        }
+        // Indent guides under expanded foldable blocks.
+        let guidePath = UIBezierPath()
+        guidePath.lineWidth = 1 / UIScreen.main.scale
+        UIColor.tertiaryLabel.setStroke()
+        let fullLines = coordinator.parent.text.components(separatedBy: "\n")
+        for row in rows where row.foldable && !row.folded {
+            let fullLine = row.line < coordinator.lineMap.count ? coordinator.lineMap[row.line] : row.line
+            let end = YamlFold.foldEnd(lines: fullLines, header: fullLine)
+            var lastY: CGFloat?
+            for other in rows where other.line < coordinator.lineMap.count && coordinator.lineMap[other.line] <= end && coordinator.lineMap[other.line] > fullLine {
+                lastY = other.y + other.height / 2
+            }
+            guard let lastY else { continue }
+            guidePath.move(to: CGPoint(x: 51, y: row.y + row.height))
+            guidePath.addLine(to: CGPoint(x: 51, y: lastY))
+        }
+        guidePath.stroke()
     }
 }

@@ -756,16 +756,17 @@ struct ProxiesView: View {
         NavigationStack {
             GeometryReader { geometry in
                 VStack(spacing: 0) {
-                    // Custom top bar (v0.2.215): the NavigationStack
-                    // toolbar cannot host the search morph (the field
-                    // grows out of the magnifier across the whole bar,
-                    // FlClash scaffold_search.dart), so the bar is
-                    // hidden (.toolbar(.hidden) below) and the header
-                    // is a plain 44pt row here: title + pill + ⋯ on
+                    // Custom top bar (v0.2.215, toolbar 56pt since
+                    // v0.2.219): the NavigationStack toolbar cannot
+                    // host the search morph (the field grows out of
+                    // the magnifier across the whole bar, FlClash
+                    // scaffold_search.dart), so the bar is hidden
+                    // (.toolbar(.hidden) below) and the header is a
+                    // plain 56pt toolbar here: title + pill + ⋯ on
                     // the tab page, ✕ + title + magnifier + bolt in
                     // the picker sheet (video f_018). The search row
                     // lives inside the header and morphs on
-                    // searchProgress. Same 44pt below the safe area
+                    // searchProgress. Same 56pt below the safe area
                     // the nav bar used to occupy, so the ⋯ menu
                     // overlay's position is unchanged.
                     headerBar(width: geometry.size.width, topInset: geometry.safeAreaInsets.top)
@@ -800,14 +801,24 @@ struct ProxiesView: View {
                     // Picker and tab page render the same content:
                     // the USER'S style (v0.2.146 P-D1) — the picker
                     // no longer forces the card grid.
-                    switch styleStore.style {
-                    case .tab:
-                        tabContent(width: geometry.size.width)
-                    case .list:
-                        listContent(width: geometry.size.width)
-                    case .icons:
-                        iconsContent(width: geometry.size.width)
+                    // v0.2.219: 16pt below the 56pt bar — the body
+                    // starts at T+72 (upstream appBarInset), so the
+                    // pills strip / folder bar / list top lands at
+                    // T+72 (upstream measured T+76, within the ±5pt
+                    // measurement error). The gap is fixed, not
+                    // scrolled: upstream's body also starts below
+                    // the bar, so pinned headers stop here too.
+                    Group {
+                        switch styleStore.style {
+                        case .tab:
+                            tabContent(width: geometry.size.width)
+                        case .list:
+                            listContent(width: geometry.size.width)
+                        case .icons:
+                            iconsContent(width: geometry.size.width)
+                        }
                     }
+                    .padding(.top, 16)
                 }
                 .background(ConcordTheme.pageBackground)
             }
@@ -1064,11 +1075,16 @@ struct ProxiesView: View {
 
     /// The field pill's rect in the header row's coordinates: lerps
     /// from the magnifier's closed frame to the open slot (between
-    /// the bolt and the cancel). `searchProgress` is used UNclamped
-    /// so the spring overshoot (~3%) carries the rect past its end
-    /// and back, like upstream; the fallback is the magnifier's
-    /// closed rect computed from the layout (pill trailing, ⋯ 44,
-    /// gap 8) when the frame has not been captured yet.
+    /// the bolt and the cancel). `searchProgress` is CLAMPED to
+    /// 0...1 (v0.2.219): the old unclamped use let the spring
+    /// overshoot (~3%) carry the rect past the slot and the cancel
+    /// past the row edge — upstream's overshoot stays inside its
+    /// clipped bar, ours painted past the row (fig1: the field / X
+    /// reaching the screen edge). The spring itself still animates;
+    /// only the rect never leaves the slot. The fallback is the
+    /// magnifier's closed rect computed from the layout (pill
+    /// trailing, ⋯ 44, gap 8) when the frame has not been captured
+    /// yet.
     private func fieldRect(rowWidth: CGFloat) -> CGRect {
         let slot = CGRect(x: leadWidth + 12, y: 0, width: rowWidth - 56 - (leadWidth + 12), height: 44)
         let start: CGRect
@@ -1079,7 +1095,7 @@ struct ProxiesView: View {
         } else {
             start = CGRect(x: rowWidth - 140, y: 0, width: 44, height: 44)
         }
-        let p = searchProgress
+        let p = clamp01(searchProgress)
         return CGRect(
             x: start.minX + p * (slot.minX - start.minX),
             y: start.minY + p * (slot.minY - start.minY),
@@ -1088,12 +1104,15 @@ struct ProxiesView: View {
         )
     }
 
-    /// The custom top bar (v0.2.215): a 44pt row below the safe
-    /// area, replacing the NavigationStack toolbar (which cannot
-    /// host the search morph). The closed-state header fades out on
-    /// searchProgress; the morphing search row grows in over it.
-    /// The row's coordinate space ("proxiesHeader") is where the
-    /// magnifier frame is measured.
+    /// The custom top bar (v0.2.219): a 56pt toolbar below the safe
+    /// area (upstream ScaffoldBar slot 72, visible toolbar 56:
+    /// title + actions centred, centre T+28), replacing the
+    /// NavigationStack toolbar (which cannot host the search morph).
+    /// The old 44pt row sat 6pt too high (centre T+22, upstream
+    /// T+28) and left the pills strip 28pt too high. The closed-state
+    /// header fades out on searchProgress; the morphing search row
+    /// grows in over it. The row's coordinate space
+    /// ("proxiesHeader") is where the magnifier frame is measured.
     private func headerBar(width: CGFloat, topInset: CGFloat) -> some View {
         ZStack {
             normalHeader
@@ -1101,7 +1120,7 @@ struct ProxiesView: View {
             searchRow(rowWidth: width - 32)
                 .allowsHitTesting(searchProgress > 0.5)
         }
-        .frame(height: 44)
+        .frame(height: 56)
         .padding(.top, topInset)
         .padding(.horizontal, 16)
         .coordinateSpace(name: "proxiesHeader")
@@ -1139,7 +1158,7 @@ struct ProxiesView: View {
             } else {
                 HStack(spacing: 8) {
                     Text("tab.proxies".l10n)
-                        .font(.system(size: 24, weight: .bold))
+                        .font(.system(size: 24, weight: .semibold))
                         .opacity(titleOpacity)
                     Spacer()
                     topBarPill
@@ -1232,6 +1251,9 @@ struct ProxiesView: View {
             .scaleEffect(0.8 + 0.2 * contentOpacity)
         }
         .frame(width: rowWidth, height: 44)
+        // v0.2.219: clip to the row — even with the clamped rect,
+        // nothing in the morph may paint past the row edge (fig1).
+        .clipped()
     }
 
     /// The bolt in the open search row (upstream searchActions):

@@ -2264,7 +2264,19 @@ final class ProfileStore: ObservableObject {
         var result = CustomProxyStore.bakeCurrent(into: text)
         let store = CustomProxyStore()
         result = CustomProxyStore.bakeFilterOverrides(store.filterOverrides, into: result)
+        // v0.2.219 (P0): download-first + pre-apply gate, same as
+        // applyProfile — a subscription whose rule-provider file
+        // cannot be downloaded/confined must fail here with the
+        // provider's name, and a baked text with a missing
+        // RULE-SET / duplicate key must come back as issues
+        // (config.validate below only parses YAML and cannot see
+        // either). Returns early so a broken bake is never saved.
+        try await CustomSubscriptionStore.ensureRuleProviderFiles(for: sub)
         result = CustomSubscriptionStore.bake(sub, into: result)
+        let textIssues = CustomSubscriptionStore.bakedTextIssues(result)
+        if !textIssues.isEmpty {
+            return textIssues.map { ConcordIssue(message: $0) }
+        }
         let tempURL = dir.appendingPathComponent(".scoped-validate.yaml")
         defer { try? FileManager.default.removeItem(at: tempURL) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -2912,7 +2924,41 @@ final class ProfileStore: ObservableObject {
             lastError = "切换失败：该订阅是 age 加密的，请先在编辑页填写 age 私钥并点「更新」解密"
             return
         }
+        // v0.2.219 (P0, standard 2): download-first — BEFORE
+        // the bake below, every mapped rule provider of the
+        // subscription baked into this profile must already be
+        // downloaded and confined to the path the baked YAML
+        // points at. The bake writes `type: file` entries from
+        // the confined files, so downloading after the bake
+        // would leave a broken entry in the bytes the core
+        // reads. A failure names the provider and aborts the
+        // switch here — never a silent fallback to the built-in
+        // no-proxy default.
+        if let subID = CustomSubscriptionStore.bakedSubscriptionID(for: profile.id),
+           let sub = CustomSubscriptionStore().subscriptions.first(where: { $0.id == subID }) {
+            do {
+                try await CustomSubscriptionStore.ensureRuleProviderFiles(for: sub)
+            } catch {
+                lastError = "切换失败：\(error.localizedDescription)"
+                return
+            }
+        }
         let data = reapplyLocalOverrides(to: data, for: profile)
+        // v0.2.219 (P0, standard 3): pre-apply gate on the baked
+        // bytes — config.validate only parses YAML and never
+        // checks cross-references, so a missing RULE-SET /
+        // duplicate key / unresolvable file provider would sail
+        // through validation and be rejected by config.apply
+        // instead (the 2026-12-01 failure). Block the switch
+        // here, naming the missing thing, and never write the
+        // broken config into the shared file.
+        if let bakedText = String(data: data, encoding: .utf8) {
+            let gateIssues = CustomSubscriptionStore.bakedTextIssues(bakedText)
+            if !gateIssues.isEmpty {
+                lastError = "切换失败：配置校验未通过：\(gateIssues.joined(separator: "；"))"
+                return
+            }
+        }
         if let problem = Self.localSanityCheck(data) {
             lastError = "切换失败：\(problem)"
             return
@@ -3131,8 +3177,15 @@ final class ProfileStore: ObservableObject {
         // last so it also catches anything the preserve steps
         // re-introduced. First occurrence wins (host's own
         // provider outranks a baked duplicate).
-        result = CustomSubscriptionStore.dedupeSectionKeys(result, key: "rule-providers:")
-        result = CustomSubscriptionStore.dedupeSectionKeys(result, key: "proxy-providers:")
+        //
+        // v0.2.219 (P0): the single-map merge replaces the
+        // first-wins dedupe (consolidateProviderSections): it
+        // also merges a second top-level section of the same
+        // key, dedupes proxy-groups (never covered before), and
+        // lets a VERIFIED downloaded file outrank a host http
+        // entry while an unverified file entry loses to http
+        // (CustomSubscriptionStore merge rule).
+        result = CustomSubscriptionStore.consolidateProviderSections(result)
         return result.data(using: .utf8) ?? data
     }
 

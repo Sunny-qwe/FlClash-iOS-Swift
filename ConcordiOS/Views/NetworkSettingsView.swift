@@ -12,9 +12,20 @@ import SwiftUI
 // container font is gone. Content is unchanged: every control is
 // kept (see the per-page table in the v0.2.159 report) because
 // each drives real iOS/core behaviour with no other UI.
+//
+// v0.2.219: aligned to upstream network.dart (rs.2) Android page:
+// top VPN card + VPN section + 虚拟网卡 section, in upstream
+// order; 系统代理 + 排除域名 + 允许应用绕过VPN + TUN 基础 DNS
+// 服务器栏 removed — iOS 没有底层实现，扩展不读 tunnel.json
+// 的 system-proxy / bypass-domain / dns（见 PacketTunnelProvider
+// readTunnelSettings: dns 硬编码 198.18.0.2，包隧道宿主没有
+// 代理绕过列表）；用户决定：直接删掉，不留置灰摆设。interface
+// rows + TUN-覆盖 link moved to the 选项 card.
 
 struct NetworkSettingsView: View {
     @EnvironmentObject private var settingsStore: SettingsStore
+    @EnvironmentObject private var proxyStore: ProxyStore
+    @EnvironmentObject private var profileStore: ProfileStore
     @ObservedObject private var overrideStore = OverrideStore.shared
     /// MTU input dialog state (B-50: upstream network.dart:296-340
     /// — MTU is a tap-to-edit number row with a value subtitle
@@ -34,6 +45,8 @@ struct NetworkSettingsView: View {
 
     private func setRouteAddresses(_ addresses: [String]) {
         overrideStore.setValue(scope: nil, section: .tun, key: "route-address", value: .array(addresses.map(JSONValue.string)))
+        // v0.2.219: live-apply — setValue only saves overrides.json.
+        Task { await overrideStore.applyOverrides() }
     }
 
     /// The congestion-controller override (global TUN override key,
@@ -45,10 +58,12 @@ struct NetworkSettingsView: View {
     }
 
     /// The congestion options the core reports (nil = never queried
-    /// — fall back to the two known values); the current value is
+    /// — fall back to the upstream list); the current value is
     /// always offered so an already-enabled key stays editable.
+    /// Upstream congestionControllers (rs.2 clash_config.dart:48)
+    /// = [cubic, reno, bbr].
     private var congestionOptions: [String] {
-        var options = overrideStore.congestionControllers ?? ["cubic", "bbr"]
+        var options = overrideStore.congestionControllers ?? ["cubic", "reno", "bbr"]
         if !options.contains(congestionValue) {
             options.append(congestionValue)
         }
@@ -82,17 +97,44 @@ struct NetworkSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                // B-43 (v0.2.192): the TUN card is upstream's 5 iOS
-                // rows (network.dart:330-388) — MTU (tap-to-edit
-                // number row, B-50) / congestion control (options)
-                // / bypass-private-route toggle / route addresses
-                // (list edit page, B-48) / excluded route addresses
-                // (list edit page, B-48). The iOS-only extension
-                // rows (enable / stack / DNS server) moved to the
-                // "TUN 基础" card below — they have no other UI, so
-                // removing them from the page would strand the
-                // switches.
-                UpstreamCardSection(header: "TUN") {
+                // v0.2.219: upstream's top VPN card (network.dart
+                // VpnSections — a title-less section holding the
+                // single VPNItem toggle). iOS has no persisted
+                // VPN-service master flag (VpnProps.enable drives
+                // Android's VpnService); the live equivalent is the
+                // tunnel itself, so this binds proxyStore.isRunning
+                // and flips it via proxyStore.toggle() — the same
+                // control as the dashboard play button. Start is
+                // gated on having a profile (same gate as the
+                // dashboard); stopping always works.
+                UpstreamCardSection(header: nil) {
+                    UpstreamSettingRow(title: "VPN") {
+                        Toggle("VPN", isOn: Binding(
+                            get: { proxyStore.isRunning },
+                            set: { want in
+                                Task {
+                                    if want != proxyStore.isRunning {
+                                        await proxyStore.toggle()
+                                    }
+                                }
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
+                        .disabled(!proxyStore.isRunning && profileStore.activeProfile == nil)
+                        .opacity(proxyStore.isRunning || profileStore.activeProfile != nil ? 1 : 0.4)
+                    }
+                }
+                // B-43 (v0.2.192): the 虚拟网卡 card is upstream's
+                // tunItems (network.dart:330-388) — MTU (tap-to-edit
+                // number row, B-50) / TCP 拥塞控制 (options) /
+                // 绕过私有路由地址 toggle / 路由地址 (list edit
+                // page, B-48) / 排除路由地址 (list edit page, B-48).
+                // The iOS-only extension rows (enable / stack / DNS
+                // server) moved to the "TUN 基础" card below — they
+                // have no other UI, so removing them from the page
+                // would strand the switches.
+                UpstreamCardSection(header: "虚拟网卡") {
                     UpstreamSettingRow(title: "MTU") {
                         Button {
                             mtuText = "\(settingsStore.tunMtu)"
@@ -108,10 +150,16 @@ struct NetworkSettingsView: View {
                         .buttonStyle(UpstreamInkButtonStyle())
                     }
                     UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "拥塞控制") {
-                        Picker("拥塞控制", selection: Binding(
+                    UpstreamSettingRow(title: "TCP 拥塞控制") {
+                        Picker("TCP 拥塞控制", selection: Binding(
                             get: { congestionValue },
-                            set: { overrideStore.setValue(scope: nil, section: .tun, key: "congestion-controller", value: .string($0)) }
+                            set: {
+                                overrideStore.setValue(scope: nil, section: .tun, key: "congestion-controller", value: .string($0))
+                                // v0.2.219: live-apply — setValue only
+                                // saves overrides.json; the running
+                                // core needs a config re-apply.
+                                Task { await overrideStore.applyOverrides() }
+                            }
                         )) {
                             ForEach(congestionOptions, id: \.self) { option in
                                 Text(option).tag(option)
@@ -125,8 +173,8 @@ struct NetworkSettingsView: View {
                         .disabled(overrideStore.congestionControllers?.isEmpty == true)
                     }
                     UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "绕过私有路由") {
-                        Toggle("绕过私有路由", isOn: $settingsStore.bypassPrivateRoute)
+                    UpstreamSettingRow(title: "绕过私有路由地址") {
+                        Toggle("绕过私有路由地址", isOn: $settingsStore.bypassPrivateRoute)
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
@@ -142,7 +190,7 @@ struct NetworkSettingsView: View {
                             placeholder: "路由地址，如 0.0.0.0/0"
                         )
                     } label: {
-                        UpstreamNavRowContent(icon: "list.bullet", title: "路由地址", value: "\(routeAddresses.count) 条")
+                        UpstreamNavRowContent(icon: "list.bullet", title: "路由地址", value: routeAddresses.isEmpty ? "无" : "\(routeAddresses.count) 项")
                     }
                     .buttonStyle(UpstreamInkButtonStyle())
                     UpstreamDivider(leading: 16)
@@ -159,7 +207,7 @@ struct NetworkSettingsView: View {
                             placeholder: "排除地址，如 192.168.1.0/24"
                         )
                     } label: {
-                        UpstreamNavRowContent(icon: "list.bullet", title: "排除路由地址", value: "\(settingsStore.routeExcludeAddress.count) 条")
+                        UpstreamNavRowContent(icon: "list.bullet", title: "排除路由地址", value: settingsStore.routeExcludeAddress.isEmpty ? "无" : "\(settingsStore.routeExcludeAddress.count) 项")
                     }
                     .buttonStyle(UpstreamInkButtonStyle())
                 }
@@ -180,45 +228,26 @@ struct NetworkSettingsView: View {
                         .pickerStyle(.menu)
                     }
                     .onChange(of: settingsStore.tunStack) { _, _ in settingsStore.save() }
-                    UpstreamDivider(leading: 16)
-                    HStack(spacing: 16) {
-                        TextField("DNS 服务器，逗号分隔", text: $settingsStore.tunDns)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                            .onSubmit { settingsStore.save() }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 56)
                 }
-                UpstreamCardSection(header: "网络") {
-                    // FlClash VpnSections (network.dart:474-524, iOS):
-                    // system proxy, bypass-domain, IPv6, DNS hijacking,
-                    // in that order. The switch + list write to
-                    // tunnel.json (SettingsStore); the list is only
-                    // passed to the VPN setup while the switch is on
-                    // (FlClash core.dart:247).
-                    UpstreamSettingRow(title: "系统代理") {
-                        Toggle("系统代理", isOn: $settingsStore.systemProxy)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.systemProxy) { _, _ in settingsStore.save() }
-                    UpstreamDivider(leading: 16)
-                    BypassDomainEditorView()
-                    UpstreamDivider(leading: 16)
-                    Text("系统代理：上游 iOS 版提供的开关，随隧道设置保存；它是否影响 iOS 的系统代理行为尚未验证——iOS 的包隧道主要靠接口路由接管流量。绕过域名只在系统代理打开时传给 VPN 设置，开关关闭不会丢掉列表。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                    UpstreamDivider(leading: 16)
+                // v0.2.219: upstream VpnSections (network.dart:474-524)
+                // VPN section, iOS rows only: IPv6, DNS劫持. 上游另
+                // 三项——允许应用绕过VPN、系统代理、排除域名——iOS
+                // 没有底层实现（扩展不读 tunnel.json 的
+                // system-proxy / bypass-domain，包隧道宿主没有
+                // 代理绕过列表），v0.2.219 用户决定：直接删掉，
+                // 不留置灰摆设。IPv6 here is the same flag as the
+                // core ipv6 (general.json) — live-patched; the
+                // tunnel side applies at the next VPN start.
+                UpstreamCardSection(header: "VPN") {
                     UpstreamSettingRow(title: "IPv6") {
                         Toggle("IPv6", isOn: $settingsStore.ipv6)
                             .labelsHidden()
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
-                    .onChange(of: settingsStore.ipv6) { _, _ in settingsStore.save() }
+                    .onChange(of: settingsStore.ipv6) { _, _ in
+                        settingsStore.save()
+                        Task { await settingsStore.applyGeneralToCore() }
+                    }
                     UpstreamDivider(leading: 16)
                     UpstreamSettingRow(title: "DNS 劫持") {
                         Toggle("DNS 劫持", isOn: $settingsStore.dnsHijack)
@@ -226,13 +255,15 @@ struct NetworkSettingsView: View {
                             .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
                     .onChange(of: settingsStore.dnsHijack) { _, _ in settingsStore.save() }
-                    UpstreamDivider(leading: 16)
-                    Text("关闭后隧道不再设置 DNS 服务器，系统 DNS 保持原样，DNS 请求不走代理。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                    UpstreamDivider(leading: 16)
+                }
+                // v0.2.219: upstream NetworkOptionsSection, title
+                // '选项' (options) — on Android it renders no rows
+                // (its items are desktop-only). On iOS the two
+                // desktop-gated interface rows + the TUN-override
+                // entry live here: the core honours interface-name
+                // on iOS (general-overlay.json key, live-patched),
+                // so the rows are kept, not hidden — D-class.
+                UpstreamCardSection(header: "选项") {
                     UpstreamSettingRow(title: "出站网卡模式") {
                         Picker("出站网卡模式", selection: $settingsStore.interfaceNameMode) {
                             Text("跟随订阅").tag("follow")
@@ -241,25 +272,25 @@ struct NetworkSettingsView: View {
                         }
                         .pickerStyle(.menu)
                     }
-                    .onChange(of: settingsStore.interfaceNameMode) { _, _ in settingsStore.save() }
+                    .onChange(of: settingsStore.interfaceNameMode) { _, _ in
+                        settingsStore.save()
+                        Task { await settingsStore.applyGeneralToCore() }
+                    }
                     if settingsStore.interfaceNameMode == "custom" {
                         UpstreamDivider(leading: 16)
                         HStack(spacing: 16) {
                             TextField("网卡名，如 en0", text: $settingsStore.interfaceName)
                                 .autocapitalization(.none)
                                 .disableAutocorrection(true)
-                                .onSubmit { settingsStore.save() }
+                                .onSubmit {
+                                    settingsStore.save()
+                                    Task { await settingsStore.applyGeneralToCore() }
+                                }
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .frame(minHeight: 56)
                     }
-                    UpstreamDivider(leading: 16)
-                    Text("跟随订阅：用订阅自己的 interface-name；清空：强制不绑定网卡；指定网卡：核心出站走这块网卡（还会作为 TUN 的自动检测依据）。写入 general-overlay.json，随 config.apply 的 overlay 下发。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
                     UpstreamDivider(leading: 16)
                     NavigationLink {
                         TunOverrideView()
@@ -311,7 +342,7 @@ struct NetworkSettingsView: View {
                     }
                     .onChange(of: settingsStore.excludeDeviceCommunication) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    Text("iOS 隧道开关，下次启动 VPN 时生效；默认值与系统默认一致。包含所有网络会把全部流量送进隧道；其余几项把本地网络、运营商配置、蜂窝服务和设备间通信排除在外。")
+                    Text("下次启动 VPN 时生效。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 16)
@@ -340,7 +371,7 @@ struct NetworkSettingsView: View {
                         .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                     }
                     UpstreamDivider(leading: 16)
-                    Text("开启后 127.0.0.0/8、10.7.0.0/24、::1/128 不走隧道，本地服务（隔空投送、局域网设备等）不受影响。路由地址与排除路由地址在上面的 TUN 卡里编辑。")
+                    Text("开启后 127.0.0.0/8、10.7.0.0/24、::1/128 不走隧道。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 16)
@@ -367,13 +398,13 @@ struct NetworkSettingsView: View {
             TextField("MTU（1280–65535）", text: $mtuText)
                 .keyboardType(.numberPad)
             Button("取消", role: .cancel) {}
-            Button("重置为 1500") {
-                settingsStore.tunMtu = 1500
+            Button("重置为 9000") {
+                settingsStore.tunMtu = 9000
                 settingsStore.save()
             }
             Button("保存") { saveMtu() }
         } message: {
-            Text(mtuError ?? "MTU 取值 1280–65535，默认 1500，下次启动 VPN 时生效。")
+            Text(mtuError ?? "MTU 取值 1280–65535，默认 9000，下次启动 VPN 时生效。")
         }
         .task {
             // The congestion gate needs the capability before the
@@ -540,102 +571,5 @@ private struct UpstreamSettingRow<Control: View>: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(minHeight: 56)
-    }
-}
-
-/// The bypass-domain list editor (FlClash network.dart
-/// BypassDomainItem, in VpnSections and in the Network page's
-/// system-proxy section). The list lives in
-/// SettingsStore.bypassDomain and is written to tunnel.json (only
-/// passed to the VPN setup while the system-proxy switch is on).
-/// (v0.2.136: the second user, LocalNetworkView, was deleted with
-/// the Tools → 本地网络设置 page — the editor now lives only here.)
-struct BypassDomainEditorView: View {
-    @EnvironmentObject private var settingsStore: SettingsStore
-    @State private var newDomain = ""
-    @State private var domainError: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 16) {
-                Text("绕过域名")
-                    .font(.body)
-                    .foregroundStyle(Color(.label))
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(minHeight: 56)
-            ForEach(settingsStore.bypassDomain, id: \.self) { domain in
-                UpstreamDivider(leading: 16)
-                HStack {
-                    Text(domain)
-                        .font(.system(.body, design: .monospaced))
-                    Spacer()
-                    Button {
-                        settingsStore.bypassDomain.removeAll { $0 == domain }
-                        settingsStore.save()
-                    } label: {
-                        Image(systemName: "minus.circle")
-                            .foregroundStyle(.red)
-                    }
-                    // v0.2.216 P1-14: a ± circle button swells.
-                    .buttonStyle(UpstreamSwellButtonStyle())
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(minHeight: 56)
-            }
-            UpstreamDivider(leading: 16)
-            HStack {
-                TextField("域名，如 example.com", text: $newDomain)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("添加") {
-                    addDomain()
-                }
-                .disabled(newDomain.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(minHeight: 56)
-            if let domainError {
-                Text(domainError)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-            }
-        }
-    }
-
-    private func addDomain() {
-        let value = newDomain.trimmingCharacters(in: .whitespaces).lowercased()
-        guard Self.isValidDomain(value) else {
-            domainError = "格式不对，应为域名，如 example.com"
-            return
-        }
-        guard !settingsStore.bypassDomain.contains(value) else {
-            domainError = "这个域名已存在"
-            return
-        }
-        domainError = nil
-        settingsStore.bypassDomain.append(value)
-        settingsStore.save()
-        newDomain = ""
-    }
-
-    /// A bare domain: labels of letters/digits/hyphens separated
-    /// by dots, no leading/trailing dot or hyphen, no whitespace.
-    /// Wildcards ("*.example.com") are rejected — FlClash's list
-    /// holds plain domains.
-    static func isValidDomain(_ value: String) -> Bool {
-        guard !value.isEmpty, !value.contains(" "), !value.contains("*"),
-              !value.hasPrefix("."), !value.hasSuffix("."),
-              !value.hasPrefix("-"), !value.hasSuffix("-") else { return false }
-        return value.split(separator: ".").allSatisfy { label in
-            !label.isEmpty && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
-                && !label.hasPrefix("-") && !label.hasSuffix("-")
-        }
     }
 }

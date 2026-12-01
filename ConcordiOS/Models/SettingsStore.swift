@@ -100,22 +100,10 @@ final class SettingsStore: ObservableObject {
     // bypass and DNS hijacking. Written to tunnel.json by save();
     // the extension applies them when it sets up the interface.
     @Published var routeExcludeAddress: [String] = []
-    @Published var bypassPrivateRoute: Bool = false
+    // v0.2.219: upstream NetworkProps.bypassPrivateRoute
+    // @Default(true) (rs.2 config.dart).
+    @Published var bypassPrivateRoute: Bool = true
     @Published var dnsHijack: Bool = true
-    /// FlClash network.dart VpnSystemProxyItem: the system-proxy
-    /// switch (a NetworkSetting in FlClash). Stored here and written
-    /// to tunnel.json ("system-proxy") for the extension's VPN
-    /// setup; whether iOS honours it is unverified (the packet
-    /// tunnel works through interface routes), so the toggle's
-    /// footnote says so instead of promising an effect.
-    @Published var systemProxy: Bool = false
-    /// FlClash network.dart BypassDomainItem: domains that bypass
-    /// the proxy. Written to tunnel.json ("bypass-domain") only
-    /// while systemProxy is on (FlClash core.dart:247 passes
-    /// `systemProxy ? bypassDomain : []` to the VPN setup); the
-    /// list itself is kept here regardless, so turning the switch
-    /// off does not lose it.
-    @Published var bypassDomain: [String] = []
     // System VPN switches (NETunnelProviderProtocol, iOS-only):
     // include-all-networks routes ALL traffic through the tunnel;
     // the excludes keep local networks / APNs / cellular services /
@@ -137,7 +125,11 @@ final class SettingsStore: ObservableObject {
     // subscription certificates, auto-check for updates, and
     // whether the log page appears on the Tools page.
     @Published var autoRun: Bool = false
-    @Published var autoCloseConnections: Bool = false
+    // v0.2.219: upstream AppSettingProps.closeConnections
+    // @Default(true) (rs.2 config.dart) — a fresh install closes
+    // connections on profile switch, like upstream; a saved value
+    // is never overwritten by this default.
+    @Published var autoCloseConnections: Bool = true
     /// FlClash general.dart:337 _connectionItems: only count proxy
     /// traffic in the traffic stats (FlClash passes it to
     /// getTraffic / getTotalTraffic). Wired in v0.2.189 (G33):
@@ -176,8 +168,10 @@ final class SettingsStore: ObservableObject {
     // TUN (extension parameters, passed to tun.start)
     @Published var tunEnabled: Bool = true
     @Published var tunStack: String = "gvisor"
-    @Published var tunMtu: Int = 1500
-    @Published var tunDns: String = "198.18.0.2"
+    // v0.2.219: upstream defaultTunMtu = 9000 (rs.2
+    // clash_config.dart) — also the core's own default. A saved
+    // value is never overwritten by this default.
+    @Published var tunMtu: Int = 9000
 
     // DNS
     @Published var dnsEnabled: Bool = true
@@ -430,7 +424,6 @@ final class SettingsStore: ObservableObject {
         var tunEnabled: Bool
         var tunStack: String
         var tunMtu: Int
-        var tunDns: String
         var dnsEnabled: Bool
         var dnsNameserver: String
         var dnsFakeIpEnabled: Bool
@@ -504,13 +497,11 @@ final class SettingsStore: ObservableObject {
         var excludeDeviceCommunication: Bool
         var onlyStatisticsProxy: Bool
         var appendSystemDns: Bool
-        var systemProxy: Bool
-        var bypassDomain: [String]
         var unifiedDelayMigrated: Bool
 
         // The MITM fields are new: decode them leniently so settings
         // saved before they existed still load.
-        init(mode: String, logLevel: String, mixedPort: Int, socksPort: Int, allowLan: Bool, ipv6: Bool, tcpConcurrent: Bool, unifiedDelay: Bool, sniffing: Bool, globalUa: String, delayTestTimeout: Int, tunEnabled: Bool, tunStack: String, tunMtu: Int, tunDns: String, dnsEnabled: Bool, dnsNameserver: String, dnsFakeIpEnabled: Bool, dnsFakeIpRange: String, autoUpdateProfiles: Bool, developerMode: Bool, mitmEnabled: Bool, mitmHostnames: String, mitmCaFingerprint: String, autoRun: Bool = false, autoCloseConnections: Bool = false, checkCertificate: Bool = true, autoCheckUpdate: Bool = false, updateChannel: String = "stable", openLogs: Bool = false, routeExcludeAddress: [String] = [], bypassPrivateRoute: Bool = false, dnsHijack: Bool = true, dnsListen: String = "", dnsPreferH3: Bool = false, dnsUseHosts: Bool = true, dnsUseSystemHosts: Bool = true, dnsRespectRules: Bool = false, dnsIpv6Timeout: Int = 100, dnsCacheAlgorithm: String = "lru", dnsCacheMaxSize: Int = 4096, dnsEnhancedMode: String = "fake-ip", dnsFakeIpRange6: String = "", dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"], dnsFakeIpFilterMode: String = "blacklist", dnsFakeIpTtl: Int = 1, dnsDefaultNameserver: [String] = ["114.114.114.114", "223.5.5.5", "8.8.8.8", "1.0.0.1"], dnsNameserverPolicy: [String: String] = [:], dnsExtraNameservers: [String] = [], dnsFallback: [String] = [], dnsFallbackLazyQuery: Bool = false, dnsProxyServerNameserver: [String] = [], dnsProxyServerNameserverPolicy: [String: String] = [:], dnsDirectNameserver: [String] = [], dnsDirectNameserverFollowPolicy: Bool = false, dnsFallbackFilterGeoip: Bool = true, dnsFallbackFilterGeoipCode: String = "", dnsFallbackFilterGeosite: [String] = [], dnsFallbackFilterIpcidr: [String] = [], dnsFallbackFilterDomain: [String] = [], interfaceName: String = "", interfaceNameMode: String = "clear", userAgents: [String] = [], authEnabled: Bool = false, authUsername: String = "", authPassword: String = "", externalControllerSecret: String = "", externalControllerEnabled: Bool = false, mitmSkipServerCertVerify: Bool = false, mitmAutoQuicBlock: Bool = true, mitmTrustedFingerprint: String = "", mitmCapture: Bool = false, mitmCaptureEntries: Int = 2000, hideIp: Bool = false, dnsIpv6: Bool = false, findProcessModeSetting: String = "strict", keepAliveIdle: Int = 15, keepAliveInterval: Int = 30, disableKeepAlive: Bool = false, includeAllNetworks: Bool = false, excludeLocalNetworks: Bool = true, excludeAPNs: Bool = true, excludeCellularServices: Bool = true, enforceRoutes: Bool = false, excludeDeviceCommunication: Bool = true, onlyStatisticsProxy: Bool = false, appendSystemDns: Bool = false, systemProxy: Bool = false, bypassDomain: [String] = [], unifiedDelayMigrated: Bool = false, externalControllerCors: Bool = true) {
+        init(mode: String, logLevel: String, mixedPort: Int, socksPort: Int, allowLan: Bool, ipv6: Bool, tcpConcurrent: Bool, unifiedDelay: Bool, sniffing: Bool, globalUa: String, delayTestTimeout: Int, tunEnabled: Bool, tunStack: String, tunMtu: Int, dnsEnabled: Bool, dnsNameserver: String, dnsFakeIpEnabled: Bool, dnsFakeIpRange: String, autoUpdateProfiles: Bool, developerMode: Bool, mitmEnabled: Bool, mitmHostnames: String, mitmCaFingerprint: String, autoRun: Bool = false, autoCloseConnections: Bool = true, checkCertificate: Bool = true, autoCheckUpdate: Bool = false, updateChannel: String = "stable", openLogs: Bool = false, routeExcludeAddress: [String] = [], bypassPrivateRoute: Bool = true, dnsHijack: Bool = true, dnsListen: String = "", dnsPreferH3: Bool = false, dnsUseHosts: Bool = true, dnsUseSystemHosts: Bool = true, dnsRespectRules: Bool = false, dnsIpv6Timeout: Int = 100, dnsCacheAlgorithm: String = "lru", dnsCacheMaxSize: Int = 4096, dnsEnhancedMode: String = "fake-ip", dnsFakeIpRange6: String = "", dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"], dnsFakeIpFilterMode: String = "blacklist", dnsFakeIpTtl: Int = 1, dnsDefaultNameserver: [String] = ["114.114.114.114", "223.5.5.5", "8.8.8.8", "1.0.0.1"], dnsNameserverPolicy: [String: String] = [:], dnsExtraNameservers: [String] = [], dnsFallback: [String] = [], dnsFallbackLazyQuery: Bool = false, dnsProxyServerNameserver: [String] = [], dnsProxyServerNameserverPolicy: [String: String] = [:], dnsDirectNameserver: [String] = [], dnsDirectNameserverFollowPolicy: Bool = false, dnsFallbackFilterGeoip: Bool = true, dnsFallbackFilterGeoipCode: String = "", dnsFallbackFilterGeosite: [String] = [], dnsFallbackFilterIpcidr: [String] = [], dnsFallbackFilterDomain: [String] = [], interfaceName: String = "", interfaceNameMode: String = "clear", userAgents: [String] = [], authEnabled: Bool = false, authUsername: String = "", authPassword: String = "", externalControllerSecret: String = "", externalControllerEnabled: Bool = false, mitmSkipServerCertVerify: Bool = false, mitmAutoQuicBlock: Bool = true, mitmTrustedFingerprint: String = "", mitmCapture: Bool = false, mitmCaptureEntries: Int = 2000, hideIp: Bool = false, dnsIpv6: Bool = false, findProcessModeSetting: String = "strict", keepAliveIdle: Int = 15, keepAliveInterval: Int = 30, disableKeepAlive: Bool = false, includeAllNetworks: Bool = false, excludeLocalNetworks: Bool = true, excludeAPNs: Bool = true, excludeCellularServices: Bool = true, enforceRoutes: Bool = false, excludeDeviceCommunication: Bool = true, onlyStatisticsProxy: Bool = false, appendSystemDns: Bool = false, unifiedDelayMigrated: Bool = false, externalControllerCors: Bool = true) {
             self.mode = mode
             self.logLevel = logLevel
             self.mixedPort = mixedPort
@@ -525,7 +516,6 @@ final class SettingsStore: ObservableObject {
             self.tunEnabled = tunEnabled
             self.tunStack = tunStack
             self.tunMtu = tunMtu
-            self.tunDns = tunDns
             self.dnsEnabled = dnsEnabled
             self.dnsNameserver = dnsNameserver
             self.dnsFakeIpEnabled = dnsFakeIpEnabled
@@ -563,8 +553,6 @@ final class SettingsStore: ObservableObject {
             self.excludeDeviceCommunication = excludeDeviceCommunication
             self.onlyStatisticsProxy = onlyStatisticsProxy
             self.appendSystemDns = appendSystemDns
-            self.systemProxy = systemProxy
-            self.bypassDomain = bypassDomain
             self.unifiedDelayMigrated = unifiedDelayMigrated
             self.dnsListen = dnsListen
             self.dnsPreferH3 = dnsPreferH3
@@ -621,7 +609,6 @@ final class SettingsStore: ObservableObject {
             tunEnabled = try c.decode(Bool.self, forKey: .tunEnabled)
             tunStack = try c.decode(String.self, forKey: .tunStack)
             tunMtu = try c.decode(Int.self, forKey: .tunMtu)
-            tunDns = try c.decode(String.self, forKey: .tunDns)
             dnsEnabled = try c.decode(Bool.self, forKey: .dnsEnabled)
             dnsNameserver = try c.decode(String.self, forKey: .dnsNameserver)
             dnsFakeIpEnabled = try c.decode(Bool.self, forKey: .dnsFakeIpEnabled)
@@ -644,13 +631,13 @@ final class SettingsStore: ObservableObject {
             let storedCaptureEntries = try c.decodeIfPresent(Int.self, forKey: .mitmCaptureEntries) ?? 2000
             mitmCaptureEntries = [500, 1000, 2000, 5000, 10000, 20000].contains(storedCaptureEntries) ? storedCaptureEntries : 2000
             autoRun = try c.decodeIfPresent(Bool.self, forKey: .autoRun) ?? false
-            autoCloseConnections = try c.decodeIfPresent(Bool.self, forKey: .autoCloseConnections) ?? false
+            autoCloseConnections = try c.decodeIfPresent(Bool.self, forKey: .autoCloseConnections) ?? true
             checkCertificate = try c.decodeIfPresent(Bool.self, forKey: .checkCertificate) ?? true
             autoCheckUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdate) ?? false
             updateChannel = try c.decodeIfPresent(String.self, forKey: .updateChannel) ?? "stable"
             openLogs = try c.decodeIfPresent(Bool.self, forKey: .openLogs) ?? false
             routeExcludeAddress = try c.decodeIfPresent([String].self, forKey: .routeExcludeAddress) ?? []
-            bypassPrivateRoute = try c.decodeIfPresent(Bool.self, forKey: .bypassPrivateRoute) ?? false
+            bypassPrivateRoute = try c.decodeIfPresent(Bool.self, forKey: .bypassPrivateRoute) ?? true
             dnsHijack = try c.decodeIfPresent(Bool.self, forKey: .dnsHijack) ?? true
             dnsListen = try c.decodeIfPresent(String.self, forKey: .dnsListen) ?? ""
             dnsPreferH3 = try c.decodeIfPresent(Bool.self, forKey: .dnsPreferH3) ?? false
@@ -701,8 +688,6 @@ final class SettingsStore: ObservableObject {
             excludeDeviceCommunication = try c.decodeIfPresent(Bool.self, forKey: .excludeDeviceCommunication) ?? true
             onlyStatisticsProxy = try c.decodeIfPresent(Bool.self, forKey: .onlyStatisticsProxy) ?? false
             appendSystemDns = try c.decodeIfPresent(Bool.self, forKey: .appendSystemDns) ?? false
-            systemProxy = try c.decodeIfPresent(Bool.self, forKey: .systemProxy) ?? false
-            bypassDomain = try c.decodeIfPresent([String].self, forKey: .bypassDomain) ?? []
             // Pre-tri-state installs only had the always/off bool:
             // on = "always", anything else = the core default
             // "strict" (the old "off" was the B4 bug — it forced
@@ -715,7 +700,7 @@ final class SettingsStore: ObservableObject {
     }
 
     func save() {
-        let saved = Saved(mode: mode.rawValue, logLevel: logLevel.rawValue, mixedPort: mixedPort, socksPort: socksPort, allowLan: allowLan, ipv6: ipv6, tcpConcurrent: tcpConcurrent, unifiedDelay: unifiedDelay, sniffing: sniffing, globalUa: globalUa, delayTestTimeout: delayTestTimeout, tunEnabled: tunEnabled, tunStack: tunStack, tunMtu: tunMtu, tunDns: tunDns, dnsEnabled: dnsEnabled, dnsNameserver: dnsNameserver, dnsFakeIpEnabled: dnsFakeIpEnabled, dnsFakeIpRange: dnsFakeIpRange, autoUpdateProfiles: autoUpdateProfiles, developerMode: developerMode, mitmEnabled: mitmEnabled, mitmHostnames: mitmHostnames, mitmCaFingerprint: mitmCaFingerprint, autoRun: autoRun, autoCloseConnections: autoCloseConnections, checkCertificate: checkCertificate, autoCheckUpdate: autoCheckUpdate, updateChannel: updateChannel.rawValue, openLogs: openLogs, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, dnsListen: dnsListen, dnsPreferH3: dnsPreferH3, dnsUseHosts: dnsUseHosts, dnsUseSystemHosts: dnsUseSystemHosts, dnsRespectRules: dnsRespectRules, dnsIpv6Timeout: dnsIpv6Timeout, dnsCacheAlgorithm: dnsCacheAlgorithm, dnsCacheMaxSize: dnsCacheMaxSize, dnsEnhancedMode: dnsEnhancedMode, dnsFakeIpRange6: dnsFakeIpRange6, dnsFakeIpFilter: dnsFakeIpFilter, dnsFakeIpFilterMode: dnsFakeIpFilterMode, dnsFakeIpTtl: dnsFakeIpTtl, dnsDefaultNameserver: dnsDefaultNameserver, dnsNameserverPolicy: dnsNameserverPolicy, dnsExtraNameservers: dnsExtraNameservers, dnsFallback: dnsFallback, dnsFallbackLazyQuery: dnsFallbackLazyQuery, dnsProxyServerNameserver: dnsProxyServerNameserver, dnsProxyServerNameserverPolicy: dnsProxyServerNameserverPolicy, dnsDirectNameserver: dnsDirectNameserver, dnsDirectNameserverFollowPolicy: dnsDirectNameserverFollowPolicy, dnsFallbackFilterGeoip: dnsFallbackFilterGeoip, dnsFallbackFilterGeoipCode: dnsFallbackFilterGeoipCode, dnsFallbackFilterGeosite: dnsFallbackFilterGeosite, dnsFallbackFilterIpcidr: dnsFallbackFilterIpcidr, dnsFallbackFilterDomain: dnsFallbackFilterDomain, interfaceName: interfaceName, interfaceNameMode: interfaceNameMode, userAgents: userAgents, authEnabled: authEnabled, authUsername: authUsername, authPassword: authPassword, externalControllerSecret: externalControllerSecret, externalControllerEnabled: externalControllerEnabled, mitmSkipServerCertVerify: mitmSkipServerCertVerify, mitmAutoQuicBlock: mitmAutoQuicBlock, mitmTrustedFingerprint: mitmTrustedFingerprint, mitmCapture: mitmCapture, mitmCaptureEntries: mitmCaptureEntries, hideIp: hideIp, dnsIpv6: dnsIpv6, findProcessModeSetting: findProcessModeSetting, keepAliveIdle: keepAliveIdle, keepAliveInterval: keepAliveInterval, disableKeepAlive: disableKeepAlive, includeAllNetworks: includeAllNetworks, excludeLocalNetworks: excludeLocalNetworks, excludeAPNs: excludeAPNs, excludeCellularServices: excludeCellularServices, enforceRoutes: enforceRoutes, excludeDeviceCommunication: excludeDeviceCommunication, onlyStatisticsProxy: onlyStatisticsProxy, appendSystemDns: appendSystemDns, systemProxy: systemProxy, bypassDomain: bypassDomain, unifiedDelayMigrated: unifiedDelayMigrated, externalControllerCors: externalControllerCors)
+        let saved = Saved(mode: mode.rawValue, logLevel: logLevel.rawValue, mixedPort: mixedPort, socksPort: socksPort, allowLan: allowLan, ipv6: ipv6, tcpConcurrent: tcpConcurrent, unifiedDelay: unifiedDelay, sniffing: sniffing, globalUa: globalUa, delayTestTimeout: delayTestTimeout, tunEnabled: tunEnabled, tunStack: tunStack, tunMtu: tunMtu, dnsEnabled: dnsEnabled, dnsNameserver: dnsNameserver, dnsFakeIpEnabled: dnsFakeIpEnabled, dnsFakeIpRange: dnsFakeIpRange, autoUpdateProfiles: autoUpdateProfiles, developerMode: developerMode, mitmEnabled: mitmEnabled, mitmHostnames: mitmHostnames, mitmCaFingerprint: mitmCaFingerprint, autoRun: autoRun, autoCloseConnections: autoCloseConnections, checkCertificate: checkCertificate, autoCheckUpdate: autoCheckUpdate, updateChannel: updateChannel.rawValue, openLogs: openLogs, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, dnsListen: dnsListen, dnsPreferH3: dnsPreferH3, dnsUseHosts: dnsUseHosts, dnsUseSystemHosts: dnsUseSystemHosts, dnsRespectRules: dnsRespectRules, dnsIpv6Timeout: dnsIpv6Timeout, dnsCacheAlgorithm: dnsCacheAlgorithm, dnsCacheMaxSize: dnsCacheMaxSize, dnsEnhancedMode: dnsEnhancedMode, dnsFakeIpRange6: dnsFakeIpRange6, dnsFakeIpFilter: dnsFakeIpFilter, dnsFakeIpFilterMode: dnsFakeIpFilterMode, dnsFakeIpTtl: dnsFakeIpTtl, dnsDefaultNameserver: dnsDefaultNameserver, dnsNameserverPolicy: dnsNameserverPolicy, dnsExtraNameservers: dnsExtraNameservers, dnsFallback: dnsFallback, dnsFallbackLazyQuery: dnsFallbackLazyQuery, dnsProxyServerNameserver: dnsProxyServerNameserver, dnsProxyServerNameserverPolicy: dnsProxyServerNameserverPolicy, dnsDirectNameserver: dnsDirectNameserver, dnsDirectNameserverFollowPolicy: dnsDirectNameserverFollowPolicy, dnsFallbackFilterGeoip: dnsFallbackFilterGeoip, dnsFallbackFilterGeoipCode: dnsFallbackFilterGeoipCode, dnsFallbackFilterGeosite: dnsFallbackFilterGeosite, dnsFallbackFilterIpcidr: dnsFallbackFilterIpcidr, dnsFallbackFilterDomain: dnsFallbackFilterDomain, interfaceName: interfaceName, interfaceNameMode: interfaceNameMode, userAgents: userAgents, authEnabled: authEnabled, authUsername: authUsername, authPassword: authPassword, externalControllerSecret: externalControllerSecret, externalControllerEnabled: externalControllerEnabled, mitmSkipServerCertVerify: mitmSkipServerCertVerify, mitmAutoQuicBlock: mitmAutoQuicBlock, mitmTrustedFingerprint: mitmTrustedFingerprint, mitmCapture: mitmCapture, mitmCaptureEntries: mitmCaptureEntries, hideIp: hideIp, dnsIpv6: dnsIpv6, findProcessModeSetting: findProcessModeSetting, keepAliveIdle: keepAliveIdle, keepAliveInterval: keepAliveInterval, disableKeepAlive: disableKeepAlive, includeAllNetworks: includeAllNetworks, excludeLocalNetworks: excludeLocalNetworks, excludeAPNs: excludeAPNs, excludeCellularServices: excludeCellularServices, enforceRoutes: enforceRoutes, excludeDeviceCommunication: excludeDeviceCommunication, onlyStatisticsProxy: onlyStatisticsProxy, appendSystemDns: appendSystemDns, unifiedDelayMigrated: unifiedDelayMigrated, externalControllerCors: externalControllerCors)
         guard let data = try? JSONEncoder().encode(saved) else { return }
         UserDefaults.standard.set(data, forKey: storageKey)
         saveSharedFiles()
@@ -917,14 +902,11 @@ final class SettingsStore: ObservableObject {
     /// VPN start even without tapping "apply"). Silently skipped when
     /// the App Group container is unavailable.
     private func saveSharedFiles(onlyIfMissing: Bool = false) {
-        let dnsServers = tunDns.split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
         var tunnel: [String: Any] = [
             "enabled": tunEnabled,
             "stack": tunStack,
             "mtu": tunMtu,
-            "dns": dnsServers.isEmpty ? ["198.18.0.2"] : dnsServers,
+            "dns": ["198.18.0.2"],
             "ipv6": ipv6,
             "route-exclude-address": routeExcludeAddress,
             "bypass-private-route": bypassPrivateRoute,
@@ -940,15 +922,6 @@ final class SettingsStore: ObservableObject {
             "exclude-cellular-services": excludeCellularServices,
             "enforce-routes": enforceRoutes,
             "exclude-device-communication": excludeDeviceCommunication,
-            // C5/C16: FlClash's system-proxy switch + bypass-domain
-            // list (network.dart VpnSystemProxyItem /
-            // BypassDomainItem). The list is passed to the VPN setup
-            // only while the switch is on (FlClash core.dart:247);
-            // the extension reads both keys from here. Whether iOS
-            // honours the switch is unverified — the toggle's
-            // footnote says so.
-            "system-proxy": systemProxy,
-            "bypass-domain": systemProxy ? bypassDomain : [],
         ]
         writeSharedJSON(tunnel, name: ConfigStore.tunnelSettingsFileName, onlyIfMissing: onlyIfMissing)
         // mitm.json uses the core's RawConfig keys verbatim, so the
@@ -1278,7 +1251,6 @@ final class SettingsStore: ObservableObject {
         tunEnabled = saved.tunEnabled
         tunStack = saved.tunStack
         tunMtu = saved.tunMtu
-        tunDns = saved.tunDns
         dnsEnabled = saved.dnsEnabled
         dnsNameserver = saved.dnsNameserver
         dnsFakeIpEnabled = saved.dnsFakeIpEnabled
@@ -1352,8 +1324,6 @@ final class SettingsStore: ObservableObject {
         excludeDeviceCommunication = saved.excludeDeviceCommunication
         onlyStatisticsProxy = saved.onlyStatisticsProxy
         appendSystemDns = saved.appendSystemDns
-        systemProxy = saved.systemProxy
-        bypassDomain = saved.bypassDomain
         // One-time migration (v0.2.86 Batch 5): the unified_delay
         // default flipped false → true (FlClash parity). An install
         // that saved false only because the old default was false
