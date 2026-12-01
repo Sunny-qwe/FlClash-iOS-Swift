@@ -428,7 +428,7 @@ struct UpstreamBackButton: View {
 /// - `spring / easeInOut / easeOut / linear`: the Animation, or
 ///   nil (also instant) when Reduce Motion is on — both
 ///   `.animation(_:value:)` and `withAnimation(_:)` accept nil.
-/// Read from `UIAccessibility.isReduceMotion` at the call site
+/// Read from `UIAccessibility.isReduceMotionEnabled` at the call site
 /// (a ButtonStyle cannot read @Environment reliably, and the
 /// press primitives below are ButtonStyles). It is re-read on
 /// every render, so a mid-session toggle takes effect on the
@@ -442,7 +442,7 @@ struct UpstreamBackButton: View {
 /// Profiles trailing crossfade.
 enum MotionDuration {
     /// True while the system Reduce Motion setting is on.
-    static var isReduced: Bool { UIAccessibility.isReduceMotion }
+    static var isReduced: Bool { UIAccessibility.isReduceMotionEnabled }
 
     /// The duration, or 0 when Reduce Motion is on.
     static func seconds(_ duration: TimeInterval) -> TimeInterval {
