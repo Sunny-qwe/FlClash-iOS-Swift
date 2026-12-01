@@ -500,7 +500,7 @@ struct ConnectionsView: View {
                 case .http:
                     httpSegment
                 case .dns:
-                    DnsQueriesView(mode: .segment)
+                    DnsQueriesView(mode: .segment, onSheetDragChanged: onSheetDragChanged, onSheetDragEnded: onSheetDragEnded)
                 }
         }
     }

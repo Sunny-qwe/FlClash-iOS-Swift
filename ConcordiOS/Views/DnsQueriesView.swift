@@ -769,6 +769,32 @@ struct DnsQueriesView: View {
                         .onChange(of: followEnd) { _, on in
                             if on { scrollToNewest(proxy) }
                         }
+                        // v0.2.204: sheet list-drag bridge for the
+                        // DNS segment — the same SheetListDragPan
+                        // the connections list (connectionList) and
+                        // the DNS sheet list (sheetList) use, so a
+                        // drag that starts on the DNS list expands
+                        // the overlay sheet like live/recent do.
+                        // Mounted as a zero-size .background on
+                        // this first (always-present) row: the
+                        // row's content is hosted inside the
+                        // List's UITableView, so the bridge finds
+                        // it by walking up, and a background adds
+                        // no layout height — a separate zero-height
+                        // row in a List renders at the default row
+                        // height (v0.2.128) and would leave a
+                        // blank gap. Page mode passes no callbacks,
+                        // so the bridge no-ops there (SheetListDragPan
+                        // guards on nil callbacks).
+                        .background(
+                            SheetListDragPan(
+                                onChanged: { if let onSheetDragChanged { onSheetDragChanged($0) } },
+                                onEnded: { translation, velocity in
+                                    if let onSheetDragEnded { onSheetDragEnded(translation, velocity) }
+                                }
+                            )
+                            .frame(width: 0, height: 0)
+                        )
                     Text("打开后新记录出现时回到顶部；向下翻看旧记录时请先关闭。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
