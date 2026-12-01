@@ -1376,7 +1376,12 @@ struct YamlEditorView: UIViewRepresentable {
         var displayText = ""
         var lineMap: [Int] = []
         weak var textView: UITextView?
-        weak var gutterView: YamlGutterView?
+        // v0.2.219 fix (CI run 46682629038): YamlGutterView is a
+        // private type, so this property must be fileprivate, not
+        // internal — otherwise EmitSwiftModule fails with
+        // "property must be declared fileprivate because its type
+        // uses a private type".
+        fileprivate weak var gutterView: YamlGutterView?
         private var isApplying = false
         /// v0.2.208 (auto-format): a multi-line paste just landed.
         /// The flag is set in shouldChangeTextIn; the caret is
