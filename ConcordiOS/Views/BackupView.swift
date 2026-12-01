@@ -127,7 +127,9 @@ struct BackupView: View {
                                 .padding(.vertical, 10)
                                 .frame(minHeight: 44)
                                 .background(ConcordTheme.tonalFill, in: Capsule())
-                                .buttonStyle(UpstreamInkButtonStyle())
+                                // v0.2.216 P1-10: a TonalButton swells
+                                // on press (was Ink).
+                                .buttonStyle(UpstreamSwellButtonStyle())
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
@@ -190,7 +192,10 @@ struct BackupView: View {
                                 .padding(.vertical, 10)
                                 .frame(minHeight: 44)
                                 .background(ConcordTheme.tonalFill, in: Capsule())
-                                .buttonStyle(UpstreamInkButtonStyle())
+                                // v0.2.216 P1-10: a TonalButton swells
+                                // on press (was Ink) — the bound-state
+                                // twin of the 绑定 button above.
+                                .buttonStyle(UpstreamSwellButtonStyle())
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)

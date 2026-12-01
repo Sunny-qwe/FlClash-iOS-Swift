@@ -1247,6 +1247,11 @@ private struct DnsManualQueryView: View {
                             Spacer()
                         }
                     }
+                    // v0.2.216: upstream has no such control — the
+                    // manual-query sheet is ours. By kind this is a
+                    // plain text button, so tint (a TextButton's
+                    // pressLook), not a TonalButton.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || isQuerying)
                 }
                 if let errorMessage {

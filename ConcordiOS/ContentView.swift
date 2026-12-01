@@ -800,6 +800,26 @@ struct ContentView: View {
                     .animation(.spring(response: 0.3, dampingFraction: 0.5), value: selectedTab)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
+                    .background {
+                        // v0.2.216 P1-15: the docked bar gets the
+                        // same selected-indicator pill as the
+                        // floating bar, on the SAME
+                        // matchedGeometryEffect id ("tabPill", in
+                        // tabPillNamespace) — only one bar is ever
+                        // mounted (the if/else on navBarStyle above),
+                        // so the id never collides, and the pill
+                        // glides to the newly selected tab with the
+                        // floating bar's spring. The background sits
+                        // AFTER the scale, so the pill itself does
+                        // not grow with the 1.16 magnify (same as
+                        // the floating bar).
+                        if selectedTab == tab {
+                            RoundedRectangle(cornerRadius: 16)
+                                .fill(ConcordTheme.tabSelectedFill)
+                                .matchedGeometryEffect(id: "tabPill", in: tabPillNamespace)
+                                .animation(.spring(response: 0.4, dampingFraction: 0.5, blendDuration: 0), value: selectedTab)
+                        }
+                    }
                     .foregroundStyle(selectedTab == tab ? ConcordTheme.accent : ConcordTheme.tabUnselected)
                 }
                 .buttonStyle(UpstreamSwellButtonStyle())

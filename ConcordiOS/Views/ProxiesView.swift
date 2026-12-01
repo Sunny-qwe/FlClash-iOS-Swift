@@ -98,6 +98,40 @@ private struct MagnifierFrameKey: PreferenceKey {
     }
 }
 
+/// v0.2.216 P0-2 unfold curves (FlClash expansion): expand uses
+/// easeOutCubic, collapse easeInCubic, both 0.24 s. Shared by
+/// UnfoldTransition and the toggle call sites so the transaction
+/// and the per-row transitions use the same curve.
+private let unfoldExpandAnimation: Animation = .timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.24)
+private let unfoldCollapseAnimation: Animation = .timingCurve(0.55, 0.06, 0.68, 0.19, duration: 0.24)
+
+/// v0.2.216 P0-2: the unfold transition for expanded-group node
+/// rows. Rows slide in from the top and fade; the stagger runs by
+/// grid ROW (row 0 first, 15 ms per row, capped at 120 ms so a
+/// 40-node group still finishes in ~0.36 s). The curve follows
+/// `expanded` — easeOutCubic opening, easeInCubic closing — so
+/// the same modifier drives both the insertion and the removal
+/// transition (`.animation(_:value:)` fires on the value change
+/// in both directions).
+private struct UnfoldTransition: ViewModifier {
+    let expanded: Bool
+    /// Grid row (card index / column count), not the card index:
+    /// the two cards in one row move together.
+    let row: Int
+
+    func body(content: Content) -> some View {
+        content
+            .transition(.move(edge: .top).combined(with: .opacity))
+            .animation(unfoldAnimation, value: expanded)
+    }
+
+    private var unfoldAnimation: Animation {
+        let delay = min(Double(row) * 0.015, 0.12)
+        let base = expanded ? unfoldExpandAnimation : unfoldCollapseAnimation
+        return base.delay(delay)
+    }
+}
+
 // MARK: - Proxies nav bar appearance (v0.2.108, rebuilt v0.2.123)
 // The bar is a SOLID page background (opaque, no translucent
 // material, no hairline), matching upstream FlClash's Scaffold
@@ -548,7 +582,7 @@ struct ProxiesView: View {
     /// Explicit empty state for an expanded group with no nodes
     /// to show (v0.2.119 FIX 2): without it an expansion renders
     /// an empty grid and reads as "no response" apart from the
-    /// chevron / triangle swap — in card style the only other
+    /// chevron rotation — in card style the only other
     /// change is the magnifier appearing. A group CAN be empty
     /// while having members: in the local YAML fallback a
     /// `use:`-only group whose http provider has no cached file
@@ -1337,52 +1371,54 @@ struct ProxiesView: View {
     /// v0.2.215 press: the capsule swells as ONE unit when either
     /// button is pressed (upstream ElasticPress on the
     /// TonalButtonGroup) — both buttons report into pillPressed via
-    /// UpstreamSharedPressButtonStyle and the capsule scales 1.125,
-    /// instead of two independent tint fades. The magnifier's slot
-    /// collapses (width 44→0, easeOut) and its glyph fades fast
-    /// (glyphOpacity) as the search morphs in; the frame is the
-    /// morph origin (MagnifierFrameKey).
+    /// UpstreamSharedPressButtonStyle and the capsule is wrapped in
+    /// MergedPressEffect (v0.2.216 C0/C3: longest side 88, so the
+    /// swell is ~1.18 by the size formula, plus the 0.75 tint —
+    /// the old hardcoded 1.125 scale with no tint is gone).
+    /// The magnifier's slot collapses (width 44→0, easeOut) and
+    /// its glyph fades fast (glyphOpacity) as the search morphs
+    /// in; the frame is the morph origin (MagnifierFrameKey).
     private var topBarPill: some View {
-        HStack(spacing: 0) {
-            Button {
-                // v0.2.123 discriminator: if the group headers
-                // stay dead, this line proves whether ANY touch
-                // reaches the page at all (toolbar vs cards).
-                ProxyTapDiagnostics.record("top bar search tapped")
-                openSearch()
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 19, weight: .semibold))
-                    .imageScale(.medium)
-                    .opacity(glyphOpacity)
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $pillPressed))
-            .accessibilityLabel("common.search".l10n)
-            .frame(width: 44 * (1 - slotCollapse), height: 44)
-            .clipped()
-            .background(
-                GeometryReader { geo in
-                    Color.clear.preference(
-                        key: MagnifierFrameKey.self,
-                        value: geo.frame(in: .named("proxiesHeader"))
-                    )
+        MergedPressEffect(isPressed: pillPressed, longestSide: 88) {
+            HStack(spacing: 0) {
+                Button {
+                    // v0.2.123 discriminator: if the group headers
+                    // stay dead, this line proves whether ANY touch
+                    // reaches the page at all (toolbar vs cards).
+                    ProxyTapDiagnostics.record("top bar search tapped")
+                    openSearch()
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 19, weight: .semibold))
+                        .imageScale(.medium)
+                        .opacity(glyphOpacity)
+                        .frame(width: 44, height: 44)
                 }
-            )
-            // MuYu _buildPrimaryAction: the bolt is always present.
-            // Tab style tests the current group (FlClash
-            // delayTestCurrentGroup); list / card style tests ALL
-            // groups (MuYu _delayTestAllGroups — the store's
-            // testLatency() existed but had no UI caller).
-            if styleStore.style == .tab {
-                topBarBoltButton(for: selectedGroup)
-            } else {
-                topBarTestAllButton()
+                .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $pillPressed))
+                .accessibilityLabel("common.search".l10n)
+                .frame(width: 44 * (1 - slotCollapse), height: 44)
+                .clipped()
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: MagnifierFrameKey.self,
+                            value: geo.frame(in: .named("proxiesHeader"))
+                        )
+                    }
+                )
+                // MuYu _buildPrimaryAction: the bolt is always present.
+                // Tab style tests the current group (FlClash
+                // delayTestCurrentGroup); list / card style tests ALL
+                // groups (MuYu _delayTestAllGroups — the store's
+                // testLatency() existed but had no UI caller).
+                if styleStore.style == .tab {
+                    topBarBoltButton(for: selectedGroup)
+                } else {
+                    topBarTestAllButton()
+                }
             }
+            .background(ConcordTheme.cardBackground, in: Capsule())
         }
-        .background(ConcordTheme.cardBackground, in: Capsule())
-        .scaleEffect(pillPressed ? 1.125 : 1)
-        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: pillPressed)
     }
 
     /// The bolt glyph (or spinner while testing), 44x44. Shared by
@@ -1902,6 +1938,46 @@ struct ProxiesView: View {
         pillsContentWidth > viewportWidth
     }
 
+    /// v0.2.216 P0-6: the TabView's selection, as an index into
+    /// visibleGroups. The getter re-derives from the selected
+    /// group id (the list can reload under a swipe); the setter
+    /// writes the shared selectedGroupName, which re-centers the
+    /// pills strip via the onChange above.
+    private var tabSelection: Binding<Int> {
+        Binding(
+            get: {
+                guard let id = selectedVisibleGroup?.id else { return 0 }
+                return visibleGroups.firstIndex(where: { $0.id == id }) ?? 0
+            },
+            set: { index in
+                guard visibleGroups.indices.contains(index) else { return }
+                proxyStore.selectedGroupName = visibleGroups[index].name
+            }
+        )
+    }
+
+    /// One tab-style group page (v0.2.216 P0-6): the group's nodes
+    /// as a grid, shared by the paging TabView and the picker's
+    /// single-group grid (same content, same padding, same scroll
+    /// ids). No info line under the pills: MuYu's tab page
+    /// (IMG_1183, video f_044) shows the pills directly above the
+    /// grid — no "type · n 个节点 · 当前：…" line and no offline
+    /// note (MuYu has no offline mode). Both were ours-only rows;
+    /// removed v0.2.56.
+    private func tabGroupGrid(_ group: ProxyGroup, width: CGFloat, groupsByName: [String: ProxyGroup]) -> some View {
+        ScrollView {
+            LazyVGrid(columns: gridColumns(width: width), spacing: 8) {
+                ForEach(group.nodes) { node in
+                    nodeCard(node, in: group, groupsByName: groupsByName)
+                        .id(scrollID(nodeName: node.name, groupName: group.name))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, ConcordTheme.tabBarClearance)
+        }
+    }
+
     private func tabContent(width: CGFloat) -> some View {
         // One group lookup for this pass (see rawGroupsByName).
         let groupsByName = rawGroupsByName
@@ -1931,7 +2007,14 @@ struct ProxiesView: View {
                                         } else if selectedVisibleGroup?.id == group.id {
                                             scrollToSelected(in: group)
                                         } else {
-                                            proxyStore.selectedGroupName = group.name
+                                            // v0.2.216 P0-6: the page
+                                            // slide is the TabView's
+                                            // native paging, driven by
+                                            // this animated selection
+                                            // change (300 ms easeOutCubic).
+                                            withAnimation(.timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.3)) {
+                                                proxyStore.selectedGroupName = group.name
+                                            }
                                         }
                                     } label: {
                                         // MuYu group_tabs.dart _TabExtents:
@@ -1954,6 +2037,11 @@ struct ProxiesView: View {
                                     .background(selectedVisibleGroup?.id == group.id ? ConcordTheme.accent : ConcordTheme.softFill, in: Capsule())
                                     .foregroundStyle(selectedVisibleGroup?.id == group.id ? .white : .secondary)
                                     .buttonStyle(UpstreamTintButtonStyle())
+                                    // v0.2.216 P0-6: the selected fill
+                                    // / label colour cross-fades on
+                                    // the upstream 200 ms standard
+                                    // curve when the selection moves.
+                                    .animation(.timingCurve(0.4, 0.0, 0.2, 1.0, duration: 0.2), value: selectedVisibleGroup?.id == group.id)
                                 }
                             }
                             .padding(.horizontal)
@@ -1982,10 +2070,15 @@ struct ProxiesView: View {
                                 .font(.system(size: 19, weight: .semibold))
                                 .imageScale(.medium)
                                 .frame(width: 44, height: 44)
+                                // v0.2.216 P0-6: the white circle sits
+                                // inside the label (was on the Button)
+                                // so the swell below grows the whole
+                                // button, circle included — same
+                                // shape as the ⋯ button.
+                                .background(ConcordTheme.cardBackground, in: Circle())
                         }
-                        .buttonStyle(UpstreamTintButtonStyle())
+                        .buttonStyle(UpstreamSwellButtonStyle())
                         .accessibilityLabel("proxies.allGroups".l10n)
-                        .background(ConcordTheme.cardBackground, in: Circle())
                         .popover(isPresented: $showGroupPicker, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
                             groupPickerPopover
                         }
@@ -1994,7 +2087,9 @@ struct ProxiesView: View {
                 .onPreferenceChange(PillsWidthKey.self) { pillsContentWidth = $0 }
                 .onChange(of: selectedVisibleGroup?.id) { _, _ in
                     if let id = selectedVisibleGroup?.id {
-                        withAnimation { pillReader.scrollTo("pill:\(id)", anchor: .center) }
+                        // v0.2.216 P0-6: the centering scroll runs
+                        // on the upstream easeOutCubic curve, 300 ms.
+                        withAnimation(.timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.3)) { pillReader.scrollTo("pill:\(id)", anchor: .center) }
                     }
                 }
                 .onAppear {
@@ -2005,37 +2100,51 @@ struct ProxiesView: View {
             }
             .padding(.vertical, 6)
 
-            if let group = selectedVisibleGroup {
-                // No info line under the pills: MuYu's tab page
-                // (IMG_1183, video f_044) shows the pills directly
-                // above the grid — no "type · n 个节点 · 当前：…"
-                // line and no offline note (MuYu has no offline
-                // mode). Both were ours-only rows; removed v0.2.56.
+            if visibleGroups.isEmpty && proxyStore.displayGroups.isEmpty && proxyStore.isLoading {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if visibleGroups.isEmpty && searching {
+                SearchNoMatchView()
+            } else if visibleGroups.isEmpty {
+                noGroupsView
+            } else if picker, let group = selectedVisibleGroup {
+                // Picker (dashboard sheet): the single-group grid,
+                // as before — paging would write the shared
+                // selectedGroupName, and the sheet's contract is
+                // tap-to-pick (onPickGroup), not browse-to-select.
                 ScrollViewReader { reader in
-                    ScrollView {
-                        LazyVGrid(columns: gridColumns(width: width), spacing: 8) {
-                            ForEach(group.nodes) { node in
-                                nodeCard(node, in: group, groupsByName: groupsByName)
-                                    .id(scrollID(nodeName: node.name, groupName: group.name))
+                    tabGroupGrid(group, width: width, groupsByName: groupsByName)
+                        .onChange(of: scrollNonce) { _, _ in
+                            if let target = scrollTargetName {
+                                withAnimation { reader.scrollTo(target, anchor: .center) }
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 12)
-                        .padding(.bottom, ConcordTheme.tabBarClearance)
+                }
+            } else {
+                // v0.2.216 P0-6: the group pages are a paging
+                // TabView, so swiping slides between groups (the
+                // pre-215 behaviour) and a pill tap animates the
+                // same slide via tabSelection. The page dots are
+                // off. One ScrollViewReader wraps the TabView so
+                // the locate scroll still reaches the visible
+                // page's grid; each page is the shared grid.
+                // The outer tab container is an offset HStack with
+                // no horizontal drag gesture (ContentView), so the
+                // paging swipe has nothing to fight.
+                ScrollViewReader { reader in
+                    TabView(selection: tabSelection) {
+                        ForEach(visibleGroups.indices, id: \.self) { index in
+                            tabGroupGrid(visibleGroups[index], width: width, groupsByName: groupsByName)
+                                .tag(index)
+                        }
                     }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
                     .onChange(of: scrollNonce) { _, _ in
                         if let target = scrollTargetName {
                             withAnimation { reader.scrollTo(target, anchor: .center) }
                         }
                     }
                 }
-            } else if proxyStore.displayGroups.isEmpty && proxyStore.isLoading {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if searching {
-                SearchNoMatchView()
-            } else {
-                noGroupsView
             }
         }
     }
@@ -2049,7 +2158,12 @@ struct ProxiesView: View {
             VStack(spacing: 0) {
                 ForEach(visibleGroups) { group in
                     Button {
-                        proxyStore.selectedGroupName = group.name
+                        // v0.2.216 P0-6: the same animated selection
+                        // as a pill tap, so the page slides behind
+                        // the closing popover.
+                        withAnimation(.timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.3)) {
+                            proxyStore.selectedGroupName = group.name
+                        }
                         showGroupPicker = false
                     } label: {
                         HStack(spacing: 12) {
@@ -2086,11 +2200,11 @@ struct ProxiesView: View {
     /// Each card's row is the brand icon (~40pt), the name bold
     /// with the selected node in gray below, and on the right the
     /// capitalized type ("Selector") + a light-gray solid circle
-    /// holding a black chevron (▼ collapsed, ▲ expanded).
+    /// holding a black chevron (down collapsed, rotated 180° expanded).
     /// Tapping the row expands the group inline: its nodes appear
     /// inside the same card. The expanded header shows the locate
     /// / bolt / per-group-search pill (MuYu list.dart) and the
-    /// collapse triangle. Headers pin while scrolling (v0.2.146
+    /// collapse chevron. Headers pin while scrolling (v0.2.146
     /// P-D4 — one Section per group, pinnedViews .sectionHeaders),
     /// so the header stays visible while its nodes scroll under
     /// it; the node grid is the section's content. Members of an
@@ -2240,9 +2354,16 @@ struct ProxiesView: View {
                                                 emptyNodesRow(for: group)
                                             } else {
                                                 LazyVGrid(columns: gridColumns(width: width), spacing: 8) {
-                                                    ForEach(displayNodes(for: group)) { node in
+                                                    // v0.2.216 P0-2: same
+                                                    // per-row unfold as the
+                                                    // list style (row =
+                                                    // card index / columns).
+                                                    ForEach(Array(displayNodes(for: group).enumerated()), id: \.element.id) { index, node in
                                                         nodeCard(node, in: group, groupsByName: groupsByName)
                                                             .id(scrollID(nodeName: node.name, groupName: group.name))
+                                                            .modifier(UnfoldTransition(
+                                                                expanded: proxyStore.expandedGroups.contains(group.name),
+                                                                row: index / max(1, ProxyStyleStore.columns(for: styleStore.layout, width: width))))
                                                     }
                                                 }
                                             }
@@ -2297,6 +2418,9 @@ struct ProxiesView: View {
                     .foregroundStyle(selected ? .white : .secondary)
                 }
                 .buttonStyle(UpstreamInkButtonStyle())
+                // v0.2.216 P0-6: same 200 ms fill/label cross-fade
+                // as the tab pills above.
+                .animation(.timingCurve(0.4, 0.0, 0.2, 1.0, duration: 0.2), value: selected)
             }
         }
         .padding(.horizontal, 16)
@@ -2416,7 +2540,14 @@ struct ProxiesView: View {
                 // store reference can never go stale, so the action
                 // must not close over the view's @State.
                 let wasExpanded = proxyStore.expandedGroups.contains(group.name)
-                proxyStore.toggleExpanded(group.name)
+                // v0.2.216 P0-2: the toggle runs in an animated
+                // transaction on the unfold curve, so the header
+                // shape and the per-row UnfoldTransition animate
+                // together (expand easeOutCubic, collapse
+                // easeInCubic, both 0.24 s).
+                withAnimation(wasExpanded ? unfoldCollapseAnimation : unfoldExpandAnimation) {
+                    proxyStore.toggleExpanded(group.name)
+                }
                 if !wasExpanded {
                     Task {
                         try? await Task.sleep(nanoseconds: 250_000_000)
@@ -2491,8 +2622,8 @@ struct ProxiesView: View {
     /// two-line height stable when the subtitle is empty —
     /// upstream's header is a fixed 61pt), and on the right the
     /// capitalized type ("Selector", never the raw lowercase type)
-    /// + a light-gray solid circle holding a black chevron (▼
-    /// collapsed, ▲ expanded). Tapping the row toggles
+    /// + a light-gray solid circle holding a black chevron (down
+    /// collapsed, rotated 180° expanded). Tapping the row toggles
     /// expand/collapse; expanding scrolls the group into view once
     /// its rows are laid out (FlClash _handleChange, list.dart:
     /// 45-60). Built as a plain ListGroupHeader (v0.2.120: NOT
@@ -2541,7 +2672,14 @@ struct ProxiesView: View {
                 // store reference can never go stale, so the action
                 // must not close over the view's @State.
                 let wasExpanded = proxyStore.expandedGroups.contains(group.name)
-                proxyStore.toggleExpanded(group.name)
+                // v0.2.216 P0-2: the toggle runs in an animated
+                // transaction on the unfold curve, so the header
+                // shape and the per-row UnfoldTransition animate
+                // together (expand easeOutCubic, collapse
+                // easeInCubic, both 0.24 s).
+                withAnimation(wasExpanded ? unfoldCollapseAnimation : unfoldExpandAnimation) {
+                    proxyStore.toggleExpanded(group.name)
+                }
                 if !wasExpanded {
                     Task {
                         try? await Task.sleep(nanoseconds: 250_000_000)
@@ -2562,12 +2700,17 @@ struct ProxiesView: View {
     /// only this group's nodes.
     private func listGroupNodes(_ group: ProxyGroup, width: CGFloat, groupsByName: [String: ProxyGroup]) -> some View {
         let nodes = displayNodes(for: group)
+        // v0.2.216 P0-2: the group's live expanded state drives
+        // the per-row unfold transition below; the column count
+        // turns card indices into grid rows for the stagger.
+        let expanded = proxyStore.expandedGroups.contains(group.name)
+        let columns = max(1, ProxyStyleStore.columns(for: styleStore.layout, width: width))
         return Group {
             if nodes.isEmpty {
                 emptyNodesRow(for: group)
             } else {
                 LazyVGrid(columns: gridColumns(width: width), spacing: 8) {
-                    ForEach(nodes) { node in
+                    ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                         // v0.2.88: List-expanded nodes use the page
                         // fill (grey in light mode) so they read as
                         // rounded cards on the white group interior —
@@ -2575,6 +2718,7 @@ struct ProxiesView: View {
                         // Tab / Card / search keep the white default.
                         nodeCard(node, in: group, groupsByName: groupsByName, fill: ConcordTheme.pageBackground)
                             .id(scrollID(nodeName: node.name, groupName: group.name))
+                            .modifier(UnfoldTransition(expanded: expanded, row: index / columns))
                     }
                 }
             }
@@ -2601,26 +2745,15 @@ struct ProxiesView: View {
         return "\(Self.nodeTypeDisplayName(node.type))(\(selected))"
     }
 
+    /// v0.2.216 P0-1: the card is a real Button with the Ink press
+    /// (upstream PressSurface) — the old .onTapGesture gave zero
+    /// feedback. The inner delay-test Button is untouched and
+    /// SwiftUI gives the innermost Button the tap, so tapping the
+    /// delay chip still tests the node instead of selecting it.
+    /// The tap action, diagnostics line, picker contract and
+    /// context menu are exactly the old gesture's.
     private func nodeCard(_ node: ProxyNode, in group: ProxyGroup, groupsByName: [String: ProxyGroup], fill: Color = ConcordTheme.cardBackground) -> some View {
-        ProxyNodeCard(
-            name: node.name,
-            type: Self.nodeTypeDisplayName(node.type),
-            description: nodeDescription(node, groupsByName: groupsByName),
-            latencyMs: node.latencyMs,
-            testing: proxyStore.testingNodes.contains(node.name),
-            // P-D3: queued for a group run but not yet started —
-            // the clock glyph (rs.1 DelayTestPhase.queued).
-            queued: proxyStore.queuedNodes.contains(node.name),
-            pinned: group.fixed == node.name,
-            selected: group.selectedNodeName == node.name,
-            cardType: styleStore.cardType,
-            cardHeight: cardHeight,
-            memberIcon: memberIcon(for: node, groupsByName: groupsByName),
-            fill: fill,
-            onTest: { Task { await proxyStore.testLatency(node: node, testURL: nodeTestURL(group)) } }
-        )
-        .equatable()
-        .onTapGesture {
+        Button {
             // v0.2.123 discriminator: node taps use a gesture,
             // headers a Button — if this line appears while the
             // header lines stay empty, the blocker is specific
@@ -2632,7 +2765,33 @@ struct ProxiesView: View {
                 // closes the sheet at its group.
                 if picker { onPickGroup?(group.name) }
             }
+        } label: {
+            ProxyNodeCard(
+                name: node.name,
+                type: Self.nodeTypeDisplayName(node.type),
+                description: nodeDescription(node, groupsByName: groupsByName),
+                latencyMs: node.latencyMs,
+                testing: proxyStore.testingNodes.contains(node.name),
+                // P-D3: queued for a group run but not yet started —
+                // the clock glyph (rs.1 DelayTestPhase.queued).
+                queued: proxyStore.queuedNodes.contains(node.name),
+                pinned: group.fixed == node.name,
+                selected: group.selectedNodeName == node.name,
+                cardType: styleStore.cardType,
+                cardHeight: cardHeight,
+                memberIcon: memberIcon(for: node, groupsByName: groupsByName),
+                fill: fill,
+                onTest: { Task { await proxyStore.testLatency(node: node, testURL: nodeTestURL(group)) } }
+            )
+            .equatable()
         }
+        // The ink follows the card shape: panelRadius is the
+        // radius ProxyNodeCard paints its background with. (The
+        // card struct itself is NOT wrapped a second time — it
+        // has no tap closure, and a nested Button would swallow
+        // the selection; this one Button at the only construction
+        // site covers it.)
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: ConcordTheme.panelRadius))
         .contextMenu { nodeMenu(node, in: group) }
     }
 
@@ -3298,6 +3457,12 @@ private struct ListGroupHeader: View {
     let onScrollToSelected: () -> Void
     let onTestAll: () -> Void
 
+    /// Shared press state for the expanded-header actions pill
+    /// (v0.2.216 P1-7): its member buttons report here and the
+    /// whole pill swells as one unit, the 215 top-bar capsule
+    /// pattern (UpstreamSharedPressButtonStyle + MergedPressEffect).
+    @State private var actionsPressed = false
+
     init(
         name: String,
         icon: String,
@@ -3340,7 +3505,7 @@ private struct ListGroupHeader: View {
         // wrapping a TextField swallows its focus — the same
         // reason IconGroupCard's expanded card is unwrapped.
         // Only the left icon+name part is a Button (collapse);
-        // the actions pill and the triangle keep working
+        // the actions pill and the chevron keep working
         // untouched. Collapsed, the whole header is one Button,
         // as before.
         Group {
@@ -3387,7 +3552,7 @@ private struct ListGroupHeader: View {
     /// the whole header in BOTH states): records the proof line,
     /// then toggles the store — the same two-line proof as
     /// IconGroupCard, so one tap in either style must produce both
-    /// lines in the log export. (The expanded triangle Button keeps
+    /// lines in the log export. (The expanded chevron Button keeps
     /// calling onToggleExpand directly; its proof is
     /// toggleExpanded's own line.)
     private func tapAction() {
@@ -3437,43 +3602,56 @@ private struct ListGroupHeader: View {
 
     /// MuYu expanded header (list.dart, v0.2.88): a light pill
     /// with target / bolt / per-group search, plus a separate
-    /// grey circle with a black up-triangle to collapse (IMG_1243
-    /// — the triangle sits in its own circle, like the collapsed
+    /// grey circle with a black up-chevron to collapse (IMG_1243
+    /// — the chevron sits in its own circle, like the collapsed
     /// chevron, not inside the pill). The pill fill is
     /// pageBackground — the same grey as the node cards, one
     /// level above the white group card. Icons use .primary so
     /// they stay visible in dark mode, where the pill fill is
-    /// dark; the triangle circle keeps the existing black-on-
+    /// dark; the chevron circle keeps the existing black-on-
     /// systemGray4, which reads in both modes. The magnifier that
     /// used to open the PAGE search is gone (v0.2.146 P-F1): the
     /// GroupSearchControl sits here instead, filtering only this
     /// group's nodes.
+    /// v0.2.216 P1-7: the pill is one SharedPress group (its
+    /// member buttons report into actionsPressed and the whole
+    /// pill scales via MergedPressEffect, longest side ~120pt
+    /// closed — scope + bolt + magnifier + padding; the
+    /// search-open field makes it wider, so the true scale would
+    /// be slightly smaller, and the fixed value keeps the press
+    /// feel consistent). The collapse chevron is chevron.down
+    /// rotated 180° (200 ms), the same glyph as the collapsed
+    /// chevron — it points up while expanded.
     private var expandedHeaderActions: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 14) {
-                Button(action: onScrollToSelected) {
-                    Image(systemName: "scope")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
+            MergedPressEffect(isPressed: actionsPressed, longestSide: 120) {
+                HStack(spacing: 14) {
+                    Button(action: onScrollToSelected) {
+                        Image(systemName: "scope")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.primary)
+                    }
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $actionsPressed))
+                    .accessibilityLabel("proxies.scrollToSelected".l10n)
+                    Button(action: onTestAll) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.primary)
+                    }
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $actionsPressed))
+                    .accessibilityLabel("proxies.testGroup".l10n)
+                    groupSearchControl
                 }
-                .buttonStyle(UpstreamTintButtonStyle())
-                .accessibilityLabel("proxies.scrollToSelected".l10n)
-                Button(action: onTestAll) {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
-                }
-                .buttonStyle(UpstreamTintButtonStyle())
-                .accessibilityLabel("proxies.testGroup".l10n)
-                groupSearchControl
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(ConcordTheme.pageBackground, in: RoundedRectangle(cornerRadius: 18))
             }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(ConcordTheme.pageBackground, in: RoundedRectangle(cornerRadius: 18))
             Button(action: onToggleExpand) {
-                Image(systemName: "triangle.fill")
-                    .font(.system(size: 12, weight: .bold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(.black)
+                    .rotationEffect(.degrees(180))
+                    .animation(.easeInOut(duration: 0.2), value: expanded)
                     .frame(width: 36, height: 36)
                     .background(Color(.systemGray4), in: Circle())
             }
@@ -3490,6 +3668,9 @@ private struct ListGroupHeader: View {
     /// Binding is built here from the plain keyword value + the
     /// parent's change callback; focus is the parent's FocusState
     /// binding. Same control as IconGroupCard's.
+    /// v0.2.216 P1-7: this control sits inside the expanded
+    /// header's actions pill, so its two buttons report into the
+    /// pill's shared press state instead of tinting alone.
     private var groupSearchControl: some View {
         Group {
             if searchOpen {
@@ -3508,7 +3689,7 @@ private struct ListGroupHeader: View {
                             .font(.system(size: 14))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(UpstreamTintButtonStyle())
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $actionsPressed))
                     .accessibilityLabel("proxies.search.clear".l10n)
                 }
                 .padding(.horizontal, 8)
@@ -3522,7 +3703,7 @@ private struct ListGroupHeader: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(UpstreamTintButtonStyle())
+                .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $actionsPressed))
                 .accessibilityLabel("proxies.search.thisGroup".l10n)
             }
         }

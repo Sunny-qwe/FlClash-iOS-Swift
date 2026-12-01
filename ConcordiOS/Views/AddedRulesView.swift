@@ -185,7 +185,8 @@ struct AddedRulesView: View {
                         .font(.system(size: 16))
                         .foregroundStyle(Color(.label))
                 }
-                .buttonStyle(UpstreamTintButtonStyle())
+                // v0.2.216 P1-14: a ± circle button swells.
+                .buttonStyle(UpstreamSwellButtonStyle())
                 .accessibilityLabel("添加规则")
             }
         }

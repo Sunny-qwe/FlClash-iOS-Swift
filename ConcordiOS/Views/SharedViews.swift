@@ -108,7 +108,8 @@ struct StringListEditor: View {
                 Image(systemName: "minus.circle")
                     .foregroundStyle(.red)
             }
-            .buttonStyle(UpstreamTintButtonStyle())
+            // v0.2.216 P1-14: the delete circle swells on press.
+            .buttonStyle(UpstreamSwellButtonStyle())
         }
     }
 
@@ -129,6 +130,8 @@ struct StringListEditor: View {
                 onChange?()
                 newItem = ""
             }
+            // v0.2.216 P1-14: the row-inline 添加 button swells.
+            .buttonStyle(UpstreamSwellButtonStyle())
             .disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
@@ -201,7 +204,8 @@ struct KeyValueListEditor: View {
                 Image(systemName: "minus.circle")
                     .foregroundStyle(.red)
             }
-            .buttonStyle(UpstreamTintButtonStyle())
+            // v0.2.216 P1-14: the delete circle swells on press.
+            .buttonStyle(UpstreamSwellButtonStyle())
         }
     }
 
@@ -229,6 +233,8 @@ struct KeyValueListEditor: View {
                 newKey = ""
                 newValue = ""
             }
+            // v0.2.216 P1-14: the row-inline 添加 button swells.
+            .buttonStyle(UpstreamSwellButtonStyle())
             .disabled(newKey.trimmingCharacters(in: .whitespaces).isEmpty
                       || newValue.trimmingCharacters(in: .whitespaces).isEmpty)
         }

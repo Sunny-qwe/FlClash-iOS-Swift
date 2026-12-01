@@ -388,6 +388,7 @@ struct IPQualityView: View {
                 // switch row).
                 Section("其他") {
                     Toggle("隐藏 IP", isOn: $settingsStore.hideIp)
+                    .toggleStyle(UpstreamToggleStyle())
                         .onChange(of: settingsStore.hideIp) { _, _ in settingsStore.save() }
                 }
             }

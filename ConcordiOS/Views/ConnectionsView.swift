@@ -492,16 +492,10 @@ struct ConnectionsView: View {
                     .padding(.horizontal)
                     .padding(.vertical, 6)
                 }
-                // The segment bar (upstream ConnectedButtonBar):
-                // 连接 / HTTP (only while capturing) / DNS.
-                Picker("请求", selection: $segment) {
-                    ForEach(visibleSegments, id: \.self) { segment in
-                        Text(segment.rawValue).tag(segment)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 4)
+                // The segment bar (upstream ConnectedButtonBar,
+                // requests.dart:746): 连接 / HTTP (only while
+                // capturing) / DNS.
+                segmentBar
                 switch segment {
                 case .connections:
                     statusFilterBar
@@ -513,6 +507,61 @@ struct ConnectionsView: View {
                     DnsQueriesView(mode: .segment, onSheetDragChanged: onSheetDragChanged, onSheetDragEnded: onSheetDragEnded)
                 }
         }
+    }
+
+    /// The segment bar (upstream ConnectedButtonBar,
+    /// requests.dart:746, whose own definition is not in the
+    /// inspected rs.1 checkout — it is only used there; the
+    /// pattern is MuYu's DashboardConnectedButton,
+    /// card.dart:357-431): M3 connected buttons, 3pt apart, each
+    /// a full pill (outer = half the 40pt height) with tight
+    /// inner corners (8) at rest; selecting one lerps its radii
+    /// to the full pill and its fill from the tone to the accent
+    /// over 240 ms easeOutCubic, and each button swells under a
+    /// press. Same binding as the old segmented Picker, so the
+    /// segment switching (segmentChanged, the HTTP-vanish guard)
+    /// is unchanged.
+    private var segmentBar: some View {
+        GeometryReader { proxy in
+            let count = CGFloat(max(visibleSegments.count, 1))
+            let buttonWidth = (proxy.size.width - 3 * (count - 1)) / count
+            HStack(spacing: 3) {
+                ForEach(Array(visibleSegments.enumerated()), id: \.element) { index, item in
+                    let selected = segment == item
+                    Button { segment = item } label: {
+                        Text(item.rawValue)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(selected ? .white : ConcordTheme.onSurfaceVariant)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 40)
+                            .background(
+                                selected ? ConcordTheme.accent : ConcordTheme.tonalFill,
+                                in: segmentShape(selected: selected, index: index, count: visibleSegments.count)
+                            )
+                    }
+                    .buttonStyle(UpstreamSwellButtonStyle(longestSide: max(buttonWidth, 40)))
+                    .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.24), value: selected)
+                }
+            }
+        }
+        .frame(height: 40)
+        .padding(.horizontal)
+        .padding(.vertical, 4)
+    }
+
+    /// Corner radii for one segment of the connected bar (MuYu
+    /// DashboardConnectedButton, card.dart:384-400): at rest the
+    /// group's outer ends are round and the inner corners tight;
+    /// a selected segment is a full pill on both ends.
+    private func segmentShape(selected: Bool, index: Int, count: Int) -> UnevenRoundedRectangle {
+        let outer: CGFloat = 20
+        let inner: CGFloat = 8
+        let leading = selected || index == 0 ? outer : inner
+        let trailing = selected || index == count - 1 ? outer : inner
+        return UnevenRoundedRectangle(
+            topLeadingRadius: leading, bottomLeadingRadius: leading,
+            bottomTrailingRadius: trailing, topTrailingRadius: trailing
+        )
     }
 
     /// The connections segment: loading / empty states, else the

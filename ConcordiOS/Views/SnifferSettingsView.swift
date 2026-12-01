@@ -281,7 +281,8 @@ private struct SniffProtocolDetailView: View {
                                     Image(systemName: "minus.circle")
                                         .foregroundStyle(.red)
                                 }
-                                .buttonStyle(UpstreamTintButtonStyle())
+                                // v0.2.216 P1-14: a ± circle button swells.
+                                .buttonStyle(UpstreamSwellButtonStyle())
                             }
                         }
                         HStack {

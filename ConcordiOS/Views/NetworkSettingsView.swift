@@ -579,7 +579,8 @@ struct BypassDomainEditorView: View {
                         Image(systemName: "minus.circle")
                             .foregroundStyle(.red)
                     }
-                    .buttonStyle(UpstreamTintButtonStyle())
+                    // v0.2.216 P1-14: a ± circle button swells.
+                    .buttonStyle(UpstreamSwellButtonStyle())
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)

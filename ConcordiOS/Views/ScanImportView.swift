@@ -74,16 +74,22 @@ struct ScanImportView: View {
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                     }
-                    .buttonStyle(UpstreamTintButtonStyle())
+                    // v0.2.216 C3: top-bar button = swell + tint.
+                    .buttonStyle(UpstreamSwellTintButtonStyle())
                     .accessibilityLabel("关闭")
                     Spacer()
                     PhotosPicker(selection: $albumItem, matching: .images) {
-                        Image(systemName: "photo.on.rectangle")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
+                        // v0.2.216 C4: a PhotosPicker label gets no
+                        // ButtonStyle (the Tint below was a no-op),
+                        // so the merged effect is applied via the
+                        // press-tracking wrapper, like a Menu label.
+                        UpstreamPressEffect {
+                            Image(systemName: "photo.on.rectangle")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                        }
                     }
-                    .buttonStyle(UpstreamTintButtonStyle())
                     .accessibilityLabel("从相册选择")
                 }
                 .padding(.horizontal, 8)
@@ -149,6 +155,8 @@ struct ScanImportView: View {
                         .frame(width: 64, height: 64)
                         .background(Color.white.opacity(0.2), in: Circle())
                 }
+                // v0.2.216: 64pt circle, swell by the size formula.
+                .buttonStyle(UpstreamSwellButtonStyle(longestSide: 64))
                 .accessibilityLabel("手电筒")
                 .disabled(!(AVCaptureDevice.default(for: .video)?.hasTorch ?? false))
             }
@@ -243,6 +251,8 @@ struct ScanImportView: View {
             .tint(ConcordTheme.accent)
             Button("直接粘贴链接导入") { dismiss() }
                 .foregroundStyle(.white)
+                // v0.2.216: plain text button = TextButton kind.
+                .buttonStyle(UpstreamTintButtonStyle())
         }
     }
 

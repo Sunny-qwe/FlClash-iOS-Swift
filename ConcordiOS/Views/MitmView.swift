@@ -326,6 +326,9 @@ struct MitmCaptureListView: View {
                             Button("加载更多") {
                                 Task { await mitmStore.runQuery(loadMore: true) }
                             }
+                            // v0.2.216: list text button = TextButton
+                            // kind (upstream has no such control).
+                            .buttonStyle(UpstreamTintButtonStyle())
                             .disabled(mitmStore.isQuerying)
                         }
                     }

@@ -61,23 +61,31 @@ struct OverrideView: View {
                     .font(.footnote)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 UpstreamCardSection(header: "作用范围") {
-                    HStack(spacing: 16) {
-                        Text("作用范围")
-                            .font(.body)
-                            .foregroundStyle(Color(.label))
-                        Spacer()
-                        Picker("", selection: $scope) {
-                            Text("全局（全部订阅）").tag(nil as String?)
-                            ForEach(profileStore.profiles) { profile in
-                                Text(profile.name).tag(profile.id.uuidString as String?)
+                    // v0.2.216 P1-13: the whole row is a Button with
+                    // Ink (the state layer); the menu is still
+                    // opened by the Picker inside — the Button's
+                    // action is intentionally empty, there is no
+                    // programmatic way to open a Menu Picker.
+                    Button {} label: {
+                        HStack(spacing: 16) {
+                            Text("作用范围")
+                                .font(.body)
+                                .foregroundStyle(Color(.label))
+                            Spacer()
+                            Picker("", selection: $scope) {
+                                Text("全局（全部订阅）").tag(nil as String?)
+                                ForEach(profileStore.profiles) { profile in
+                                    Text(profile.name).tag(profile.id.uuidString as String?)
+                                }
                             }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
                         }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 56)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 56)
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
                 // One page per section (FlClash DnsView / NtpView /
                 // SnifferView / TunView + general overrides, each its
@@ -663,6 +671,10 @@ struct OverrideSectionEditor: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
                     .background(ConcordTheme.tonalFill, in: Capsule())
+                    // v0.2.216 P1-14: a tonal capsule button swells
+                    // on press. Longest side is the capsule's
+                    // ~90pt width.
+                    .buttonStyle(UpstreamSwellButtonStyle(longestSide: 90))
                     .disabled(remainingSpecs.isEmpty)
                 }
                 .frame(maxWidth: .infinity)
@@ -678,6 +690,10 @@ struct OverrideSectionEditor: View {
                 } label: {
                     Label("添加覆盖项", systemImage: "plus.circle")
                 }
+                // v0.2.216 P1-14: the row-inline 添加 button
+                // swells. Longest side is the label's ~120pt width
+                // (icon + 添加覆盖项）.
+                .buttonStyle(UpstreamSwellButtonStyle(longestSide: 120))
                 .disabled(remainingSpecs.isEmpty)
             }
         }
@@ -783,6 +799,10 @@ struct OverrideSectionEditorCard: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
                     .background(ConcordTheme.tonalFill, in: Capsule())
+                    // v0.2.216 P1-14: a tonal capsule button swells
+                    // on press. Longest side is the capsule's
+                    // ~90pt width.
+                    .buttonStyle(UpstreamSwellButtonStyle(longestSide: 90))
                     .disabled(remainingSpecs.isEmpty)
                 }
                 .frame(maxWidth: .infinity)
@@ -926,23 +946,31 @@ struct InlineProfileOverrideCard: View {
 
     var body: some View {
         UpstreamCardSection(header: "按订阅覆盖") {
-            HStack(spacing: 16) {
-                Text("订阅")
-                    .font(.body)
-                    .foregroundStyle(Color(.label))
-                Spacer()
-                Picker("", selection: $scope) {
-                    Text("选择订阅…").tag(nil as String?)
-                    ForEach(profileStore.profiles) { profile in
-                        Text(profile.name).tag(profile.id.uuidString as String?)
+            // v0.2.216 P1-13: the whole row is a Button with Ink
+            // (the state layer); the menu is still opened by the
+            // Picker inside — the Button's action is intentionally
+            // empty, there is no programmatic way to open a Menu
+            // Picker.
+            Button {} label: {
+                HStack(spacing: 16) {
+                    Text("订阅")
+                        .font(.body)
+                        .foregroundStyle(Color(.label))
+                    Spacer()
+                    Picker("", selection: $scope) {
+                        Text("选择订阅…").tag(nil as String?)
+                        ForEach(profileStore.profiles) { profile in
+                            Text(profile.name).tag(profile.id.uuidString as String?)
+                        }
                     }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(minHeight: 56)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(minHeight: 56)
+            .buttonStyle(UpstreamInkButtonStyle())
             if scope == nil {
                 UpstreamDivider(leading: 16)
                 Text("选一个订阅，在这里单独覆盖\(section.label)；没有覆盖的订阅用上面的全局设置。")
@@ -1025,6 +1053,26 @@ private struct OverrideKeyRow: View {
     }
 
     var body: some View {
+        // v0.2.216 P1-13: an options row (Menu Picker value) is
+        // whole-row tappable — the row is a Button with Ink and
+        // the menu is still opened by the Picker inside (the
+        // Button's action is intentionally empty). Only the
+        // .options kind is wrapped: the shared row also hosts
+        // TextFields and Toggles for the other kinds, which must
+        // not sit under a Button.
+        if spec.kind == .options {
+            Button {} label: {
+                rowContent
+            }
+            .buttonStyle(UpstreamInkButtonStyle())
+        } else {
+            rowContent
+        }
+    }
+
+    /// The row itself (shared by the wrapped .options case and
+    /// every other kind).
+    private var rowContent: some View {
         // B-132: upstream ConfigToggleItem/ConfigTextItem
         // (override.dart:200-280) — title left, control right, one
         // row. The sniff editor is a stacked control (segmented
@@ -1038,7 +1086,8 @@ private struct OverrideKeyRow: View {
                     Image(systemName: "minus.circle")
                         .foregroundStyle(.red)
                 }
-                .buttonStyle(UpstreamTintButtonStyle())
+                // v0.2.216 P1-14: the delete circle swells on press.
+                .buttonStyle(UpstreamSwellButtonStyle())
                 Text(spec.label)
                 if spec.kind != .sniff {
                     Spacer()
@@ -1324,7 +1373,9 @@ private struct OverrideNumberListPage: View {
                                 Image(systemName: "minus.circle")
                                     .foregroundStyle(.red)
                             }
-                            .buttonStyle(UpstreamTintButtonStyle())
+                            // v0.2.216 P1-14: the delete circle swells
+                            // on press.
+                            .buttonStyle(UpstreamSwellButtonStyle())
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
@@ -1347,6 +1398,9 @@ private struct OverrideNumberListPage: View {
                             draft.append(number)
                             newItem = ""
                         }
+                        // v0.2.216 P1-14: the row-inline 添加 button
+                        // swells.
+                        .buttonStyle(UpstreamSwellButtonStyle())
                         .disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                     .padding(.horizontal, 16)

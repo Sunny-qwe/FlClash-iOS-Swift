@@ -122,17 +122,10 @@ struct ThemePickerView: View {
                                     themeStore.save()
                                 } label: {
                                     VStack(spacing: 6) {
-                                        ZStack {
-                                            Circle()
-                                                .fill(accent.color)
-                                                .frame(width: 44, height: 44)
-                                            if themeStore.customAccentHex == nil && themeStore.accent == accent {
-                                                Image(systemName: "checkmark")
-                                                    .font(.callout.weight(.semibold))
-                                                    .fontWeight(.bold)
-                                                    .foregroundStyle(.white)
-                                            }
-                                        }
+                                        swatchCircle(
+                                            color: accent.color,
+                                            isSelected: themeStore.customAccentHex == nil && themeStore.accent == accent
+                                        )
                                         Text(accent.label)
                                             .font(.caption2)
                                             .foregroundStyle(themeStore.customAccentHex == nil && themeStore.accent == accent ? Color(.label) : .secondary)
@@ -146,17 +139,10 @@ struct ThemePickerView: View {
                                     themeStore.save()
                                 } label: {
                                     VStack(spacing: 6) {
-                                        ZStack {
-                                            Circle()
-                                                .fill(Color(hex: preset.hex) ?? .gray)
-                                                .frame(width: 44, height: 44)
-                                            if themeStore.customAccentHex == preset.hex {
-                                                Image(systemName: "checkmark")
-                                                    .font(.callout.weight(.semibold))
-                                                    .fontWeight(.bold)
-                                                    .foregroundStyle(.white)
-                                            }
-                                        }
+                                        swatchCircle(
+                                            color: Color(hex: preset.hex) ?? .gray,
+                                            isSelected: themeStore.customAccentHex == preset.hex
+                                        )
                                         Text(preset.label)
                                             .font(.caption2)
                                             .foregroundStyle(themeStore.customAccentHex == preset.hex ? Color(.label) : .secondary)
@@ -170,17 +156,10 @@ struct ThemePickerView: View {
                                     themeStore.save()
                                 } label: {
                                     VStack(spacing: 6) {
-                                        ZStack {
-                                            Circle()
-                                                .fill(Color(hex: hex) ?? .gray)
-                                                .frame(width: 44, height: 44)
-                                            if themeStore.customAccentHex == hex {
-                                                Image(systemName: "checkmark")
-                                                    .font(.callout.weight(.semibold))
-                                                    .fontWeight(.bold)
-                                                    .foregroundStyle(.white)
-                                            }
-                                        }
+                                        swatchCircle(
+                                            color: Color(hex: hex) ?? .gray,
+                                            isSelected: themeStore.customAccentHex == hex
+                                        )
                                         Text(hex)
                                             .font(.system(size: 9))
                                             .foregroundStyle(themeStore.customAccentHex == hex ? Color(.label) : .secondary)
@@ -420,6 +399,43 @@ struct ThemePickerView: View {
                     .padding(.horizontal, 16)
             }
         }
+    }
+
+    /// The 44pt colour circle with the v0.2.216 P1-12 selection
+    /// treatment: an accent ring just outside the circle that
+    /// fades in over 200 ms, and a checkmark that pops in from
+    /// scale 0 (spring) — black on light swatches, white on dark
+    /// ones. The ring is an overlay, so it never changes the
+    /// cell's 44pt layout.
+    private func swatchCircle(color: Color, isSelected: Bool) -> some View {
+        ZStack {
+            Circle()
+                .fill(color)
+                .frame(width: 44, height: 44)
+                .overlay {
+                    Circle()
+                        .strokeBorder(ConcordTheme.accent, lineWidth: 2)
+                        .frame(width: 52, height: 52)
+                        .opacity(isSelected ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.2), value: isSelected)
+                }
+            Image(systemName: "checkmark")
+                .font(.callout.weight(.semibold))
+                .fontWeight(.bold)
+                .foregroundStyle(Self.isLight(color) ? Color.black : Color.white)
+                .scaleEffect(isSelected ? 1 : 0)
+                .opacity(isSelected ? 1 : 0)
+                .animation(.spring(response: 0.3, dampingFraction: 0.65), value: isSelected)
+        }
+    }
+
+    /// Relative-luminance lightness test (Rec. 601 luma): a swatch
+    /// reads as light when its luma is above 0.5, so the checkmark
+    /// on it is black; dark swatches get a white checkmark.
+    private static func isLight(_ color: Color) -> Bool {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return false }
+        return 0.299 * red + 0.587 * green + 0.114 * blue > 0.5
     }
 
     /// One appearance choice row: grey leading icon, 17pt title,

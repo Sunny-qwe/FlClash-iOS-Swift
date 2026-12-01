@@ -225,6 +225,7 @@ struct UpdateChecker {
 
 struct AboutView: View {
     @EnvironmentObject private var settingsStore: SettingsStore
+    @Environment(\.openURL) private var openURL
     @State private var logoTaps = 0
     /// A-M6: the 5-tap developer-mode count resets when taps are
     /// more than 1 s apart (upstream _logoTapTimer).
@@ -388,7 +389,10 @@ struct AboutView: View {
                             .frame(minHeight: 44)
                             .background(ConcordTheme.tonalFill, in: Capsule())
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    // v0.2.216 P1-10: a TonalButton swells on press
+                    // (was Ink). Longest side is the capsule's
+                    // ~120pt width (icon + 检查更新 + padding).
+                    .buttonStyle(UpstreamSwellButtonStyle(longestSide: 120))
                     .disabled(isCheckingUpdate)
                 }
                 .frame(maxWidth: .infinity)
@@ -521,7 +525,14 @@ struct AboutView: View {
     /// restores the badge tile the v0.2.159 restyle replaced
     /// with a plain row icon.
     private func aboutLink(title: String, urlString: String, icon: String) -> some View {
-        Link(destination: URL(string: urlString)!) {
+        // v0.2.216 P1-11: the whole row is a Button with Ink (was
+        // a Link — same destination, opened through the SwiftUI
+        // openURL environment so no UIKit import is needed).
+        Button {
+            if let url = URL(string: urlString) {
+                _ = openURL(url)
+            }
+        } label: {
             HStack(spacing: 16) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12)
@@ -550,6 +561,7 @@ struct AboutView: View {
             .frame(minHeight: 56)
             .contentShape(Rectangle())
         }
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 }
 

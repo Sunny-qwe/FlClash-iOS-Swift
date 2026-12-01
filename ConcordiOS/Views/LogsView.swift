@@ -141,12 +141,12 @@ struct LogsView: View {
                                 if !logStore.vpnDiagnosticEntries.isEmpty {
                                     Section("VPN 诊断日志") {
                                         ForEach(logStore.vpnDiagnosticEntries) { entry in
-                                            logRow(entry, selectedEntry: $selectedEntry)
+                                            LogRowView(entry: entry, selectedEntry: $selectedEntry)
                                         }
                                     }
                                 }
                                 ForEach(logStore.filtered) { entry in
-                                    logRow(entry, selectedEntry: $selectedEntry)
+                                    LogRowView(entry: entry, selectedEntry: $selectedEntry)
                                 }
                             }
                             .listStyle(.insetGrouped)
@@ -480,106 +480,147 @@ struct LogsView: View {
     /// overlapped and the text garbled (video 1). The row is now
     /// a plain HStack with an onTapGesture (detail) and the pill
     /// is the only Button (level filter).
-    private func logRow(_ entry: ConcordLogEntry, selectedEntry: Binding<ConcordLogEntry?>) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(ConcordFormat.time(entry.time))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(width: 64, alignment: .leading)
-            Button {
-                // "WARN" and "WARNING" are the same level.
-                let level = entry.level.uppercased() == "WARN" ? "WARNING" : entry.level.uppercased()
-                if let filter = LogLevelFilter(rawValue: level) {
-                    logStore.levelFilter = filter
-                }
-            } label: {
-                Text(entry.level.uppercased())
-                    .font(.caption2)
-                    .fontWeight(.semibold)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(levelColor(entry.level).opacity(0.15), in: Capsule())
-                    .foregroundStyle(levelColor(entry.level))
-            }
-            .buttonStyle(UpstreamTintButtonStyle())
-            // v0.2.128 item 4: the body takes its ideal height, so
-            // the List cannot compress a multi-line row into a
-            // single-line cell (the overlap in video 1). The width
-            // stays flexible so the text wraps to the row.
-            logBody(entry)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            selectedEntry.wrappedValue = entry
-        }
-        .id(entry.id)
-    }
+    ///
+    /// v0.2.216 P1-11: the row still is NOT a Button — the nested
+    /// Button trap above still applies — but it now shows the same
+    /// Ink state layer a Button + UpstreamInkButtonStyle would:
+    /// the press is tracked with a simultaneous zero-distance drag
+    /// (the row's onTapGesture and the pill Button still fire) and
+    /// the overlay uses the style's exact values (label @ 10%,
+    /// easeInOut 200 ms in, linear 200 ms out). The pill keeps its
+    /// Tint button style. The Ink corners are 10pt, the
+    /// insetGrouped cell's radius.
+    private struct LogRowView: View {
+        let entry: ConcordLogEntry
+        @Binding var selectedEntry: ConcordLogEntry?
+        @EnvironmentObject private var logStore: LogStore
+        @State private var pressed = false
 
-    /// Parsed route body (L-M2, upstream logs.dart _LogBody):
-    /// destination as the title, the error in the error colour,
-    /// `rule → proxy`, and the tag/source line. A line that does not
-    /// match the route/dial patterns falls back to the raw text.
-    @ViewBuilder
-    private func logBody(_ entry: ConcordLogEntry) -> some View {
-        let payload = LogPayload.parse(entry.text)
-        if let route = payload.route {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(route.destination)
+        var body: some View {
+            HStack(alignment: .top, spacing: 8) {
+                Text(ConcordFormat.time(entry.time))
                     .font(.caption2)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-                if !route.error.isEmpty {
-                    Text(route.error)
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                        .lineLimit(2)
-                }
-                HStack(spacing: 0) {
-                    if !route.rule.isEmpty {
-                        Text(route.rule)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text(" → ")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 64, alignment: .leading)
+                Button {
+                    // "WARN" and "WARNING" are the same level.
+                    let level = entry.level.uppercased() == "WARN" ? "WARNING" : entry.level.uppercased()
+                    if let filter = LogLevelFilter(rawValue: level) {
+                        logStore.levelFilter = filter
                     }
-                    Text(route.proxy)
+                } label: {
+                    Text(entry.level.uppercased())
                         .font(.caption2)
                         .fontWeight(.semibold)
-                        .foregroundStyle(ConcordTheme.accent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(levelColor(entry.level).opacity(0.15), in: Capsule())
+                        .foregroundStyle(levelColor(entry.level))
                 }
-                .lineLimit(1)
-                let sourceText = [payload.tag, route.source, route.sourceDetail]
-                    .filter { !$0.isEmpty }.joined(separator: "  ·  ")
-                if !sourceText.isEmpty {
-                    Text(sourceText)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                .buttonStyle(UpstreamTintButtonStyle())
+                // v0.2.128 item 4: the body takes its ideal height, so
+                // the List cannot compress a multi-line row into a
+                // single-line cell (the overlap in video 1). The width
+                // stays flexible so the text wraps to the row.
+                logBody(entry)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        } else {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(payload.message)
-                    .font(.caption2)
-                    .lineLimit(3)
-                if !payload.tag.isEmpty {
-                    Text(payload.tag)
+            .contentShape(Rectangle())
+            .overlay {
+                Color(.label)
+                    .opacity(pressed ? 0.1 : 0)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+            .animation(pressed ? .easeInOut(duration: 0.2) : .linear(duration: 0.2), value: pressed)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        // A drag that moves > 10pt has become a
+                        // list scroll, not a press: drop the Ink
+                        // the way a List row drops its highlight.
+                        if abs(value.translation.width) > 10 || abs(value.translation.height) > 10 {
+                            pressed = false
+                        } else if !pressed {
+                            pressed = true
+                        }
+                    }
+                    .onEnded { _ in pressed = false }
+            )
+            .onTapGesture {
+                selectedEntry = entry
+            }
+            .onDisappear { pressed = false }
+            .id(entry.id)
+        }
+
+        /// Parsed route body (L-M2, upstream logs.dart _LogBody):
+        /// destination as the title, the error in the error colour,
+        /// `rule → proxy`, and the tag/source line. A line that does not
+        /// match the route/dial patterns falls back to the raw text.
+        /// (Moved here from LogsView with the row — it uses no
+        /// LogsView state.)
+        @ViewBuilder
+        private func logBody(_ entry: ConcordLogEntry) -> some View {
+            let payload = LogPayload.parse(entry.text)
+            if let route = payload.route {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(route.destination)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .fontWeight(.semibold)
                         .lineLimit(1)
+                    if !route.error.isEmpty {
+                        Text(route.error)
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                            .lineLimit(2)
+                    }
+                    HStack(spacing: 0) {
+                        if !route.rule.isEmpty {
+                            Text(route.rule)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(" → ")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(route.proxy)
+                            .font(.caption2)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(ConcordTheme.accent)
+                    }
+                    .lineLimit(1)
+                    let sourceText = [payload.tag, route.source, route.sourceDetail]
+                        .filter { !$0.isEmpty }.joined(separator: "  ·  ")
+                    if !sourceText.isEmpty {
+                        Text(sourceText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(payload.message)
+                        .font(.caption2)
+                        .lineLimit(3)
+                    if !payload.tag.isEmpty {
+                        Text(payload.tag)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
         }
-    }
 
-    private func levelColor(_ level: String) -> Color {
-        switch level.uppercased() {
-        case "ERROR": return .red
-        case "WARNING": return .orange
-        case "DEBUG": return .purple
-        default: return .green
+        private func levelColor(_ level: String) -> Color {
+            switch level.uppercased() {
+            case "ERROR": return .red
+            case "WARNING": return .orange
+            case "DEBUG": return .purple
+            default: return .green
+            }
         }
     }
 }

@@ -259,11 +259,27 @@ struct ExtendConfigView: View {
             // as the in-body apply section below, same action.
             if hasUnappliedChanges || unappliedOnOpen || isApplying {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("立即应用") {
+                    Button {
                         Task { await applyNow() }
+                    } label: {
+                        Text("立即应用")
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(ConcordTheme.accent, in: Capsule())
                     }
-                    .buttonStyle(.borderedProminent)
+                    // v0.2.216: upstream extend.dart:114-120 is a
+                    // FilledButton in the Scaffold actions — a full
+                    // pill, primary fill, onPrimary text — and rs.1
+                    // wraps every `actions:` widget in ElasticPress
+                    // (scaffold.dart:653) over the button's own
+                    // tint, so swell+tint. The fill is painted in
+                    // the label (a ButtonStyle cannot keep
+                    // .borderedProminent's fill); the disabled dim
+                    // repeats the .disabled condition.
+                    .buttonStyle(UpstreamSwellTintButtonStyle(longestSide: 88))
                     .disabled(isApplying || profile == nil)
+                    .opacity(isApplying || profile == nil ? 0.5 : 1)
                 }
             }
         }
@@ -478,6 +494,10 @@ private struct GlobalRulesToggleView: View {
                                 set: { on in rulesStore.setRule(rule, disabled: !on) }
                             ))
                             .labelsHidden()
+                            // v0.2.216 C5: the row above already draws
+                            // the rule + status, so the toggle hides
+                            // its own (empty) label.
+                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
                         }
                     }
                 }

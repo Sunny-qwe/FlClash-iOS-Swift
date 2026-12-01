@@ -409,48 +409,190 @@ struct UpstreamBackButton: View {
             .frame(width: 44, height: 44)
             .background(ConcordTheme.cardBackground, in: Circle())
         }
-        .buttonStyle(UpstreamTintButtonStyle())
+        // v0.2.216 C3: upstream's back button is an AppBarActionButton
+        // (IconButton state layer + ElasticPress), so swell + tint.
+        // Upstream hides it with a 200 ms fade when sort mode turns
+        // on; our pushed pages have no sort mode, so there is no
+        // hide trigger here — only the press is changed.
+        .buttonStyle(UpstreamSwellTintButtonStyle())
     }
 }
 
-// MARK: - Upstream press effects (v0.2.201)
+// MARK: - Upstream press effects (v0.2.201; calibrated v0.2.216)
 /// Upstream FlClash press feedback, from prism_ui PressSurface
 /// (FlClash-iOS plugins/prism_ui/lib/press_surface.dart) and
 /// FlClash-iOS .agents/surfaces.md "Press". Only the pressed state
-/// changes — no layout, size, color, or function.
-/// - Ink (cards/rows): a state layer of the content color at 10%
-///   fades in over 200 ms while held, out over 200 ms. Nothing scales.
-/// - Tint (buttons): fades to 75% in light, release fades 250 ms
-///   easeInOut. (Upstream mixes 20% white in dark instead of dimming;
-///   ours dims in both modes — a deliberate simplification, the press
-///   is still clearly visible.)
-/// - Swell (dock/bar items): ElasticPress grows the item by 1/8
-///   (12.5%, navigation_dock.dart _pressGrowth) while held, spring release.
+/// changes — no layout, size, color, or function. No ripple anywhere
+/// in the app (upstream has none) — never add one.
+/// - Ink (cards/rows): a state layer of the CONTENT color
+///   (onSurface) at 10% fades in over 200 ms while held, out linear
+///   200 ms. Nothing scales. Corner radius follows the container
+///   (pass it; cards are 28).
+/// - Tint (buttons): fades to 75% in LIGHT; in DARK it mixes 20%
+///   white instead (brightens, never dims). Press applies instantly,
+///   release fades 250 ms easeInOut.
+/// - Swell (dock/bar items): ElasticPress grows the item while held,
+///   spring release (stiffness 311, damping ratio 0.593). The growth
+///   is a SIZE formula, not a fixed 1.125: scale = 1 + min(0.25,
+///   16 / longestSide) — 44pt -> 1.25, 88pt -> ~1.18, 128pt -> 1.125,
+///   200pt -> 1.08. Pass the longest side; the 44pt default fits
+///   bar buttons. (The 0.975 lift-snap and drag-follow of
+///   ElasticPress are not reproduced — noted, not a gap.)
+/// - SwellTint (top-bar buttons, v0.2.216 C3): upstream applies
+///   ElasticPress AND the IconButton state layer together, so a bar
+///   button swells AND tints at once. One style, both effects.
+/// - UpstreamPressEffect (v0.2.216 C4): the same merged effect for
+///   views that are not Buttons (Menu labels get no ButtonStyle),
+///   tracked with a simultaneous zero-distance drag so the Menu
+///   still receives the tap.
 struct UpstreamInkButtonStyle: ButtonStyle {
+    /// Corner radius of the ink overlay; pass the container's
+    /// radius so the ink follows its shape (cards are 28).
+    var cornerRadius: CGFloat = 16
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .overlay {
-                Color.primary
+                Color(.label)
                     .opacity(configuration.isPressed ? 0.1 : 0)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    // The ink is purely visual — it must never claim
+                    // touches (e.g. it sits above the switch track
+                    // in UpstreamToggleStyle, whose drag must still
+                    // reach the track).
+                    .allowsHitTesting(false)
             }
-            .animation(.easeInOut(duration: 0.2), value: configuration.isPressed)
+            // Press fades in easeInOut 200 ms; release is linear 200 ms.
+            .animation(configuration.isPressed ? .easeInOut(duration: 0.2) : .linear(duration: 0.2), value: configuration.isPressed)
     }
 }
 
 struct UpstreamTintButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .animation(.easeInOut(duration: 0.25), value: configuration.isPressed)
+        TintPressEffect(isPressed: configuration.isPressed) {
+            configuration.label
+        }
+    }
+}
+
+/// Helper so the Tint style can read colorScheme (a ButtonStyle
+/// cannot use @Environment reliably). Light: fades to 75%. Dark:
+/// mixes 20% white (brightens) instead of dimming. Press applies
+/// instantly; release fades 250 ms easeInOut (v0.2.216 C2).
+private struct TintPressEffect<Content: View>: View {
+    var isPressed: Bool
+    @ViewBuilder var content: () -> Content
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        content()
+            .opacity(colorScheme == .dark ? 1 : (isPressed ? 0.75 : 1))
+            .overlay {
+                if colorScheme == .dark {
+                    Color.white.opacity(isPressed ? 0.2 : 0)
+                }
+            }
+            .animation(isPressed ? nil : .easeInOut(duration: 0.25), value: isPressed)
     }
 }
 
 struct UpstreamSwellButtonStyle: ButtonStyle {
+    /// Longest side of the pressed item, in points. The ElasticPress
+    /// growth is 1/8 per side capped at 16pt total, i.e. scale =
+    /// 1 + min(0.25, 16 / longestSide). 44pt is the bar-button size
+    /// and the default; pass the real size for larger items (the
+    /// 88pt VPN button passes 88).
+    var longestSide: CGFloat = 44
+
+    private var pressedScale: CGFloat { 1 + min(0.25, 16 / max(longestSide, 1)) }
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 1.125 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            .animation(.spring(response: 0.356, dampingFraction: 0.593), value: configuration.isPressed)
+    }
+}
+
+/// The merged top-bar press effect (v0.2.216 C3): upstream's
+/// AppBarActionButton is an IconButton (state-layer tint) wrapped in
+/// ElasticPress (swell), so a bar button swells AND tints at once.
+/// Opacity presses instantly and releases over 250 ms easeInOut;
+/// scale springs both ways (stiffness 311, ratio 0.593).
+struct UpstreamSwellTintButtonStyle: ButtonStyle {
+    /// Longest side of the pressed item; same size formula as Swell.
+    var longestSide: CGFloat = 44
+
+    func makeBody(configuration: Configuration) -> some View {
+        MergedPressEffect(isPressed: configuration.isPressed, longestSide: longestSide) {
+            configuration.label
+        }
+    }
+}
+
+/// Applies the merged swell+tint effect, driven by an external
+/// pressed Bool (a ButtonStyle configuration, a shared group
+/// binding, or a press gesture). Opacity and scale need different
+/// animations, so they are driven explicitly here instead of through
+/// stacked `.animation` modifiers (which would collapse to one).
+/// For a grouped capsule (e.g. the Proxies search+bolt pill):
+/// members report into a shared binding with
+/// UpstreamSharedPressButtonStyle, and the capsule is wrapped in
+/// this effect with the group's longest side (two 44pt buttons
+/// -> 88, scale ~1.18).
+struct MergedPressEffect<Content: View>: View {
+    var isPressed: Bool
+    var longestSide: CGFloat
+    @ViewBuilder var content: () -> Content
+    @State private var opacity: Double = 1
+    @State private var scale: CGFloat = 1
+
+    private var pressedScale: CGFloat { 1 + min(0.25, 16 / max(longestSide, 1)) }
+
+    var body: some View {
+        content()
+            .opacity(opacity)
+            .scaleEffect(scale)
+            .onChange(of: isPressed) { _, pressed in
+                if pressed {
+                    withAnimation(nil) { opacity = 0.75 }
+                    withAnimation(.spring(response: 0.356, dampingFraction: 0.593)) {
+                        scale = pressedScale
+                    }
+                } else {
+                    withAnimation(.easeInOut(duration: 0.25)) { opacity = 1 }
+                    withAnimation(.spring(response: 0.356, dampingFraction: 0.593)) {
+                        scale = 1
+                    }
+                }
+            }
+    }
+}
+
+/// Press feedback for views that are not Buttons (v0.2.216 C4),
+/// e.g. Menu labels, which get no ButtonStyle. The press is tracked
+/// with a simultaneous zero-distance drag so the underlying control
+/// (the Menu) still receives the tap, and the merged swell+tint
+/// effect is applied. For a Menu inside a TonalButtonGroup, use the
+/// group's shared press instead (C3).
+struct UpstreamPressEffect<Content: View>: View {
+    /// Longest side of the pressed item; same size formula as Swell.
+    var longestSide: CGFloat = 44
+    @ViewBuilder var content: () -> Content
+    @State private var pressed = false
+
+    var body: some View {
+        MergedPressEffect(isPressed: pressed, longestSide: longestSide) {
+            content()
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !pressed else { return }
+                    pressed = true
+                }
+                .onEnded { _ in pressed = false }
+        )
+        .onDisappear { pressed = false }
     }
 }
 
@@ -517,7 +659,8 @@ struct UpstreamBarButton: View {
                 .background(tonal ? ConcordTheme.tonalFill : Color.clear, in: Capsule())
                 .accessibilityLabel(label)
         }
-        .buttonStyle(UpstreamTintButtonStyle())
+        // v0.2.216 C3: top-bar buttons are swell + tint together.
+        .buttonStyle(UpstreamSwellTintButtonStyle())
     }
 }
 
@@ -551,12 +694,18 @@ struct UpstreamBarButtonMenu<Content: View>: View {
         Menu {
             content()
         } label: {
-            Image(systemName: systemName)
-                .font(.system(size: 16))
-                .foregroundStyle(Color(.label))
-                .frame(width: 44, height: 44)
-                .background(tonal ? ConcordTheme.tonalFill : Color.clear, in: Capsule())
-                .accessibilityLabel(label)
+            // v0.2.216 C4: a Menu label gets no ButtonStyle, so it
+            // had zero press feedback. The merged swell+tint effect
+            // is applied via a simultaneous drag (the Menu still
+            // receives the tap).
+            UpstreamPressEffect {
+                Image(systemName: systemName)
+                    .font(.system(size: 16))
+                    .foregroundStyle(Color(.label))
+                    .frame(width: 44, height: 44)
+                    .background(tonal ? ConcordTheme.tonalFill : Color.clear, in: Capsule())
+                    .accessibilityLabel(label)
+            }
         }
     }
 }
@@ -587,6 +736,9 @@ struct UpstreamBarButtonGroup: View {
     let secondLabel: String
     let secondAction: () -> Void
     let secondDisabled: Bool
+    /// v0.2.216 C3: shared pressed state for the whole capsule —
+    /// either button held swells + tints the capsule as one unit.
+    @State private var groupPressed = false
 
     init(
         firstSystemName: String,
@@ -609,27 +761,35 @@ struct UpstreamBarButtonGroup: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button(action: firstAction) {
-                Image(systemName: firstSystemName)
-                    .font(.system(size: 16))
-                    .foregroundStyle(Color(.label))
-                    .frame(width: 44, height: 44)
-                    .accessibilityLabel(firstLabel)
+        // v0.2.216 C3: a TonalButtonGroup is ONE ElasticPress — the
+        // whole capsule swells + tints when either button is held.
+        // The two buttons report into a shared pressed binding
+        // (UpstreamSharedPressButtonStyle, v0.2.215 pattern) and the
+        // capsule applies the merged effect; the members are plain.
+        // Longest side 88 (two 44pt buttons) -> scale ~1.18.
+        MergedPressEffect(isPressed: groupPressed, longestSide: 88) {
+            HStack(spacing: 0) {
+                Button(action: firstAction) {
+                    Image(systemName: firstSystemName)
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel(firstLabel)
+                }
+                .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $groupPressed))
+                .disabled(firstDisabled)
+                Button(action: secondAction) {
+                    Image(systemName: secondSystemName)
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel(secondLabel)
+                }
+                .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $groupPressed))
+                .disabled(secondDisabled)
             }
-            .buttonStyle(UpstreamTintButtonStyle())
-            .disabled(firstDisabled)
-            Button(action: secondAction) {
-                Image(systemName: secondSystemName)
-                    .font(.system(size: 16))
-                    .foregroundStyle(Color(.label))
-                    .frame(width: 44, height: 44)
-                    .accessibilityLabel(secondLabel)
-            }
-            .buttonStyle(UpstreamTintButtonStyle())
-            .disabled(secondDisabled)
+            .background(ConcordTheme.tonalFill, in: Capsule())
         }
-        .background(ConcordTheme.tonalFill, in: Capsule())
     }
 }
 
@@ -808,7 +968,15 @@ struct UpstreamToggleStyle: ToggleStyle {
                 UpstreamSwitchTrack(isOn: configuration.$isOn)
             }
         }
-        .buttonStyle(.plain)
+        // v0.2.216 C5: row-level Ink — upstream's toggle row shows the
+        // state layer over the whole row INCLUDING the switch area.
+        // The Ink covers the Button's label (title + switch); the
+        // caller's outer padding is outside the label, so the Ink
+        // stops at the content edge (a 10% layer — the inset is not
+        // visible in practice). The overlay never claims touches
+        // (allowsHitTesting(false) in the style), so the switch
+        // track's drag still reaches the track.
+        .buttonStyle(UpstreamInkButtonStyle())
     }
 }
 

@@ -546,6 +546,7 @@ struct CustomSubscriptionEditorView: View {
                         draft = copy
                     }
                 ))
+                .toggleStyle(UpstreamToggleStyle())
                 if sub.dns != nil {
                     Text("只设置你想改的项：没设置的项用订阅自己的值。设置后会替换订阅自带的 DNS。")
                         .font(.footnote)
@@ -571,6 +572,7 @@ struct CustomSubscriptionEditorView: View {
                         draft = copy
                     }
                 ))
+                .toggleStyle(UpstreamToggleStyle())
                 if sub.ntp != nil {
                     Text("只设置你想改的项：没设置的项用订阅自己的值。设置后会替换订阅自带的 NTP。")
                         .font(.footnote)
@@ -596,6 +598,7 @@ struct CustomSubscriptionEditorView: View {
                         draft = copy
                     }
                 ))
+                .toggleStyle(UpstreamToggleStyle())
                 if sub.sniffer != nil {
                     Text("只设置你想改的项：没设置的项用订阅自己的值。设置后会替换订阅自带的嗅探配置。")
                         .font(.footnote)
@@ -621,6 +624,7 @@ struct CustomSubscriptionEditorView: View {
                         draft = copy
                     }
                 ))
+                .toggleStyle(UpstreamToggleStyle())
                 if sub.tun != nil {
                     Text("只设置你想改的项：没设置的项用订阅自己的值。设置后会替换订阅自带的 TUN。iOS 上只有 MTU 和拥塞控制真正生效（下次启动 VPN 时应用），其余项只进核心的 TUN 设备创建路径，iOS 的包通道 TUN 从不走那条路。")
                         .font(.footnote)
@@ -1290,6 +1294,7 @@ private struct CustomGroupFormView: View {
                                 }
                             }
                         ))
+                        .toggleStyle(UpstreamToggleStyle())
                     }
                     HStack {
                         TextField("手动输入成员名", text: $customMember)
@@ -1317,6 +1322,7 @@ private struct CustomGroupFormView: View {
                                 }
                             }
                         ))
+                        .toggleStyle(UpstreamToggleStyle())
                     }
                     if providerNames.isEmpty {
                         Text("先在「代理提供方」里添加一个提供方，这里才能选用。")
@@ -1406,7 +1412,9 @@ private struct CustomGroupFormView: View {
                         Text("立即测速（lazy: false）").tag(2)
                     }
                     Toggle("在列表中隐藏", isOn: $group.hidden)
+                    .toggleStyle(UpstreamToggleStyle())
                     Toggle("禁用 UDP", isOn: $group.disableUDP)
+                    .toggleStyle(UpstreamToggleStyle())
                     TextField("过滤表达式 filter", text: $group.filter)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -1468,7 +1476,9 @@ private struct CustomGroupFormView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Toggle("包含全部节点（include-all-proxies）", isOn: $group.includeAllProxies)
+                    .toggleStyle(UpstreamToggleStyle())
                     Toggle("包含全部提供方节点（include-all-providers）", isOn: $group.includeAllProviders)
+                    .toggleStyle(UpstreamToggleStyle())
                     if group.type == "select" {
                         TextField("默认选中节点（default-selected）", text: Binding(
                             get: { group.defaultSelected ?? "" },
@@ -1884,6 +1894,7 @@ private struct CustomProviderOptionsView: View {
                         .frame(width: 80)
                     }
                     Toggle("健康检查", isOn: $provider.healthCheck)
+                    .toggleStyle(UpstreamToggleStyle())
                     TextField("过滤表达式 filter", text: $provider.filter)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -1937,6 +1948,7 @@ private struct CustomProviderOptionsView: View {
                         get: { provider.healthCheckLazy ?? false },
                         set: { provider.healthCheckLazy = $0 ? true : nil }
                     ))
+                    .toggleStyle(UpstreamToggleStyle())
                     TextField("期望状态码（expected-status）", text: Binding(
                         get: { provider.expectedStatus ?? "" },
                         set: { provider.expectedStatus = $0.isEmpty ? nil : $0 }
@@ -1949,10 +1961,12 @@ private struct CustomProviderOptionsView: View {
                         get: { provider.udp ?? false },
                         set: { provider.udp = $0 ? true : nil }
                     ))
+                    .toggleStyle(UpstreamToggleStyle())
                     Toggle("跳过证书验证", isOn: Binding(
                         get: { provider.skipCertVerify ?? false },
                         set: { provider.skipCertVerify = $0 ? true : nil }
                     ))
+                    .toggleStyle(UpstreamToggleStyle())
                     Picker("IP 版本", selection: Binding(
                         get: { provider.ipVersion ?? "" },
                         set: { provider.ipVersion = $0.isEmpty ? nil : $0 }
@@ -1983,14 +1997,17 @@ private struct CustomProviderOptionsView: View {
                         get: { provider.tfo ?? false },
                         set: { provider.tfo = $0 ? true : nil }
                     ))
+                    .toggleStyle(UpstreamToggleStyle())
                     Toggle("MPTCP", isOn: Binding(
                         get: { provider.mptcp ?? false },
                         set: { provider.mptcp = $0 ? true : nil }
                     ))
+                    .toggleStyle(UpstreamToggleStyle())
                     Toggle("UDP over TCP", isOn: Binding(
                         get: { provider.udpOverTcp ?? false },
                         set: { provider.udpOverTcp = $0 ? true : nil }
                     ))
+                    .toggleStyle(UpstreamToggleStyle())
                     TextField("上行限速（up，如 1MB/s）", text: Binding(
                         get: { provider.up ?? "" },
                         set: { provider.up = $0.isEmpty ? nil : $0 }
@@ -2309,7 +2326,8 @@ private struct CustomSniffProtocolRow: View {
                         Image(systemName: "minus.circle")
                             .foregroundStyle(.red)
                     }
-                    .buttonStyle(UpstreamTintButtonStyle())
+                    // v0.2.216 P1-14: a ± circle button swells.
+                    .buttonStyle(UpstreamSwellButtonStyle())
                 }
             }
             HStack {
@@ -2667,15 +2685,19 @@ private struct CustomRuleFormView: View {
                     }
                     if rule.type != "MATCH" && rule.type != "FINAL" {
                         Toggle("不解析域名（no-resolve）", isOn: $rule.noResolve)
+                        .toggleStyle(UpstreamToggleStyle())
                         Toggle("匹配源 IP（src）", isOn: $rule.src)
+                        .toggleStyle(UpstreamToggleStyle())
                         // Core-only flags (v0.2.188, G6): shown
                         // only where the core reads them (see
                         // RuleFormSheet for the same pair).
                         if ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD"].contains(rule.type) {
                             Toggle("扩展匹配（extended-matching）", isOn: $rule.extendedMatching)
+                            .toggleStyle(UpstreamToggleStyle())
                         }
                         if rule.type == "SCRIPT" {
                             Toggle("先解析域名（requires-resolve）", isOn: $rule.requiresResolve)
+                            .toggleStyle(UpstreamToggleStyle())
                         }
                     }
                 }

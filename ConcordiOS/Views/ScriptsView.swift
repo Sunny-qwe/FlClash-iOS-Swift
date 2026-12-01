@@ -366,6 +366,17 @@ private struct ScriptEditorView: View {
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("取消") { dismiss() }
+                                // v0.2.216: upstream's editor page
+                                // (pages/editor.dart:376) has no
+                                // Cancel text button — it closes via
+                                // back navigation. A text action in
+                                // the bar is a Scaffold `actions:`
+                                // widget, which rs.1 wraps in
+                                // ElasticPress (scaffold.dart:653)
+                                // on top of the button's own tint,
+                                // so this sheet-only Cancel gets the
+                                // merged swell+tint.
+                                .buttonStyle(UpstreamSwellTintButtonStyle())
                         }
                     }
             }
@@ -518,6 +529,7 @@ private struct ScriptEditorView: View {
                 }
             }
             Toggle("自动换行", isOn: $editorWraps)
+            .toggleStyle(UpstreamToggleStyle())
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 16))

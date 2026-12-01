@@ -254,6 +254,13 @@ struct MitmModulesView: View {
                         Task { await restartVpn() }
                     }
                     .font(.footnote)
+                    // v0.2.216: upstream has no such button — the
+                    // restart tip is a whole-tappable banner
+                    // (dialogs.showBanner, no press effect of its
+                    // own). By kind this in-row text button is a
+                    // TextButton (pressLook tint), same as the
+                    // xmark beside it.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(isRestartingVpn)
                     Button(action: { showRestartTip = false }) {
                         Image(systemName: "xmark")
@@ -813,6 +820,10 @@ struct MitmModuleDetailView: View {
                         Task { await restartVpn() }
                     }
                     .font(.footnote)
+                    // v0.2.216: see restartTipSection — upstream
+                    // has no such button (whole-tappable banner);
+                    // by kind this is a TextButton, pressLook tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(isRestartingVpn)
                     Button(action: { showRestartTip = false }) {
                         Image(systemName: "xmark")
@@ -1867,6 +1878,7 @@ struct MitmModuleTextEditorView: View {
                 }
             }
             Toggle("自动换行", isOn: $editorWraps)
+            .toggleStyle(UpstreamToggleStyle())
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 16))

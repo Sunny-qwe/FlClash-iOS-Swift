@@ -1014,7 +1014,9 @@ struct DashboardView: View {
                         .frame(width: 44, height: 44)
                 }
             }
-            .buttonStyle(UpstreamTintButtonStyle())
+            // v0.2.216 (P1-5): the edit pencil / done check is a
+            // top-bar button — swell + tint (C3), 44pt default.
+            .buttonStyle(UpstreamSwellTintButtonStyle())
             .accessibilityLabel(isEditingDashboard ? "dashboard.edit.done".l10n : "dashboard.edit.editCards".l10n)
         }
     }
@@ -1036,16 +1038,29 @@ struct DashboardView: View {
             Text("dashboard.edit.unremovableNote".l10n)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            // v0.2.216 (C5): each Toggle draws its own label
+            // here (no separate row title), so hidesLabel stays
+            // false and the row Ink comes free with the style.
             Toggle("dashboard.card.speed".l10n, isOn: $showSpeed)
+                .toggleStyle(UpstreamToggleStyle())
             Toggle("dashboard.card.traffic".l10n, isOn: $showTraffic)
+                .toggleStyle(UpstreamToggleStyle())
             Toggle("dashboard.card.mode".l10n, isOn: $showMode)
+                .toggleStyle(UpstreamToggleStyle())
             Toggle("VPN", isOn: $showVpn)
+                .toggleStyle(UpstreamToggleStyle())
             Toggle("局域网 IP", isOn: $showIntranet)
+                .toggleStyle(UpstreamToggleStyle())
             Toggle("dashboard.card.services".l10n, isOn: $showServices)
+                .toggleStyle(UpstreamToggleStyle())
             Toggle("dashboard.card.profile".l10n, isOn: $showProfile)
+                .toggleStyle(UpstreamToggleStyle())
             Toggle("dashboard.card.groups".l10n, isOn: $showGroups)
+                .toggleStyle(UpstreamToggleStyle())
             Toggle("dashboard.card.stats".l10n, isOn: $showStats)
+                .toggleStyle(UpstreamToggleStyle())
             Toggle("dashboard.card.memory".l10n, isOn: $showMemory)
+                .toggleStyle(UpstreamToggleStyle())
             Divider()
             Text("dashboard.edit.cardOrder".l10n)
                 .font(.subheadline.weight(.semibold))
@@ -1258,45 +1273,54 @@ struct DashboardView: View {
     // tinted iOS blue, like NAGRAM.
 
     private var vpnCard: some View {
-        HStack(spacing: 12) {
-            VpnBadge(enabled: proxyStore.isRunning)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("VPN")
-                    .font(.system(size: 14, weight: .semibold))
-                // D3: the subtitle follows the real tunnel status
-                // ("连接中" while connecting), not the isRunning
-                // boolean — isRunning is only true once connected,
-                // so the old text claimed "已连接" during connecting.
-                Text(tunnelStatusText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+        // v0.2.216 (P0-3): the whole card is a Button with the
+        // card-radius Ink (28), like the memory card — the
+        // onTapGesture gave zero press feedback. The Toggle
+        // keeps its own tap (the inner control wins), so
+        // tapping the switch toggles once; tapping the card
+        // elsewhere flips the same enable flag.
+        Button { Task { await proxyStore.setVpnEnabled(!proxyStore.vpnEnabled) } } label: {
+            HStack(spacing: 12) {
+                VpnBadge(enabled: proxyStore.isRunning)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("VPN")
+                        .font(.system(size: 14, weight: .semibold))
+                    // D3: the subtitle follows the real tunnel status
+                    // ("连接中" while connecting), not the isRunning
+                    // boolean — isRunning is only true once connected,
+                    // so the old text claimed "已连接" during connecting.
+                    Text(tunnelStatusText)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { proxyStore.vpnEnabled },
+                    set: { newValue in Task { await proxyStore.setVpnEnabled(newValue) } }
+                ))
+                // v0.2.216 (C5): the row draws its own title
+                // ("VPN" above), so the Toggle's label is hidden.
+                .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
+                .labelsHidden()
+                // MuYu video: the switch follows the theme accent
+                // (magenta under the magenta theme, blue under the
+                // default blue theme). v0.2.115: the switch binds to
+                // the PERSISTENT vpnEnabled flag (upstream
+                // network_takeover.dart `tun.enable`), NOT to the live
+                // tunnel state — it stays on across tunnel stops and
+                // app restarts, and the status card's play button is
+                // the start/stop control. Flipping it only flips the
+                // persisted setting — setVpnEnabled is setting-only
+                // (MuYu _setVpn literal) and does NOT start/stop the
+                // tunnel; a failed start still lands in
+                // proxyStore.startError via the play button.
+                .tint(ConcordTheme.accent)
             }
-            Spacer()
-            Toggle("", isOn: Binding(
-                get: { proxyStore.vpnEnabled },
-                set: { newValue in Task { await proxyStore.setVpnEnabled(newValue) } }
-            ))
-            .labelsHidden()
-            // MuYu video: the switch follows the theme accent
-            // (magenta under the magenta theme, blue under the
-            // default blue theme). v0.2.115: the switch binds to
-            // the PERSISTENT vpnEnabled flag (upstream
-            // network_takeover.dart `tun.enable`), NOT to the live
-            // tunnel state — it stays on across tunnel stops and
-            // app restarts, and the status card's play button is
-            // the start/stop control. Flipping it only flips the
-            // persisted setting — setVpnEnabled is setting-only
-            // (MuYu _setVpn literal) and does NOT start/stop the
-            // tunnel; a failed start still lands in
-            // proxyStore.startError via the play button.
-            .tint(ConcordTheme.accent)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
         .concordCard(padding: 12)
-        // The Toggle keeps its own tap (the inner control wins the
-        // gesture), so tapping the switch toggles once. Tapping the
-        // card elsewhere flips the same enable flag.
-        .contentShape(Rectangle())
-        .onTapGesture { Task { await proxyStore.setVpnEnabled(!proxyStore.vpnEnabled) } }
     }
 
     /// Intranet IP card (v0.2.146, D-45, upstream
@@ -1336,109 +1360,119 @@ struct DashboardView: View {
     // MARK: - Subscription card
 
     private var profileCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "doc.text")
-                    .font(.callout.weight(.semibold))
-                Text("dashboard.card.profile".l10n)
-                    .font(.caption.weight(.semibold))
-                Spacer()
-                // FlClash profiles.dart _SyncButton: only for URL
-                // profiles, replaced by a spinner while updating.
-                if profileStore.activeProfile?.kind == .url {
-                    if isSyncingProfile {
-                        ProgressView()
-                            .frame(width: 32, height: 32)
-                    } else {
-                        Button {
-                            isSyncingProfile = true
-                            Task {
-                                defer { isSyncingProfile = false }
-                                if let profile = profileStore.activeProfile {
-                                    await profileStore.update(profile)
+        // v0.2.216 (P0-3): the whole card is a Button with the
+        // card-radius Ink (28), like the memory card — the
+        // onTapGesture gave zero press feedback. The inner
+        // buttons (sync / chevron / swap) keep their Tint and
+        // their own taps.
+        Button { openProfileCard() } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.text")
+                        .font(.callout.weight(.semibold))
+                    Text("dashboard.card.profile".l10n)
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    // FlClash profiles.dart _SyncButton: only for URL
+                    // profiles, replaced by a spinner while updating.
+                    if profileStore.activeProfile?.kind == .url {
+                        if isSyncingProfile {
+                            ProgressView()
+                                .frame(width: 32, height: 32)
+                        } else {
+                            Button {
+                                isSyncingProfile = true
+                                Task {
+                                    defer { isSyncingProfile = false }
+                                    if let profile = profileStore.activeProfile {
+                                        await profileStore.update(profile)
+                                    }
+                                    await refreshSubscription()
                                 }
-                                await refreshSubscription()
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.footnote)
+                                    .foregroundStyle(Color(.label))
                             }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
+                            .buttonStyle(UpstreamTintButtonStyle())
+                            .accessibilityLabel("dashboard.profile.updateSubscription".l10n)
+                        }
+                    }
+                    Button { openProfileCard() } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(UpstreamTintButtonStyle())
+                }
+                HStack(spacing: 8) {
+                    Text(profileStore.activeProfile?.name ?? "dashboard.profile.noSelection".l10n)
+                        .font(.system(size: 18))
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                    // FlClash profiles.dart: the swap button shows only
+                    // when more than one profile exists. v0.2.146
+                    // (D-34): it opens the picker sheet, not the
+                    // Profiles tab.
+                    if profileStore.profiles.count > 1 {
+                        Button { openProfilesPicker() } label: {
+                            Image(systemName: "arrow.left.arrow.right")
                                 .font(.footnote)
                                 .foregroundStyle(Color(.label))
                         }
                         .buttonStyle(UpstreamTintButtonStyle())
-                        .accessibilityLabel("dashboard.profile.updateSubscription".l10n)
+                        .accessibilityLabel("dashboard.profile.switchSubscription".l10n)
                     }
                 }
-                Button { openProfileCard() } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(UpstreamTintButtonStyle())
-            }
-            HStack(spacing: 8) {
-                Text(profileStore.activeProfile?.name ?? "dashboard.profile.noSelection".l10n)
-                    .font(.system(size: 18))
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-                // FlClash profiles.dart: the swap button shows only
-                // when more than one profile exists. v0.2.146
-                // (D-34): it opens the picker sheet, not the
-                // Profiles tab.
-                if profileStore.profiles.count > 1 {
-                    Button { openProfilesPicker() } label: {
-                        Image(systemName: "arrow.left.arrow.right")
-                            .font(.footnote)
-                            .foregroundStyle(Color(.label))
-                    }
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .accessibilityLabel("dashboard.profile.switchSubscription".l10n)
-                }
-            }
-            HStack {
-                Text("\("common.updatedAt".l10n) \(updatedText)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(profileEndText)
-                    .font(.footnote)
-                    .foregroundStyle(profileEndIsWarn ? .orange : .secondary)
-                    // FlClash tooltip: the full expiry date. .help
-                    // has no visible effect on iOS; the date is also
-                    // the accessibility label for VoiceOver.
-                    .help(profileEndTooltip ?? "")
-                    .accessibilityLabel(profileEndTooltip ?? profileEndText)
-            }
-            if subscription != nil {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(usedPercentText)
-                        .font(.system(size: statNumberSize, weight: .bold))
-                    Text("dashboard.profile.used".l10n)
+                HStack {
+                    Text("\("common.updatedAt".l10n) \(updatedText)")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text(trafficText)
+                    Text(profileEndText)
                         .font(.footnote)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(profileEndIsWarn ? .orange : .secondary)
+                        // FlClash tooltip: the full expiry date. .help
+                        // has no visible effect on iOS; the date is also
+                        // the accessibility label for VoiceOver.
+                        .help(profileEndTooltip ?? "")
+                        .accessibilityLabel(profileEndTooltip ?? profileEndText)
                 }
-                // v0.2.68: the usage bar is the video's wavy line
-                // (WavyProgressBar); warn colour at ≥90% used.
-                WavyProgressBar(progress: usedFraction, color: usedFraction >= 0.9 ? Color.orange : ConcordTheme.accent)
-            } else {
-                // v0.2.146 (D-33): upstream profiles.dart
-                // _ConfigStats — with no subscription info the card
-                // shows the config counts (groups / proxies /
-                // rules) instead of an empty usage block. The
-                // counts use the detail sheet's exact expressions
-                // (DashboardSheets.swift:890-906); "—" when the
-                // source is empty.
-                HStack(spacing: 24) {
-                    configStatCell(label: "策略组", value: proxyStore.groups.count)
-                    configStatCell(label: "代理", value: Set(proxyStore.allNodes.map { $0.name }).count)
-                    configStatCell(label: "规则", value: ruleStore.rules.count)
+                if subscription != nil {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(usedPercentText)
+                            .font(.system(size: statNumberSize, weight: .bold))
+                        Text("dashboard.profile.used".l10n)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(trafficText)
+                            .font(.footnote)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.secondary)
+                    }
+                    // v0.2.68: the usage bar is the video's wavy line
+                    // (WavyProgressBar); warn colour at ≥90% used.
+                    WavyProgressBar(progress: usedFraction, color: usedFraction >= 0.9 ? Color.orange : ConcordTheme.accent)
+                } else {
+                    // v0.2.146 (D-33): upstream profiles.dart
+                    // _ConfigStats — with no subscription info the card
+                    // shows the config counts (groups / proxies /
+                    // rules) instead of an empty usage block. The
+                    // counts use the detail sheet's exact expressions
+                    // (DashboardSheets.swift:890-906); "—" when the
+                    // source is empty.
+                    HStack(spacing: 24) {
+                        configStatCell(label: "策略组", value: proxyStore.groups.count)
+                        configStatCell(label: "代理", value: Set(proxyStore.allNodes.map { $0.name }).count)
+                        configStatCell(label: "规则", value: ruleStore.rules.count)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
         .concordCard()
         // v0.2.145: tapping the card opens the profile-detail
         // sheet (upstream profiles.dart:53 showProfileDetailSheet),
@@ -1446,8 +1480,6 @@ struct DashboardView: View {
         // MuYu rule-providers sheet it replaces showed rule
         // providers only. v0.2.146 (D-32): a null profile opens
         // the picker sheet instead — see openProfileCard.
-        .contentShape(Rectangle())
-        .onTapGesture { openProfileCard() }
     }
 
     /// v0.2.146 (D-32): upstream profiles.dart _openProfile — a
@@ -1484,80 +1516,90 @@ struct DashboardView: View {
     // MARK: - Proxy groups card
 
     private var groupsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // v0.2.64: upstream opens the groups sheet here
-            // (FlClash proxy_groups.dart showProxiesSheet), it does
-            // NOT jump to the Proxies tab. Empty = no tap (upstream
-            // onTap is null when there are no groups).
-            Button { if !proxyStore.nonHiddenGroups.isEmpty { showGroupsSheet = true } } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                        .font(.callout.weight(.semibold))
-                    Text("dashboard.card.groups".l10n)
-                        .font(.caption.weight(.semibold))
-                    if timeoutCount > 0 {
-                        PillBadge(text: String(format: "dashboard.stats.timeoutCount".l10n, "\(timeoutCount)"), tint: .orange)
+        // v0.2.216 (P0-3): the whole card is a Button with the
+        // card-radius Ink (28), like the memory card — the
+        // onTapGesture gave zero press feedback. Empty = no tap
+        // (upstream onTap is null with no groups), so the Button
+        // is disabled while empty; the header Button keeps its
+        // own Ink.
+        Button { if !proxyStore.nonHiddenGroups.isEmpty { showGroupsSheet = true } } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                // v0.2.64: upstream opens the groups sheet here
+                // (FlClash proxy_groups.dart showProxiesSheet), it does
+                // NOT jump to the Proxies tab. Empty = no tap (upstream
+                // onTap is null when there are no groups).
+                Button { if !proxyStore.nonHiddenGroups.isEmpty { showGroupsSheet = true } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                            .font(.callout.weight(.semibold))
+                        Text("dashboard.card.groups".l10n)
+                            .font(.caption.weight(.semibold))
+                        if timeoutCount > 0 {
+                            PillBadge(text: String(format: "dashboard.stats.timeoutCount".l10n, "\(timeoutCount)"), tint: .orange)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                    .foregroundStyle(Color(.label))
                 }
-                .foregroundStyle(Color(.label))
-            }
-            .buttonStyle(UpstreamInkButtonStyle())
-            if proxyStore.nonHiddenGroups.isEmpty {
-                groupsEmptyView
-            } else {
-                HStack {
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text("\(proxyStore.nonHiddenGroups.count)")
-                        .font(.system(size: bigNumberSize, weight: .bold))
-                    Text("dashboard.groups.unit".l10n)
-                        .font(.footnote)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "arrow.up")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                // v0.2.182: group circles 32pt (MuYu icon size,
-                // was 40pt) — the overlap scales with them.
-                HStack(spacing: -8) {
-                    ForEach(proxyStore.nonHiddenGroups.prefix(4)) { group in
-                        PackTileImage(
-                            name: group.name,
-                            fallback: group.name == "github" ? "GH" : String(group.name.prefix(1)).uppercased(),
-                            fontSize: 14
-                        )
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 32, height: 32)
-                        .background(ConcordTheme.softFill, in: Circle())
-                        .clipShape(Circle())
-                        .overlay(Circle().stroke(Color.white, lineWidth: 2))
-                    }
-                    if extraGroups > 0 {
-                        Text("+\(extraGroups)")
+                .buttonStyle(UpstreamInkButtonStyle())
+                if proxyStore.nonHiddenGroups.isEmpty {
+                    groupsEmptyView
+                } else {
+                    HStack {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text("\(proxyStore.nonHiddenGroups.count)")
+                            .font(.system(size: bigNumberSize, weight: .bold))
+                        Text("dashboard.groups.unit".l10n)
                             .font(.footnote)
                             .fontWeight(.semibold)
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "arrow.up")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    // v0.2.182: group circles 32pt (MuYu icon size,
+                    // was 40pt) — the overlap scales with them.
+                    HStack(spacing: -8) {
+                        ForEach(proxyStore.nonHiddenGroups.prefix(4)) { group in
+                            PackTileImage(
+                                name: group.name,
+                                fallback: group.name == "github" ? "GH" : String(group.name.prefix(1)).uppercased(),
+                                fontSize: 14
+                            )
                             .foregroundStyle(Color(.label))
-                            .frame(width: 40, height: 40)
+                            .frame(width: 32, height: 32)
                             .background(ConcordTheme.softFill, in: Circle())
+                            .clipShape(Circle())
                             .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                        }
+                        if extraGroups > 0 {
+                            Text("+\(extraGroups)")
+                                .font(.footnote)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color(.label))
+                                .frame(width: 40, height: 40)
+                                .background(ConcordTheme.softFill, in: Circle())
+                                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                        }
+                    }
                     }
                 }
-                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
         .concordCard()
         // v0.2.64: the whole card opens the sheet — the header
         // Button alone left the count figure and group circles
         // dead, which is exactly the "only the chevron works"
         // report. Empty = no tap (upstream onTap is null when
         // there are no groups).
-        .contentShape(Rectangle())
-        .onTapGesture { if !proxyStore.nonHiddenGroups.isEmpty { showGroupsSheet = true } }
+        .disabled(proxyStore.nonHiddenGroups.isEmpty)
     }
 
     /// The strategy-groups sheet (v0.2.64, upstream FlClash
@@ -2026,7 +2068,9 @@ private struct CloverBadge: View {
             }
             .frame(width: 48, height: 48)
         }
-        .buttonStyle(UpstreamInkButtonStyle())
+        // v0.2.216 (P1-2): the badge swells (48pt -> 1.25),
+        // not Ink — it is a free-standing badge, not a card/row.
+        .buttonStyle(UpstreamSwellButtonStyle(longestSide: 48))
         .accessibilityLabel("dashboard.outbound.recheckIp".l10n)
         .onChange(of: checking) { _, isChecking in
             if isChecking {
@@ -2160,7 +2204,8 @@ private struct DashboardServiceFaultsBadge: View {
                 .background(Color.red.opacity(0.14), in: Capsule())
                 .foregroundStyle(.red)
             }
-            .buttonStyle(UpstreamInkButtonStyle())
+            // v0.2.216 (P1-4): top-bar pills swell, not Ink.
+            .buttonStyle(UpstreamSwellButtonStyle())
             .accessibilityLabel("dashboard.services.faults".l10n)
             .alert("dashboard.services.faults".l10n, isPresented: $showFaultsAlert) {
                 Button("common.okay".l10n, role: .cancel) {}
@@ -2296,7 +2341,9 @@ private struct DashboardLiveStatusPill: View {
                     .frame(width: 32, height: 32)
                     .background(ConcordTheme.successContainer, in: Circle())
             }
-            .buttonStyle(UpstreamTintButtonStyle())
+            // v0.2.216 (P1-4): top-bar pills swell, not Tint —
+            // the 32pt check swells 1.25.
+            .buttonStyle(UpstreamSwellButtonStyle(longestSide: 32))
             .accessibilityLabel("实时状态")
             .sheet(isPresented: $showDeck) { deckSheet }
         } else if let top = topStatus {
@@ -2320,7 +2367,8 @@ private struct DashboardLiveStatusPill: View {
                 .background(top.tint.opacity(0.14), in: Capsule())
                 .foregroundStyle(top.tint)
             }
-            .buttonStyle(UpstreamInkButtonStyle())
+            // v0.2.216 (P1-4): top-bar pills swell, not Ink.
+            .buttonStyle(UpstreamSwellButtonStyle())
             .accessibilityLabel("实时状态")
             .sheet(isPresented: $showDeck) { deckSheet }
         }
@@ -3057,7 +3105,9 @@ private struct StatusCardView: View {
                 // v0.2.214: ElasticPress (UpstreamSwellButtonStyle)
                 // instead of the tint fade — the press grows the
                 // button 1/8 with a spring, like upstream.
-                .buttonStyle(UpstreamSwellButtonStyle())
+                // v0.2.216 (C0): the button is 88pt, so the size
+                // formula gives ~1.18 (was the 44pt default 1.25).
+                .buttonStyle(UpstreamSwellButtonStyle(longestSide: 88))
                 // v0.2.146 (D-9): the start is gated on having a
                 // profile (MuYu _StartToggle enabled: hasProfile)
                 // — proxyStore.toggle() does NOT no-op without one,
@@ -3474,40 +3524,59 @@ private struct IntranetIpCardView: View {
             // squircle + white glyph while on, card-coloured
             // circle + grey glyph while off; glyph 19pt) and a
             // switch at the end; tapping the whole row toggles.
-            HStack(spacing: 12) {
-                Group {
-                    if settingsStore.allowLan {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(ConcordTheme.accent)
-                    } else {
-                        Circle()
-                            .fill(ConcordTheme.cardBackground)
+            // v0.2.216 (P1-3): the whole row is a Button with
+            // the row-radius Ink (20) — the onTapGesture gave
+            // zero press feedback. The Toggle keeps its own tap
+            // (the inner control wins), so tapping the switch
+            // toggles once; tapping the row elsewhere flips the
+            // same flag.
+            Button { setAllowLan(!settingsStore.allowLan) } label: {
+                HStack(spacing: 12) {
+                    Group {
+                        if settingsStore.allowLan {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(ConcordTheme.accent)
+                                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                        } else {
+                            Circle()
+                                .fill(ConcordTheme.cardBackground)
+                                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                        }
                     }
+                    .frame(width: 38, height: 38)
+                    .overlay(
+                        Image(systemName: "wifi")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(settingsStore.allowLan ? Color.white : Color.secondary)
+                    )
+                    // v0.2.216 (P1-3): the badge shape cross-fades
+                    // + scales over 0.3 s instead of jumping; the
+                    // glyph tint fades with it.
+                    .animation(.easeInOut(duration: 0.3), value: settingsStore.allowLan)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("允许局域网")
+                            .font(.subheadline.weight(.semibold))
+                        Text(settingsStore.allowLan ? "端口 \(settingsStore.mixedPort)" : "已停用")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { settingsStore.allowLan },
+                        set: { newValue in setAllowLan(newValue) }
+                    ))
+                    // v0.2.216 (C5): the row draws its own title
+                    // ("允许局域网" above), so the Toggle's label
+                    // is hidden.
+                    .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
+                    .labelsHidden()
                 }
-                .frame(width: 38, height: 38)
-                .overlay(
-                    Image(systemName: "wifi")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(settingsStore.allowLan ? Color.white : Color.secondary)
-                )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("允许局域网")
-                        .font(.subheadline.weight(.semibold))
-                    Text(settingsStore.allowLan ? "端口 \(settingsStore.mixedPort)" : "已停用")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { settingsStore.allowLan },
-                    set: { newValue in setAllowLan(newValue) }
-                ))
-                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 20))
             .padding(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 12))
             .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 20))
-            .contentShape(Rectangle())
-            .onTapGesture { setAllowLan(!settingsStore.allowLan) }
         }
         .concordCard()
         .task { refreshIp() }
@@ -3552,53 +3621,60 @@ private struct ServicesCardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                // v0.2.56: the title + badge open the 服务状态
-                // sheet (MuYu key_7). v0.2.130: the chevron no
-                // longer expands inline — it is just the "opens a
-                // sheet" indicator, like the other cards.
-                Button { openServiceSheet() } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "target")
-                            .font(.callout.weight(.semibold))
-                        Text("dashboard.card.services".l10n)
-                            .font(.caption.weight(.semibold))
-                        if let badge = serviceBadge {
-                            PillBadge(text: badge.text, tint: badge.tint)
+        // v0.2.216 (P0-3): the whole card is a Button with the
+        // card-radius Ink (28), like the memory card — the
+        // onTapGesture gave zero press feedback. The title
+        // Button keeps its own Ink.
+        Button { openServiceSheet() } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    // v0.2.56: the title + badge open the 服务状态
+                    // sheet (MuYu key_7). v0.2.130: the chevron no
+                    // longer expands inline — it is just the "opens a
+                    // sheet" indicator, like the other cards.
+                    Button { openServiceSheet() } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "target")
+                                .font(.callout.weight(.semibold))
+                            Text("dashboard.card.services".l10n)
+                                .font(.caption.weight(.semibold))
+                            if let badge = serviceBadge {
+                                PillBadge(text: badge.text, tint: badge.tint)
+                            }
                         }
+                        .foregroundStyle(Color(.label))
                     }
-                    .foregroundStyle(Color(.label))
+                    .buttonStyle(UpstreamInkButtonStyle())
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            // D-M3: the card shows the first two *enabled* services
-            // (TrafficStore.enabledServiceNames), not a hardcoded
-            // google/github pair.
-            HStack(spacing: 12) {
-                ForEach(Array(trafficStore.enabledServiceNames.prefix(2)), id: \.self) { name in
-                    servicePill(for: service(named: name))
+                // D-M3: the card shows the first two *enabled* services
+                // (TrafficStore.enabledServiceNames), not a hardcoded
+                // google/github pair.
+                HStack(spacing: 12) {
+                    ForEach(Array(trafficStore.enabledServiceNames.prefix(2)), id: \.self) { name in
+                        servicePill(for: service(named: name))
+                    }
+                }
+                // D-M7: the held state after a VPN start — the pre-start
+                // results are held, not shown as current, until the
+                // next probe lands.
+                if trafficStore.servicesHeld {
+                    Text("dashboard.services.pausedNote".l10n)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
-            // D-M7: the held state after a VPN start — the pre-start
-            // results are held, not shown as current, until the
-            // next probe lands.
-            if trafficStore.servicesHeld {
-                Text("dashboard.services.pausedNote".l10n)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
         .concordCard()
         // v0.2.64: the whole card opens the 服务状态 sheet —
         // tapping anywhere on the card shows the drawer, not
         // just the title/chevron.
-        .contentShape(Rectangle())
-        .onTapGesture { openServiceSheet() }
     }
 
     private func service(named name: String) -> ConcordServiceItem? {
@@ -3667,6 +3743,15 @@ private struct ServicesCardView: View {
                     Text("\(delay) ms")
                         .font(.footnote)
                         .fontWeight(.semibold)
+                        // v0.2.216 (P1-6): the delay cross-fades
+                        // over 0.3 s instead of jumping — .id
+                        // re-inserts the Text when the value
+                        // changes, which is what fires the
+                        // .opacity transition (a plain content
+                        // change would not).
+                        .id(delay)
+                        .transition(.opacity)
+                        .animation(.easeInOut(duration: 0.3), value: delay)
                 } else {
                     Text(dashboardServiceStatusLabel(service.status))
                         .font(.footnote)

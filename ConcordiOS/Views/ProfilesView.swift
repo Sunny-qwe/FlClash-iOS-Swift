@@ -229,16 +229,23 @@ struct ProfilesView: View {
                         Menu {
                             addProfileMenuItems
                         } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 16))
-                                .foregroundStyle(Color(.label))
-                                .frame(width: 44, height: 44)
-                                // v0.2.198: tonal pill INSIDE the label
-                                // (user request, IMG_1509). A background
-                                // on the Menu container does not render
-                                // in a toolbar — that is why the v0.2.196
-                                // pill never showed on-device.
-                                .background(ConcordTheme.tonalFill, in: Capsule())
+                            // v0.2.216 P1-8 (C4): a Menu label gets
+                            // no ButtonStyle, so the merged
+                            // swell+tint press effect is applied via
+                            // UpstreamPressEffect (the Menu still
+                            // receives the tap).
+                            UpstreamPressEffect {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(Color(.label))
+                                    .frame(width: 44, height: 44)
+                                    // v0.2.198: tonal pill INSIDE the label
+                                    // (user request, IMG_1509). A background
+                                    // on the Menu container does not render
+                                    // in a toolbar — that is why the v0.2.196
+                                    // pill never showed on-device.
+                                    .background(ConcordTheme.tonalFill, in: Capsule())
+                            }
                         }
                         .accessibilityLabel("profiles.add".l10n)
                     }
@@ -367,6 +374,9 @@ struct ProfilesView: View {
                                 ageKeyInput = ""
                                 showAgeKeyPrompt = false
                             }
+                            // v0.2.216 P1-8: top-bar text buttons
+                            // swell + tint together.
+                            .buttonStyle(UpstreamSwellTintButtonStyle())
                         }
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("导入") {
@@ -383,6 +393,9 @@ struct ProfilesView: View {
                                     fileImporter = nil
                                 }
                             }
+                            // v0.2.216 P1-8: top-bar text buttons
+                            // swell + tint together.
+                            .buttonStyle(UpstreamSwellTintButtonStyle())
                             .disabled(ageKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
@@ -531,13 +544,20 @@ struct ProfilesView: View {
             Menu {
                 addProfileMenuItems
             } label: {
-                Label("profiles.add".l10n, systemImage: "plus.circle")
-                    .font(.headline)
-                    .foregroundStyle(Color(.label))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 44)
-                    .background(ConcordTheme.tonalFill, in: Capsule())
+                // v0.2.216 P1-8 (C4) + P1-14: a Menu label gets no
+                // ButtonStyle — the merged swell+tint press effect
+                // comes from UpstreamPressEffect. Longest side is
+                // the capsule's ~140pt width (icon + 添加配置 +
+                // padding), not the 44pt default.
+                UpstreamPressEffect(longestSide: 140) {
+                    Label("profiles.add".l10n, systemImage: "plus.circle")
+                        .font(.headline)
+                        .foregroundStyle(Color(.label))
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .frame(minHeight: 44)
+                        .background(ConcordTheme.tonalFill, in: Capsule())
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -624,7 +644,9 @@ struct ProfilesView: View {
             .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: ConcordTheme.cardRadius))
             .shadow(color: ConcordTheme.cardShadow, radius: 6, x: 0, y: 2)
         }
-        .buttonStyle(UpstreamTintButtonStyle())
+        // v0.2.216 P1-9: the whole card is a Button with Ink —
+        // the ink follows the card's 28pt corners.
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
         .disabled(activatingSubscriptionID != nil)
         .contextMenu {
             Button { navPath.append(.customSubscription(sub.id)) } label: {
@@ -712,7 +734,9 @@ struct ProfilesView: View {
             .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: ConcordTheme.cardRadius))
             .shadow(color: ConcordTheme.cardShadow, radius: 6, x: 0, y: 2)
         }
-        .buttonStyle(UpstreamInkButtonStyle())
+        // v0.2.216 P1-9: the ink follows the card's 28pt corners
+        // (was the style's 16pt default).
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
         .contextMenu {
             if !updatingIDs.contains(profile.id) && !isUpdatingAll {
                 Button { navPath.append(.edit(profile.id)) } label: {
@@ -793,6 +817,9 @@ struct ProfilesView: View {
                     } label: {
                         Image(systemName: "checkmark")
                     }
+                    // v0.2.216 P1-8: a top-bar single button swells
+                    // + tints together.
+                    .buttonStyle(UpstreamSwellTintButtonStyle())
                     .accessibilityLabel("common.save".l10n)
                 }
             }
@@ -1479,10 +1506,14 @@ struct ProfilePreviewView: View {
                 Button { stepFind(by: -1) } label: {
                     Image(systemName: "chevron.up")
                 }
+                // v0.2.216 P1-9: the find-bar step buttons swell.
+                .buttonStyle(UpstreamSwellButtonStyle())
                 .disabled(findMatches.isEmpty)
                 Button { stepFind(by: 1) } label: {
                     Image(systemName: "chevron.down")
                 }
+                // v0.2.216 P1-9: the find-bar step buttons swell.
+                .buttonStyle(UpstreamSwellButtonStyle())
                 .disabled(findMatches.isEmpty)
                 Button { findText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -1533,6 +1564,9 @@ struct ProfilePreviewView: View {
                             .foregroundStyle(Color(.label))
                             .frame(width: 44, height: 44)
                     }
+                    // v0.2.216 P1-9: a top-bar single button swells
+                    // + tints together.
+                    .buttonStyle(UpstreamSwellTintButtonStyle())
                     .accessibilityLabel("查找")
                     .disabled(builtText == nil)
                 }
@@ -1565,12 +1599,23 @@ struct ProfilePreviewView: View {
                             }
                         }
                         Toggle("自动换行", isOn: $lineWrap)
+                            // v0.2.216 C5: the row-level Ink comes
+                            // with the style. hidesLabel stays false
+                            // — the style draws the Toggle's own
+                            // "自动换行" label, so it is not drawn
+                            // twice.
+                            .toggleStyle(UpstreamToggleStyle())
                     } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color(.label))
-                            .frame(width: 44, height: 44)
-                            .accessibilityLabel("更多")
+                        // v0.2.216 P1-8 (C4): a Menu label gets no
+                        // ButtonStyle — the merged swell+tint press
+                        // effect comes from UpstreamPressEffect.
+                        UpstreamPressEffect {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Color(.label))
+                                .frame(width: 44, height: 44)
+                                .accessibilityLabel("更多")
+                        }
                     }
                 }
             }
@@ -1636,6 +1681,9 @@ private struct CustomSubscriptionRuntimePreviewView: View {
                         copied = true
                     }
                 }
+                // v0.2.216 P1-8: top-bar text buttons swell + tint
+                // together.
+                .buttonStyle(UpstreamSwellTintButtonStyle())
                 .disabled(bakedText == nil)
             }
         }

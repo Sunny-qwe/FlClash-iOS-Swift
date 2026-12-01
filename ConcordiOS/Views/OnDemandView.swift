@@ -258,7 +258,8 @@ struct OnDemandView: View {
                     Image(systemName: "plus.circle")
                         .foregroundStyle(ConcordTheme.accent)
                 }
-                .buttonStyle(UpstreamTintButtonStyle())
+                // v0.2.216 P1-14: a ± circle button swells.
+                .buttonStyle(UpstreamSwellButtonStyle())
                 .accessibilityLabel("添加 SSID")
             }
         }
