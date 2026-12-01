@@ -1780,10 +1780,10 @@ struct YamlEditorView: UIViewRepresentable {
             var seen = Set<Int>()
             let visibleBottom = limitToVisible ? textView.contentOffset.y + textView.bounds.height + 40 : .greatestFiniteMagnitude
             let topInset = textView.textContainerInset.top
-            layoutManager.enumerateTextLayoutFragments(from: docRange.startLocation, options: [.ensuresLayout, .ensuresExtraLineFragment]) { fragment in
+            layoutManager.enumerateTextLayoutFragments(from: docRange.location, options: [.ensuresLayout, .ensuresExtraLineFragment]) { fragment in
                 let y = topInset + fragment.layoutFragmentFrame.minY
                 if y > visibleBottom { return false }
-                let offset = layoutManager.offset(from: docRange.startLocation, to: fragment.rangeInElement.location)
+                let offset = layoutManager.offset(from: docRange.location, to: fragment.rangeInElement.location)
                 let dLine = displayLineIndex(at: offset, in: textView)
                 guard !seen.contains(dLine) else { return true }
                 seen.insert(dLine)
