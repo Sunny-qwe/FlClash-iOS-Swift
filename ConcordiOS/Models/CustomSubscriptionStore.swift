@@ -1378,6 +1378,140 @@ final class CustomSubscriptionStore: ObservableObject {
         return result
     }
 
+    /// Preserve hand-added proxy-groups across a subscription
+    /// update. A group the user typed into the profile by hand
+    /// (not via a custom-subscription bake, so it carries no
+    /// markers) would otherwise be wiped when the subscription
+    /// re-downloads: the fresh text has no such group, and
+    /// reapplyLocalOverrides only restores marker-delimited
+    /// blocks. This re-inserts every group that is in `oldText`
+    /// but not in `newText`, at the end of the new text's
+    /// proxy-groups: section, reindented to the new section's
+    /// item indent. Groups the provider still ships are
+    /// untouched; a provider-removed group lingers until the
+    /// user deletes it by hand. (v0.2.210)
+    static func preserveHandAddedGroups(from oldText: String, into newText: String) -> String {
+        let oldLines = oldText.components(separatedBy: "\n")
+        let oldGroups = proxyGroupBlocks(in: oldLines)
+        guard !oldGroups.isEmpty else { return newText }
+        let newLines = newText.components(separatedBy: "\n")
+        let newNames = Set(proxyGroupBlocks(in: newLines).map { $0.name })
+        let missing = oldGroups.filter { !newNames.contains($0.name) }
+        guard !missing.isEmpty else { return newText }
+        guard let oldKeyIndex = oldLines.firstIndex(where: { $0 == "proxy-groups:" || $0.hasPrefix("proxy-groups: ") }) else { return newText }
+        let oldIndent = sectionContentIndent(in: oldLines, after: oldKeyIndex)
+        var out = newLines
+        guard let keyIndex = out.firstIndex(where: { $0 == "proxy-groups:" || $0.hasPrefix("proxy-groups: ") }),
+              out[keyIndex] == "proxy-groups:" else {
+            // The fresh text has no proxy-groups: section at all:
+            // append a new section at the end with the missing
+            // groups (kept at their original indent).
+            var block: [String] = []
+            if let last = out.last, !last.isEmpty { block.append("") }
+            block.append("proxy-groups:")
+            for group in missing { block.append(contentsOf: group.lines) }
+            out.append(contentsOf: block)
+            return out.joined(separator: "\n")
+        }
+        let newIndent = sectionContentIndent(in: out, after: keyIndex)
+        let shift = newIndent - oldIndent
+        var insertAt = out.endIndex
+        for idx in (keyIndex + 1)..<out.endIndex {
+            let line = out[idx]
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix(" ") || line.hasPrefix("\t") { continue }
+            insertAt = idx
+            break
+        }
+        var block: [String] = []
+        for group in missing {
+            block.append(contentsOf: shiftLines(group.lines, by: shift))
+        }
+        out.insert(contentsOf: block, at: insertAt)
+        return out.joined(separator: "\n")
+    }
+
+    /// Extract the proxy-groups: section's items: each item's
+    /// name and its full lines (the `- name:` line plus its
+    /// deeper-indented children, plus blank/comment lines in
+    /// between). Items whose name cannot be read (flow style, or
+    /// a name that is not the first key) are skipped — they cannot
+    /// be matched against the fresh text, so they are not
+    /// preserved. Bake markers (`# concord-ios ...`) close the
+    /// current group and are never part of a group block.
+    /// Returns [] when the section is absent or inline.
+    private static func proxyGroupBlocks(in lines: [String]) -> [(name: String, lines: [String])] {
+        guard let keyIndex = lines.firstIndex(where: { $0 == "proxy-groups:" || $0.hasPrefix("proxy-groups: ") }),
+              lines[keyIndex] == "proxy-groups:" else { return [] }
+        let indent = sectionContentIndent(in: lines, after: keyIndex)
+        var out: [(name: String, lines: [String])] = []
+        var current: (name: String, lines: [String])?
+        var idx = keyIndex + 1
+        while idx < lines.endIndex {
+            let line = lines[idx]
+            if !line.isEmpty, !line.hasPrefix("#"),
+               !line.hasPrefix(" "), !line.hasPrefix("\t") {
+                break
+            }
+            if line.hasPrefix("# concord-ios") {
+                if let cur = current { out.append(cur) }
+                current = nil
+                idx += 1
+                continue
+            }
+            if isSequenceItem(line, indent: indent) {
+                if let name = sequenceItemName(of: line, indent: indent) {
+                    if let cur = current { out.append(cur) }
+                    current = (name: name, lines: [line])
+                } else {
+                    if let cur = current { out.append(cur) }
+                    current = nil
+                }
+            } else if var cur = current {
+                cur.lines.append(line)
+                current = cur
+            }
+            idx += 1
+        }
+        if let cur = current { out.append(cur) }
+        return out
+    }
+
+    /// True when the line is a sequence item (`- ...`) at exactly
+    /// `indent` leading spaces.
+    private static func isSequenceItem(_ line: String, indent: Int) -> Bool {
+        guard !line.isEmpty, !line.hasPrefix("#") else { return false }
+        var count = 0
+        for ch in line {
+            if ch == " " || ch == "\t" { count += 1 } else { break }
+        }
+        guard count == indent else { return false }
+        let rest = String(line.dropFirst(count))
+        return rest.hasPrefix("- ") || rest == "-"
+    }
+
+    /// Shift block lines by `shift` spaces (positive adds,
+    /// negative removes up to that many leading spaces). Empty
+    /// and comment lines are left alone.
+    private static func shiftLines(_ lines: [String], by shift: Int) -> [String] {
+        guard shift != 0 else { return lines }
+        if shift > 0 {
+            let pad = String(repeating: " ", count: shift)
+            return lines.map { line in
+                line.isEmpty || line.hasPrefix("#") ? line : pad + line
+            }
+        }
+        let n = -shift
+        return lines.map { line in
+            guard !line.isEmpty, !line.hasPrefix("#") else { return line }
+            var count = 0
+            for ch in line {
+                if (ch == " " || ch == "\t") && count < n { count += 1 } else { break }
+            }
+            return String(line.dropFirst(count))
+        }
+    }
+
     /// Reads `dialer-proxy:` lines out of a profile's `proxies:`
     /// section, paired with the `- name:` line above each one.
     /// Exact-name matching: a dialer for "US" must not land on

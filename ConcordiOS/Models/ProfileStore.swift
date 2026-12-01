@@ -3104,6 +3104,17 @@ final class ProfileStore: ObservableObject {
         } else if let oldText = oldProfileText(for: profile) {
             result = CustomSubscriptionStore.reapplyBakedBlocks(from: oldText, into: result)
         }
+        // v0.2.210: preserve hand-added proxy-groups. A group the
+        // user typed into the profile by hand (no markers) is
+        // wiped by a subscription re-download; re-insert groups
+        // that are in the old file but not in the fresh text.
+        // Runs last so the names it checks against already
+        // include the custom-subscription groups baked above —
+        // a hand-added group sharing a custom-sub name is never
+        // duplicated.
+        if let oldText = oldProfileText(for: profile) {
+            result = CustomSubscriptionStore.preserveHandAddedGroups(from: oldText, into: result)
+        }
         return result.data(using: .utf8) ?? data
     }
 
