@@ -625,36 +625,43 @@ struct SettingsView: View {
     // sections inline; the compiler could not type-check
     // that one expression in reasonable time, so each
     // section is a separate computed property now.
+    // v0.2.219 fixup 5: the ScrollView is its own property so
+    // `body` is only this view + the modifier chain; the
+    // section vars inside are AnyView-wrapped (see below).
+    private var settingsScrollView: some View {
+    ScrollView {
+        VStack(alignment: .leading, spacing: 24) {
+            AnyView(startupSection)
+
+            AnyView(requestSection)
+
+            AnyView(inboundSection)
+
+            AnyView(outboundSection)
+
+            AnyView(connectionSection)
+
+            AnyView(coreSection)
+
+            AnyView(logsSection)
+
+            AnyView(configSection)
+
+            AnyView(iconSourceSection)
+
+            AnyView(moreToolsSection)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 16)
+    }
+    }
+
     var body: some View {
         // No NavigationStack here on purpose: this page is pushed
         // from the Tools tab, whose stack provides the navigation
         // bar.
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                startupSection
-
-                requestSection
-
-                inboundSection
-
-                outboundSection
-
-                connectionSection
-
-                coreSection
-
-                logsSection
-
-                configSection
-
-                iconSourceSection
-
-                moreToolsSection
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 16)
-        }
+        settingsScrollView
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
         .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
         .background(ConcordTheme.pageBackground)
