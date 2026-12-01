@@ -657,7 +657,7 @@ struct SettingsView: View {
     }
     }
 
-    var body: some View {
+    private var settingsBodyBase: some View {
         // No NavigationStack here on purpose: this page is pushed
         // from the Tools tab, whose stack provides the navigation
         // bar.
@@ -668,6 +668,10 @@ struct SettingsView: View {
         .tint(ConcordTheme.accent)
         .upstreamNavBar(title: "title.settings".l10n)
         .concordNavBarBackground()
+    }
+
+    private var settingsBodySaveWatchers1: some View {
+        settingsBodyBase
         .onChange(of: settingsStore.mode) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.logLevel) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.allowLan) { _, _ in
@@ -683,6 +687,10 @@ struct SettingsView: View {
             Task { await settingsStore.applyGeneralToCore() }
         }
         .onChange(of: settingsStore.tunEnabled) { _, _ in settingsStore.save() }
+    }
+
+    private var settingsBodySaveWatchers2: some View {
+        settingsBodySaveWatchers1
         .onChange(of: settingsStore.autoRun) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.autoCloseConnections) { _, value in
             profileStore.autoCloseConnections = value
@@ -694,6 +702,10 @@ struct SettingsView: View {
         }
         .onChange(of: settingsStore.autoCheckUpdate) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.openLogs) { _, _ in settingsStore.save() }
+    }
+
+    var body: some View {
+        settingsBodySaveWatchers2
         // v0.2.219 (live-apply): upstream patches the running core
         // the moment a general-page value changes; these fields
         // previously only saved (autosave) and waited for the next
