@@ -1431,6 +1431,134 @@ final class CustomSubscriptionStore: ObservableObject {
         return out.joined(separator: "\n")
     }
 
+    /// v0.2.211: preserve hand-added rule-providers. Same shape
+    /// as preserveHandAddedGroups (v0.2.210) but for the
+    /// `rule-providers:` mapping: a provider the user typed into
+    /// the profile by hand is wiped when the custom-subscription
+    /// bake replaces the section (bakeSection dedupes by name —
+    /// a host provider sharing a custom-sub name is removed so
+    /// the custom definition wins). Re-insert providers that are
+    /// in the old file but not in the fresh text. When the old
+    /// provider is a live `http` URL and the baked one is a
+    /// `file` reference, the host's http entry replaces the
+    /// baked file entry — an explicit URL the user typed
+    /// resolves directly, while a local file can be stale or
+    /// missing (the YouTube case: the rule survived, the file
+    /// provider did not resolve, core said "rule set not
+    /// found"). Bake markers close the current provider and
+    /// are never part of a provider block.
+    static func preserveHandAddedRuleProviders(from oldText: String, into newText: String) -> String {
+        let oldLines = oldText.components(separatedBy: "\n")
+        let oldProviders = ruleProviderBlocks(in: oldLines)
+        guard !oldProviders.isEmpty else { return newText }
+        var out = newText.components(separatedBy: "\n")
+        let newProviders = ruleProviderBlocks(in: out)
+        let newNames = Set(newProviders.map { $0.name })
+        var toInsert: [(name: String, lines: [String])] = []
+        var replaceNames = Set<String>()
+        for provider in oldProviders {
+            if !newNames.contains(provider.name) {
+                toInsert.append((name: provider.name, lines: provider.lines))
+            } else if provider.isHttp,
+                      let baked = newProviders.first(where: { $0.name == provider.name }),
+                      baked.isFile {
+                replaceNames.insert(provider.name)
+                toInsert.append((name: provider.name, lines: provider.lines))
+            }
+        }
+        guard !toInsert.isEmpty else { return newText }
+        // Drop the baked file entries being replaced (same-name
+        // http wins), so the section never holds two keys.
+        if !replaceNames.isEmpty,
+           let keyIndex = out.firstIndex(where: { $0 == "rule-providers:" || $0.hasPrefix("rule-providers: ") }),
+           out[keyIndex] == "rule-providers:" {
+            removeNamedEntries(&out, after: keyIndex, named: replaceNames)
+        }
+        guard let oldKeyIndex = oldLines.firstIndex(where: { $0 == "rule-providers:" || $0.hasPrefix("rule-providers: ") }) else { return newText }
+        let oldIndent = sectionContentIndent(in: oldLines, after: oldKeyIndex)
+        guard let keyIndex = out.firstIndex(where: { $0 == "rule-providers:" || $0.hasPrefix("rule-providers: ") }),
+              out[keyIndex] == "rule-providers:" else {
+            // The fresh text has no rule-providers: section at
+            // all: append a new section at the end with the
+            // missing providers (kept at their original indent).
+            var block: [String] = []
+            if let last = out.last, !last.isEmpty { block.append("") }
+            block.append("rule-providers:")
+            for provider in toInsert { block.append(contentsOf: provider.lines) }
+            out.append(contentsOf: block)
+            return out.joined(separator: "\n")
+        }
+        let newIndent = sectionContentIndent(in: out, after: keyIndex)
+        let shift = newIndent - oldIndent
+        var insertAt = out.endIndex
+        for idx in (keyIndex + 1)..<out.endIndex {
+            let line = out[idx]
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix(" ") || line.hasPrefix("\t") { continue }
+            insertAt = idx
+            break
+        }
+        var block: [String] = []
+        for provider in toInsert {
+            block.append(contentsOf: shiftLines(provider.lines, by: shift))
+        }
+        out.insert(contentsOf: block, at: insertAt)
+        return out.joined(separator: "\n")
+    }
+
+    /// Extract the rule-providers: section's entries: each
+    /// provider's name, its full lines (the `  Name:` line plus
+    /// its deeper-indented children, plus blank/comment lines in
+    /// between), and whether it is a live http provider or a
+    /// local file provider. Entries whose name cannot be read
+    /// are skipped. Bake markers close the current provider and
+    /// are never part of a provider block. Returns [] when the
+    /// section is absent or inline.
+    private static func ruleProviderBlocks(in lines: [String]) -> [(name: String, lines: [String], isHttp: Bool, isFile: Bool)] {
+        guard let keyIndex = lines.firstIndex(where: { $0 == "rule-providers:" || $0.hasPrefix("rule-providers: ") }),
+              lines[keyIndex] == "rule-providers:" else { return [] }
+        let indent = sectionContentIndent(in: lines, after: keyIndex)
+        var out: [(name: String, lines: [String], isHttp: Bool, isFile: Bool)] = []
+        var current: (name: String, lines: [String])?
+        var idx = keyIndex + 1
+        while idx < lines.endIndex {
+            let line = lines[idx]
+            if !line.isEmpty, !line.hasPrefix("#"),
+               !line.hasPrefix(" "), !line.hasPrefix("\t") {
+                break
+            }
+            if line.hasPrefix("# concord-ios") {
+                if let cur = current { out.append((name: cur.name, lines: cur.lines, isHttp: isHttpProvider(cur.lines), isFile: isFileProvider(cur.lines))) }
+                current = nil
+                idx += 1
+                continue
+            }
+            if let name = mappingKeyName(of: line, indent: indent) {
+                if let cur = current { out.append((name: cur.name, lines: cur.lines, isHttp: isHttpProvider(cur.lines), isFile: isFileProvider(cur.lines))) }
+                current = (name: name, lines: [line])
+            } else if var cur = current {
+                cur.lines.append(line)
+                current = cur
+            }
+            idx += 1
+        }
+        if let cur = current { out.append((name: cur.name, lines: cur.lines, isHttp: isHttpProvider(cur.lines), isFile: isFileProvider(cur.lines))) }
+        return out
+    }
+
+    /// True when a provider block declares `type: http` (a live
+    /// URL the core can fetch directly).
+    private static func isHttpProvider(_ lines: [String]) -> Bool {
+        lines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("type: http") }
+    }
+
+    /// True when a provider block declares `type: file` (a local
+    /// file the core reads — stale or missing when the download
+    /// never landed).
+    private static func isFileProvider(_ lines: [String]) -> Bool {
+        lines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("type: file") }
+    }
+
     /// Extract the proxy-groups: section's items: each item's
     /// name and its full lines (the `- name:` line plus its
     /// deeper-indented children, plus blank/comment lines in

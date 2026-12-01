@@ -26,6 +26,13 @@ struct ConfigEditorView: View {
     @EnvironmentObject private var profileStore: ProfileStore
     @EnvironmentObject private var client: ConcordClient
     @EnvironmentObject private var tunnelManager: TunnelManager
+    // v0.2.211: refresh the Proxies page after a save. The page
+    // only re-reads ProxyStore on mount / profile change, so an
+    // edit saved with the VPN off left it showing the old groups
+    // until the next VPN start. ProxyStore.refresh falls back to
+    // the local YAML when the core is unreachable, so this works
+    // with the tunnel off too.
+    @EnvironmentObject private var proxyStore: ProxyStore
 
     /// The profile being edited. nil = the active profile (the old
     /// behaviour). FlClash edit.dart:242-290 opens *any* profile's
@@ -576,6 +583,13 @@ struct ConfigEditorView: View {
         let result: String
         if isTargetActive || targetProfile == nil {
             result = await profileStore.saveActiveProfileYAML(text)
+            // v0.2.211: the Proxies page reads ProxyStore, which
+            // only refreshes on mount / profile change — without
+            // this an edit saved with the VPN off left the page
+            // showing the old groups until the next VPN start.
+            // refresh() falls back to the local YAML when the
+            // core is unreachable, so the new groups show at once.
+            await proxyStore.refresh(activeProfile: profileStore.activeProfile)
         } else if let profile = editedProfile,
                   let data = text.data(using: .utf8) {
             // A non-active profile: write its own file only (no
@@ -940,11 +954,13 @@ struct YamlEditorView: UIViewRepresentable {
         var lastLineWrap = true
         private var isApplying = false
         /// v0.2.208 (auto-format): a multi-line paste just landed.
-        /// The trimmed last non-empty line of the pasted text is the
-        /// anchor used to restore the caret after re-indenting;
-        /// pendingAutoFormatLocation is where the paste started.
-        private var pendingAutoFormatAnchor: String?
-        private var pendingAutoFormatLocation = 0
+        /// The flag is set in shouldChangeTextIn; the caret is
+        /// restored by line, not by searching for the pasted
+        /// text — the anchor search could land on a duplicate
+        /// line later in the file and jump the view to the end
+        /// (v0.2.211). Typing Return (a lone "\n") and IME input
+        /// are not pastes and are left alone.
+        private var pendingAutoFormat = false
 
         init(_ parent: YamlEditorView) {
             self.parent = parent
@@ -964,10 +980,12 @@ struct YamlEditorView: UIViewRepresentable {
             rehighlight(textView)
             // v0.2.208 (auto-format): a multi-line paste landed;
             // re-indent the whole document so the pasted block
-            // lines up with its new context.
-            if let anchor = pendingAutoFormatAnchor {
-                pendingAutoFormatAnchor = nil
-                autoFormatAfterPaste(anchor: anchor, in: textView)
+            // lines up with its new context. The caret is the
+            // paste end (where the system left it); map it through
+            // the re-indent by line so the view stays put.
+            if pendingAutoFormat {
+                pendingAutoFormat = false
+                autoFormatAfterPaste(in: textView)
             }
         }
 
@@ -978,13 +996,7 @@ struct YamlEditorView: UIViewRepresentable {
         /// stays undoable; the re-indent runs right after it.
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             if text.contains("\n") && text.count > 1 && textView.markedTextRange == nil {
-                let pastedLines = text.split(separator: "\n", omittingEmptySubsequences: false)
-                if let last = pastedLines.reversed().first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
-                    pendingAutoFormatAnchor = String(last).trimmingCharacters(in: .whitespaces)
-                    pendingAutoFormatLocation = range.location
-                } else {
-                    pendingAutoFormatAnchor = nil
-                }
+                pendingAutoFormat = true
             }
             return true
         }
@@ -1041,26 +1053,25 @@ struct YamlEditorView: UIViewRepresentable {
         }
 
         /// v0.2.208 (auto-format): re-indent after a multi-line
-        /// paste. The caret goes to the end of the pasted block's
-        /// last line (the anchor), found at or after the paste.
-        private func autoFormatAfterPaste(anchor: String, in textView: UITextView) {
+        /// paste. The caret is the paste end (where the system
+        /// left it after the insert); map it through the
+        /// re-indent by line (same helper as ⋯ → 自动排版) so it
+        /// stays at the end of the pasted block instead of
+        /// jumping — the old anchor search could match a
+        /// duplicate line later in the file and throw the view
+        /// to the end of the document (v0.2.211).
+        private func autoFormatAfterPaste(in textView: UITextView) {
             let current = textView.text ?? ""
             let formatted = YamlFormatter.reindent(current)
             guard formatted != current else { return }
-            let nsFormatted = formatted as NSString
-            var caret = min(pendingAutoFormatLocation, nsFormatted.length)
-            let start = min(pendingAutoFormatLocation, nsFormatted.length)
-            let searchRange = NSRange(location: start, length: nsFormatted.length - start)
-            let found = nsFormatted.range(of: anchor, options: [], range: searchRange)
-            if found.location != NSNotFound {
-                caret = found.location + found.length
-            }
+            let caret = caretKeepingContentOffset(from: current, to: formatted, caret: textView.selectedRange.location)
             isApplying = true
             parent.text = formatted
             lastAppliedText = formatted
             textView.attributedText = YamlHighlighter.highlighted(formatted, fontSize: parent.fontSize)
             textView.selectedRange = NSRange(location: caret, length: 0)
             parent.selectedRange = textView.selectedRange
+            textView.scrollRangeToVisible(textView.selectedRange)
             refreshUndoState(textView)
             isApplying = false
         }

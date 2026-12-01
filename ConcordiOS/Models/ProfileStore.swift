@@ -3115,6 +3115,14 @@ final class ProfileStore: ObservableObject {
         if let oldText = oldProfileText(for: profile) {
             result = CustomSubscriptionStore.preserveHandAddedGroups(from: oldText, into: result)
         }
+        // v0.2.211: preserve hand-added rule-providers (same
+        // wipe as groups — the custom-sub bake replaces the
+        // section and dedupes by name). Runs after groups so the
+        // provider names it checks already include the baked
+        // custom-sub providers.
+        if let oldText = oldProfileText(for: profile) {
+            result = CustomSubscriptionStore.preserveHandAddedRuleProviders(from: oldText, into: result)
+        }
         return result.data(using: .utf8) ?? data
     }
 
