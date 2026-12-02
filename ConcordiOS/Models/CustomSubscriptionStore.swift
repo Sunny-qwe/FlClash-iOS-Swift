@@ -1452,7 +1452,7 @@ final class CustomSubscriptionStore: ObservableObject {
         // earlier indices stay valid). ---
         var rewrites: [(start: Int, end: Int, replacement: [String])] = []
         for range in topLevelSectionRanges(in: lines, key: "rule-providers:") {
-            guard lines[range.lowerBound] == "rule-providers:" else { continue }
+            guard isSectionHeaderLine(lines[range.lowerBound], key: "rule-providers:") else { continue }
             let indent = sectionContentIndent(in: lines, after: range.lowerBound)
             for entry in entries(in: lines, range: range) {
                 guard entry.isFile, entry.confinedPath != nil,
@@ -1468,15 +1468,17 @@ final class CustomSubscriptionStore: ObservableObject {
         // --- Append providers for referenced-but-undefined sets. ---
         var defined = Set<String>()
         for range in topLevelSectionRanges(in: lines, key: "rule-providers:") {
-            guard lines[range.lowerBound] == "rule-providers:" else { continue }
+            guard isSectionHeaderLine(lines[range.lowerBound], key: "rule-providers:") else { continue }
             for entry in entries(in: lines, range: range) { defined.insert(entry.name) }
         }
+        // v0.2.227: every referenced set, any rule style (block, flow,
+        // quoted, commented) — the old parseRuleLine loop saw block
+        // lines only, so a flow-style rule appended nothing.
         var missing: [String] = []
-        for line in lines {
-            guard let parsed = parseRuleLine(line), parsed.type == "RULE-SET",
-                  !parsed.name.isEmpty, !defined.contains(parsed.name),
-                  httpProviders[parsed.name] != nil, !missing.contains(parsed.name) else { continue }
-            missing.append(parsed.name)
+        for name in ruleSetNamesReferenced(in: lines) {
+            guard !defined.contains(name), httpProviders[name] != nil,
+                  !missing.contains(name) else { continue }
+            missing.append(name)
         }
         guard !missing.isEmpty else { return lines.joined(separator: "\n") }
         var generated: [String] = []
@@ -1484,7 +1486,7 @@ final class CustomSubscriptionStore: ObservableObject {
         // a new section is created at EOF).
         var targetIndent = 2
         if let range = topLevelSectionRanges(in: lines, key: "rule-providers:").last,
-           lines[range.lowerBound] == "rule-providers:" {
+           isSectionHeaderLine(lines[range.lowerBound], key: "rule-providers:") {
             targetIndent = sectionContentIndent(in: lines, after: range.lowerBound)
         }
         for name in missing {
@@ -1496,7 +1498,7 @@ final class CustomSubscriptionStore: ObservableObject {
         guard !generated.isEmpty else { return lines.joined(separator: "\n") }
         // Prefer the custom marker block of the last section.
         if let range = topLevelSectionRanges(in: lines, key: "rule-providers:").last,
-           lines[range.lowerBound] == "rule-providers:",
+           isSectionHeaderLine(lines[range.lowerBound], key: "rule-providers:"),
            let endIndex = lines[range].lastIndex(of: ruleProvidersEnd),
            let beginIndex = lines[range].lastIndex(of: ruleProvidersBegin),
            beginIndex < endIndex {
@@ -1504,9 +1506,19 @@ final class CustomSubscriptionStore: ObservableObject {
             return lines.joined(separator: "\n")
         }
         if let range = topLevelSectionRanges(in: lines, key: "rule-providers:").last,
-           lines[range.lowerBound] == "rule-providers:" {
+           isSectionHeaderLine(lines[range.lowerBound], key: "rule-providers:") {
             // After the last entry of the section (trailing
             // blank lines stay trailing).
+            // v0.2.227: a flow-empty header (`rule-providers: []`)
+            // cannot take mapping entries below it — replace it
+            // with a plain header first, or the insert produces
+            // invalid YAML.
+            let head = YamlParser.stripComment(lines[range.lowerBound])
+            let headRest = String(head.dropFirst("rule-providers:".count))
+                .trimmingCharacters(in: .whitespaces)
+            if !headRest.isEmpty {
+                lines[range.lowerBound] = "rule-providers:"
+            }
             let sectionEntries = entries(in: lines, range: range)
             let insertAt = sectionEntries.last?.end ?? range.upperBound
             lines.insert(contentsOf: generated, at: insertAt)
@@ -1950,7 +1962,7 @@ final class CustomSubscriptionStore: ObservableObject {
         var idx = 0
         while idx < lines.endIndex {
             let line = lines[idx]
-            if line == key || line.hasPrefix(key + " ") {
+            if isSectionHeaderLine(line, key: key) {
                 var end = idx + 1
                 while end < lines.endIndex {
                     let next = lines[end]
@@ -1967,6 +1979,21 @@ final class CustomSubscriptionStore: ObservableObject {
             }
         }
         return out
+    }
+
+    /// A top-level `key:` header line (v0.2.227). Tolerates a trailing
+    /// comment, a trailing CR, or a tab after the colon — the repair
+    /// and the gate used exact `== "rule-providers:"` checks and
+    /// skipped a whole section when its header carried a comment
+    /// (the 2026-12-02 YouTube failure: the shared config was
+    /// rejected for a set the repair never saw). Column 0 only: an
+    /// indented `  rule-providers:` is a nested key, not a section,
+    /// and `rule-providers-extra:` still does not match.
+    private static func isSectionHeaderLine(_ line: String, key: String) -> Bool {
+        let stripped = line.replacingOccurrences(of: "\r", with: "")
+        guard stripped.hasPrefix(key) else { return false }
+        let rest = String(stripped.dropFirst(key.count))
+        return rest.isEmpty || rest.hasPrefix(" ") || rest.hasPrefix("\t")
     }
 
     /// The unquoted value of a `key: value` field line
@@ -2353,7 +2380,7 @@ final class CustomSubscriptionStore: ObservableObject {
         if ruleProviders.total > ruleProviders.order.count {
             var counts: [String: Int] = [:]
             for range in ruleProviders.ranges {
-                guard lines[range.lowerBound] == "rule-providers:" else { continue }
+                guard isSectionHeaderLine(lines[range.lowerBound], key: "rule-providers:") else { continue }
                 let indent = sectionContentIndent(in: lines, after: range.lowerBound)
                 for idx in (range.lowerBound + 1)..<range.upperBound {
                     if let name = mappingKeyName(of: lines[idx], indent: indent) {
@@ -2370,7 +2397,7 @@ final class CustomSubscriptionStore: ObservableObject {
         if proxyProviders.total > proxyProviders.order.count {
             var counts: [String: Int] = [:]
             for range in proxyProviders.ranges {
-                guard lines[range.lowerBound] == "proxy-providers:" else { continue }
+                guard isSectionHeaderLine(lines[range.lowerBound], key: "proxy-providers:") else { continue }
                 let indent = sectionContentIndent(in: lines, after: range.lowerBound)
                 for idx in (range.lowerBound + 1)..<range.upperBound {
                     if let name = mappingKeyName(of: lines[idx], indent: indent) {
@@ -2405,7 +2432,7 @@ final class CustomSubscriptionStore: ObservableObject {
         let (groupNames, proxyNames, subRuleNames) = bakedNameSets(in: lines)
         let targets: Set<String> = ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"]
         guard let rulesRange = topLevelSectionRanges(in: lines, key: "rules:").first,
-              lines[rulesRange.lowerBound] == "rules:" else {
+              isSectionHeaderLine(lines[rulesRange.lowerBound], key: "rules:") else {
             return issues
         }
         var missingSets: [String] = []
@@ -2435,6 +2462,15 @@ final class CustomSubscriptionStore: ObservableObject {
                 missingTargets.append(parsed.target)
             }
         }
+        // v0.2.227: the block-line loop above cannot see a flow-style
+        // `rules: [RULE-SET,Name,T, ...]` line — name any set it
+        // references that is still undefined, so the gate and the
+        // repair can never both stay silent about the same reference.
+        for name in ruleSetNamesReferenced(in: lines) {
+            if !definedRuleSets.contains(name), !missingSets.contains(name) {
+                missingSets.append(name)
+            }
+        }
         for name in missingSets {
             issues.append("规则引用了未定义的规则集「\(name)」（rule-providers 里没有它，核心会拒绝整个配置）")
         }
@@ -2452,7 +2488,7 @@ final class CustomSubscriptionStore: ObservableObject {
         var proxies = Set<String>()
         var subRules = Set<String>()
         if let range = topLevelSectionRanges(in: lines, key: "proxy-groups:").first,
-           lines[range.lowerBound] == "proxy-groups:" {
+           isSectionHeaderLine(lines[range.lowerBound], key: "proxy-groups:") {
             let indent = sectionContentIndent(in: lines, after: range.lowerBound)
             for idx in (range.lowerBound + 1)..<range.upperBound {
                 let line = lines[idx]
@@ -2464,7 +2500,7 @@ final class CustomSubscriptionStore: ObservableObject {
             }
         }
         if let range = topLevelSectionRanges(in: lines, key: "proxies:").first,
-           lines[range.lowerBound] == "proxies:" {
+           isSectionHeaderLine(lines[range.lowerBound], key: "proxies:") {
             let indent = sectionContentIndent(in: lines, after: range.lowerBound)
             for idx in (range.lowerBound + 1)..<range.upperBound {
                 let line = lines[idx]
@@ -2476,7 +2512,7 @@ final class CustomSubscriptionStore: ObservableObject {
             }
         }
         if let range = topLevelSectionRanges(in: lines, key: "sub-rules:").first,
-           lines[range.lowerBound] == "sub-rules:" {
+           isSectionHeaderLine(lines[range.lowerBound], key: "sub-rules:") {
             let indent = sectionContentIndent(in: lines, after: range.lowerBound)
             for idx in (range.lowerBound + 1)..<range.upperBound {
                 if let name = mappingKeyName(of: lines[idx], indent: indent) {
@@ -2492,7 +2528,9 @@ final class CustomSubscriptionStore: ObservableObject {
     /// 3 (field 2 for MATCH / FINAL). Quoted lines are
     /// unquoted first. Nil for blank / comment / non-rule lines.
     private static func parseRuleLine(_ rawLine: String) -> (type: String, name: String, target: String)? {
-        let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+        // v0.2.227: strip a trailing comment (quote-aware) first, so a
+        // quoted rule with a comment after it parses like a plain one.
+        let trimmed = YamlParser.stripComment(rawLine).trimmingCharacters(in: .whitespaces)
         guard trimmed.hasPrefix("- ") else { return nil }
         var rest = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
         if (rest.hasPrefix("\"") && rest.hasSuffix("\"") && rest.count >= 2) ||
@@ -2508,6 +2546,62 @@ final class CustomSubscriptionStore: ObservableObject {
         }
         guard fields.count >= 3 else { return nil }
         return (type: upper, name: fields[1], target: fields[2])
+    }
+
+    /// Every rule-set name referenced anywhere in `lines`, in
+    /// first-reference order, deduped (v0.2.227). Unlike parseRuleLine
+    /// this sees every shape: block `- RULE-SET,Name,Target`, flow
+    /// `rules: [RULE-SET,Name,T, ...]` (quoted items or not), quoted
+    /// whole-lines, and lines with trailing comments (stripped
+    /// quote-aware first). Detection only — it never edits the rules
+    /// themselves, so a flow-style `rules:` line is safe to read here
+    /// even though it is not safely editable line-by-line. Used by
+    /// the repair's append branch and the baked-text gate, so a
+    /// reference can never hide from both at once (the 2026-12-02
+    /// YouTube failure: a flow-style rule was invisible to the
+    /// repair, which appended nothing, and the core rejected the
+    /// whole config for the undeclared set).
+    private static func ruleSetNamesReferenced(in lines: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in lines {
+            let code = YamlParser.stripComment(raw)
+            var searchFrom = code.startIndex
+            while let range = code.range(of: "RULE-SET", options: .caseInsensitive, range: searchFrom..<code.endIndex) {
+                // The char before must not extend the token (XRULE-SET).
+                if range.lowerBound > code.startIndex {
+                    let prev = code[code.index(before: range.lowerBound)]
+                    if prev.isLetter || prev.isNumber || prev == "_" || prev == "-" {
+                        searchFrom = range.upperBound
+                        continue
+                    }
+                }
+                var idx = range.upperBound
+                while idx < code.endIndex, code[idx] == " " || code[idx] == "\t" {
+                    idx = code.index(after: idx)
+                }
+                guard idx < code.endIndex, code[idx] == "," else {
+                    searchFrom = range.upperBound
+                    continue
+                }
+                idx = code.index(after: idx)
+                while idx < code.endIndex, code[idx] == " " || code[idx] == "\t" {
+                    idx = code.index(after: idx)
+                }
+                var end = idx
+                while end < code.endIndex, code[end] != ",", code[end] != "]",
+                      code[end] != "}", code[end] != "\"", code[end] != "'" {
+                    end = code.index(after: end)
+                }
+                let name = String(code[idx..<end]).trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty, !seen.contains(name) {
+                    seen.insert(name)
+                    out.append(name)
+                }
+                searchFrom = range.upperBound
+            }
+        }
+        return out
     }
 
     /// Download-first for rule providers (v0.2.219, P0

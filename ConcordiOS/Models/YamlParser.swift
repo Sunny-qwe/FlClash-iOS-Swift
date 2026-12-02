@@ -548,7 +548,11 @@ enum YamlParser {
     // MARK: - 行级辅助（静态、无状态）
 
     /// 去掉行尾注释（# 在行首或空白之后才开始注释；引号内的 # 保留）。
-    private static func stripComment(_ text: String) -> String {
+    /// v0.2.227: internal (was private) — CustomSubscriptionStore's
+    /// repair/gate need the same quote-aware comment strip for
+    /// RULE-SET detection, so a reference can never hide from the
+    /// repair behind a trailing comment.
+    static func stripComment(_ text: String) -> String {
         var out: [Character] = []
         let chars = Array(text)
         var i = 0

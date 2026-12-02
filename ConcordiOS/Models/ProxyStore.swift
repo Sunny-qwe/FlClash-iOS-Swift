@@ -2827,7 +2827,11 @@ final class ProxyStore: ObservableObject {
                 // provider (YouTube) makes the core reject the whole
                 // config on start, and the 220 repair never rewrote
                 // the on-disk file on the user's phone.
-                _ = profileStore?.repairSharedConfigFile()
+                // v0.2.227: record a rewrite (was discarded) so the
+                // Logs export shows the repair ran.
+                if profileStore?.repairSharedConfigFile() == true {
+                    AppCore.recordRepairAttempt("[\(Self.reportTimestamp(Date()))] 共享配置修补：已改写（规则提供方已修复）")
+                }
                 do {
                     try await TunnelManager.shared.start()
                     isRunning = true

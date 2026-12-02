@@ -705,7 +705,22 @@ final class AppCore {
         // on-disk file kept its stale confined-file rule providers
         // (YouTube) on the user's phone, so repair the file the core
         // actually reads first.
-        _ = Self.profileStore?.repairSharedConfigFile()
+        // v0.2.227: the result is no longer discarded. A rewrite
+        // changes the file, so recompute the signature here — the
+        // already-running check below would otherwise early-return
+        // on the stale pre-repair signature and keep running the
+        // broken config. A rewrite is also recorded, so the Logs
+        // export shows what the repair did (recordRepairAttempt was
+        // never called anywhere before this, and "修复记录" was
+        // always empty).
+        if let store = Self.profileStore {
+            if store.repairSharedConfigFile() {
+                signature = configSignature(for: configURL) ?? signature
+                Self.recordRepairAttempt("[\(Self.bootReportTimestamp(Date()))] 共享配置修补：已改写（规则提供方已修复），签名已重算")
+            }
+        } else {
+            Self.recordRepairAttempt("[\(Self.bootReportTimestamp(Date()))] 共享配置修补：未执行（无 profileStore）")
+        }
         // FIX 2 (v0.2.45): heal a stale shared config.yaml BEFORE
         // anything reads it — a rewrite changes the signature, so
         // the already-running check below sees the mismatch and
