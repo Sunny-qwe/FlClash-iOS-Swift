@@ -126,7 +126,7 @@ jobs:
           # from compiler-rt explicitly.
           CLANG_RT="$(find "$(dirname "$(xcrun -f clang)")/../lib/clang" -name 'libclang_rt.ios.a' -print -quit)"
           test -n "$CLANG_RT" || { echo "libclang_rt.ios.a not found"; exit 1; }
-          export RUSTFLAGS="-C link-arg=$CLANG_RT"
+          export RUSTFLAGS="-C link-arg=$CLANG_RT -C link-arg=-framework -C link-arg=CoreFoundation -C link-arg=-framework -C link-arg=Security"
           cargo build --release --target aarch64-apple-ios -p concord-ios
       - name: Package ConcordCore.framework
         run: bash tools/package-framework.sh
