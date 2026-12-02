@@ -937,6 +937,9 @@ struct ProxiesView: View {
         // menu follows it by the same amount: the offset is the
         // header's top padding + 44 + 6, i.e. topInset - 53 + 50
         // = topInset - 3 (geo.safeAreaInsets.top == topInset).
+        // v0.2.229: the header moved down 8pt (topInset - 45), so
+        // the menu follows it down by the same amount: the offset
+        // is now topInset - 45 + 50 = topInset + 5.
         // v0.2.215: no arrow at the card's top (upstream/MuYu have
         // none — menuArrow is deleted). The card scales 0.85→1
         // around its top-trailing corner (grows from the ⋯ button)
@@ -959,7 +962,7 @@ struct ProxiesView: View {
                         .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
                         .scaleEffect(0.85 + 0.15 * menuProgress, anchor: .topTrailing)
                         .opacity(menuProgress)
-                        .padding(.top, geo.safeAreaInsets.top - 3)
+                        .padding(.top, geo.safeAreaInsets.top + 5)
                         .padding(.trailing, 12)
                     }
                     .ignoresSafeArea()
@@ -1091,7 +1094,13 @@ struct ProxiesView: View {
         // card on the Profiles page's top height. (Whether the
         // screenshot was 222 or 223, the target padding is the
         // same: 222 needs -53, 223 needs -65 from topInset + 12.)
-        .padding(.top, topInset - 53)
+        // v0.2.229: -53 overshot by ~8pt — measured on IMG_1574
+        // vs IMG_1567, Proxies sits 6.6pt high on the title and
+        // 8.0pt high on the first card, and the overshoot pushed
+        // the pill / ⋯ tops (~40pt) above the ~47pt clip line, so
+        // their rounded tops are cut flat. -45 lands the first
+        // card exactly on Profiles (105.3pt) and clears the clip.
+        .padding(.top, topInset - 45)
         .padding(.horizontal, 16)
         .coordinateSpace(name: "proxiesHeader")
         .onPreferenceChange(MagnifierFrameKey.self) { frame in
