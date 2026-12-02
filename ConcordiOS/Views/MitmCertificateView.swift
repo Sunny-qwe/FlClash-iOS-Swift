@@ -326,8 +326,8 @@ struct MitmHostnameEditorView: View {
                 HostnameRowView(
                     hostname: hostnames[index],
                     issue: Self.hostnameIssue(hostnames[index]),
-                    isSelected: selectedIndices.contains(index),
                     isSelecting: isSelecting,
+                    isSelected: selectedIndices.contains(index),
                     onToggleSelect: { toggleSelection(index) },
                     onEdit: {
                         entryTarget = index

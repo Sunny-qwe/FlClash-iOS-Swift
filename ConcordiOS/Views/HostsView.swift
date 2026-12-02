@@ -420,7 +420,7 @@ struct HostsView: View {
         // A same-host entry with a DIFFERENT IP stays: it is a
         // user override and wins on save.
         let subByHost: [String: String] = subscriptionHosts.reduce(into: [:]) { $0[$1.host] = $1.ip }
-        hosts = parsed.filter { subByHost[$0.host] != $0.value }
+        hosts = parsed.filter { subByHost[$0.host] != $0.ip }
         savedHosts = hosts
     }
 
