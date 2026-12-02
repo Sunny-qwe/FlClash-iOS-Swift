@@ -1465,6 +1465,110 @@ final class CustomSubscriptionStore: ObservableObject {
         for rewrite in rewrites.sorted(by: { $0.start > $1.start }) {
             lines.replaceSubrange(rewrite.start..<rewrite.end, with: rewrite.replacement)
         }
+        // v0.2.231: real-YAML verification. The line parser above
+        // can count a provider the core's YAML parser does not see
+        // (the 2026-12-02 YouTube failure: the profile file declares
+        // YouTube as http, the repair's `defined` set contains it,
+        // yet the core reports `rule set [YouTube] not found` on
+        // every boot, and "修复记录" stays empty because the repair
+        // returns false). Parse the repaired text with YamlParser
+        // (a real YAML parser — the same mapping-key semantics as
+        // the core) and make sure every RULE-SET the parsed `rules:`
+        // references is defined in the parsed `rule-providers:`
+        // mapping. The LAST `rule-providers:` section is the one
+        // a lenient YAML parser reads, so a missing name is fixed
+        // there: an entry that already sits in the last section
+        // but YAML cannot see is REPLACED with a clean http block
+        // (appending a second entry with the same name would be a
+        // duplicate key, which the core rejects); a name with no
+        // entry in the last section is APPENDED to it (a copy in
+        // an earlier section does not count — YAML reads the
+        // last). A parse failure returns the text unchanged: the
+        // line-parser repair already did its best, and a broken
+        // YAML is the core's problem to report, not this repair's
+        // to guess. Validated in Python (PyYAML) against a normal
+        // config (no-op), an undefined set (append), and duplicate
+        // sections (append to the last one) before shipping.
+        func verifyByRealYAML(_ text: String) -> String {
+            guard let parsed = try? YamlParser.parse(text),
+                  case .object(let root) = parsed else { return text }
+            var defined = Set<String>()
+            if case .object(let providers) = root["rule-providers"] {
+                defined = Set(providers.keys)
+            }
+            var referenced: [String] = []
+            if case .array(let rules) = root["rules"] {
+                for item in rules {
+                    guard case .string(let raw) = item else { continue }
+                    let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                    guard parts.count >= 2, parts[0] == "RULE-SET" else { continue }
+                    let name = parts[1]
+                    if !name.isEmpty, !referenced.contains(name) { referenced.append(name) }
+                }
+            }
+            let missing = referenced.filter { !defined.contains($0) && httpProviders[$0] != nil }
+            guard !missing.isEmpty else { return text }
+            var outLines = text.components(separatedBy: "\n")
+            guard let lastRange = topLevelSectionRanges(in: outLines, key: "rule-providers:").last,
+                  isSectionHeaderLine(outLines[lastRange.lowerBound], key: "rule-providers:") else {
+                // No section at all: append a plain one at EOF.
+                if let last = outLines.last, !last.isEmpty { outLines.append("") }
+                outLines.append("rule-providers:")
+                for name in missing {
+                    guard let found = httpProviders[name] else { continue }
+                    outLines.append(contentsOf: providerYAML(found.provider, in: found.sub, isRuleProvider: true))
+                }
+                return outLines.joined(separator: "\n")
+            }
+            // A flow-empty / commented header cannot take mapping
+            // entries below it — normalise it first (same as the
+            // line-parser append above).
+            let head = YamlParser.stripComment(outLines[lastRange.lowerBound])
+            let headRest = String(head.dropFirst("rule-providers:".count))
+                .trimmingCharacters(in: .whitespaces)
+            if !headRest.isEmpty {
+                outLines[lastRange.lowerBound] = "rule-providers:"
+            }
+            let indent = sectionContentIndent(in: outLines, after: lastRange.lowerBound)
+            // Replace (bottom-up) any entry already in the last
+            // section; the rest are appended to it.
+            var replacements: [(start: Int, end: Int, replacement: [String])] = []
+            var toAppend: [String] = []
+            let lastEntries = entries(in: outLines, range: lastRange)
+            for name in missing {
+                guard let found = httpProviders[name] else { continue }
+                let fresh = shiftLines(providerYAML(found.provider, in: found.sub, isRuleProvider: true), by: indent - 2)
+                if let entry = lastEntries.first(where: { $0.name == name }) {
+                    replacements.append((entry.start, entry.end, fresh))
+                } else {
+                    toAppend.append(name)
+                }
+            }
+            for rep in replacements.sorted(by: { $0.start > $1.start }) {
+                outLines.replaceSubrange(rep.start..<rep.end, with: rep.replacement)
+            }
+            guard !toAppend.isEmpty else { return outLines.joined(separator: "\n") }
+            var generated: [String] = []
+            for name in toAppend {
+                guard let found = httpProviders[name] else { continue }
+                generated.append(contentsOf: shiftLines(
+                    providerYAML(found.provider, in: found.sub, isRuleProvider: true),
+                    by: indent - 2))
+            }
+            guard !generated.isEmpty else { return outLines.joined(separator: "\n") }
+            // After the last entry of the last section (trailing
+            // blank lines stay trailing). The replacements above
+            // can change the line count, so re-find the last
+            // section instead of reusing the pre-replacement range.
+            let freshRange = topLevelSectionRanges(in: outLines, key: "rule-providers:").last
+                .flatMap { isSectionHeaderLine(outLines[$0.lowerBound], key: "rule-providers:") ? $0 : nil }
+                ?? lastRange
+            let sectionEntries = entries(in: outLines, range: freshRange)
+            let insertAt = sectionEntries.last?.end ?? freshRange.upperBound
+            outLines.insert(contentsOf: generated, at: insertAt)
+            return outLines.joined(separator: "\n")
+        }
         // --- Append providers for referenced-but-undefined sets. ---
         var defined = Set<String>()
         for range in topLevelSectionRanges(in: lines, key: "rule-providers:") {
@@ -1480,7 +1584,7 @@ final class CustomSubscriptionStore: ObservableObject {
                   !missing.contains(name) else { continue }
             missing.append(name)
         }
-        guard !missing.isEmpty else { return lines.joined(separator: "\n") }
+        guard !missing.isEmpty else { return verifyByRealYAML(lines.joined(separator: "\n")) }
         var generated: [String] = []
         // The indent of the section the entries go into (2 when
         // a new section is created at EOF).
@@ -1495,7 +1599,7 @@ final class CustomSubscriptionStore: ObservableObject {
                 providerYAML(found.provider, in: found.sub, isRuleProvider: true),
                 by: targetIndent - 2))
         }
-        guard !generated.isEmpty else { return lines.joined(separator: "\n") }
+        guard !generated.isEmpty else { return verifyByRealYAML(lines.joined(separator: "\n")) }
         // Prefer the custom marker block of the last section.
         if let range = topLevelSectionRanges(in: lines, key: "rule-providers:").last,
            isSectionHeaderLine(lines[range.lowerBound], key: "rule-providers:"),
@@ -1503,7 +1607,7 @@ final class CustomSubscriptionStore: ObservableObject {
            let beginIndex = lines[range].lastIndex(of: ruleProvidersBegin),
            beginIndex < endIndex {
             lines.insert(contentsOf: generated, at: endIndex)
-            return lines.joined(separator: "\n")
+            return verifyByRealYAML(lines.joined(separator: "\n"))
         }
         if let range = topLevelSectionRanges(in: lines, key: "rule-providers:").last,
            isSectionHeaderLine(lines[range.lowerBound], key: "rule-providers:") {
@@ -1522,13 +1626,13 @@ final class CustomSubscriptionStore: ObservableObject {
             let sectionEntries = entries(in: lines, range: range)
             let insertAt = sectionEntries.last?.end ?? range.upperBound
             lines.insert(contentsOf: generated, at: insertAt)
-            return lines.joined(separator: "\n")
+            return verifyByRealYAML(lines.joined(separator: "\n"))
         }
         // No section at all: append a plain one at EOF.
         if let last = lines.last, !last.isEmpty { lines.append("") }
         lines.append("rule-providers:")
         lines.append(contentsOf: generated)
-        return lines.joined(separator: "\n")
+        return verifyByRealYAML(lines.joined(separator: "\n"))
     }
 
     /// Writes `profile: {store-selected: false}` into a
