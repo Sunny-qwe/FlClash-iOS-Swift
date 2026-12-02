@@ -3016,135 +3016,131 @@ private struct StatusCardView: View {
     }
 
     var body: some View {
-        ZStack {
-            // v0.2.225 (option 1, match upstream 1:1): the wave is
-            // gone — upstream/MuYu have NO wave shape in this card,
-            // just the flat card background + the cookie12
-            // decoration. The wave + white cookie was the ghosting
-            // (white-on-grey double image); with only the cookie on
-            // the flat card there is nothing to double. The cookie
-            // colour is upstream's: stopped = tone (block /
-            // surfaceContainer = the page background), running =
-            // primary 10% blended over the card. Same geometry as
-            // v0.2.214 (240pt, end -60, top -66): rotates 30deg and
-            // grows 12% on the same 450ms morphProgress as the
-            // button. Below the content; the card's 34pt clip cuts
-            // the overflow. Card shape and height unchanged.
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    CardTitleRow(icon: "waveform.path.ecg", title: "dashboard.status.title".l10n)
+                    PillBadge(text: proxyStore.isRunning ? "dashboard.status.running".l10n : "dashboard.status.notRunning".l10n,
+                              tint: proxyStore.isRunning ? .green : .gray,
+                              dot: proxyStore.isRunning)
+                }
+                .frame(height: 26)
+                Spacer().frame(height: 12)
+                HStack(spacing: 12) {
+                    CloverBadge(
+                        // v0.2.115: the probe's country is
+                        // authoritative; the cached/quality
+                        // ipInfo stays as the instant-on-launch
+                        // fallback.
+                        countryCode: trafficStore.outboundIpInfo?.countryCode ?? ipInfo?.countryCode,
+                        checking: ipChecking || cloverRefreshing,
+                        // D-D9: the clover refresh re-probes the
+                        // egress IP through the core as well as
+                        // the ip-api.com lookup, so the status
+                        // card's IP and the core probe agree.
+                        // v0.2.69: the probe goes through the
+                        // non-subscribing action channel.
+                        onRefresh: { onRefreshIP() }
+                    )
+                    VStack(alignment: .leading, spacing: 0) {
+                        // v0.2.69: the IP slot observes
+                        // TrafficStore itself, so the 1 s tick
+                        // re-renders only the slot.
+                        // v0.2.139 (Q-D3/Q-M5, upstream
+                        // current_outbound.dart:458): ONLY the
+                        // IP text is tappable, and it opens the
+                        // per-IP quality sheet for that IP. The
+                        // rest of the card has no tap (upstream
+                        // has none either). Disabled while no IP
+                        // is known (failure/skeleton show no IP).
+                        Button {
+                            if let ip = dashboardDisplayIp(coreIp: trafficStore.outboundIp) {
+                                onSelectIP(ip)
+                            }
+                        } label: {
+                            StatusIpSlotView()
+                        }
+                        .buttonStyle(UpstreamInkButtonStyle())
+                        .disabled(dashboardDisplayIp(coreIp: trafficStore.outboundIp) == nil)
+                        Spacer().frame(height: 4)
+                        chipsSlot
+                    }
+                }
+                Spacer().frame(height: 16)
+                HStack(spacing: 24) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("dashboard.status.uptime".l10n)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        // v0.2.69: the uptime text is its own leaf
+                        // with its own 1 s tick — it no longer
+                        // forces the status card (or the whole
+                        // dashboard) to rebuild every second.
+                        StatusUptimeText(startedAt: tunnelStartedAt)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("dashboard.status.org".l10n)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        orgValue
+                    }
+                    Spacer()
+                }
+            }
+            Button {
+                onToggle()
+            } label: {
+                ZStack {
+                    StartToggleMorphShape(progress: morphProgress)
+                        .fill(ConcordTheme.accent)
+                        .rotationEffect(.degrees(Double(morphProgress) * 40))
+                        .shadow(color: ConcordTheme.accent.opacity(0.30), radius: 14, x: 0, y: 6)
+                    // v0.2.214: the glyph morphs play -> pause
+                    // (AppGlyphs.playPause, 34% of the button)
+                    // instead of swapping SF Symbols.
+                    PlayPauseMorphShape(progress: morphProgress)
+                        .fill(.white)
+                        .frame(width: playButtonSize * 0.34, height: playButtonSize * 0.34)
+                }
+                .frame(width: playButtonSize, height: playButtonSize)
+            }
+            // v0.2.214: ElasticPress (UpstreamSwellButtonStyle)
+            // instead of the tint fade — the press grows the
+            // button 1/8 with a spring, like upstream.
+            // v0.2.216 (C0): the button is 88pt, so the size
+            // formula gives ~1.18 (was the 44pt default 1.25).
+            .buttonStyle(UpstreamSwellButtonStyle(longestSide: 88))
+            // v0.2.146 (D-9): the start is gated on having a
+            // profile (MuYu _StartToggle enabled: hasProfile)
+            // — proxyStore.toggle() does NOT no-op without one,
+            // it starts the tunnel and lands the failure in
+            // startError. The gate is start-only: a running
+            // tunnel can always be stopped, even if the profile
+            // was deleted mid-run. Dimmed while gated so the
+            // disabled state is visible.
+            .disabled(!proxyStore.isRunning && !hasActiveProfile)
+            .opacity(proxyStore.isRunning || hasActiveProfile ? 1 : 0.4)
+            .accessibilityLabel(proxyStore.isRunning ? "dashboard.stopVpn".l10n : "dashboard.startVpn".l10n)
+            .frame(width: playButtonSize)
+        }
+        .padding(EdgeInsets(top: 18, leading: 20, bottom: 18, trailing: 16))
+        // v0.2.226: the cookie12 decoration is a BACKGROUND now, not
+        // a ZStack child. A 240x240 shape in the ZStack sized the
+        // card to 240pt (measured vs MuYu 184pt on 2026-12-02): the
+        // real content is ~185pt and sat centred with ~28pt of dead
+        // space top and bottom. Upstream's decoration is Positioned
+        // and never affects layout, so the card is content-height.
+        // Same geometry as v0.2.214/225 (240pt, end -60, top -66),
+        // same colours (stopped = tone, running = primary 10% over
+        // card), same 30deg / 12% morph — only the layout role
+        // changed. The card's 34pt clip still cuts the overflow.
+        .background(alignment: .topTrailing) {
             Cookie12Shape()
                 .fill(decorationColor)
                 .frame(width: 240, height: 240)
                 .rotationEffect(.degrees(30 * Double(morphProgress)))
                 .scaleEffect(1 + 0.12 * morphProgress)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .offset(x: 60, y: -66)
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 8) {
-                        CardTitleRow(icon: "waveform.path.ecg", title: "dashboard.status.title".l10n)
-                        PillBadge(text: proxyStore.isRunning ? "dashboard.status.running".l10n : "dashboard.status.notRunning".l10n,
-                                  tint: proxyStore.isRunning ? .green : .gray,
-                                  dot: proxyStore.isRunning)
-                    }
-                    .frame(height: 26)
-                    Spacer().frame(height: 12)
-                    HStack(spacing: 12) {
-                        CloverBadge(
-                            // v0.2.115: the probe's country is
-                            // authoritative; the cached/quality
-                            // ipInfo stays as the instant-on-launch
-                            // fallback.
-                            countryCode: trafficStore.outboundIpInfo?.countryCode ?? ipInfo?.countryCode,
-                            checking: ipChecking || cloverRefreshing,
-                            // D-D9: the clover refresh re-probes the
-                            // egress IP through the core as well as
-                            // the ip-api.com lookup, so the status
-                            // card's IP and the core probe agree.
-                            // v0.2.69: the probe goes through the
-                            // non-subscribing action channel.
-                            onRefresh: { onRefreshIP() }
-                        )
-                        VStack(alignment: .leading, spacing: 0) {
-                            // v0.2.69: the IP slot observes
-                            // TrafficStore itself, so the 1 s tick
-                            // re-renders only the slot.
-                            // v0.2.139 (Q-D3/Q-M5, upstream
-                            // current_outbound.dart:458): ONLY the
-                            // IP text is tappable, and it opens the
-                            // per-IP quality sheet for that IP. The
-                            // rest of the card has no tap (upstream
-                            // has none either). Disabled while no IP
-                            // is known (failure/skeleton show no IP).
-                            Button {
-                                if let ip = dashboardDisplayIp(coreIp: trafficStore.outboundIp) {
-                                    onSelectIP(ip)
-                                }
-                            } label: {
-                                StatusIpSlotView()
-                            }
-                            .buttonStyle(UpstreamInkButtonStyle())
-                            .disabled(dashboardDisplayIp(coreIp: trafficStore.outboundIp) == nil)
-                            Spacer().frame(height: 4)
-                            chipsSlot
-                        }
-                    }
-                    Spacer().frame(height: 16)
-                    HStack(spacing: 24) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("dashboard.status.uptime".l10n)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            // v0.2.69: the uptime text is its own leaf
-                            // with its own 1 s tick — it no longer
-                            // forces the status card (or the whole
-                            // dashboard) to rebuild every second.
-                            StatusUptimeText(startedAt: tunnelStartedAt)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("dashboard.status.org".l10n)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            orgValue
-                        }
-                        Spacer()
-                    }
-                }
-                Button {
-                    onToggle()
-                } label: {
-                    ZStack {
-                        StartToggleMorphShape(progress: morphProgress)
-                            .fill(ConcordTheme.accent)
-                            .rotationEffect(.degrees(Double(morphProgress) * 40))
-                            .shadow(color: ConcordTheme.accent.opacity(0.30), radius: 14, x: 0, y: 6)
-                        // v0.2.214: the glyph morphs play -> pause
-                        // (AppGlyphs.playPause, 34% of the button)
-                        // instead of swapping SF Symbols.
-                        PlayPauseMorphShape(progress: morphProgress)
-                            .fill(.white)
-                            .frame(width: playButtonSize * 0.34, height: playButtonSize * 0.34)
-                    }
-                    .frame(width: playButtonSize, height: playButtonSize)
-                }
-                // v0.2.214: ElasticPress (UpstreamSwellButtonStyle)
-                // instead of the tint fade — the press grows the
-                // button 1/8 with a spring, like upstream.
-                // v0.2.216 (C0): the button is 88pt, so the size
-                // formula gives ~1.18 (was the 44pt default 1.25).
-                .buttonStyle(UpstreamSwellButtonStyle(longestSide: 88))
-                // v0.2.146 (D-9): the start is gated on having a
-                // profile (MuYu _StartToggle enabled: hasProfile)
-                // — proxyStore.toggle() does NOT no-op without one,
-                // it starts the tunnel and lands the failure in
-                // startError. The gate is start-only: a running
-                // tunnel can always be stopped, even if the profile
-                // was deleted mid-run. Dimmed while gated so the
-                // disabled state is visible.
-                .disabled(!proxyStore.isRunning && !hasActiveProfile)
-                .opacity(proxyStore.isRunning || hasActiveProfile ? 1 : 0.4)
-                .accessibilityLabel(proxyStore.isRunning ? "dashboard.stopVpn".l10n : "dashboard.startVpn".l10n)
-                .frame(width: playButtonSize)
-            }
-            .padding(EdgeInsets(top: 18, leading: 20, bottom: 18, trailing: 16))
         }
         .clipShape(RoundedRectangle(cornerRadius: 34))
         .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 34))
