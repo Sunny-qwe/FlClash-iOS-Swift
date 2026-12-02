@@ -94,6 +94,13 @@ jobs:
           # the target for the pinned toolchain here (see unsigned job).
           rustup target add aarch64-apple-ios
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path) --target=arm64-apple-ios"
+          # A cdylib is linked standalone (unlike the old staticlib,
+          # whose undefined symbols were resolved later by Xcode), so
+          # ___chkstk_darwin (needed by quickjs/boringssl) must come
+          # from compiler-rt explicitly.
+          CLANG_RT="$(find "$(dirname "$(xcrun -f clang)")/../lib/clang" -name 'libclang_rt.ios.a' -print -quit)"
+          test -n "$CLANG_RT" || { echo "libclang_rt.ios.a not found"; exit 1; }
+          export RUSTFLAGS="-C link-arg=$CLANG_RT"
           cargo build --release --target aarch64-apple-ios -p concord-ios
       - name: Package ConcordCore.framework
         run: bash tools/package-framework.sh
@@ -232,8 +239,16 @@ jobs:
           # the target for the pinned toolchain here (see unsigned job).
           rustup target add aarch64-apple-ios
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path) --target=arm64-apple-ios"
+          # A cdylib is linked standalone (unlike the old staticlib,
+          # whose undefined symbols were resolved later by Xcode), so
+          # ___chkstk_darwin (needed by quickjs/boringssl) must come
+          # from compiler-rt explicitly.
+          CLANG_RT="$(find "$(dirname "$(xcrun -f clang)")/../lib/clang" -name 'libclang_rt.ios.a' -print -quit)"
+          test -n "$CLANG_RT" || { echo "libclang_rt.ios.a not found"; exit 1; }
+          export RUSTFLAGS="-C link-arg=$CLANG_RT"
           cargo build --release --target aarch64-apple-ios -p concord-ios
       - name: Package ConcordCore.framework
+        if: steps.check.outputs.has_secrets == 'true'
         run: bash tools/package-framework.sh
 
       - name: Build Rust FFI wrapper
