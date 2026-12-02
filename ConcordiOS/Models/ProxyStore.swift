@@ -2822,6 +2822,12 @@ final class ProxyStore: ObservableObject {
                 isRunning = false
                 startError = nil
             } else {
+                // v0.2.222: repair the shared config before the
+                // extension reads it — a stale confined-file rule
+                // provider (YouTube) makes the core reject the whole
+                // config on start, and the 220 repair never rewrote
+                // the on-disk file on the user's phone.
+                _ = profileStore?.repairSharedConfigFile()
                 do {
                     try await TunnelManager.shared.start()
                     isRunning = true

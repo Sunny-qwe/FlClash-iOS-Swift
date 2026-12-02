@@ -2405,10 +2405,6 @@ private struct DashboardLiveStatusPill: View {
                     Button { showDeck = false } label: {
                         Image(systemName: "xmark")
                     }
-                    // v0.2.219 (P3): top-bar icon button — swell +
-                    // tint together (216 C3; upstream
-                    // DashboardIconButton is an IconButton).
-                    .buttonStyle(UpstreamSwellTintButtonStyle())
                 }
             }
         }
@@ -3055,11 +3051,6 @@ private struct StatusCardView: View {
                             // rest of the card has no tap (upstream
                             // has none either). Disabled while no IP
                             // is known (failure/skeleton show no IP).
-                            // v0.2.218 (P3): the tap stays, but the
-                            // Ink goes — upstream is PressRegion +
-                            // focusOverlay, so a touch shows no
-                            // visual at all. Plain style = tap with
-                            // zero feedback.
                             Button {
                                 if let ip = dashboardDisplayIp(coreIp: trafficStore.outboundIp) {
                                     onSelectIP(ip)
@@ -3067,7 +3058,7 @@ private struct StatusCardView: View {
                             } label: {
                                 StatusIpSlotView()
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(UpstreamInkButtonStyle())
                             .disabled(dashboardDisplayIp(coreIp: trafficStore.outboundIp) == nil)
                             Spacer().frame(height: 4)
                             chipsSlot

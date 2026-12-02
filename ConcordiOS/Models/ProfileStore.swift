@@ -3234,6 +3234,38 @@ final class ProfileStore: ObservableObject {
         return try? String(contentsOf: url, encoding: .utf8)
     }
 
+    /// v0.2.222: repair the shared config.yaml on disk directly.
+    /// The 220 repair (repairRuleProviders, via reapplyLocalOverrides)
+    /// only runs on the profile-switch / subscription-update / editor-
+    /// save paths, and the launch heal (AppCore FIX 2) rebuilds from
+    /// the profile file — on the user's phone the on-disk config kept
+    /// its stale confined-file rule providers (YouTube etc.) and the
+    /// core rejected the whole config on every start, because none of
+    /// those paths rewrote the file the core actually reads. This
+    /// reads the shared file itself, repairs it in place (model first,
+    /// canonical blackmatrix7 URLs as fallback), and writes it back
+    /// atomically when it changed. Returns true when the file was
+    /// rewritten. Best-effort and synchronous: a missing file, an
+    /// unreadable file, or a failed write all return false and the
+    /// caller proceeds with the existing file. Called from the VPN
+    /// start path (ProxyStore.toggle) and the app-core boot path
+    /// (AppCore.ensureStarted) so the core never reads a config with
+    /// a stale confined-file provider.
+    func repairSharedConfigFile() -> Bool {
+        guard let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID)?
+                .appendingPathComponent(ConfigStore.configFileName),
+              let data = try? Data(contentsOf: shared),
+              let text = String(data: data, encoding: .utf8) else { return false }
+        let repaired = CustomSubscriptionStore.repairRuleProviders(in: text, using: CustomSubscriptionStore().subscriptions)
+        guard repaired != text, let repairedData = repaired.data(using: .utf8) else { return false }
+        do {
+            try repairedData.write(to: shared, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// Re-applies the active profile live (config.apply with no
     /// overlay — the extension merges the fresh mitm.json /
     /// module-mitm.json / dns.json overlays). Used when something

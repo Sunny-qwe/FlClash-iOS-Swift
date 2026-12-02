@@ -700,6 +700,12 @@ final class AppCore {
             throw AppCoreError.noConfig
         }
         var signature = initialSignature
+        // v0.2.222: repair the shared config on disk directly before
+        // the heal — the heal rebuilds from the profile file, but the
+        // on-disk file kept its stale confined-file rule providers
+        // (YouTube) on the user's phone, so repair the file the core
+        // actually reads first.
+        _ = Self.profileStore?.repairSharedConfigFile()
         // FIX 2 (v0.2.45): heal a stale shared config.yaml BEFORE
         // anything reads it — a rewrite changes the signature, so
         // the already-running check below sees the mismatch and
