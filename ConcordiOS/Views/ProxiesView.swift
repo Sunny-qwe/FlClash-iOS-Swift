@@ -916,11 +916,11 @@ struct ProxiesView: View {
         // v0.2.74: .ignoresSafeArea() must sit on the inner ZStack,
         // NOT on the GeometryReader — on the reader it zeroes
         // geo.safeAreaInsets.top, so the card's top padding was
-        // 0 + 44 + 6 = 50pt and the menu started inside the nav bar,
+        // 12 + 44 + 6 = 62pt and the menu started inside the nav bar,
         // covering the search/bolt/⋯ buttons (IMG_1219: card top
         // ~57pt). With the real inset (~59pt on a Dynamic Island
-        // phone) the top is ~59 + 44 + 6 = 109pt, just below the
-        // custom header (~103pt). The ZStack still ignores the safe
+        // phone) the top is ~59 + 12 + 44 + 6 = 121pt, just below the
+        // custom header (~115pt). The ZStack still ignores the safe
         // area so the tap catcher covers the whole screen.
         // v0.2.215: no arrow at the card's top (upstream/MuYu have
         // none — menuArrow is deleted). The card scales 0.85→1
@@ -944,7 +944,7 @@ struct ProxiesView: View {
                         .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
                         .scaleEffect(0.85 + 0.15 * menuProgress, anchor: .topTrailing)
                         .opacity(menuProgress)
-                        .padding(.top, geo.safeAreaInsets.top + 44 + 6)
+                        .padding(.top, geo.safeAreaInsets.top + 12 + 44 + 6)
                         .padding(.trailing, 12)
                     }
                     .ignoresSafeArea()
@@ -1102,7 +1102,11 @@ struct ProxiesView: View {
                 .allowsHitTesting(searchProgress > 0.5)
         }
         .frame(height: 44)
-        .padding(.top, topInset)
+        // v0.2.223 (1:1 vs reference): the header sits 12pt below the
+        // safe area, the same offset as the Dashboard title row
+        // (ScrollView .padding(.top, 12)), so the Proxies top height
+        // matches the Dashboard top in the reference.
+        .padding(.top, topInset + 12)
         .padding(.horizontal, 16)
         .coordinateSpace(name: "proxiesHeader")
         .onPreferenceChange(MagnifierFrameKey.self) { frame in

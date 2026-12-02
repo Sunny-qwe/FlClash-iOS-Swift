@@ -2327,7 +2327,29 @@ private struct DashboardLiveStatusPill: View {
     }
 
     var body: some View {
-        if statusCount == 0 {
+        if hasCoreStatus && corePhase == .stopped && statusCount == 1 {
+            // v0.2.223 (1:1 vs reference IMG_1319): when the core is
+            // stopped and nothing else is pending, the title bar
+            // shows the filled blue "启动" pill (play + 启动), which
+            // starts the VPN — the reference's not-started state.
+            // (The old power-icon pill opened the status deck
+            // instead; the deck is still reachable from the running
+            // checkmark and the other status pills.)
+            Button { onStartCore() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("dashboard.start".l10n)
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(ConcordTheme.accent, in: Capsule())
+                .foregroundStyle(.white)
+            }
+            .buttonStyle(UpstreamSwellButtonStyle())
+            .accessibilityLabel("dashboard.start".l10n)
+        } else if statusCount == 0 {
             // v0.2.192 (D4 — corrected in review): upstream
             // live_status.dart:200-218 — only-core-running shrinks
             // to _RunningCoreButton, an IconButton.filled with a
@@ -2997,23 +3019,12 @@ private struct StatusCardView: View {
         ZStack {
             StatusWaveShape()
                 .fill(waveColor)
-            // v0.2.214: the card's top-right cookie12 decoration
-            // (FlClash current_outbound.dart _decorationTurn /
-            // _decorationGrowth, mobile metrics: 240pt, end -60,
-            // top -66). Rotates 30deg and grows 12% on the same
-            // 450ms morphProgress as the button (unclamped, so the
-            // easeOutBack overshoot carries it too); the colour
-            // lerps from the card tone to primary 10% over the card,
-            // clamped 0...1 like upstream's Color.lerp. Below the
-            // content, above the wave; the card's 34pt clip cuts
-            // the overflow.
-            Cookie12Shape()
-                .fill(decorationColor)
-                .frame(width: 240, height: 240)
-                .rotationEffect(.degrees(30 * Double(morphProgress)))
-                .scaleEffect(1 + 0.12 * morphProgress)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                .offset(x: 60, y: -66)
+            // v0.2.223 (1:1 vs reference IMG_1319/IMG_1445): the
+            // cookie12 decoration is removed. It overlapped the
+            // wave and read as a double image (重影) — the reference
+            // shows a single soft wave, so only the wave remains.
+            // The three SkeletonBars (two chips + org) are untouched:
+            // their transparency stays exactly as before.
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
@@ -3156,15 +3167,6 @@ private struct StatusCardView: View {
         return proxyStore.isRunning
             ? ConcordTheme.accent.opacity(0.14)
             : Color(red: 0.937, green: 0.929, blue: 0.941)
-    }
-
-    /// Decoration tint (v0.2.214, FlClash _StartToggle card
-    /// decoration): the card tone while stopped, primary 10%
-    /// blended over the card while running (upstream
-    /// Color.lerp(tone, alphaBlend(primary 10%, card), progress)).
-    private var decorationColor: Color {
-        let end = ConcordTheme.cardBackground.mixed(with: ConcordTheme.accent, amount: 0.1)
-        return ConcordTheme.cardBackground.mixed(with: end, amount: min(max(morphProgress, 0), 1))
     }
 
     /// Quality pill with the reference's solid pastel colours (the
