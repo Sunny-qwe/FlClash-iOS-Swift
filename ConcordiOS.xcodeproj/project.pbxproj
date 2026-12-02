@@ -287,7 +287,7 @@
 		B3B3B3B3B3B3B3B3B3B3B303 /* BrandIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandIcons.swift; sourceTree = "<group>"; };
 		B3B3B3B3B3B3B3B3B3B3B305 /* ThemeLivePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeLivePreview.swift; sourceTree = "<group>"; };
 		B3B3B3B3B3B3B3B3B3B3B307 /* ClashProviderStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClashProviderStore.swift; sourceTree = "<group>"; };
-		DCDCDCDCDCDCDCDCDCDCDCD01 /* ConcordCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = ConcordCore.framework; sourceTree = "<group>"; };
+		DCDCDCDCDCDCDCDCDCDCDCD01 /* ConcordCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = build/Frameworks/ConcordCore.framework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
