@@ -922,6 +922,10 @@ struct ProxiesView: View {
         // phone) the top is ~59 + 12 + 44 + 6 = 121pt, just below the
         // custom header (~115pt). The ZStack still ignores the safe
         // area so the tap catcher covers the whole screen.
+        // v0.2.224: the header moved up 65pt (see headerBar), so the
+        // menu follows it by the same amount: the offset is the
+        // header's top padding + 44 + 6, i.e. topInset - 53 + 50
+        // = topInset - 3 (geo.safeAreaInsets.top == topInset).
         // v0.2.215: no arrow at the card's top (upstream/MuYu have
         // none — menuArrow is deleted). The card scales 0.85→1
         // around its top-trailing corner (grows from the ⋯ button)
@@ -944,7 +948,7 @@ struct ProxiesView: View {
                         .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
                         .scaleEffect(0.85 + 0.15 * menuProgress, anchor: .topTrailing)
                         .opacity(menuProgress)
-                        .padding(.top, geo.safeAreaInsets.top + 12 + 44 + 6)
+                        .padding(.top, geo.safeAreaInsets.top - 3)
                         .padding(.trailing, 12)
                     }
                     .ignoresSafeArea()
@@ -1102,11 +1106,16 @@ struct ProxiesView: View {
                 .allowsHitTesting(searchProgress > 0.5)
         }
         .frame(height: 44)
-        // v0.2.223 (1:1 vs reference): the header sits 12pt below the
-        // safe area, the same offset as the Dashboard title row
-        // (ScrollView .padding(.top, 12)), so the Proxies top height
-        // matches the Dashboard top in the reference.
-        .padding(.top, topInset + 12)
+        // v0.2.224 (1:1 vs Profiles page IMG_1567): the header was
+        // ~65pt too low (measured: Proxies title y=157/1000 vs
+        // Profiles title y=80/1000; first card y=200 vs y=124).
+        // The hidden nav bar inflates the safe-area inset, so
+        // topInset alone already overshoots; the v0.2.223 +12 made
+        // it worse. topInset - 53 lands the title and the first
+        // card on the Profiles page's top height. (Whether the
+        // screenshot was 222 or 223, the target padding is the
+        // same: 222 needs -53, 223 needs -65 from topInset + 12.)
+        .padding(.top, topInset - 53)
         .padding(.horizontal, 16)
         .coordinateSpace(name: "proxiesHeader")
         .onPreferenceChange(MagnifierFrameKey.self) { frame in
