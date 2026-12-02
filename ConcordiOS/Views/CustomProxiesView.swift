@@ -4,9 +4,10 @@ import SwiftUI
 //
 // Upstream FlClash form sheets go through showFormSheet /
 // showSnapSheet (plugins/prism_ui/lib/sheet.dart): detents
-// [9/16, 0.9], tap-scrim dismiss, corner radius 38 (28pt here,
-// the stats-sheet value at DashboardView.swift:540). Every form
-// sheet in the Config/Settings area uses formSheetChrome().
+// [9/16, 0.9], tap-scrim dismiss, corner radius 38 (v0.2.233:
+// was 28pt, the stats-sheet value at DashboardView.swift:540).
+// Every form sheet in the Config/Settings area uses
+// formSheetChrome().
 // Upstream NestedFormSheet also intercepts dismiss and asks
 // save-changes when the form is dirty. SwiftUI cannot intercept
 // the swipe-down gesture itself, so while a form is dirty the
@@ -15,12 +16,15 @@ import SwiftUI
 // to the form's root with the form's own isDirty flag.
 
 /// Upstream form-sheet chrome: opens at the short detent, drags
-/// to 90%, page background, 28pt corners (stats-sheet pattern).
+/// to 90%, #FCF8F9 surface, 38pt top corners (v0.2.233: was 28pt
+/// + pageBackground — the DNS video sheet audit; the detents
+/// already matched), with the system drag handle visible.
 extension View {
     func formSheetChrome() -> some View {
         presentationDetents([.fraction(0.5625), .fraction(0.9)])
-            .presentationBackground(ConcordTheme.pageBackground)
-            .presentationCornerRadius(28)
+            .presentationBackground(ConcordTheme.sheetBackground)
+            .presentationCornerRadius(38)
+            .presentationDragIndicator(.visible)
     }
 }
 

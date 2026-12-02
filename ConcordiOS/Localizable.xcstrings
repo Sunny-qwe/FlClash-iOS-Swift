@@ -3522,13 +3522,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新间隔"
+            "value": "自动更新间隔"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update Interval"
+            "value": "Auto Update Interval"
           }
         }
       }

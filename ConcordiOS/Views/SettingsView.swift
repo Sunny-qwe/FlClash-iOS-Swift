@@ -1609,6 +1609,9 @@ struct ResourcesView: View {
                 // title = type name, subtitle = last-update or 未知,
                 // trailing chip = file size, menu: 同步 / 编辑 URL /
                 // 复制链接.
+                // v0.2.233: card1→Geo-header gap +11pt (Android
+                // measures ~40pt from the card to the header glyph,
+                // ours was ~29pt).
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: "resources.section.geo".l10n) {
                         ForEach(Array(GeoResourceKind.allCases.enumerated()), id: \.element) { index, kind in
@@ -1626,6 +1629,7 @@ struct ResourcesView: View {
                             .padding(.horizontal, 16)
                     }
                 }
+                .padding(.top, 11)
 
                 // 图标集 (upstream _IconSetItem): imported sets only.
                 // Remote sets get a sync menu; local (file-imported)
@@ -1825,7 +1829,9 @@ struct ResourcesView: View {
                     ProgressView()
                         .frame(width: 44, height: 44)
                 } else {
-                    UpstreamBarButton(systemName: "arrow.clockwise", label: "全部更新") {
+                    // v0.2.233: white circle (Android 1:1) — the
+                    // bare icon does not match the target.
+                    UpstreamBarButton(systemName: "arrow.clockwise", label: "全部更新", whiteCircle: true) {
                         Task { await updateAllResources() }
                     }
                 }
@@ -2111,17 +2117,18 @@ private enum GeoResourceKind: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .mmdb: return "GeoIP（MMDB）"
+        case .mmdb: return "MMDB"
         case .asn: return "ASN"
-        case .geosite: return "GeoSite"
+        case .geosite: return "GEOSITE"
         }
     }
 }
 
 /// One upstream resource row (FlClash resources.dart _ResourceItem):
-/// 17pt title, 15pt grey last-update subtitle, trailing size/count
-/// chip (or spinner while updating), per-row menu (同步 / 编辑 URL /
-/// 复制链接). Local items pass showMenu: false and render plain.
+/// 17pt title, 13pt grey last-update subtitle (v0.2.233: was 15pt),
+/// trailing size/count text (or spinner while updating), per-row menu
+/// (同步 / 编辑 URL / 复制链接). Local items pass showMenu: false
+/// and render plain.
 private struct ResourceMenuRow<MenuContent: View>: View {
     let title: String
     let subtitle: String
@@ -2153,8 +2160,9 @@ private struct ResourceMenuRow<MenuContent: View>: View {
                     .font(.body)
                     .foregroundStyle(Color(.label))
                     .lineLimit(1)
+                // v0.2.233: subtitle 15→13 (Android 1:1).
                 Text(subtitle)
-                    .font(.subheadline)
+                    .font(.footnote)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
             }
             Spacer()
@@ -2162,16 +2170,16 @@ private struct ResourceMenuRow<MenuContent: View>: View {
                 ProgressView()
                     .controlSize(.small)
             } else if let chip {
+                // v0.2.233: the size chip is plain 12pt grey text
+                // now, no capsule (Android 1:1).
                 Text(chip)
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color(.systemGray5), in: Capsule())
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        // v0.2.233: row height 56→60 (Android rows measure ~60-62).
+        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
     }
 }

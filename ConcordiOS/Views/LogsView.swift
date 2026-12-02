@@ -24,7 +24,6 @@ struct LogsView: View {
     @State private var showExportError = false
     @State private var showExportSuccess = false
     @State private var exportedFileName: String?
-    @State private var showCopiedAlert = false
     /// The log row tapped for its detail sheet (C8).
     @State private var selectedEntry: ConcordLogEntry?
     /// Persisted diagnostics (v0.2.40): AppCore writes the boot
@@ -75,19 +74,24 @@ struct LogsView: View {
                 // row — the filter lives in the bar menu and only
                 // an ACTIVE filter shows as a removable chip under
                 // the bar (Scaffold keywords strip).
+                // v0.2.233: chip 36pt tall, subheadline emphasized,
+                // L16/R12 padding, plain × glyph (was footnote +
+                // xmark.circle.fill, h10/v5); lowercase level name.
                 if logStore.levelFilter != .all {
                     HStack {
                         HStack(spacing: 4) {
-                            Text(logStore.levelFilter.rawValue)
+                            Text(logStore.levelFilter.rawValue.lowercased())
                             Button { logStore.levelFilter = .all } label: {
-                                Image(systemName: "xmark.circle.fill")
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 16))
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(UpstreamTintButtonStyle())
                         }
-                        .font(.footnote)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.leading, 16)
+                        .padding(.trailing, 12)
+                        .frame(height: 36)
                         .background(Color.secondary.opacity(0.15), in: Capsule())
                         Spacer()
                     }
@@ -132,28 +136,36 @@ struct LogsView: View {
                 } else {
                     ScrollViewReader { proxy in
                         ZStack(alignment: .trailing) {
-                            List {
-                                // Native iOS VPN diagnostic logs
-                                // (L-M1): the extension's own
-                                // diagnostic files, prepended to the
-                                // core logs like upstream prepends its
-                                // native logs (logs.dart _setLogs).
-                                if !logStore.vpnDiagnosticEntries.isEmpty {
-                                    Section("VPN 诊断日志") {
+                            // v0.2.233: one separate 24-radius card
+                            // per log (8pt gaps), replacing the
+                            // insetGrouped List. Scroll anchoring +
+                            // the floating scrollbar are unchanged.
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 8) {
+                                    // Native iOS VPN diagnostic logs
+                                    // (L-M1): the extension's own
+                                    // diagnostic files, prepended to the
+                                    // core logs like upstream prepends its
+                                    // native logs (logs.dart _setLogs).
+                                    if !logStore.vpnDiagnosticEntries.isEmpty {
+                                        Text("VPN 诊断日志")
+                                            .font(.headline)
+                                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                            .padding(.leading, 16)
                                         ForEach(logStore.vpnDiagnosticEntries) { entry in
                                             LogRowView(entry: entry, selectedEntry: $selectedEntry)
                                         }
                                     }
+                                    ForEach(logStore.filtered) { entry in
+                                        LogRowView(entry: entry, selectedEntry: $selectedEntry)
+                                    }
                                 }
-                                ForEach(logStore.filtered) { entry in
-                                    LogRowView(entry: entry, selectedEntry: $selectedEntry)
-                                }
+                                .padding(.horizontal, 16)
+                                .padding(.top, 8)
+                                // v0.2.66: tab-bar clearance for pushed pages.
+                                // v0.2.165 (B): 64 for the docked search pill (16 + 48).
+                                .padding(.bottom, ConcordTheme.dockedSearchContentInset)
                             }
-                            .listStyle(.insetGrouped)
-                            .scrollContentBackground(.hidden)
-                            // v0.2.139 (L-M3): the page provides its
-                            // own floating scrollbar (below), so the
-                            // system indicator is hidden.
                             .scrollIndicators(.hidden)
                             // v0.2.139 (L-D6): upstream's `reverse:
                             // true` — the list is anchored at the
@@ -166,9 +178,6 @@ struct LogsView: View {
                             // population, when the anchor has no
                             // content change to maintain yet.
                             .defaultScrollAnchor(.bottom)
-                            // v0.2.66: tab-bar clearance for pushed pages.
-                            // v0.2.165 (B): 64 for the docked search pill (16 + 48).
-                            .contentMargins(.bottom, ConcordTheme.dockedSearchContentInset)
                             .onAppear { scrollToNewestOnce(proxy) }
                             .onChange(of: logStore.filtered.count) { _, _ in
                                 scrollToNewestOnce(proxy)
@@ -195,7 +204,7 @@ struct LogsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             // v0.2.165 (B): docked search pill, replacing the old
             // top search row; same $logStore.searchText binding.
-            DockedSearchBar(text: $logStore.searchText, prompt: "搜索日志")
+            DockedSearchBar(text: $logStore.searchText, prompt: "搜索")
                 .padding(.horizontal, 16)
                 .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
         }
@@ -214,34 +223,38 @@ struct LogsView: View {
             // upstream logs.dart:76-100.
             .upstreamNavBar(title: "日志")
             .toolbar {
-                // v0.2.192 (L1/L4): upstream logs.dart:148-172 —
-                // the filter icon appears ONLY when a filter
-                // option is active (here: a level filter is set;
-                // the row's level chip is how a filter gets set,
-                // logs.dart:256-259). It is a bare icon opening
-                // the level picker menu. No search lead: the
-                // v0.2.165 B docked search pill stays (parent
-                // ruling — L2 not done).
-                if logStore.levelFilter != .all {
+                // v0.2.233: the filter button is ALWAYS visible
+                // while logs exist (upstream logs.dart:148-152 —
+                // shown when filter options exist, not only when
+                // one is active). White circle, bare filter glyph
+                // (no .circle). The menu offers only the levels
+                // present in the loaded logs, lowercase, under a
+                // "筛选" header, with no "全部" — clearing is via
+                // the active-filter chip's ×.
+                if !logStore.entries.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        UpstreamBarButtonMenu(systemName: "line.3.horizontal.decrease.circle", label: "筛选") {
-                            Picker("级别", selection: $logStore.levelFilter) {
-                                ForEach(LogLevelFilter.allCases) { level in
-                                    Text(level.rawValue).tag(level)
+                        UpstreamBarButtonMenu(systemName: "line.3.horizontal.decrease", label: "筛选", whiteCircle: true) {
+                            Section("筛选") {
+                                Picker("级别", selection: $logStore.levelFilter) {
+                                    ForEach(presentLevels) { level in
+                                        Text(level.rawValue.lowercased()).tag(level)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                // v0.2.192 (L1/L5): upstream logs.dart:76-85 —
-                // export is the ⋯ menu's first item and the core
-                // log level is its submenu (logs.dart:148-200);
-                // the ⋯ itself is a bare icon
-                // (scaffold_actions.dart:112-133).
+                // v0.2.233: ⋮ is a white circle with VERTICAL dots
+                // (Android/MuYu). The menu has exactly upstream's
+                // two items (logs.dart _buildMenuItems): 导出日志
+                // (share icon) and the 日志等级 submenu (sliders
+                // icon, current level as subtitle). The extra
+                // "复制日志文本" is deleted.
                 ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
-                        Button("导出日志文件") { exportLogFile() }
-                        Button("复制日志文本") { copyLogs() }
+                    UpstreamBarButtonMenu(systemName: "ellipsis.vertical", label: "更多", whiteCircle: true) {
+                        Button { exportLogFile() } label: {
+                            Label("导出日志", systemImage: "square.and.arrow.up")
+                        }
                         // v0.2.86 (item 9): upstream logs.dart
                         // _buildMenuItems puts the CORE log level
                         // in the same bar menu as a submenu
@@ -256,11 +269,45 @@ struct LogsView: View {
                         // here writes SettingsStore.logLevel —
                         // the .onChange below saves it and
                         // patches the running core. Upstream
-                        // default is error; ours stays info.
-                        Menu("日志等级") {
+                        // default is error; ours is already .error
+                        // too (SettingsStore.swift:68 — the "ours
+                        // stays info" comment was stale).
+                        Menu {
+                            // Submenu header row: the parent item
+                            // repeated (sliders icon + 日志等级 +
+                            // current value + down chevron), then a
+                            // divider, then the options.
+                            HStack(spacing: 12) {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 20))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("日志等级")
+                                        .font(.subheadline)
+                                    Text(settingsStore.logLevel.rawValue)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Divider()
                             Picker("日志等级", selection: $settingsStore.logLevel) {
                                 ForEach(LogLevel.allCases) { level in
                                     Text(level.rawValue).tag(level)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 20))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("日志等级")
+                                        .font(.subheadline)
+                                    Text(settingsStore.logLevel.rawValue)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -304,11 +351,6 @@ struct LogsView: View {
                     // [9/16, 0.9] and a drag handle.
                     .presentationDetents([.fraction(0.5625), .fraction(0.9)])
                     .presentationDragIndicator(.visible)
-            }
-            .alert("已复制", isPresented: $showCopiedAlert) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text("日志已复制到剪贴板，可以直接粘贴发送。")
             }
             // Upstream _handleExport writes the file to disk, then
             // showAlert "exportSuccess" (logs.dart:115-128) — no
@@ -459,12 +501,16 @@ struct LogsView: View {
         }
     }
 
-    /// Copies the same bundled export text to the clipboard, so the
-    /// user can paste it straight into a chat message.
-    private func copyLogs() {
-        logStore.connectionDiagnosticText = connectionStore.diagnosticExportText
-        UIPasteboard.general.string = logStore.fullExportText
-        showCopiedAlert = true
+    /// Levels actually present in the loaded logs (v0.2.233):
+    /// the filter menu offers only these — upstream's filter
+    /// facets only list values the list contains. "全部" is not
+    /// offered; clearing is via the active-filter chip's ×.
+    /// "WARN" and "WARNING" are the same level (see LogRowView).
+    private var presentLevels: [LogLevelFilter] {
+        let present = Set(logStore.entries.map {
+            $0.level.uppercased() == "WARN" ? "WARNING" : $0.level.uppercased()
+        })
+        return LogLevelFilter.allCases.filter { $0 != .all && present.contains($0.rawValue) }
     }
 
     /// One log row (shared by the core list and the VPN diagnostic
@@ -488,8 +534,8 @@ struct LogsView: View {
     /// (the row's onTapGesture and the pill Button still fire) and
     /// the overlay uses the style's exact values (label @ 10%,
     /// easeInOut 200 ms in, linear 200 ms out). The pill keeps its
-    /// Tint button style. The Ink corners are 10pt, the
-    /// insetGrouped cell's radius.
+    /// Tint button style. The Ink corners are 24pt, the card's
+    /// radius (v0.2.233: was 10pt, the insetGrouped cell's radius).
     private struct LogRowView: View {
         let entry: ConcordLogEntry
         @Binding var selectedEntry: ConcordLogEntry?
@@ -497,29 +543,35 @@ struct LogsView: View {
         @State private var pressed = false
 
         var body: some View {
-            HStack(alignment: .top, spacing: 8) {
-                Text(ConcordFormat.time(entry.time))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 64, alignment: .leading)
-                Button {
-                    // "WARN" and "WARNING" are the same level.
-                    let level = entry.level.uppercased() == "WARN" ? "WARNING" : entry.level.uppercased()
-                    if let filter = LogLevelFilter(rawValue: level) {
-                        logStore.levelFilter = filter
+            // v0.2.233: one separate card per log (radius 24,
+            // padding 16/10/16/12, 6pt header–body gap). The header
+            // line is timestamp LEFT + level chip immediately
+            // right of it (upstream RecordHeader:
+            // [RecordTimestamp, RecordLabel], left-aligned, no
+            // Spacer); the fixed 64pt time column is gone.
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(Self.fullDateTime(entry.time))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Button {
+                        // "WARN" and "WARNING" are the same level.
+                        let level = entry.level.uppercased() == "WARN" ? "WARNING" : entry.level.uppercased()
+                        if let filter = LogLevelFilter(rawValue: level) {
+                            logStore.levelFilter = filter
+                        }
+                    } label: {
+                        Text(displayLevel(entry.level))
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(levelColor(entry.level).opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .foregroundStyle(levelColor(entry.level))
                     }
-                } label: {
-                    Text(entry.level.uppercased())
-                        .font(.caption2)
-                        .fontWeight(.semibold)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(levelColor(entry.level).opacity(0.15), in: Capsule())
-                        .foregroundStyle(levelColor(entry.level))
+                    // P2-9 (v0.2.218): the level pill is an ink TonalChip
+                    // (the × button in the filter chip above stays Tint).
+                    .buttonStyle(UpstreamInkButtonStyle())
                 }
-                // P2-9 (v0.2.218): the level pill is an ink TonalChip
-                // (the × button in the filter chip above stays Tint).
-                .buttonStyle(UpstreamInkButtonStyle())
                 // v0.2.128 item 4: the body takes its ideal height, so
                 // the List cannot compress a multi-line row into a
                 // single-line cell (the overlap in video 1). The width
@@ -527,11 +579,16 @@ struct LogsView: View {
                 logBody(entry)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.leading, 16)
+            .padding(.top, 10)
+            .padding(.trailing, 16)
+            .padding(.bottom, 12)
+            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .contentShape(Rectangle())
             .overlay {
                 Color(.label)
                     .opacity(pressed ? 0.1 : 0)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .allowsHitTesting(false)
             }
             .animation(pressed ? .easeInOut(duration: 0.2) : .linear(duration: 0.2), value: pressed)
@@ -539,8 +596,8 @@ struct LogsView: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         // A drag that moves > 10pt has become a
-                        // list scroll, not a press: drop the Ink
-                        // the way a List row drops its highlight.
+                        // scroll, not a press: drop the Ink the way
+                        // a row drops its highlight.
                         if abs(value.translation.width) > 10 || abs(value.translation.height) > 10 {
                             pressed = false
                         } else if !pressed {
@@ -568,26 +625,29 @@ struct LogsView: View {
             if let route = payload.route {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(route.destination)
-                        .font(.caption2)
+                        .font(.subheadline)
                         .fontWeight(.semibold)
                         .lineLimit(1)
                     if !route.error.isEmpty {
+                        // v0.2.233 correction: the error line follows
+                        // the log level (warning → orange, error →
+                        // red), not a hardcoded red.
                         Text(route.error)
-                            .font(.caption2)
-                            .foregroundStyle(.red)
+                            .font(.subheadline)
+                            .foregroundStyle(levelColor(entry.level))
                             .lineLimit(2)
                     }
                     HStack(spacing: 0) {
                         if !route.rule.isEmpty {
                             Text(route.rule)
-                                .font(.caption2)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                             Text(" → ")
-                                .font(.caption2)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
                         Text(route.proxy)
-                            .font(.caption2)
+                            .font(.footnote)
                             .fontWeight(.semibold)
                             .foregroundStyle(ConcordTheme.accent)
                     }
@@ -596,19 +656,21 @@ struct LogsView: View {
                         .filter { !$0.isEmpty }.joined(separator: "  ·  ")
                     if !sourceText.isEmpty {
                         Text(sourceText)
-                            .font(.caption2)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: 2) {
+                // v0.2.233 correction: the message is one TextSpan
+                // with line breaks — no added spacing between lines
+                // and no truncation (upstream shows the full text).
+                VStack(alignment: .leading, spacing: 0) {
                     Text(payload.message)
-                        .font(.caption2)
-                        .lineLimit(3)
+                        .font(.subheadline)
                     if !payload.tag.isEmpty {
                         Text(payload.tag)
-                            .font(.caption2)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -616,12 +678,35 @@ struct LogsView: View {
             }
         }
 
+        /// Lowercase display level ("warn" → "warning", like the
+        /// filter mapping above). Upstream shows lowercase names.
+        private func displayLevel(_ level: String) -> String {
+            level.uppercased() == "WARN" ? "warning" : level.lowercased()
+        }
+
+        /// Full date-time for the header ("2026-11-26 23:15:29"):
+        /// DateFormatter setup is expensive, so one instance serves
+        /// every call (main thread only — all callers are view code).
+        private static let fullDateTimeFormatter: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "zh_CN")
+            formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            return formatter
+        }()
+
+        private static func fullDateTime(_ epochMillis: Int64) -> String {
+            fullDateTimeFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(epochMillis) / 1000))
+        }
+
+        /// v0.2.233: info/debug/silent → neutral grey; warning/
+        /// error → container colours (colour at 15% + colour text).
+        /// Was: green info / purple debug / orange warning / red
+        /// error.
         private func levelColor(_ level: String) -> Color {
             switch level.uppercased() {
             case "ERROR": return .red
-            case "WARNING": return .orange
-            case "DEBUG": return .purple
-            default: return .green
+            case "WARNING", "WARN": return .orange
+            default: return .secondary
             }
         }
     }

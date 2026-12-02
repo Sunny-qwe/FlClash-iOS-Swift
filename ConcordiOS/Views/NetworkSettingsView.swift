@@ -87,16 +87,10 @@ struct NetworkSettingsView: View {
         settingsStore.save()
     }
 
-    /// FlClash's local-network-protection defaults (moved here
-    /// from LocalNetworkView in v0.2.136 — M4: the Tools →
-    /// 本地网络设置 row moves to Advanced → 网络）: these three
-    /// CIDRs in routeExcludeAddress keep local services
-    /// (AirDrop, LAN devices) out of the tunnel.
-    static let protectionCIDRs = ["127.0.0.0/8", "10.7.0.0/24", "::1/128"]
-
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            // v0.2.233: section gap 24→35 (Android 1:1).
+            VStack(alignment: .leading, spacing: 35) {
                 // v0.2.219: upstream's top VPN card (network.dart
                 // VpnSections — a title-less section holding the
                 // single VPNItem toggle). iOS has no persisted
@@ -125,6 +119,33 @@ struct NetworkSettingsView: View {
                         .opacity(proxyStore.isRunning || profileStore.activeProfile != nil ? 1 : 0.4)
                     }
                 }
+                // v0.2.233: upstream VpnSections (network.dart:474-524)
+                // moved ABOVE 虚拟网卡 (upstream order). iOS rows
+                // only: IPv6, DNS劫持. 上游另三项——允许应用绕过VPN、
+                // 系统代理、排除域名——iOS 没有底层实现（扩展不读
+                // tunnel.json 的 system-proxy / bypass-domain，包隧道
+                // 宿主没有代理绕过列表），v0.2.219 用户决定：直接删掉，
+                // 不留置灰摆设。IPv6 here is the same flag as the
+                // core ipv6 (general.json) — live-patched; the
+                // tunnel side applies at the next VPN start.
+                UpstreamCardSection(header: "VPN") {
+                    UpstreamSettingRow(title: "IPv6") {
+                        Toggle("IPv6", isOn: $settingsStore.ipv6)
+                            .labelsHidden()
+                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
+                    }
+                    .onChange(of: settingsStore.ipv6) { _, _ in
+                        settingsStore.save()
+                        Task { await settingsStore.applyGeneralToCore() }
+                    }
+                    UpstreamDivider(leading: 16)
+                    UpstreamSettingRow(title: "DNS 劫持") {
+                        Toggle("DNS 劫持", isOn: $settingsStore.dnsHijack)
+                            .labelsHidden()
+                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
+                    }
+                    .onChange(of: settingsStore.dnsHijack) { _, _ in settingsStore.save() }
+                }
                 // B-43 (v0.2.192): the 虚拟网卡 card is upstream's
                 // tunItems (network.dart:330-388) — MTU (tap-to-edit
                 // number row, B-50) / TCP 拥塞控制 (options) /
@@ -135,20 +156,32 @@ struct NetworkSettingsView: View {
                 // have no other UI, so removing them from the page
                 // would strand the switches.
                 UpstreamCardSection(header: "虚拟网卡") {
-                    UpstreamSettingRow(title: "MTU") {
-                        Button {
-                            mtuText = "\(settingsStore.tunMtu)"
-                            mtuError = nil
-                            showMtuDialog = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("\(settingsStore.tunMtu)")
+                    // v0.2.233: the MTU value is a subtitle under
+                    // the title, no chevron (upstream network.dart
+                    // tap-to-edit number row, value subtitle +
+                    // reset value in the dialog).
+                    Button {
+                        mtuText = "\(settingsStore.tunMtu)"
+                        mtuError = nil
+                        showMtuDialog = true
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("MTU")
+                                    .font(.body)
                                     .foregroundStyle(Color(.label))
-                                UpstreamChevron()
+                                Text("\(settingsStore.tunMtu)")
+                                    .font(.footnote)
+                                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
                             }
+                            Spacer()
                         }
-                        .buttonStyle(UpstreamInkButtonStyle())
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(UpstreamInkButtonStyle())
                     UpstreamDivider(leading: 16)
                     UpstreamSettingRow(title: "TCP 拥塞控制") {
                         Picker("TCP 拥塞控制", selection: Binding(
@@ -190,7 +223,10 @@ struct NetworkSettingsView: View {
                             placeholder: "路由地址，如 0.0.0.0/0"
                         )
                     } label: {
-                        UpstreamNavRowContent(icon: "list.bullet", title: "路由地址", value: routeAddresses.isEmpty ? "无" : "\(routeAddresses.count) 项")
+                        // v0.2.233: no leading icon; the value
+                        // ("无" / "N 项") is a footnote subtitle
+                        // under the title (upstream route rows).
+                        NetworkRouteNavRow(title: "路由地址", subtitle: routeAddresses.isEmpty ? "无" : "\(routeAddresses.count) 项")
                     }
                     .buttonStyle(RowOpenMorphButtonStyle())
                     UpstreamDivider(leading: 16)
@@ -207,98 +243,17 @@ struct NetworkSettingsView: View {
                             placeholder: "排除地址，如 192.168.1.0/24"
                         )
                     } label: {
-                        UpstreamNavRowContent(icon: "list.bullet", title: "排除路由地址", value: settingsStore.routeExcludeAddress.isEmpty ? "无" : "\(settingsStore.routeExcludeAddress.count) 项")
+                        NetworkRouteNavRow(title: "排除路由地址", subtitle: settingsStore.routeExcludeAddress.isEmpty ? "无" : "\(settingsStore.routeExcludeAddress.count) 项")
                     }
                     .buttonStyle(RowOpenMorphButtonStyle())
                 }
-                UpstreamCardSection(header: "TUN 基础") {
-                    UpstreamSettingRow(title: "启用 TUN") {
-                        Toggle("启用 TUN", isOn: $settingsStore.tunEnabled)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.tunEnabled) { _, _ in settingsStore.save() }
-                    UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "协议栈") {
-                        Picker("协议栈", selection: $settingsStore.tunStack) {
-                            Text("gVisor").tag("gvisor")
-                            Text("系统").tag("system")
-                            Text("Lwip").tag("lwip")
-                        }
-                        .pickerStyle(.menu)
-                    }
-                    .onChange(of: settingsStore.tunStack) { _, _ in settingsStore.save() }
-                }
-                // v0.2.219: upstream VpnSections (network.dart:474-524)
-                // VPN section, iOS rows only: IPv6, DNS劫持. 上游另
-                // 三项——允许应用绕过VPN、系统代理、排除域名——iOS
-                // 没有底层实现（扩展不读 tunnel.json 的
-                // system-proxy / bypass-domain，包隧道宿主没有
-                // 代理绕过列表），v0.2.219 用户决定：直接删掉，
-                // 不留置灰摆设。IPv6 here is the same flag as the
-                // core ipv6 (general.json) — live-patched; the
-                // tunnel side applies at the next VPN start.
-                UpstreamCardSection(header: "VPN") {
-                    UpstreamSettingRow(title: "IPv6") {
-                        Toggle("IPv6", isOn: $settingsStore.ipv6)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.ipv6) { _, _ in
-                        settingsStore.save()
-                        Task { await settingsStore.applyGeneralToCore() }
-                    }
-                    UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "DNS 劫持") {
-                        Toggle("DNS 劫持", isOn: $settingsStore.dnsHijack)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.dnsHijack) { _, _ in settingsStore.save() }
-                }
-                // v0.2.219: upstream NetworkOptionsSection, title
-                // '选项' (options) — on Android it renders no rows
-                // (its items are desktop-only). On iOS the two
-                // desktop-gated interface rows + the TUN-override
-                // entry live here: the core honours interface-name
-                // on iOS (general-overlay.json key, live-patched),
-                // so the rows are kept, not hidden — D-class.
-                UpstreamCardSection(header: "选项") {
-                    UpstreamSettingRow(title: "出站网卡模式") {
-                        Picker("出站网卡模式", selection: $settingsStore.interfaceNameMode) {
-                            Text("跟随订阅").tag("follow")
-                            Text("清空").tag("clear")
-                            Text("指定网卡").tag("custom")
-                        }
-                        .pickerStyle(.menu)
-                    }
-                    .onChange(of: settingsStore.interfaceNameMode) { _, _ in
-                        settingsStore.save()
-                        Task { await settingsStore.applyGeneralToCore() }
-                    }
-                    if settingsStore.interfaceNameMode == "custom" {
-                        UpstreamDivider(leading: 16)
-                        HStack(spacing: 16) {
-                            TextField("网卡名，如 en0", text: $settingsStore.interfaceName)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                                .onSubmit {
-                                    settingsStore.save()
-                                    Task { await settingsStore.applyGeneralToCore() }
-                                }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                    }
-                    UpstreamDivider(leading: 16)
-                    NavigationLink {
-                        TunOverrideView().modifier(FullScreenDragBack())
-                    } label: {
-                        UpstreamNavRowContent(icon: "slider.horizontal.3", title: "TUN 覆盖（拥塞控制、路由、劫持…）")
-                    }
-                    .buttonStyle(RowOpenMorphButtonStyle())
-                }
+                // v0.2.233: the 选项 card is REMOVED (strict 1:1 —
+                // upstream gates its rows desktop-only, absent on
+                // Android). The interface rows were functional on
+                // iOS, but the user confirmed removal. The TUN 覆盖
+                // link was this card's row, so TunOverrideView is
+                // now unreachable from this page (the view itself
+                // stays — other entry points may exist).
                 UpstreamCardSection(header: "系统隧道网络") {
                     UpstreamSettingRow(title: "包含所有网络") {
                         Toggle("包含所有网络", isOn: $settingsStore.includeAllNetworks)
@@ -348,35 +303,10 @@ struct NetworkSettingsView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                 }
-                UpstreamCardSection(header: "路由") {
-                    // M4 (v0.2.136): the 本地网络保护 toggle, moved
-                    // from the deleted Tools → 本地网络设置 page — it
-                    // only manipulates routeExcludeAddress, which this
-                    // section already edits.
-                    UpstreamSettingRow(title: "本地网络保护") {
-                        Toggle("本地网络保护", isOn: Binding(
-                            get: { Self.protectionCIDRs.allSatisfy { settingsStore.routeExcludeAddress.contains($0) } },
-                            set: { on in
-                                if on {
-                                    for cidr in Self.protectionCIDRs where !settingsStore.routeExcludeAddress.contains(cidr) {
-                                        settingsStore.routeExcludeAddress.append(cidr)
-                                    }
-                                } else {
-                                    settingsStore.routeExcludeAddress.removeAll { Self.protectionCIDRs.contains($0) }
-                                }
-                                settingsStore.save()
-                            }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    UpstreamDivider(leading: 16)
-                    Text("开启后 127.0.0.0/8、10.7.0.0/24、::1/128 不走隧道。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                }
+                // v0.2.233: the 路由 card is REMOVED (strict 1:1 —
+                // absent on Android). 本地网络保护 only toggled 3
+                // CIDRs in routeExcludeAddress, which the 排除路由
+                // 地址 row still edits directly.
             }
             .padding(.horizontal, 16)
             .padding(.top, 40)
@@ -547,11 +477,6 @@ private struct NetworkRouteListPage: View {
     }
 }
 
-/// One upstream-style settings row (v0.2.159): grey 24pt icon,
-/// 17pt regular title, control trailing — the same geometry as
-/// UpstreamNavRowContent (16pt insets, 56pt min height) composed
-/// from the shared atoms, for rows whose trailing is a control
-/// instead of a chevron.
 /// One no-icon setting row (upstream network.dart _vpnToggle /
 /// _networkToggle build ConfigToggleItem with no leading: the
 /// Network/TUN field rows carry no glyph, so the title starts at the
@@ -571,5 +496,35 @@ private struct UpstreamSettingRow<Control: View>: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(minHeight: 56)
+    }
+}
+
+/// One nav row without a leading icon (v0.2.233): upstream's
+/// route-address rows carry no glyph; the value ("无" / "N 项")
+/// is a footnote subtitle under the title, not trailing text.
+/// Same geometry as UpstreamNavRowContent (16pt insets, 56pt
+/// min height) minus the icon.
+private struct NetworkRouteNavRow: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(Color(.label))
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+            }
+            Spacer()
+            UpstreamChevron()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(minHeight: 56)
+        .contentShape(Rectangle())
     }
 }

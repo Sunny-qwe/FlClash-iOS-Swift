@@ -89,6 +89,15 @@ enum ConcordTheme {
         if isDefaultBlueTheme { return Color.white }
         return Color.white.mixed(with: accent, amount: 0.05)
     }
+    /// Form-sheet surface (v0.2.233): upstream's sheet colour
+    /// #FCF8F9 in light mode (DNS video sheet audit); dark mode
+    /// follows the dark card colour, like cardBackground.
+    static var sheetBackground: Color {
+        if ThemeStore.shared.isDark {
+            return Color(red: 0.11, green: 0.11, blue: 0.12)
+        }
+        return Color(red: 252 / 255, green: 248 / 255, blue: 249 / 255)
+    }
     /// Main card corner radius.
     static let cardRadius: CGFloat = 28
     /// Inner panel corner radius (speed halves, mode pills).
@@ -1008,13 +1017,20 @@ struct UpstreamBarButton: View {
     /// on-device. Call sites must pass tonal: true, never an
     /// outer .background.
     let tonal: Bool
+    /// v0.2.233: when true, a white cardBackground circle is
+    /// painted instead (Android/MuYu top-bar buttons — Logs
+    /// filter + ⋯, Resources refresh). Same 44x44 frame; on a
+    /// square frame Capsule() renders as a circle, so only the
+    /// fill changes.
+    let whiteCircle: Bool
     let action: () -> Void
 
-    init(systemName: String, label: String, role: ButtonRole? = nil, tonal: Bool = false, action: @escaping () -> Void) {
+    init(systemName: String, label: String, role: ButtonRole? = nil, tonal: Bool = false, whiteCircle: Bool = false, action: @escaping () -> Void) {
         self.systemName = systemName
         self.label = label
         self.role = role
         self.tonal = tonal
+        self.whiteCircle = whiteCircle
         self.action = action
     }
 
@@ -1024,7 +1040,7 @@ struct UpstreamBarButton: View {
                 .font(.system(size: 16))
                 .foregroundStyle(Color(.label))
                 .frame(width: 44, height: 44)
-                .background(tonal ? ConcordTheme.tonalFill : Color.clear, in: Capsule())
+                .background(whiteCircle ? ConcordTheme.cardBackground : (tonal ? ConcordTheme.tonalFill : Color.clear), in: Capsule())
                 .accessibilityLabel(label)
         }
         // v0.2.216 C3: top-bar buttons are swell + tint together.
@@ -1049,12 +1065,16 @@ struct UpstreamBarButtonMenu<Content: View>: View {
     /// not be inferred" (v0.2.198 CI round 1, MitmModulesView:393,
     /// ScriptsView:171). The explicit init keeps `tonal:` working.
     let tonal: Bool
+    /// v0.2.233: white cardBackground circle instead of the bare
+    /// icon / tonal pill — see UpstreamBarButton.whiteCircle.
+    let whiteCircle: Bool
     @ViewBuilder let content: () -> Content
 
-    init(systemName: String, label: String, tonal: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+    init(systemName: String, label: String, tonal: Bool = false, whiteCircle: Bool = false, @ViewBuilder content: @escaping () -> Content) {
         self.systemName = systemName
         self.label = label
         self.tonal = tonal
+        self.whiteCircle = whiteCircle
         self.content = content
     }
 
@@ -1071,7 +1091,7 @@ struct UpstreamBarButtonMenu<Content: View>: View {
                     .font(.system(size: 16))
                     .foregroundStyle(Color(.label))
                     .frame(width: 44, height: 44)
-                    .background(tonal ? ConcordTheme.tonalFill : Color.clear, in: Capsule())
+                    .background(whiteCircle ? ConcordTheme.cardBackground : (tonal ? ConcordTheme.tonalFill : Color.clear), in: Capsule())
                     .accessibilityLabel(label)
             }
         }
@@ -1202,7 +1222,10 @@ struct UpstreamCardSection<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // v0.2.233: header→card gap 12→8 (Android 1:1, Resources +
+        // Network audits) — the 12 was IMG_1406's estimate; the
+        // Android shots measure ~8.
+        VStack(alignment: .leading, spacing: 8) {
             if let header {
                 Text(header)
                     .font(.headline)
