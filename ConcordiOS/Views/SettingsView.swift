@@ -1952,249 +1952,17 @@ struct ResourcesView: View {
                         self.updateAllBanner = nil
                     }
                 }
-                // 自动更新 (upstream: untitled first section) —
-                // toggle + [if on] 更新间隔 row, subtitle "N 小时",
-                // tap → number input dialog.
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: nil) {
-                        // v0.2.234: toggle row 56→51 (video
-                        // measures ~51dp, not 56).
-                        UpstreamToggleRow(title: "resources.geo.autoUpdate".l10n, isOn: $geoAutoUpdate, minHeight: 51)
-                            // C3: the toggle writes general-overlay.json
-                            // (via settingsStore.save) so the tunnel core
-                            // picks the change up at the next VPN start /
-                            // live re-apply — the same pattern as the port
-                            // steppers. Without this the file would keep
-                            // the old value until an unrelated settings save.
-                            .onChange(of: geoAutoUpdate) { _, _ in settingsStore.save() }
-                        if geoAutoUpdate {
-                            UpstreamDivider(leading: 16, trailing: 15)
-                            // v0.2.219: upstream ListItem is
-                            // title + subtitle only — no leading
-                            // icon, no chevron (resources.dart
-                            // _updateInterval row; reference
-                            // 1000086799). ResourceMenuRow with
-                            // showMenu false renders exactly
-                            // that (title/subtitle, 16/10,
-                            // minHeight 56).
-                            ResourceMenuRow(
-                                title: "resources.geo.interval".l10n,
-                                subtitle: "\(Int(geoAutoUpdateHours)) \("resources.geo.hours".l10n)",
-                                showMenu: false,
-                                onTap: {
-                                    intervalDraft = "\(Int(geoAutoUpdateHours))"
-                                    showIntervalDialog = true
-                                }
-                            ) {
-                                EmptyView()
-                            }
-                        }
-                    }
-                    // v0.2.219: upstream has no footnote under this
-                    // card (resources.dart, reference 1000086799) —
-                    // the explainer line is removed. The switch
-                    // itself still drives the same setting.
-                }
+                autoUpdateSection
 
-                // Geo 资源 (upstream _GeoResourceItem per GeoResource):
-                // title = type name, subtitle = last-update or 未知,
-                // trailing chip = file size, menu: 同步 / 编辑 URL /
-                // 复制链接.
-                // v0.2.233: card1→Geo-header gap +11pt (Android
-                // measures ~40pt from the card to the header glyph,
-                // ours was ~29pt).
-                VStack(alignment: .leading, spacing: 8) {
-                    UpstreamCardSection(header: "resources.section.geo".l10n) {
-                        ForEach(Array(GeoResourceKind.allCases.enumerated()), id: \.element) { index, kind in
-                            if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
-                            geoRow(kind: kind)
-                        }
-                    }
-                    // v0.2.219: upstream has no footnote under the
-                    // Geo card either (resources.dart, reference
-                    // 1000086799) — the explainer line is removed.
-                    // (v0.2.234: URL-dialog errors are inline in
-                    // the dialog now, not under this card.)
-                }
-                .padding(.top, 11)
+                geoSection
 
-                // 图标集 (upstream _IconSetItem): imported sets only.
-                // Remote sets get a sync menu; local (file-imported)
-                // packs have no source URL and no update action.
-                VStack(alignment: .leading, spacing: 8) {
-                    // v0.2.219: upstream generateSliverSection
-                    // returns an empty sliver for an empty list —
-                    // the section (header included) is hidden, no
-                    // "暂无" empty state (reference 1000086799
-                    // shows only 自动更新 + Geo).
-                    if !iconSetStore.importedPacks.isEmpty {
-                        UpstreamCardSection(header: "resources.section.iconSets".l10n) {
-                            ForEach(Array(iconSetStore.importedPacks.enumerated()), id: \.element.id) { index, pack in
-                                if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
-                                ResourceMenuRow(
-                                    title: pack.name,
-                                    subtitle: updatedSubtitle(Int64(pack.lastUpdate.timeIntervalSince1970)),
-                                    chip: String(format: "common.count.icons".l10n, "\(pack.icons.count)"),
-                                    isUpdating: updatingItems.contains("iconset:\(pack.id)"),
-                                    showMenu: pack.isRemote
-                                ) {
-                                    Button("同步") {
-                                        Task {
-                                            updatingItems.insert("iconset:\(pack.id)")
-                                            await iconSetStore.syncPack(pack)
-                                            updatingItems.remove("iconset:\(pack.id)")
-                                        }
-                                    }
-                                    // P2-9 (v0.2.218): Tint (menu items;
-                                    // the system menu ignores the style,
-                                    // but the style is specified per audit).
-                                    .buttonStyle(UpstreamTintButtonStyle())
-                                    if !pack.url.isEmpty {
-                                        Button("复制链接") {
-                                            UIPasteboard.general.string = pack.url
-                                        }
-                                        .buttonStyle(UpstreamTintButtonStyle())
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let message = iconSetStore.actionMessage {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                            .padding(.horizontal, 16)
-                    }
-                    if let error = iconSetStore.lastError {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 16)
-                    }
-                }
+                iconSetsSection
 
-                // 规则集 (upstream _RuleProviderItem): title, subtitle
-                // = last-update or 未知, trailing chip = entry count,
-                // menu: 同步.
-                VStack(alignment: .leading, spacing: 8) {
-                    // v0.2.219: empty section hidden, like upstream
-                    // generateSliverSection (see iconSets above).
-                    if !ruleStore.ruleProviders.isEmpty {
-                        UpstreamCardSection(header: "规则集") {
-                            ForEach(Array(ruleStore.ruleProviders.enumerated()), id: \.element.id) { index, provider in
-                                if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
-                                ResourceMenuRow(
-                                    title: provider.name,
-                                    subtitle: updatedSubtitle(provider.updatedAt),
-                                    chip: String(format: "common.count.entries".l10n, "\(provider.count)"),
-                                    isUpdating: updatingItems.contains("provider:\(provider.name)")
-                                ) {
-                                    Button("同步") {
-                                        Task {
-                                            updatingItems.insert("provider:\(provider.name)")
-                                            await updateProvider(provider)
-                                            updatingItems.remove("provider:\(provider.name)")
-                                        }
-                                    }
-                                    // P2-9 (v0.2.218): Tint (menu item).
-                                    .buttonStyle(UpstreamTintButtonStyle())
-                                }
-                            }
-                        }
-                    }
-                    if let message = ruleStore.providerActionMessage {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                            .padding(.horizontal, 16)
-                    }
-                    if let error = ruleStore.lastError {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 16)
-                    }
-                }
+                ruleSetsSection
 
-                // 脚本 (upstream _ScriptItem): one row per script,
-                // not a total-count row. Remote scripts get a sync
-                // menu; local scripts are plain rows.
-                VStack(alignment: .leading, spacing: 8) {
-                    // v0.2.219: empty section hidden, like upstream
-                    // generateSliverSection (see iconSets above).
-                    if !scriptStore.scripts.isEmpty {
-                        UpstreamCardSection(header: "脚本") {
-                            ForEach(Array(scriptStore.scripts.enumerated()), id: \.element.id) { index, script in
-                                if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
-                                ResourceMenuRow(
-                                    title: script.label,
-                                    subtitle: updatedSubtitle(Int64(script.lastUpdateTime.timeIntervalSince1970)),
-                                    isUpdating: scriptStore.updatingIds.contains(script.id),
-                                    showMenu: script.isRemote
-                                ) {
-                                    Button("同步") {
-                                        Task { await scriptStore.update(script) }
-                                    }
-                                    // P2-9 (v0.2.218): Tint (menu items).
-                                    .buttonStyle(UpstreamTintButtonStyle())
-                                    if let url = script.url, !url.isEmpty {
-                                        Button("复制链接") {
-                                            UIPasteboard.general.string = url
-                                        }
-                                        .buttonStyle(UpstreamTintButtonStyle())
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let error = scriptStore.lastError {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 16)
-                    }
-                }
+                scriptsSection
 
-                // MITM 模块 (upstream _ModuleItem): title, subtitle =
-                // last-update or 未知, menu: 同步 / 复制链接.
-                VStack(alignment: .leading, spacing: 8) {
-                    // v0.2.219: empty section hidden, like upstream
-                    // generateSliverSection (see iconSets above).
-                    if !mitmModuleStore.modules.isEmpty {
-                        UpstreamCardSection(header: "resources.section.mitmModules".l10n) {
-                            ForEach(Array(mitmModuleStore.modules.enumerated()), id: \.element.id) { index, module in
-                                if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
-                                ResourceMenuRow(
-                                    title: module.name,
-                                    subtitle: updatedSubtitle(Int64(module.lastUpdateTime.timeIntervalSince1970)),
-                                    isUpdating: updatingItems.contains("module:\(module.id)")
-                                ) {
-                                    Button("同步") {
-                                        Task {
-                                            updatingItems.insert("module:\(module.id)")
-                                            await mitmModuleStore.update(module)
-                                            updatingItems.remove("module:\(module.id)")
-                                        }
-                                    }
-                                    // P2-9 (v0.2.218): Tint (menu items).
-                                    .buttonStyle(UpstreamTintButtonStyle())
-                                    if let url = module.url, !url.isEmpty {
-                                        Button("复制链接") {
-                                            UIPasteboard.general.string = url
-                                        }
-                                        .buttonStyle(UpstreamTintButtonStyle())
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let error = mitmModuleStore.lastError {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 16)
-                    }
-                }
+                mitmModulesSection
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -2311,6 +2079,263 @@ struct ResourcesView: View {
             }
         }
     }
+
+    private var autoUpdateSection: some View {
+            // 自动更新 (upstream: untitled first section) —
+            // toggle + [if on] 更新间隔 row, subtitle "N 小时",
+            // tap → number input dialog.
+            VStack(alignment: .leading, spacing: 8) {
+                UpstreamCardSection(header: nil) {
+                    // v0.2.234: toggle row 56→51 (video
+                    // measures ~51dp, not 56).
+                    UpstreamToggleRow(title: "resources.geo.autoUpdate".l10n, isOn: $geoAutoUpdate, minHeight: 51)
+                        // C3: the toggle writes general-overlay.json
+                        // (via settingsStore.save) so the tunnel core
+                        // picks the change up at the next VPN start /
+                        // live re-apply — the same pattern as the port
+                        // steppers. Without this the file would keep
+                        // the old value until an unrelated settings save.
+                        .onChange(of: geoAutoUpdate) { _, _ in settingsStore.save() }
+                    if geoAutoUpdate {
+                        UpstreamDivider(leading: 16, trailing: 15)
+                        // v0.2.219: upstream ListItem is
+                        // title + subtitle only — no leading
+                        // icon, no chevron (resources.dart
+                        // _updateInterval row; reference
+                        // 1000086799). ResourceMenuRow with
+                        // showMenu false renders exactly
+                        // that (title/subtitle, 16/10,
+                        // minHeight 56).
+                        ResourceMenuRow(
+                            title: "resources.geo.interval".l10n,
+                            subtitle: "\(Int(geoAutoUpdateHours)) \("resources.geo.hours".l10n)",
+                            showMenu: false,
+                            onTap: {
+                                intervalDraft = "\(Int(geoAutoUpdateHours))"
+                                showIntervalDialog = true
+                            }
+                        ) {
+                            EmptyView()
+                        }
+                    }
+                }
+                // v0.2.219: upstream has no footnote under this
+                // card (resources.dart, reference 1000086799) —
+                // the explainer line is removed. The switch
+                // itself still drives the same setting.
+            }
+    }
+
+    private var geoSection: some View {
+            // Geo 资源 (upstream _GeoResourceItem per GeoResource):
+            // title = type name, subtitle = last-update or 未知,
+            // trailing chip = file size, menu: 同步 / 编辑 URL /
+            // 复制链接.
+            // v0.2.233: card1→Geo-header gap +11pt (Android
+            // measures ~40pt from the card to the header glyph,
+            // ours was ~29pt).
+            VStack(alignment: .leading, spacing: 8) {
+                UpstreamCardSection(header: "resources.section.geo".l10n) {
+                    ForEach(Array(GeoResourceKind.allCases.enumerated()), id: \.element) { index, kind in
+                        if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
+                        geoRow(kind: kind)
+                    }
+                }
+                // v0.2.219: upstream has no footnote under the
+                // Geo card either (resources.dart, reference
+                // 1000086799) — the explainer line is removed.
+                // (v0.2.234: URL-dialog errors are inline in
+                // the dialog now, not under this card.)
+            }
+            .padding(.top, 11)
+    }
+
+    private var iconSetsSection: some View {
+            // 图标集 (upstream _IconSetItem): imported sets only.
+            // Remote sets get a sync menu; local (file-imported)
+            // packs have no source URL and no update action.
+            VStack(alignment: .leading, spacing: 8) {
+                // v0.2.219: upstream generateSliverSection
+                // returns an empty sliver for an empty list —
+                // the section (header included) is hidden, no
+                // "暂无" empty state (reference 1000086799
+                // shows only 自动更新 + Geo).
+                if !iconSetStore.importedPacks.isEmpty {
+                    UpstreamCardSection(header: "resources.section.iconSets".l10n) {
+                        ForEach(Array(iconSetStore.importedPacks.enumerated()), id: \.element.id) { index, pack in
+                            if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
+                            ResourceMenuRow(
+                                title: pack.name,
+                                subtitle: updatedSubtitle(Int64(pack.lastUpdate.timeIntervalSince1970)),
+                                chip: String(format: "common.count.icons".l10n, "\(pack.icons.count)"),
+                                isUpdating: updatingItems.contains("iconset:\(pack.id)"),
+                                showMenu: pack.isRemote
+                            ) {
+                                Button("同步") {
+                                    Task {
+                                        updatingItems.insert("iconset:\(pack.id)")
+                                        await iconSetStore.syncPack(pack)
+                                        updatingItems.remove("iconset:\(pack.id)")
+                                    }
+                                }
+                                // P2-9 (v0.2.218): Tint (menu items;
+                                // the system menu ignores the style,
+                                // but the style is specified per audit).
+                                .buttonStyle(UpstreamTintButtonStyle())
+                                if !pack.url.isEmpty {
+                                    Button("复制链接") {
+                                        UIPasteboard.general.string = pack.url
+                                    }
+                                    .buttonStyle(UpstreamTintButtonStyle())
+                                }
+                            }
+                        }
+                    }
+                }
+                if let message = iconSetStore.actionMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        .padding(.horizontal, 16)
+                }
+                if let error = iconSetStore.lastError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 16)
+                }
+            }
+    }
+
+    private var ruleSetsSection: some View {
+            // 规则集 (upstream _RuleProviderItem): title, subtitle
+            // = last-update or 未知, trailing chip = entry count,
+            // menu: 同步.
+            VStack(alignment: .leading, spacing: 8) {
+                // v0.2.219: empty section hidden, like upstream
+                // generateSliverSection (see iconSets above).
+                if !ruleStore.ruleProviders.isEmpty {
+                    UpstreamCardSection(header: "规则集") {
+                        ForEach(Array(ruleStore.ruleProviders.enumerated()), id: \.element.id) { index, provider in
+                            if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
+                            ResourceMenuRow(
+                                title: provider.name,
+                                subtitle: updatedSubtitle(provider.updatedAt),
+                                chip: String(format: "common.count.entries".l10n, "\(provider.count)"),
+                                isUpdating: updatingItems.contains("provider:\(provider.name)")
+                            ) {
+                                Button("同步") {
+                                    Task {
+                                        updatingItems.insert("provider:\(provider.name)")
+                                        await updateProvider(provider)
+                                        updatingItems.remove("provider:\(provider.name)")
+                                    }
+                                }
+                                // P2-9 (v0.2.218): Tint (menu item).
+                                .buttonStyle(UpstreamTintButtonStyle())
+                            }
+                        }
+                    }
+                }
+                if let message = ruleStore.providerActionMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        .padding(.horizontal, 16)
+                }
+                if let error = ruleStore.lastError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 16)
+                }
+            }
+    }
+
+    private var scriptsSection: some View {
+            // 脚本 (upstream _ScriptItem): one row per script,
+            // not a total-count row. Remote scripts get a sync
+            // menu; local scripts are plain rows.
+            VStack(alignment: .leading, spacing: 8) {
+                // v0.2.219: empty section hidden, like upstream
+                // generateSliverSection (see iconSets above).
+                if !scriptStore.scripts.isEmpty {
+                    UpstreamCardSection(header: "脚本") {
+                        ForEach(Array(scriptStore.scripts.enumerated()), id: \.element.id) { index, script in
+                            if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
+                            ResourceMenuRow(
+                                title: script.label,
+                                subtitle: updatedSubtitle(Int64(script.lastUpdateTime.timeIntervalSince1970)),
+                                isUpdating: scriptStore.updatingIds.contains(script.id),
+                                showMenu: script.isRemote
+                            ) {
+                                Button("同步") {
+                                    Task { await scriptStore.update(script) }
+                                }
+                                // P2-9 (v0.2.218): Tint (menu items).
+                                .buttonStyle(UpstreamTintButtonStyle())
+                                if let url = script.url, !url.isEmpty {
+                                    Button("复制链接") {
+                                        UIPasteboard.general.string = url
+                                    }
+                                    .buttonStyle(UpstreamTintButtonStyle())
+                                }
+                            }
+                        }
+                    }
+                }
+                if let error = scriptStore.lastError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 16)
+                }
+            }
+    }
+
+    private var mitmModulesSection: some View {
+            // MITM 模块 (upstream _ModuleItem): title, subtitle =
+            // last-update or 未知, menu: 同步 / 复制链接.
+            VStack(alignment: .leading, spacing: 8) {
+                // v0.2.219: empty section hidden, like upstream
+                // generateSliverSection (see iconSets above).
+                if !mitmModuleStore.modules.isEmpty {
+                    UpstreamCardSection(header: "resources.section.mitmModules".l10n) {
+                        ForEach(Array(mitmModuleStore.modules.enumerated()), id: \.element.id) { index, module in
+                            if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
+                            ResourceMenuRow(
+                                title: module.name,
+                                subtitle: updatedSubtitle(Int64(module.lastUpdateTime.timeIntervalSince1970)),
+                                isUpdating: updatingItems.contains("module:\(module.id)")
+                            ) {
+                                Button("同步") {
+                                    Task {
+                                        updatingItems.insert("module:\(module.id)")
+                                        await mitmModuleStore.update(module)
+                                        updatingItems.remove("module:\(module.id)")
+                                    }
+                                }
+                                // P2-9 (v0.2.218): Tint (menu items).
+                                .buttonStyle(UpstreamTintButtonStyle())
+                                if let url = module.url, !url.isEmpty {
+                                    Button("复制链接") {
+                                        UIPasteboard.general.string = url
+                                    }
+                                    .buttonStyle(UpstreamTintButtonStyle())
+                                }
+                            }
+                        }
+                    }
+                }
+                if let error = mitmModuleStore.lastError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 16)
+                }
+            }
+    }
+
 
     /// Upstream _ResourceItem subtitle (v0.2.219): RELATIVE
     /// last-update time — LastUpdateTimeText /
