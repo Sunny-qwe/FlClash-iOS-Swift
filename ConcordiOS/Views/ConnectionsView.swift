@@ -241,8 +241,9 @@ struct ConnectionsView: View {
                             // feedback — the merged swell+tint via
                             // UpstreamPressEffect, like
                             // UpstreamBarButtonMenu.
+                            // v0.2.232: vertical dots (Android ⋮).
                             UpstreamPressEffect {
-                                Image(systemName: "ellipsis")
+                                Image(systemName: "ellipsis.vertical")
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(Color(.label))
                                     .frame(width: 36, height: 36)
@@ -556,18 +557,18 @@ struct ConnectionsView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(selected ? .white : ConcordTheme.onSurfaceVariant)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 40)
+                            .frame(height: 47)
                             .background(
-                                selected ? ConcordTheme.accent : ConcordTheme.tonalFill,
+                                selected ? ConcordTheme.accent : ConcordTheme.cardBackground,
                                 in: segmentShape(selected: selected, index: index, count: visibleSegments.count)
                             )
                     }
-                    .buttonStyle(UpstreamSwellButtonStyle(longestSide: max(buttonWidth, 40)))
+                    .buttonStyle(UpstreamSwellButtonStyle(longestSide: max(buttonWidth, 47)))
                     .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.24), value: selected)
                 }
             }
         }
-        .frame(height: 40)
+        .frame(height: 47)
         .padding(.horizontal)
         // v0.2.219: upstream _buildHeader is top _headerTop (4,
         // carried by contentStack's .padding(.top, 4)) then a
@@ -577,13 +578,15 @@ struct ConnectionsView: View {
         .padding(.bottom, 12)
     }
 
-    /// Corner radii for one segment of the connected bar (MuYu
-    /// DashboardConnectedButton, card.dart:384-400): at rest the
-    /// group's outer ends are round and the inner corners tight;
-    /// a selected segment is a full pill on both ends.
+    /// Corner radii for one segment of the connected bar: every
+    /// segment is a full pill (Android/MuYu: two separate pills
+    /// with a gap, each a full capsule). v0.2.232: the inner
+    /// corners were 8 (upstream's tight inner corners), but the
+    /// Android target is a full pill on every segment, so both
+    /// ends are half the 47pt height (23.5).
     private func segmentShape(selected: Bool, index: Int, count: Int) -> UnevenRoundedRectangle {
-        let outer: CGFloat = 20
-        let inner: CGFloat = 8
+        let outer: CGFloat = 23.5
+        let inner: CGFloat = 23.5
         let leading = selected || index == 0 ? outer : inner
         let trailing = selected || index == count - 1 ? outer : inner
         return UnevenRoundedRectangle(
@@ -835,9 +838,21 @@ struct ConnectionsView: View {
     @ToolbarContentBuilder
     private var pageToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
+            // v0.2.232: Android/MuYu ⋮ is a white circle with
+            // VERTICAL dots — the bare horizontal ••• (pure
+            // upstream style) does not match the target.
+            Menu {
                 filterMenuContent
+            } label: {
+                UpstreamPressEffect {
+                    Image(systemName: "ellipsis.vertical")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                        .background(ConcordTheme.cardBackground, in: Circle())
+                }
             }
+            .accessibilityLabel("更多")
         }
     }
 
@@ -1065,13 +1080,17 @@ struct ConnectionsView: View {
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(ConcordTheme.onSurfaceVariant)
                     }
-                    .frame(height: 36)
+                    .frame(height: 39)
                     .padding(.leading, 14)
                     .padding(.trailing, 10)
                     .background(ConcordTheme.cardBackground, in: Capsule())
                 }
             }
             .accessibilityLabel("筛选状态")
+            // v0.2.232: spread to the edges (upstream Row
+            // spaceBetween) — the pill at the left edge, "+" at
+            // the right edge — instead of the centred group.
+            Spacer()
             Button {
                 showConditionEditor = true
             } label: {
@@ -1079,7 +1098,7 @@ struct ConnectionsView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Color(.label))
                     .frame(width: 36, height: 36)
-                    .background(ConcordTheme.tonalFill, in: Circle())
+                    .background(ConcordTheme.cardBackground, in: Circle())
             }
             // v0.2.218 P2-5: upstream connection_filter_row.dart
             // is a TonalButtonTheme compact IconButton (tint, no
@@ -1123,7 +1142,7 @@ struct ConnectionsView: View {
         // (a List feature); the long-press menu's 断开连接 and the
         // detail header's close button keep the function.
         ScrollView {
-            LazyVStack(spacing: 12) {
+            LazyVStack(spacing: 0) {
                 if sheetChrome {
                     SheetListDragPan(
                         onChanged: { if let onSheetDragChanged { onSheetDragChanged($0) } },
@@ -1150,13 +1169,13 @@ struct ConnectionsView: View {
                                 if rowIndex > 0 {
                                     // Divider starts where the row
                                     // title starts: 16 card padding
-                                    // + 40 well + 12 spacing = 68.
-                                    UpstreamDivider(leading: 68)
+                                    // + 40 well + 16 spacing = 72.
+                                    UpstreamDivider(leading: 72, trailing: 14)
                                 }
                                 connectionRowButton(connection, isLive: connectionStore.isLive(connection.id))
                             }
                         }
-                        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
+                        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24))
                     }
                 }
             }
@@ -1178,7 +1197,7 @@ struct ConnectionsView: View {
     private func connectionRowButton(_ connection: LiveConnection, isLive: Bool) -> some View {
         Button { openDetail(connection, isLive: isLive) } label: {
             connectionRow(connection, isLive: isLive)
-                .padding(EdgeInsets(top: 10, leading: 16, bottom: 12, trailing: 16))
+                .padding(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
@@ -1251,6 +1270,7 @@ struct ConnectionsView: View {
             .foregroundStyle(ConcordTheme.onSurfaceVariant)
             .monospacedDigit()
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 16)
             .padding(.top, 14)
             .padding(.bottom, 6)
     }
@@ -1270,7 +1290,7 @@ struct ConnectionsView: View {
     /// no source line on the mobile row — those live in the
     /// detail / timeline.
     private func connectionRow(_ connection: LiveConnection, isLive: Bool) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 16) {
             ConnectionAppWell(connection: connection, isLive: isLive)
             VStack(alignment: .leading, spacing: 0) {
                 Text(Self.rowTitle(connection))
@@ -1294,8 +1314,12 @@ struct ConnectionsView: View {
     private func rowLabelLine(_ connection: LiveConnection, isLive: Bool) -> some View {
         HStack(spacing: 4) {
             if connection.failureKind == nil {
-                if let node = connection.chains.last, !node.isEmpty {
-                    rowLabelChip(node, tone: .secondary)
+                // v0.2.232: the chain chip shows every segment
+                // joined by → (MuYu TonalChip + RecordArrow), not
+                // just the last node.
+                let segments = connection.chains.isEmpty ? [connection.proxy].compactMap { $0 } : connection.chains
+                if !segments.isEmpty {
+                    rowChainChip(segments)
                 }
                 rowLabelChip(rowLifetimeText(connection, isLive: isLive), tone: .secondary)
             }
@@ -1331,12 +1355,27 @@ struct ConnectionsView: View {
         }
     }
 
+    /// The chain chip (MuYu TonalChip): caption1, gray
+    /// raised-surface chip, radius 8, segments joined by →.
+    private func rowChainChip(_ chains: [String]) -> some View {
+        Text(chains.joined(separator: " → "))
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(ConcordTheme.tonalFill, in: RoundedRectangle(cornerRadius: 8))
+            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+    }
+
+    /// The small label chips (MuYu MetaChip): caption2, gray
+    /// raised-surface chip, radius 8, gray text — not the old
+    /// coloured-tint full capsule. A failure chip keeps red text
+    /// (tone .red) on the same gray chip.
     private func rowLabelChip(_ text: String, tone: Color) -> some View {
         Text(text)
             .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 4)
             .padding(.vertical, 2)
-            .background(tone.opacity(0.12), in: Capsule())
+            .background(ConcordTheme.tonalFill, in: RoundedRectangle(cornerRadius: 8))
             .foregroundStyle(tone)
     }
 
@@ -1393,15 +1432,20 @@ private struct ConnectionAppWell: View {
         let initial = String(fallback.prefix(1)).uppercased()
         return ZStack(alignment: .bottomTrailing) {
             ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.secondary.opacity(0.15))
                 if let brand = !process.isEmpty ? BrandIcons.icon(for: process) : nil {
+                    // v0.2.232: the real app icon is full 40pt
+                    // (upstream SizedBox.square(40)), not a 22pt
+                    // icon padded inside the well.
                     BrandIcons.view(for: brand)
-                        .padding(9)
                         .foregroundStyle(Color(.label))
                 } else {
+                    // v0.2.232: the letter tile is the upstream
+                    // InsetWell 35x35, radius 8, letter 15.
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.secondary.opacity(0.15))
+                        .frame(width: 35, height: 35)
                     Text(initial)
-                        .font(.headline)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
             }

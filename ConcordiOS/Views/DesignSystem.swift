@@ -1227,13 +1227,14 @@ struct UpstreamCardSection<Content: View>: View {
 /// card edge.
 struct UpstreamDivider: View {
     var leading: CGFloat = 56
+    var trailing: CGFloat = 16
 
     var body: some View {
         Rectangle()
             .fill(Color(.label).opacity(0.14))
             .frame(height: 1 / UIScreen.main.scale)
             .padding(.leading, leading)
-            .padding(.trailing, 16)
+            .padding(.trailing, trailing)
     }
 }
 
