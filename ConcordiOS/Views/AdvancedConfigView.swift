@@ -96,6 +96,13 @@ struct AdvancedConfigView: View {
                     }
                     .buttonStyle(RowOpenMorphButtonStyle())
                 }
+                // v0.2.234 (upstream mitmAndroidRootDesc): the MITM
+                // card footer — only apps trusting user certificates
+                // are decrypted when not rooted.
+                Text("未 root 时只解密信任用户证书的应用。")
+                    .font(.footnote)
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    .padding(.leading, 16)
             }
             .padding(.horizontal, 16)
             // 40pt below the 44pt system bar lands the first card

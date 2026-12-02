@@ -65,6 +65,19 @@ struct ConnectionsView: View {
     /// The `+` condition editor (upstream
     /// connection_condition_form.dart).
     @State private var showConditionEditor = false
+    /// The ⋯ floating pill (v0.2.234, upstream requests.dart
+    /// _buildMenuItems rendered as a floating white card, not a
+    /// native Menu — video frames 41-46): toggled by the ⋯
+    /// button in the toolbar / sheet header, overlaid on
+    /// contentStack so it floats under the top bar.
+    @State private var showMorePill = false
+    /// The DNS-cache-cleared banner (v0.2.234, upstream
+    /// _clearDnsCache → dialogs.showBanner): transient top
+    /// toast, auto-hidden by token (see DeveloperView's
+    /// toastBanner).
+    @State private var dnsBannerMessage: String?
+    @State private var dnsBannerIsError = false
+    @State private var dnsBannerToken = 0
     /// Kill-all confirmation (upstream _closeActiveConnections).
     @State private var showKillAllConfirm = false
     /// The HTTP segment's tapped exchange (opens its detail sheet).
@@ -191,8 +204,9 @@ struct ConnectionsView: View {
     /// The MuYu sheet header (v0.2.68): drag handle, ✕ circle on
     /// the left, centred "连接" title, and one action per own
     /// cardBackground circle on the right — never a shared capsule.
-    /// Disconnect-all (delete-sweep) + ⋯ menu on the connections
-    /// segment; ⋯ menu only elsewhere. No refresh button (the video
+    /// Disconnect-all (delete-sweep) + ⋯ button on the connections
+    /// segment; ⋯ button only elsewhere. The ⋯ opens the floating
+    /// white pill (v0.2.234). No refresh button (the video
     /// has none on any of the three sheets).
     private var sheetHeader: some View {
         VStack(spacing: 0) {
@@ -233,23 +247,19 @@ struct ConnectionsView: View {
                             .accessibilityLabel("关闭全部活动连接")
                             .disabled(connectionStore.connections.isEmpty)
                         }
-                        Menu {
-                            filterMenuContent
+                        // v0.2.234: the ⋯ opens the floating white
+                        // pill (showMorePill, overlaid on
+                        // contentStack), not a native Menu.
+                        Button {
+                            showMorePill.toggle()
                         } label: {
-                            // v0.2.219 (P4 F): a Menu label gets no
-                            // ButtonStyle, so it had zero press
-                            // feedback — the merged swell+tint via
-                            // UpstreamPressEffect, like
-                            // UpstreamBarButtonMenu.
-                            // v0.2.232: vertical dots (Android ⋮).
-                            UpstreamPressEffect {
-                                Image(systemName: "ellipsis.vertical")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(Color(.label))
-                                    .frame(width: 36, height: 36)
-                                    .background(ConcordTheme.cardBackground, in: Circle())
-                            }
+                            Image(systemName: "ellipsis.vertical")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Color(.label))
+                                .frame(width: 36, height: 36)
+                                .background(ConcordTheme.cardBackground, in: Circle())
                         }
+                        .buttonStyle(UpstreamSwellTintButtonStyle())
                         .accessibilityLabel("更多操作")
                     }
                 }
@@ -363,9 +373,64 @@ struct ConnectionsView: View {
                 .presentationDetents([.fraction(0.5625), .fraction(0.9)])
                 .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $showConditionEditor) {
-            ConnectionConditionEditor(store: connectionStore)
+        // v0.2.234: the condition editor is a centred AlertDialog
+        // (upstream connection_condition_form.dart), not a pushed
+        // NavigationStack sheet — presented as an overlay so it
+        // floats centred over the page with a dimmed backdrop.
+        .overlay {
+            if showConditionEditor {
+                CentredDialog(onDismiss: { showConditionEditor = false }) {
+                    RecordConditionDialog(
+                        fields: ConnectionCondition.Field.allCases.map {
+                            RecordConditionDialogField(id: $0.rawValue, label: Self.conditionFieldLabel($0))
+                        },
+                        valuesInTitle: { "当前连接里的\($0)" },
+                        showsText: { "将筛出 \($0) 条连接" },
+                        tipText: "同一字段的条件满足其一即可，不同字段的都要满足。搜索框里也能这样写：host:github.com -app:slack",
+                        totalCount: connectionStore.connections.count + connectionStore.recentConnections.count,
+                        suggestions: { fieldId, text in
+                            guard let field = ConnectionCondition.Field(rawValue: fieldId) else { return [] }
+                            return connectionStore.suggestedValues(for: field, matching: text)
+                        },
+                        matchCount: { fieldId, op, value in
+                            guard let field = ConnectionCondition.Field(rawValue: fieldId) else { return 0 }
+                            let draft = ConnectionCondition(field: field, value: value, op: op)
+                            let total = connectionStore.connections.count + connectionStore.recentConnections.count
+                            let held = connectionStore.countMatching(draft)
+                            return draft.excludes ? total - held : held
+                        },
+                        onAdd: { fieldId, op, value in
+                            guard let field = ConnectionCondition.Field(rawValue: fieldId) else { return }
+                            let draft = ConnectionCondition(field: field, value: value, op: op)
+                            if !connectionStore.conditions.contains(draft) {
+                                connectionStore.conditions.append(draft)
+                            }
+                            showConditionEditor = false
+                        },
+                        onCancel: { showConditionEditor = false }
+                    )
+                }
+            }
         }
+        // v0.2.234: the DNS-cache banner (upstream _clearDnsCache →
+        // dialogs.showBanner), a transient top toast.
+        .overlay(alignment: .top) {
+            if let dnsBannerMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: dnsBannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(dnsBannerIsError ? .red : .green)
+                    Text(dnsBannerMessage)
+                        .font(.footnote)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
+                .shadow(radius: 8)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: dnsBannerMessage)
         .sheet(item: $httpDetail) { summary in
             MitmExchangeDetailView(summary: summary)
                 .presentationDetents([.fraction(0.5625), .fraction(0.9)])
@@ -373,9 +438,12 @@ struct ConnectionsView: View {
         }
         .alert("关闭全部活动连接", isPresented: $showKillAllConfirm) {
             Button("关闭", role: .destructive) {
+                UpstreamHaptics.tap()
                 Task { await connectionStore.closeAll() }
             }
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) {
+                UpstreamHaptics.tap()
+            }
         } message: {
             // Upstream _closeActiveConnections shows the count.
             Text("将关闭全部 \(connectionStore.connections.count) 个活动连接。")
@@ -504,7 +572,8 @@ struct ConnectionsView: View {
     /// (log only) — no stats card, no red error text, no VPN
     /// button here.
     private var contentStack: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 0) {
                 if client.mode == .sample {
                     HStack {
                         SampleDataBadge()
@@ -530,6 +599,180 @@ struct ConnectionsView: View {
                 case .dns:
                     DnsQueriesView(mode: .segment, onSheetDragChanged: onSheetDragChanged, onSheetDragEnded: onSheetDragEnded)
                 }
+            }
+            // v0.2.234: the ⋯ floating white pill (video frames
+            // 41-46) floats top-trailing over the content, under
+            // the top bar. The tap catcher covers the content
+            // only — the ⋯ button lives in the toolbar / sheet
+            // header above this stack, so it stays tappable and
+            // toggles the pill closed.
+            if showMorePill {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { showMorePill = false }
+                morePill
+                    .padding(.top, 8)
+                    .padding(.trailing, 16)
+            }
+        }
+    }
+
+    /// The ⋯ floating white pill (v0.2.234, upstream requests.dart
+    /// _buildMenuItems): the HTTP-capture rows while MITM is on,
+    /// then the segment's single action — 关闭全部活动连接 (red)
+    /// on connections, 清除DNS缓存 on DNS. The facet submenus,
+    /// 仅 MITM toggle and 清除筛选 are gone (video shows a single
+    /// row; clearing still works via the filter chips ×).
+    private var morePill: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if settingsStore.mitmEnabled {
+                Text("HTTP 抓包")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
+                Button {
+                    settingsStore.mitmCapture = true
+                    settingsStore.save()
+                    showMorePill = false
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("开启")
+                            Text("仅保存在内存中")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if settingsStore.mitmCapture {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                    .foregroundStyle(Color(.label))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+                Button {
+                    settingsStore.mitmCapture = false
+                    settingsStore.save()
+                    showMorePill = false
+                } label: {
+                    HStack {
+                        Text("关闭")
+                        Spacer()
+                        if !settingsStore.mitmCapture {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                    .foregroundStyle(Color(.label))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+                Menu {
+                    ForEach(captureLimitOptions, id: \.self) { value in
+                        Button {
+                            UpstreamHaptics.tap()
+                            settingsStore.mitmCaptureEntries = value
+                            settingsStore.save()
+                            showMorePill = false
+                        } label: {
+                            HStack {
+                                Text("\(value) 条")
+                                Spacer()
+                                if settingsStore.mitmCaptureEntries == value {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    UpstreamPressEffect {
+                        HStack {
+                            Text("最多记录条数")
+                            Spacer()
+                            Text("\(settingsStore.mitmCaptureEntries) 条")
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(Color(.label))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                }
+                UpstreamDivider(leading: 16, trailing: 16)
+                    .padding(.vertical, 4)
+            }
+            switch segment {
+            case .connections:
+                Button {
+                    showMorePill = false
+                    showKillAllConfirm = true
+                } label: {
+                    Text("关闭全部活动连接")
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+                .disabled(connectionStore.connections.isEmpty)
+                .opacity(connectionStore.connections.isEmpty ? 0.4 : 1)
+            case .dns:
+                Button {
+                    showMorePill = false
+                    Task { await clearDnsCacheWithBanner() }
+                } label: {
+                    Text("清除DNS缓存")
+                        .font(.subheadline)
+                        .foregroundStyle(Color(.label))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+            case .http:
+                EmptyView()
+            }
+        }
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20))
+        .shadow(color: Color.black.opacity(0.15), radius: 16, x: 0, y: 6)
+    }
+
+    /// Clears the DNS cache, then shows upstream's success /
+    /// failure banner (requests.dart _clearDnsCache →
+    /// dialogs.showBanner).
+    private func clearDnsCacheWithBanner() async {
+        await dnsStore.clearCache()
+        if dnsStore.lastError != nil {
+            showDnsBanner(message: "清除DNS缓存失败", isError: true)
+        } else {
+            showDnsBanner(message: "DNS缓存已清除", isError: false)
+        }
+    }
+
+    /// Shows the transient top toast; a re-show supersedes the
+    /// running hide, so a stale hide can never clear a newer
+    /// banner (same token pattern as DeveloperView's toast).
+    private func showDnsBanner(message: String, isError: Bool) {
+        dnsBannerToken += 1
+        let token = dnsBannerToken
+        dnsBannerMessage = message
+        dnsBannerIsError = isError
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard token == dnsBannerToken else { return }
+            dnsBannerMessage = nil
         }
     }
 
@@ -607,10 +850,13 @@ struct ConnectionsView: View {
                 ProgressView("正在加载连接…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if connectionStore.displayedConnections.isEmpty {
+                // v0.2.234: upstream NullStatus is title +
+                // illustration only — the description texts are
+                // gone ("当前没有活动…" / "换个搜索词…").
                 if isSearching {
-                    ContentUnavailableView("没有符合筛选的连接", systemImage: "magnifyingglass", description: Text("换个搜索词或清除筛选条件再试"))
+                    ContentUnavailableView("没有符合筛选的连接", systemImage: "magnifyingglass")
                 } else {
-                    ContentUnavailableView("暂无连接", systemImage: "arrow.left.arrow.right", description: Text("当前没有活动或最近的连接，产生流量后会在这里列出"))
+                    ContentUnavailableView("暂无连接", systemImage: "arrow.left.arrow.right")
                 }
             } else {
                 connectionList(connectionStore.displayedConnections)
@@ -644,9 +890,9 @@ struct ConnectionsView: View {
                     // segment's status filter row — 全部 / 失败 /
                     // 已改写. The ＋ add-condition button is NOT
                     // here: the only condition editor in the tree
-                    // (ConnectionConditionEditor) writes
+                    // (RecordConditionDialog) writes
                     // ConnectionStore.conditions, which filter only
-                    // the connections list — there is no HTTP/DNS
+                    // the connections list — there is no HTTP
                     // condition infrastructure to wire it to.
                     httpStatusFilterBar
                     if let matched = mitmStore.queryMatched, let held = mitmStore.queryHeld {
@@ -669,7 +915,9 @@ struct ConnectionsView: View {
                             Button("加载更多") {
                                 Task { await mitmStore.runQuery(loadMore: true) }
                             }
-                            .buttonStyle(UpstreamSwellButtonStyle())
+                            // v0.2.234: a List row — upstream list
+                            // rows are ink, not swell.
+                            .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
                             .disabled(mitmStore.isQuerying)
                         }
                     }
@@ -832,146 +1080,28 @@ struct ConnectionsView: View {
         }
     }
 
-    /// The pushed page's navigation bar (⋯ menu, disconnect-all,
-    /// refresh). The sheet header reuses `filterMenuContent`
-    /// below, not this toolbar.
+    /// The pushed page's navigation bar (⋯ button opens the
+    /// floating white pill, disconnect-all lives in the sheet
+    /// header). The sheet header has its own ⋯ button.
     @ToolbarContentBuilder
     private var pageToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             // v0.2.232: Android/MuYu ⋮ is a white circle with
             // VERTICAL dots — the bare horizontal ••• (pure
             // upstream style) does not match the target.
-            Menu {
-                filterMenuContent
+            // v0.2.234: the ⋯ opens the floating white pill
+            // (showMorePill), not a native Menu.
+            Button {
+                showMorePill.toggle()
             } label: {
-                UpstreamPressEffect {
-                    Image(systemName: "ellipsis.vertical")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
-                        .background(ConcordTheme.cardBackground, in: Circle())
-                }
+                Image(systemName: "ellipsis.vertical")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color(.label))
+                    .frame(width: 44, height: 44)
+                    .background(ConcordTheme.cardBackground, in: Circle())
             }
+            .buttonStyle(UpstreamSwellTintButtonStyle())
             .accessibilityLabel("更多")
-        }
-    }
-
-    /// The ⋯ filter menu, shared by the page toolbar and the MuYu
-    /// sheet header (upstream requests.dart _buildMenuItems):
-    /// multi-value record-filter facets, HTTP-capture items while
-    /// MITM is enabled, close-active on the connections segment,
-    /// clear-DNS-cache on the DNS segment.
-    @ViewBuilder
-    private var filterMenuContent: some View {
-        // v0.2.192 (C-02, upstream requests.dart:536-553): the
-        // record-filter facet submenus belong to the connections
-        // segment only — the HTTP segment's ⋯ has only the capture
-        // items and the DNS segment's only clear-DNS-cache (plus
-        // capture items while MITM is on). Facet values are picked
-        // on the HTTP/DNS segments via the condition row, not here.
-        if segment == .connections {
-            // Record-filter facets (upstream trackerInfoFacets:
-            // network, rule, MITM, app/process, proxy chains) —
-            // multi-value: tapping toggles one value, values on one
-            // field widen each other.
-            facetMultiMenu(title: "网络", values: connectionStore.offeredNetworks, selected: connectionStore.facetNetworks) { value in
-                if connectionStore.facetNetworks.contains(value) {
-                    connectionStore.facetNetworks.remove(value)
-                } else {
-                    connectionStore.facetNetworks.insert(value)
-                }
-            }
-            facetMultiMenu(title: "规则", values: connectionStore.offeredRules, selected: connectionStore.facetRules) { value in
-                if connectionStore.facetRules.contains(value) {
-                    connectionStore.facetRules.remove(value)
-                } else {
-                    connectionStore.facetRules.insert(value)
-                }
-            }
-            facetMultiMenu(title: "代理", values: connectionStore.offeredProxies, selected: connectionStore.facetProxies) { value in
-                if connectionStore.facetProxies.contains(value) {
-                    connectionStore.facetProxies.remove(value)
-                } else {
-                    connectionStore.facetProxies.insert(value)
-                }
-            }
-            facetMultiMenu(title: "进程", values: connectionStore.offeredProcesses, selected: connectionStore.facetProcesses) { value in
-                if connectionStore.facetProcesses.contains(value) {
-                    connectionStore.facetProcesses.remove(value)
-                } else {
-                    connectionStore.facetProcesses.insert(value)
-                }
-            }
-            Toggle("仅 MITM", isOn: $connectionStore.facetMitmOnly)
-                .toggleStyle(UpstreamToggleStyle())
-            if connectionStore.hasActiveFacets {
-                Button("清除筛选") { connectionStore.clearFacets() }
-            }
-        }
-        if settingsStore.mitmEnabled {
-            // HTTP capture (upstream http_capture.dart): on/off
-            // ("仅保存在内存中") + the capture-limit picker.
-            // The toggle saves like the MITM options page's 抓包
-            // row; it takes effect on the next apply / VPN restart.
-            Section("HTTP 抓包") {
-                Button {
-                    settingsStore.mitmCapture = true
-                    settingsStore.save()
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("开启")
-                            // v0.2.192 (C-03, upstream
-                            // http_capture.dart:28-61): the on-item
-                            // carries the "仅保存在内存中" subtitle.
-                            Text("仅保存在内存中")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if settingsStore.mitmCapture {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-                // v0.2.218 P2-6: List section row — Ink.
-                .buttonStyle(UpstreamInkButtonStyle())
-                Button {
-                    settingsStore.mitmCapture = false
-                    settingsStore.save()
-                } label: {
-                    HStack {
-                        Text("关闭")
-                        Spacer()
-                        if !settingsStore.mitmCapture {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-                // v0.2.218 P2-6: List section row — Ink.
-                .buttonStyle(UpstreamInkButtonStyle())
-                // v0.2.192 (C-03, upstream l10n_zh.dart:3285):
-                // "保留条数" is upstream's "最多记录条数". The
-                // Picker form is kept (audit allows it).
-                Picker("最多记录条数", selection: $settingsStore.mitmCaptureEntries) {
-                    ForEach(captureLimitOptions, id: \.self) { value in
-                        Text("\(value) 条").tag(value)
-                    }
-                }
-                .onChange(of: settingsStore.mitmCaptureEntries) { _, _ in settingsStore.save() }
-            }
-        }
-        if segment == .connections {
-            Button("关闭全部活动连接", role: .destructive) {
-                showKillAllConfirm = true
-            }
-            .disabled(connectionStore.connections.isEmpty)
-        }
-        if segment == .dns {
-            // v0.2.192 (X4, upstream l10n_zh.dart:3245): no space.
-            Button("清除DNS缓存") {
-                Task { await dnsStore.clearCache() }
-            }
         }
     }
 
@@ -984,35 +1114,6 @@ struct ConnectionsView: View {
         let current = settingsStore.mitmCaptureEntries
         if options.contains(current) { return options }
         return (options + [current]).sorted()
-    }
-
-    /// One multi-value facet submenu: each value toggles with a
-    /// checkmark. Empty facets offer nothing to pick.
-    @ViewBuilder
-    private func facetMultiMenu(
-        title: String,
-        values: [String],
-        selected: Set<String>,
-        onToggle: @escaping (String) -> Void
-    ) -> some View {
-        Menu(title) {
-            if values.isEmpty {
-                Text("无")
-            }
-            ForEach(values, id: \.self) { value in
-                Button {
-                    onToggle(value)
-                } label: {
-                    HStack {
-                        Text(title == "网络" ? value.uppercased() : value)
-                        Spacer()
-                        if selected.contains(value) {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /// One active-facet chip with a clear button.
@@ -1051,7 +1152,10 @@ struct ConnectionsView: View {
         HStack(spacing: 8) {
             Menu {
                 ForEach(ConnectionStatusFilter.allCases) { status in
-                    Button { connectionStore.statusFilter = status } label: {
+                    Button {
+                        UpstreamHaptics.tap()
+                        connectionStore.statusFilter = status
+                    } label: {
                         HStack {
                             Text(status.rawValue)
                             Spacer()
@@ -1120,6 +1224,23 @@ struct ConnectionsView: View {
 
     private static func groupedCount(_ count: Int) -> String {
         groupedNumberFormatter.string(from: NSNumber(value: count)) ?? "\(count)"
+    }
+
+    /// The condition dialog's field labels (upstream
+    /// connection_query.dart ConnectionField.label: 主机 / 应用 /
+    /// 出口 / 规则 / 协议 / IP). ConnectionCondition.Field.label
+    /// in ConnectionStore still says 域名 / 网络 — that file is
+    /// outside this change, so the labels live here until it is
+    /// updated.
+    private static func conditionFieldLabel(_ field: ConnectionCondition.Field) -> String {
+        switch field {
+        case .host: return "主机"
+        case .app: return "应用"
+        case .exit: return "出口"
+        case .rule: return "规则"
+        case .net: return "协议"
+        case .ip: return "IP"
+        }
     }
 
     /// The connection list (upstream RecordMinuteList): log
@@ -1201,7 +1322,9 @@ struct ConnectionsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(UpstreamInkButtonStyle())
+        // v0.2.234: ink follows the minute card's 24pt radius,
+        // with the 150 ms list reveal delay.
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
         .contextMenu { rowContextMenu(connection, isLive: isLive) }
     }
 
@@ -1221,11 +1344,13 @@ struct ConnectionsView: View {
     private func rowContextMenu(_ connection: LiveConnection, isLive: Bool) -> some View {
         if isLive {
             Button("断开连接", role: .destructive) {
+                UpstreamHaptics.tap()
                 Task { await connectionStore.close(connection) }
             }
         }
         if let host = connection.host, !host.isEmpty {
             Button("复制主机") {
+                UpstreamHaptics.tap()
                 UIPasteboard.general.string = host
             }
         } else {
@@ -1234,22 +1359,26 @@ struct ConnectionsView: View {
             // copy-destination are alternatives — host non-empty
             // shows only 复制主机， empty shows only 复制目标地址.
             Button("复制目标地址") {
+                UpstreamHaptics.tap()
                 UIPasteboard.general.string = connection.destination
             }
         }
         if let process = connection.process, !process.isEmpty {
             // v0.2.192 (X4, upstream l10n_zh.dart:762).
             Button("只看此应用") {
+                UpstreamHaptics.tap()
                 connectionStore.facetProcesses = [process]
             }
         }
         Button("隐藏此主机") {
+            UpstreamHaptics.tap()
             let title = connection.host ?? connection.destinationIp ?? connection.destination
             connectionStore.conditions.append(
                 ConnectionCondition(field: .host, value: title, op: .notContains))
         }
         if connection.mitm {
             Button("查看 HTTP") {
+                UpstreamHaptics.tap()
                 detail = connection
                 detailIsLive = isLive
                 detailOpensRequests = true
@@ -1311,6 +1440,11 @@ struct ConnectionsView: View {
     /// failed dial shows only the labels (no node, no lifetime).
     /// The lifetime ticks because the 1 s poll re-publishes the
     /// store and this row re-renders.
+    /// v0.2.234: the node and MITM chips are tappable — upstream
+    /// RecordLabel onPressed adds a filter condition (the node
+    /// chip adds an 出口 equals condition for the picked node,
+    /// the MITM chip turns on the MITM facet). The failure and
+    /// `×N` chips have no condition field, so they stay plain.
     private func rowLabelLine(_ connection: LiveConnection, isLive: Bool) -> some View {
         HStack(spacing: 4) {
             if connection.failureKind == nil {
@@ -1351,19 +1485,38 @@ struct ConnectionsView: View {
             rowLabelChip("×\(connection.repeatCount)", tone: .secondary)
         }
         if connection.mitm {
-            rowLabelChip("MITM", tone: .secondary)
+            // v0.2.234: tappable — adds the MITM facet, like
+            // upstream's tappable RecordLabel.
+            Button {
+                connectionStore.facetMitmOnly = true
+            } label: {
+                rowLabelChip("MITM", tone: .secondary)
+            }
+            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 8, revealDelay: .milliseconds(150)))
         }
     }
 
     /// The chain chip (MuYu TonalChip): caption1, gray
     /// raised-surface chip, radius 8, segments joined by →.
+    /// v0.2.234: tappable — adds an 出口 equals condition for
+    /// the picked (last) node, like upstream's tappable
+    /// RecordLabel. Deduped: tapping again adds nothing.
     private func rowChainChip(_ chains: [String]) -> some View {
-        Text(chains.joined(separator: " → "))
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(ConcordTheme.tonalFill, in: RoundedRectangle(cornerRadius: 8))
-            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+        Button {
+            guard let node = chains.last, !node.isEmpty else { return }
+            let draft = ConnectionCondition(field: .exit, value: node, op: .equals)
+            if !connectionStore.conditions.contains(draft) {
+                connectionStore.conditions.append(draft)
+            }
+        } label: {
+            Text(chains.joined(separator: " → "))
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(ConcordTheme.tonalFill, in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+        }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 8, revealDelay: .milliseconds(150)))
     }
 
     /// The small label chips (MuYu MetaChip): caption2, gray
@@ -1439,13 +1592,15 @@ private struct ConnectionAppWell: View {
                     BrandIcons.view(for: brand)
                         .foregroundStyle(Color(.label))
                 } else {
-                    // v0.2.232: the letter tile is the upstream
-                    // InsetWell 35x35, radius 8, letter 15.
+                    // v0.2.234: the letter tile is the upstream
+                    // InsetWell 40x40 (Android hostAppIconBody
+                    // 1.0 — 232's 35 was the Linux 0.875 ratio),
+                    // radius 8, letter 17 bold.
                     RoundedRectangle(cornerRadius: 8)
                         .fill(Color.secondary.opacity(0.15))
-                        .frame(width: 35, height: 35)
+                        .frame(width: 40, height: 40)
                     Text(initial)
-                        .font(.subheadline)
+                        .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -1461,100 +1616,339 @@ private struct ConnectionAppWell: View {
     }
 }
 
-/// The add-condition editor (upstream
-/// connection_condition_form.dart): field picker, value field with
-/// suggestions (value + how many rows hold it), match picker
-/// (包含 / 不包含 / 等于 / 不等于）, and a live "将匹配 N 条" count.
-private struct ConnectionConditionEditor: View {
-    @ObservedObject var store: ConnectionStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var field: ConnectionCondition.Field = .host
+/// One field in the add-condition dialog (upstream
+/// connection_condition_form.dart _Choice): an id the caller maps
+/// back to its own field type, and the display label.
+struct RecordConditionDialogField: Hashable {
+    let id: String
+    let label: String
+}
+
+/// The add-condition dialog (upstream
+/// connection_condition_form.dart showConditionDialog): a centred
+/// AlertDialog — fields as a chip grid (3 columns when more than
+/// 4 fields, else 2), conditions as a 2×2 chip grid, a focused
+/// value field with a blue border and auto keyboard, suggestion
+/// pills (value + count), a live "将筛出 N …" line that shows
+/// even when the value is empty, the help text, and 取消 / 添加
+/// (添加 greyed while the value is empty). Shared by the
+/// connections list and the DNS list: the caller supplies the
+/// field list, the suggestion / count closures and the add
+/// callback, so the two lists keep their own condition models.
+struct RecordConditionDialog: View {
+    let fields: [RecordConditionDialogField]
+    let valuesInTitle: (String) -> String
+    let showsText: (Int) -> String
+    let tipText: String
+    let totalCount: Int
+    let suggestions: (String, String) -> [(value: String, count: Int)]
+    let matchCount: (String, ConnectionCondition.Op, String) -> Int
+    let onAdd: (String, ConnectionCondition.Op, String) -> Void
+    let onCancel: () -> Void
+
+    @State private var fieldId: String
     @State private var op: ConnectionCondition.Op = .contains
     @State private var value = ""
+    @FocusState private var valueFocused: Bool
 
-    private var draft: ConnectionCondition {
-        ConnectionCondition(field: field, value: value.trimmingCharacters(in: .whitespaces), op: op)
+    init(
+        fields: [RecordConditionDialogField],
+        valuesInTitle: @escaping (String) -> String,
+        showsText: @escaping (Int) -> String,
+        tipText: String,
+        totalCount: Int,
+        suggestions: @escaping (String, String) -> [(value: String, count: Int)],
+        matchCount: @escaping (String, ConnectionCondition.Op, String) -> Int,
+        onAdd: @escaping (String, ConnectionCondition.Op, String) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.fields = fields
+        self.valuesInTitle = valuesInTitle
+        self.showsText = showsText
+        self.tipText = tipText
+        self.totalCount = totalCount
+        self.suggestions = suggestions
+        self.matchCount = matchCount
+        self.onAdd = onAdd
+        self.onCancel = onCancel
+        _fieldId = State(initialValue: fields.first?.id ?? "")
     }
 
-    private var suggestions: [(value: String, count: Int)] {
-        store.suggestedValues(for: field, matching: value)
+    /// The field's display label for the suggestions title.
+    private var selectedFieldLabel: String {
+        fields.first { $0.id == fieldId }?.label ?? ""
+    }
+
+    /// The draft value, trimmed with quotes stripped (upstream
+    /// _ConditionDialogState._text).
+    private var trimmedValue: String {
+        value.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\"", with: "")
+    }
+
+    private var canSubmit: Bool { !trimmedValue.isEmpty }
+
+    /// The field's suggested values for the typed text (upstream
+    /// FieldDraft.suggestionsOf): shown even with an empty value,
+    /// when they are the field's most common values.
+    private var currentSuggestions: [(value: String, count: Int)] {
+        suggestions(fieldId, trimmedValue)
     }
 
     /// Rows the draft would keep (upstream FieldDraft.countWith):
-    /// an excluding draft keeps everything it does not hold.
-    private var matchCount: Int {
-        let total = store.connections.count + store.recentConnections.count
-        let held = store.countMatching(draft)
-        return draft.excludes ? total - held : held
+    /// an excluding draft keeps everything it does not hold; with
+    /// no value yet the whole list is shown.
+    private var shownCount: Int {
+        canSubmit ? matchCount(fieldId, op, trimmedValue) : totalCount
+    }
+
+    private func submit() {
+        guard canSubmit else { return }
+        onAdd(fieldId, op, trimmedValue)
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("字段") {
-                    Picker("字段", selection: $field) {
-                        ForEach(ConnectionCondition.Field.allCases) { field in
-                            Text(field.label).tag(field)
-                        }
-                    }
-                }
-                Section("匹配") {
-                    Picker("方式", selection: $op) {
-                        ForEach(ConnectionCondition.Op.allCases) { op in
-                            Text(op.rawValue).tag(op)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                Section("值") {
-                    TextField("值", text: $value)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                if !suggestions.isEmpty {
-                    Section("建议") {
-                        ForEach(suggestions, id: \.value) { suggestion in
-                            Button {
-                                value = suggestion.value
-                            } label: {
-                                HStack {
-                                    Text(suggestion.value)
-                                        .foregroundStyle(Color(.label))
-                                    Spacer()
-                                    Text("\(suggestion.count)")
-                                        .foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("添加条件")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    dialogSection(label: "字段") {
+                        LazyVGrid(
+                            columns: Array(
+                                repeating: GridItem(.flexible(), spacing: 6),
+                                count: fields.count > 4 ? 3 : 2
+                            ),
+                            spacing: 6
+                        ) {
+                            ForEach(fields, id: \.id) { field in
+                                dialogChoiceChip(label: field.label, selected: field.id == fieldId) {
+                                    fieldId = field.id
                                 }
                             }
-                            .buttonStyle(UpstreamInkButtonStyle())
                         }
                     }
-                }
-                if !value.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Section {
-                        Text("将匹配 \(matchCount) 条连接")
-                            .font(.caption2)
+                    dialogSection(label: "条件") {
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2),
+                            spacing: 6
+                        ) {
+                            ForEach(ConnectionCondition.Op.allCases) { choice in
+                                dialogChoiceChip(label: choice.rawValue, selected: choice == op) {
+                                    op = choice
+                                }
+                            }
+                        }
+                    }
+                    dialogSection(label: "值") {
+                        TextField("", text: $value)
+                            .font(.body)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($valueFocused)
+                            .padding(.horizontal, 12)
+                            .frame(height: 44)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(
+                                        valueFocused ? ConcordTheme.accent : Color.secondary.opacity(0.35),
+                                        lineWidth: valueFocused ? 2 : 1
+                                    )
+                            )
+                            .onSubmit { submit() }
+                    }
+                    if !currentSuggestions.isEmpty {
+                        dialogSection(label: valuesInTitle(selectedFieldLabel)) {
+                            FlowLayout(spacing: 6, runSpacing: 6) {
+                                ForEach(currentSuggestions, id: \.value) { suggestion in
+                                    Button {
+                                        value = suggestion.value
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Text(suggestion.value)
+                                                .lineLimit(1)
+                                            Text(Self.groupedCount(suggestion.count))
+                                                .foregroundStyle(.secondary)
+                                                .monospacedDigit()
+                                        }
+                                        .font(.footnote)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 32)
+                                        .background(ConcordTheme.tonalFill, in: Capsule())
+                                    }
+                                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 16))
+                                }
+                            }
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(showsText(shownCount))
+                            .font(.footnote.weight(.bold))
+                        Text(tipText)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    .padding(.leading, 14)
                 }
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 12)
             }
-            .navigationTitle("添加筛选条件")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        // v0.2.218 P2-6: toolbar text button — Tint.
-                        .buttonStyle(UpstreamTintButtonStyle())
+            HStack(spacing: 12) {
+                Button { onCancel() } label: {
+                    Text("取消")
+                        .font(.subheadline)
+                        .foregroundStyle(Color(.label))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(ConcordTheme.tonalFill, in: RoundedRectangle(cornerRadius: 12))
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("添加") {
-                        store.conditions.append(draft)
-                        dismiss()
-                    }
-                    // v0.2.218 P2-6: toolbar text button — Tint.
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .disabled(value.trimmingCharacters(in: .whitespaces).isEmpty)
+                .buttonStyle(UpstreamTintButtonStyle())
+                Button { submit() } label: {
+                    Text("添加")
+                        .font(.subheadline)
+                        .foregroundStyle(canSubmit ? ConcordTheme.accent : .secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(ConcordTheme.tonalFill, in: RoundedRectangle(cornerRadius: 12))
                 }
+                .buttonStyle(UpstreamTintButtonStyle())
+                .disabled(!canSubmit)
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
+        }
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24))
+        .onAppear {
+            DispatchQueue.main.async { valueFocused = true }
+        }
+    }
+
+    /// One labelled section (upstream _Section): footnote label
+    /// with a 14pt leading inset, 6pt below it.
+    private func dialogSection<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 14)
+            content()
+        }
+    }
+
+    /// One choice chip (upstream _Choice): 36pt capsule,
+    /// selected = blue fill with white text and no press effect,
+    /// unselected = grey fill with ink on press.
+    @ViewBuilder
+    private func dialogChoiceChip(label: String, selected: Bool, onTap: @escaping () -> Void) -> some View {
+        let chip = Text(label)
+            .font(.subheadline.weight(selected ? .semibold : .regular))
+            .foregroundStyle(selected ? .white : Color(.label))
+            .frame(maxWidth: .infinity)
+            .frame(height: 36)
+            .background(selected ? ConcordTheme.accent : ConcordTheme.tonalFill, in: Capsule())
+        if selected {
+            Button(action: {}) { chip }
+                .buttonStyle(.plain)
+        } else {
+            Button(action: onTap) { chip }
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 18))
+        }
+    }
+
+    /// Thousands-grouped count (upstream `_grouped`).
+    private static let groupedNumberFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "en_US")
+        return formatter
+    }()
+
+    private static func groupedCount(_ count: Int) -> String {
+        groupedNumberFormatter.string(from: NSNumber(value: count)) ?? "\(count)"
+    }
+}
+
+/// A centred dialog overlay (upstream AlertDialog): a dimmed
+/// backdrop (tap to dismiss) with the content centred above the
+/// keyboard — the bottom padding shrinks the centred space by
+/// the keyboard height, like Android's dialog moving up. The
+/// content is capped to the visible height so a tall dialog
+/// scrolls inside its own card instead of clipping.
+struct CentredDialog<Content: View>: View {
+    let onDismiss: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var keyboardHeight: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black.opacity(0.35)
+                    .ignoresSafeArea()
+                    .onTapGesture(perform: onDismiss)
+                VStack {
+                    Spacer(minLength: 0)
+                    content()
+                        .frame(maxHeight: max(320, geo.size.height - keyboardHeight - 48))
+                        .padding(.horizontal, 32)
+                    Spacer(minLength: 0)
+                }
+                .padding(.bottom, keyboardHeight)
+                .animation(.easeOut(duration: 0.25), value: keyboardHeight)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            let height = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.height ?? 0
+            guard height > 0 else { return }
+            keyboardHeight = height
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardHeight = 0
+        }
+    }
+}
+
+/// A wrapping row layout (upstream Flutter Wrap): children flow
+/// left to right, wrapping to a new run when the next child
+/// would overflow the width. Used for the dialog's suggestion
+/// pills.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var runSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let width = proposal.width ?? 0
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                y += rowHeight + runSpacing
+                x = 0
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: width, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                y += rowHeight + runSpacing
+                x = bounds.minX
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
         }
     }
 }

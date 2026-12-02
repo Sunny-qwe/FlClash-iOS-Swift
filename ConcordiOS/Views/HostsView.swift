@@ -13,34 +13,52 @@ import SwiftUI
 // saves the MERGED set (user entries win on a conflict), so a
 // save can never drop subscription hosts.
 //
-// v0.2.159: upstream MapEditView (general.dart:98-111) shows only
-// the user's own hosts map and saves on edit/close. Kept here:
-// the 订阅自带（只读） section (the merge that protects
-// subscription hosts depends on showing them). B-121/122/123:
-// edits are staged — ⊕ adds via dialog, rows edit via dialog,
-// the toolbar ✓ saves and ↺ resets to the last saved values
-// (list_edit_view.dart:140-230). Not added: upstream's per-key
-// MITM-takeover note (general.dart:104-110) — no such data is
-// plumbed to this page.
+// v0.2.234 (1:1, upstream list_edit_view.dart / map_edit_view.dart):
+// insertion order + long-press drag (no alphabetical sort), rows
+// stacked (domain title + IP subtitle), add/edit is a bottom form
+// sheet (×/✓ white circles, 键/值 rows, 必填 hints, top error
+// banner + pink row, ✓ always tappable), empty state (blue server
+// illustration + 暂无数据）, multi-select delete (checkboxes +
+// confirm), ✓/↺ only when dirty, return-with-unsaved-changes
+// guard via the back button (EditProfileView pattern). The top
+// description text and the page-bottom message line are deleted
+// (upstream shows nothing on save). KEPT: the 订阅自带 read-only
+// group + the IP-format validation (flagged keeps).
+//
+// Not added: the per-key MITM-takeover note (general.dart:104-110)
+// — no such data is plumbed to this page; the subtitle slot is
+// ready (mitmTakeover, always empty for now) and renders only
+// when the map has an entry.
 
 struct HostsView: View {
     @EnvironmentObject private var profileStore: ProfileStore
+    @Environment(\.dismiss) private var dismiss
     @State private var hosts: [(host: String, ip: String)] = []
     /// The active subscription's own hosts (read-only here).
     @State private var subscriptionHosts: [(host: String, ip: String)] = []
     /// The last saved user entries (B-123): the ↺ toolbar button
-    /// restores to these; the ✓ button is enabled only while the
+    /// restores to these; the ✓ button shows only while the
     /// staged list differs from them.
     @State private var savedHosts: [(host: String, ip: String)] = []
-    /// Add dialog drafts (B-121).
-    @State private var showAddDialog = false
-    @State private var addHostDraft = ""
-    @State private var addIpDraft = ""
-    /// Edit dialog state (B-122): the staged row being edited.
-    @State private var editingIndex: Int?
-    @State private var editHostDraft = ""
-    @State private var editIpDraft = ""
-    @State private var message: String?
+    /// MITM-takeover note per host (upstream mitmTakeoverProvider):
+    /// no data source exists in this tree, so the map stays empty
+    /// and the subtitle never renders — the slot is ready.
+    @State private var mitmTakeover: [String: String] = [:]
+    /// Multi-select state (upstream selecting): checkboxes +
+    /// toolbar delete / select-all.
+    @State private var isSelecting = false
+    @State private var selectedIndices: Set<Int> = []
+    /// The row being dragged for reorder (long-press drag).
+    @State private var draggingIndex: Int?
+    /// Entry-form sheet state (add, or edit of formIndex).
+    @State private var showEntryForm = false
+    @State private var formIndex: Int?
+    @State private var formHostDraft = ""
+    @State private var formIpDraft = ""
+    @State private var showQuickEdit = false
+    @State private var showDeleteConfirm = false
+    @State private var showResetConfirm = false
+    @State private var showSaveChangesAlert = false
 
     /// The staged list differs from the last saved one (tuple
     /// arrays have no Equatable conformance, so compare by hand).
@@ -56,9 +74,6 @@ struct HostsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("把域名映射到固定 IP，核心在 DNS 查询前先查这张表。修改后点顶栏 ✓ 保存，重启 VPN 后生效。")
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 if !subscriptionHosts.isEmpty {
                     UpstreamCardSection(header: "订阅自带（只读）") {
                         ForEach(Array(subscriptionHosts.enumerated()), id: \.offset) { index, entry in
@@ -77,53 +92,33 @@ struct HostsView: View {
                             .frame(minHeight: 56)
                         }
                     }
-                    Text("这些来自当前订阅，在这里不能删除或修改（改订阅本身才能去掉）；每次保存都会一并保留，不会丢。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
-                UpstreamCardSection(header: "Hosts") {
-                    // B-122 (list_edit_view.dart:140-230): rows are
-                    // plain text; tapping one opens the edit dialog.
-                    // No inline TextFields, no minus.circle.
-                    ForEach(Array(hosts.enumerated()), id: \.offset) { index, entry in
-                        if index > 0 { UpstreamDivider(leading: 16) }
-                        Button {
-                            editingIndex = index
-                            editHostDraft = entry.host
-                            editIpDraft = entry.ip
-                        } label: {
-                            HStack {
-                                Text(entry.host)
-                                    .font(.body)
-                                    .foregroundStyle(Color(.label))
-                                Spacer()
-                                Text(entry.ip)
-                                    .font(.system(.body, design: .monospaced))
-                                    .foregroundStyle(Self.isValidIP(entry.ip) ? ConcordTheme.onSurfaceVariant : Color.red)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .frame(minHeight: 56)
+                // v0.2.234: empty state — blue server illustration
+                // + "暂无数据", no description (upstream NullStatus).
+                if hosts.isEmpty {
+                    VStack(spacing: 12) {
+                        HostsEmptyIllustration()
+                        Text("暂无数据")
+                            .font(.headline)
+                            .foregroundStyle(Color(.label))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                } else {
+                    UpstreamCardSection(header: "Hosts") {
+                        ForEach(Array(hosts.enumerated()), id: \.offset) { index, entry in
+                            if index > 0 { UpstreamDivider(leading: isSelecting ? 56 : 16) }
+                            hostRow(index: index, entry: entry)
                         }
-                        .buttonStyle(UpstreamInkButtonStyle())
+                        if hosts.contains(where: { !Self.isValidIP($0.ip) }) {
+                            if !hosts.isEmpty { UpstreamDivider(leading: 16) }
+                            Text("标红的 IP 格式不对：应为 IPv4（如 1.2.3.4）或 IPv6 地址。")
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                        }
                     }
-                    if hosts.contains(where: { !Self.isValidIP($0.ip) }) {
-                        if !hosts.isEmpty { UpstreamDivider(leading: 16) }
-                        Text("标红的 IP 格式不对：应为 IPv4（如 1.2.3.4）或 IPv6 地址。")
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                    }
-                }
-                // B-123: no inline add row and no bottom save button
-                // (P2) — add is the toolbar ⊕ dialog, save is the
-                // toolbar ✓, reset is the toolbar ↺. The message
-                // line is kept so save results stay visible.
-                if let message {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
             }
             .padding(.horizontal, 16)
@@ -131,65 +126,257 @@ struct HostsView: View {
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "Hosts")
+        // v0.2.234: no .upstreamNavBar — the back button needs a
+        // custom action (the return-with-unsaved-changes guard),
+        // so the bar is built here like EditProfileView does
+        // (UpstreamBackButton + headline title). The bar
+        // background still comes from concordNavBarBackground().
+        .navigationBarBackButtonHidden(true)
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .concordNavBarBackground()
         .toolbar {
-            // B-121/B-123 (list_edit_view.dart:140-230): ⊕ adds via
-            // dialog, ✓ saves (only while dirty and valid), ↺
-            // resets to the last saved values. Fold rule: the
-            // first two share one tonal capsule, ↺ is bare.
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButtonGroup(
-                    firstSystemName: "plus",
-                    firstLabel: "添加 Hosts",
-                    firstAction: {
-                        addHostDraft = ""
-                        addIpDraft = ""
-                        showAddDialog = true
-                    },
-                    secondSystemName: "checkmark",
-                    secondLabel: "保存",
-                    secondAction: { save() },
-                    secondDisabled: !isDirty || hasInvalid
-                )
+            ToolbarItem(placement: .topBarLeading) {
+                HStack(spacing: 16) {
+                    UpstreamBackButton {
+                        backTapped()
+                    }
+                    Text("Hosts")
+                        .font(.headline)
+                        .foregroundStyle(Color(.label))
+                }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "arrow.counterclockwise", label: "重置") {
-                    hosts = savedHosts
-                    message = "已恢复到上次保存的值"
+            if isSelecting {
+                // Upstream selecting app bar: delete + select-all.
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamWhiteCircleBarButton(systemName: "trash", label: "删除") {
+                        if !selectedIndices.isEmpty { showDeleteConfirm = true }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamWhiteCircleBarButton(
+                        systemName: selectedIndices.count == hosts.count && !hosts.isEmpty ? "checkmark.square" : "square",
+                        label: "全选"
+                    ) {
+                        if selectedIndices.count == hosts.count {
+                            selectedIndices = []
+                        } else {
+                            selectedIndices = Set(hosts.indices)
+                        }
+                    }
+                }
+            } else {
+                // Upstream Scaffold order: iconActions (↺), actions
+                // (⊕), confirmationAction (✓). ↺/✓ only when dirty.
+                if isDirty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        UpstreamWhiteCircleBarButton(systemName: "arrow.counterclockwise", label: "重置") {
+                            showResetConfirm = true
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamBarButtonMenu(systemName: "plus", label: "添加", whiteCircle: true) {
+                        Button {
+                            UpstreamHaptics.tap()
+                            openAddForm()
+                        } label: {
+                            Label("添加", systemImage: "plus")
+                        }
+                        Button {
+                            UpstreamHaptics.tap()
+                            showQuickEdit = true
+                        } label: {
+                            Label("快速编辑", systemImage: "square.and.pencil")
+                        }
+                    }
+                }
+                if isDirty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "保存") {
+                            save()
+                        }
+                    }
                 }
             }
         }
         .onAppear { load() }
-        .alert("添加 Hosts", isPresented: $showAddDialog) {
-            TextField("域名，如 example.com", text: $addHostDraft)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-            TextField("IP", text: $addIpDraft)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-            Button("添加") { addHost(host: addHostDraft, ip: addIpDraft) }
-            Button("取消", role: .cancel) {}
+        .sheet(isPresented: $showEntryForm) {
+            HostsEntryFormSheet(
+                hostText: $formHostDraft,
+                ipText: $formIpDraft,
+                isEdit: formIndex != nil,
+                validate: entryFormIssue,
+                onCommit: commitEntryForm
+            )
+            .formSheetChrome()
         }
-        .alert("编辑 Hosts", isPresented: Binding(
-            get: { editingIndex != nil },
-            set: { if !$0 { editingIndex = nil } }
-        )) {
-            TextField("域名", text: $editHostDraft)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-            TextField("IP", text: $editIpDraft)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-            Button("保存") {
-                if let index = editingIndex { saveEditedHost(index: index) }
-            }
+        .sheet(isPresented: $showQuickEdit) {
+            HostsQuickEditSheet(hosts: $hosts)
+                .formSheetChrome()
+        }
+        .alert("提示", isPresented: $showDeleteConfirm) {
             Button("删除", role: .destructive) {
-                if let index = editingIndex {
-                    hosts.remove(at: index)
-                    editingIndex = nil
-                }
+                UpstreamHaptics.tap()
+                deleteSelected()
             }
-            Button("取消", role: .cancel) { editingIndex = nil }
+            Button("取消", role: .cancel) {}
+        } message: {
+            // Upstream deleteMultipTip(title).
+            Text("确定删除选中的Hosts吗？")
+        }
+        .alert("提示", isPresented: $showResetConfirm) {
+            Button("重置", role: .destructive) {
+                UpstreamHaptics.tap()
+                hosts = savedHosts
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            // Upstream resetPageChangesTip.
+            Text("当前页面存在更改，确定重置吗？")
+        }
+        .alert("提示", isPresented: $showSaveChangesAlert) {
+            // Upstream showSaveChanges: 取消 = leave without
+            // saving, 确认 = save + leave, dismissing = stay.
+            // iOS alerts cannot be dismissed by tapping outside,
+            // so the three outcomes are three buttons: 保存
+            // (= 确认）, 放弃更改 (= 取消）, 取消 (= stay).
+            Button("保存") { save(); dismiss() }
+            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("是否保存更改？")
+        }
+    }
+
+    /// One user row: stacked domain title + IP subtitle (upstream
+    /// MapEditView rows). Tap edits (or toggles selection while
+    /// selecting); long-press drag reorders; long-press menu
+    /// enters multi-select.
+    private func hostRow(index: Int, entry: (host: String, ip: String)) -> some View {
+        Button {
+            if isSelecting {
+                if selectedIndices.contains(index) {
+                    selectedIndices.remove(index)
+                } else {
+                    selectedIndices.insert(index)
+                }
+            } else {
+                openEditForm(index: index)
+            }
+        } label: {
+            HStack(spacing: 16) {
+                if isSelecting {
+                    UpstreamAnimatedCheckmark(isSelected: selectedIndices.contains(index), kind: .square, size: 24)
+                        .frame(width: 24, height: 24)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.host)
+                        .font(.body)
+                        .foregroundStyle(Color(.label))
+                        .lineLimit(1)
+                    Text(entry.ip)
+                        .font(.footnote)
+                        .foregroundStyle(Self.isValidIP(entry.ip) ? ConcordTheme.onSurfaceVariant : Color.red)
+                    if let module = mitmTakeover[entry.host] {
+                        Text("已被模块 \(module) 覆盖")
+                            .font(.footnote)
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+        .onDrag {
+            draggingIndex = index
+            return NSItemProvider(object: "\(index)" as NSString)
+        }
+        .onDrop(of: ["public.plain-text"], delegate: HostReorderDropDelegate(index: index, hosts: $hosts, draggingIndex: $draggingIndex))
+        .contextMenu {
+            Button {
+                UpstreamHaptics.tap()
+                isSelecting = true
+                selectedIndices = [index]
+            } label: {
+                Label("选择", systemImage: "checkmark.circle")
+            }
+        }
+    }
+
+    /// Back-button tap (upstream PopGuard): while selecting, the
+    /// first back clears the selection; while dirty, it asks
+    /// whether to save; otherwise it pops.
+    /// NOTE: the FullScreenDragBack edge swipe (applied by the
+    /// caller) still pops without asking — the guard covers the
+    /// button tap only, same as EditProfileView.
+    private func backTapped() {
+        if isSelecting {
+            isSelecting = false
+            selectedIndices = []
+        } else if isDirty {
+            showSaveChangesAlert = true
+        } else {
+            dismiss()
+        }
+    }
+
+    private func deleteSelected() {
+        for index in selectedIndices.sorted(by: >) {
+            hosts.remove(at: index)
+        }
+        selectedIndices = []
+        isSelecting = false
+    }
+
+    private func openAddForm() {
+        formIndex = nil
+        formHostDraft = ""
+        formIpDraft = ""
+        showEntryForm = true
+    }
+
+    private func openEditForm(index: Int) {
+        formIndex = index
+        formHostDraft = hosts[index].host
+        formIpDraft = hosts[index].ip
+        showEntryForm = true
+    }
+
+    /// The entry form's validation (upstream _MapEntryForm):
+    /// 键/值 empty, duplicate key, invalid IP. Length is enforced
+    /// by truncation in the form fields (TextInputLimits.domain /
+    /// hostValue), not by an error. The duplicate check skips the
+    /// row being edited.
+    private func entryFormIssue(host: String, ip: String) -> (HostsEntryFormSheet.Field, String)? {
+        let h = host.trimmingCharacters(in: .whitespaces)
+        let i = ip.trimmingCharacters(in: .whitespaces)
+        if h.isEmpty { return (.host, "键不能为空") }
+        let clash = hosts.enumerated().contains { idx, entry in
+            entry.host == h && idx != formIndex
+        }
+        if clash { return (.host, "键当前已存在") }
+        if i.isEmpty { return (.ip, "值不能为空") }
+        if !Self.isValidIP(i) { return (.ip, "IP 格式不对：应为 IPv4（如 1.2.3.4）或 IPv6 地址") }
+        return nil
+    }
+
+    /// The entry form's commit — stages the entry (the toolbar ✓
+    /// saves). A same-host add updates in place; an edit replaces
+    /// the row, keeping its position (insertion order).
+    private func commitEntryForm() {
+        let host = formHostDraft.trimmingCharacters(in: .whitespaces)
+        let ip = formIpDraft.trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty, !ip.isEmpty else { return }
+        if let index = formIndex {
+            hosts[index] = (host: host, ip: ip)
+        } else if let existing = hosts.firstIndex(where: { $0.host == host }) {
+            hosts[existing].ip = ip
+        } else {
+            hosts.append((host: host, ip: ip))
         }
     }
 
@@ -211,11 +398,21 @@ struct HostsView: View {
     private func load() {
         subscriptionHosts = Self.subscriptionHosts(from: profileStore.activeProfileYAML())
         guard let url = fileURL,
-              let data = try? Data(contentsOf: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
+              let data = try? Data(contentsOf: url) else {
             hosts = []
             savedHosts = []
             return
+        }
+        // Insertion order (upstream), not alphabetical: the
+        // order-preserving scanner first, the sorted-dict parse
+        // only as a fallback for files the scanner rejects.
+        let parsed: [(host: String, ip: String)]
+        if let ordered = Self.orderedHosts(from: data) {
+            parsed = ordered
+        } else if let json = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
+            parsed = json.sorted { $0.key < $1.key }.map { (host: $0.key, ip: $0.value) }
+        } else {
+            parsed = []
         }
         // hosts.json may already hold a merged set (written by
         // save() below): entries identical to a subscription host
@@ -223,34 +420,151 @@ struct HostsView: View {
         // A same-host entry with a DIFFERENT IP stays: it is a
         // user override and wins on save.
         let subByHost: [String: String] = subscriptionHosts.reduce(into: [:]) { $0[$1.host] = $1.ip }
-        hosts = json.sorted { $0.key < $1.key }
-            .filter { subByHost[$0.key] != $0.value }
-            .map { (host: $0.key, ip: $0.value) }
+        hosts = parsed.filter { subByHost[$0.host] != $0.value }
         savedHosts = hosts
     }
 
     private func save() {
         guard let url = fileURL else { return }
-        // B16: save the MERGED set — subscription hosts first,
-        // then the user's entries (user wins on a conflict) — so
+        // B16: save the MERGED set — subscription hosts first (in
+        // their order), then the user's entries in staged order
+        // (user wins on a conflict, keeping the position) — so
         // the overlay never drops the subscription's hosts.
-        var dict: [String: String] = [:]
-        for entry in subscriptionHosts {
-            dict[entry.host] = entry.ip
-        }
-        // In-place editing can leave two rows with the same host;
-        // the last one wins instead of trapping on a duplicate key.
+        var merged: [(host: String, ip: String)] = subscriptionHosts
         for entry in hosts {
             let host = entry.host.trimmingCharacters(in: .whitespaces)
+            let ip = entry.ip.trimmingCharacters(in: .whitespaces)
             guard !host.isEmpty else { continue }
-            dict[host] = entry.ip.trimmingCharacters(in: .whitespaces)
+            if let existing = merged.firstIndex(where: { $0.host == host }) {
+                merged[existing].ip = ip
+            } else {
+                merged.append((host: host, ip: ip))
+            }
         }
-        let userCount = Set(hosts.map { $0.host.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }).count
-        guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return }
+        guard let data = Self.orderedJSONData(merged) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
         savedHosts = hosts
-        message = "已保存：\(dict.count) 条（你的 \(userCount) 条 + 订阅自带 \(subscriptionHosts.count) 条），重启 VPN 后生效"
+    }
+
+    /// Order-preserving parse of a flat {"host": "ip"} JSON object
+    /// (insertion order — JSONSerialization loses it). A small
+    /// scanner decoding each quoted token (escapes + \uXXXX);
+    /// returns nil for anything it cannot parse, and the caller
+    /// falls back to the sorted-dict parse.
+    private static func orderedHosts(from data: Data) -> [(host: String, ip: String)]? {
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        var index = text.startIndex
+        func skipWhitespace() {
+            while index < text.endIndex, text[index].isWhitespace { text.formIndex(after: &index) }
+        }
+        func parseString() -> String? {
+            guard index < text.endIndex, text[index] == "\"" else { return nil }
+            text.formIndex(after: &index)
+            var out = ""
+            while index < text.endIndex {
+                let ch = text[index]
+                if ch == "\"" {
+                    text.formIndex(after: &index)
+                    return out
+                }
+                if ch == "\\" {
+                    text.formIndex(after: &index)
+                    guard index < text.endIndex else { return nil }
+                    let esc = text[index]
+                    switch esc {
+                    case "\"": out.append("\"")
+                    case "\\": out.append("\\")
+                    case "/": out.append("/")
+                    case "b": out.append("\u{08}")
+                    case "f": out.append("\u{0C}")
+                    case "n": out.append("\n")
+                    case "r": out.append("\r")
+                    case "t": out.append("\t")
+                    case "u":
+                        var code = 0
+                        for _ in 0..<4 {
+                            text.formIndex(after: &index)
+                            guard index < text.endIndex, let digit = text[index].hexDigitValue else { return nil }
+                            code = code * 16 + digit
+                        }
+                        guard let scalar = Unicode.Scalar(code) else { return nil }
+                        out.unicodeScalars.append(scalar)
+                    default: return nil
+                    }
+                    text.formIndex(after: &index)
+                } else {
+                    out.append(ch)
+                    text.formIndex(after: &index)
+                }
+            }
+            return nil
+        }
+        skipWhitespace()
+        guard index < text.endIndex, text[index] == "{" else { return nil }
+        text.formIndex(after: &index)
+        var out: [(host: String, ip: String)] = []
+        skipWhitespace()
+        if index < text.endIndex, text[index] == "}" { return out }
+        while index < text.endIndex {
+            skipWhitespace()
+            guard let key = parseString() else { return nil }
+            skipWhitespace()
+            guard index < text.endIndex, text[index] == ":" else { return nil }
+            text.formIndex(after: &index)
+            skipWhitespace()
+            guard let value = parseString() else { return nil }
+            out.append((host: key, ip: value))
+            skipWhitespace()
+            if index < text.endIndex, text[index] == "," {
+                text.formIndex(after: &index)
+                skipWhitespace()
+                if index < text.endIndex, text[index] == "}" {
+                    text.formIndex(after: &index)
+                    return out
+                }
+                continue
+            }
+            if index < text.endIndex, text[index] == "}" {
+                text.formIndex(after: &index)
+                return out
+            }
+            return nil
+        }
+        return nil
+    }
+
+    /// Order-preserving write of a flat {"host": "ip"} JSON object
+    /// (the mirror of orderedHosts — JSONSerialization would sort
+    /// the keys and lose the staged order).
+    private static func orderedJSONData(_ entries: [(host: String, ip: String)]) -> Data? {
+        var parts: [String] = []
+        for entry in entries {
+            parts.append("\"\(jsonEscaped(entry.host))\":\"\(jsonEscaped(entry.ip))\"")
+        }
+        return ("{\(parts.joined(separator: ","))}").data(using: .utf8)
+    }
+
+    private static func jsonEscaped(_ value: String) -> String {
+        var out = ""
+        for scalar in value.unicodeScalars {
+            switch scalar.value {
+            case 0x22: out += "\\\""
+            case 0x5C: out += "\\\\"
+            case 0x0A: out += "\\n"
+            case 0x0D: out += "\\r"
+            case 0x09: out += "\\t"
+            case 0x08: out += "\\b"
+            case 0x0C: out += "\\f"
+            default:
+                if scalar.value < 0x20 {
+                    out += String(format: "\\u%04x", scalar.value)
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        return out
     }
 
     /// The active subscription's own `hosts:` mapping, parsed out
@@ -331,42 +645,270 @@ struct HostsView: View {
         }
         return text
     }
+}
 
-    /// B-121: the add dialog's commit — validates, then stages
-    /// the entry (a same-host entry is updated in place). Nothing
-    /// is written to disk here; the toolbar ✓ saves.
-    private func addHost(host: String, ip: String) {
-        let host = host.trimmingCharacters(in: .whitespaces)
-        let ip = ip.trimmingCharacters(in: .whitespaces)
-        guard !host.isEmpty, !ip.isEmpty else { return }
-        guard Self.isValidIP(ip) else {
-            message = "IP 格式不对：应为 IPv4（如 1.2.3.4）或 IPv6 地址"
-            return
-        }
-        if let index = hosts.firstIndex(where: { $0.host == host }) {
-            hosts[index].ip = ip
-        } else {
-            hosts.append((host: host, ip: ip))
-            hosts.sort { $0.host < $1.host }
+// MARK: - Add/edit entry form (upstream _MapEntryForm, FormPage sheet)
+
+/// Bottom form sheet for adding / editing one host (upstream
+/// _MapEntryForm): ×/✓ white circles, 键/值 rows with 必填 hints,
+/// top error banner + pink invalid row, ✓ always tappable (an
+/// invalid tap shows the error and stays open). Length limits are
+/// enforced by truncation (TextInputLimits.domain 512 /
+/// hostValue 2048), like UpstreamInputDialog's maxLength.
+private struct HostsEntryFormSheet: View {
+    enum Field { case host, ip }
+
+    @Binding var hostText: String
+    @Binding var ipText: String
+    var isEdit: Bool
+    var validate: (String, String) -> (Field, String)?
+    var onCommit: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var attempted = false
+
+    /// The error to show: live after the first submit attempt.
+    private var issue: (Field, String)? {
+        attempted ? validate(hostText, ipText) : nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    if let issue {
+                        UpstreamErrorBanner(message: issue.1)
+                    }
+                    UpstreamCardSection(header: nil) {
+                        formField(label: "键", text: $hostText, maxLength: 512, invalid: issue?.0 == .host, roundTop: true)
+                        UpstreamDivider(leading: 16)
+                        formField(label: "值", text: $ipText, maxLength: 2048, invalid: issue?.0 == .ip, roundBottom: true)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 16)
+            }
+            .background(ConcordTheme.pageBackground)
+            .navigationTitle(isEdit ? "编辑" : "添加")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    UpstreamWhiteCircleBarButton(systemName: "xmark", label: "取消") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "保存") {
+                        attempted = true
+                        if validate(hostText, ipText) == nil {
+                            onCommit()
+                            dismiss()
+                        }
+                    }
+                }
+            }
         }
     }
 
-    /// B-122: the edit dialog's commit — stages the edited row
-    /// (the toolbar ✓ saves; a duplicate host is left to save()'s
-    /// last-wins merge rather than trapping here).
-    private func saveEditedHost(index: Int) {
-        let host = editHostDraft.trimmingCharacters(in: .whitespaces)
-        let ip = editIpDraft.trimmingCharacters(in: .whitespaces)
-        guard !host.isEmpty, !ip.isEmpty else {
-            message = "域名和 IP 不能为空"
-            return
+    private func formField(label: String, text: Binding<String>, maxLength: Int, invalid: Bool, roundTop: Bool = false, roundBottom: Bool = false) -> some View {
+        HStack(spacing: 16) {
+            Text(label)
+                .font(.body)
+                .foregroundStyle(Color(.label))
+            Spacer()
+            TextField("必填", text: text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .multilineTextAlignment(.trailing)
+                .font(.body)
+                .onChange(of: text.wrappedValue) { _, new in
+                    if new.count > maxLength { text.wrappedValue = String(new.prefix(maxLength)) }
+                }
         }
-        guard Self.isValidIP(ip) else {
-            message = "IP 格式不对：应为 IPv4（如 1.2.3.4）或 IPv6 地址"
-            return
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .background(
+            invalid ? Color.red.opacity(0.08) : Color.clear,
+            in: UnevenRoundedRectangle(
+                topLeadingRadius: roundTop ? 24 : 0,
+                bottomLeadingRadius: roundBottom ? 24 : 0,
+                bottomTrailingRadius: roundBottom ? 24 : 0,
+                topTrailingRadius: roundTop ? 24 : 0,
+                style: .continuous
+            )
+        )
+    }
+}
+
+// MARK: - Quick editor (upstream EditorPage, quick edit)
+
+/// Bulk `key: value` editor for the staged user entries only
+/// (upstream quick edit). Opens with the three-shape indicator
+/// (~600ms, the Scripts entry precedent), then a monospaced
+/// TextEditor. Parse errors are "第 N 行：…" (lineIssueTip) in a
+/// top banner; ✓ stays open on error. Duplicates are last-wins.
+private struct HostsQuickEditSheet: View {
+    @Binding var hosts: [(host: String, ip: String)]
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var phase: QuickEditPhase = .loading
+    @State private var parseError: String?
+
+    private enum QuickEditPhase { case loading, content }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                if phase == .loading {
+                    ZStack {
+                        ConcordTheme.pageBackground
+                        ThreeShapeLoadingIndicator()
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 24) {
+                        if let parseError {
+                            UpstreamErrorBanner(message: parseError)
+                        }
+                        TextEditor(text: $text)
+                            .font(.system(.body, design: .monospaced))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .scrollContentBackground(.hidden)
+                            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 16)
+                }
+            }
+            .background(ConcordTheme.pageBackground)
+            .navigationTitle("快速编辑")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    UpstreamWhiteCircleBarButton(systemName: "xmark", label: "取消") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "保存") {
+                        commit()
+                    }
+                }
+            }
+            .task {
+                text = hosts.map { "\($0.host): \($0.ip)" }.joined(separator: "\n")
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { phase = .content }
+            }
         }
-        hosts[index] = (host: host, ip: ip)
-        hosts.sort { $0.host < $1.host }
-        editingIndex = nil
+    }
+
+    private func commit() {
+        guard phase == .content else { return }
+        var out: [(host: String, ip: String)] = []
+        let lines = text.components(separatedBy: "\n")
+        for (offset, rawLine) in lines.enumerated() {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            let number = offset + 1
+            guard let colon = line.firstIndex(of: ":") else {
+                parseError = "第 \(number) 行：格式应为 键: 值"
+                return
+            }
+            let host = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
+            let ip = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            if host.isEmpty {
+                parseError = "第 \(number) 行：键不能为空"
+                return
+            }
+            if host.count > 512 {
+                parseError = "第 \(number) 行：键最多512个字符"
+                return
+            }
+            if ip.isEmpty {
+                parseError = "第 \(number) 行：值不能为空"
+                return
+            }
+            if ip.count > 2048 {
+                parseError = "第 \(number) 行：值最多2048个字符"
+                return
+            }
+            if !HostsView.isValidIP(ip) {
+                parseError = "第 \(number) 行：IP 格式不对"
+                return
+            }
+            if let existing = out.firstIndex(where: { $0.host == host }) {
+                out[existing].ip = ip
+            } else {
+                out.append((host: host, ip: ip))
+            }
+        }
+        hosts = out
+        dismiss()
+    }
+}
+
+// MARK: - Empty state illustration (upstream NullStatus, blue server)
+
+/// Blue server illustration for the empty state (frame_40):
+/// 160pt rounded square, accent 15% fill, blue server glyph,
+/// four accent decorations (+, ring, ~, dot). Static — the video
+/// shows no entry animation on this page.
+private struct HostsEmptyIllustration: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 32, style: .continuous)
+                .fill(ConcordTheme.accent.opacity(0.15))
+                .frame(width: 160, height: 160)
+            Image(systemName: "server.rack")
+                .font(.system(size: 64, weight: .semibold))
+                .foregroundStyle(ConcordTheme.accent)
+            decoration(Text("+").font(.system(size: 20, weight: .bold)), offset: CGPoint(x: -96, y: -88))
+            decoration(Circle().stroke(ConcordTheme.accent, lineWidth: 3).frame(width: 22, height: 22), offset: CGPoint(x: 96, y: -40))
+            decoration(Text("~").font(.system(size: 22, weight: .bold)), offset: CGPoint(x: 88, y: -96))
+            decoration(Circle().fill(ConcordTheme.accent).frame(width: 10, height: 10), offset: CGPoint(x: -92, y: 88))
+        }
+        .frame(width: 220, height: 220)
+    }
+
+    private func decoration<V: View>(_ content: V, offset: CGPoint) -> some View {
+        content
+            .foregroundStyle(ConcordTheme.accent)
+            .offset(x: offset.x, y: offset.y)
+    }
+}
+
+// MARK: - Long-press drag reorder
+
+/// Drop delegate for the user rows (upstream ReorderDragStartListener
+/// long-press drag). The move rule is Swift's
+/// move(fromOffsets:toOffset:) with toOffset = the hovered row's
+/// index — correct for both directions (validated in a prototype:
+/// drag B(1) down over C(2) → [A,C,B,D]; drag D(3) up over B(1) →
+/// [A,D,B,C]); after the move the dragged item sits at the hovered
+/// index, so draggingIndex follows it.
+private struct HostReorderDropDelegate: DropDelegate {
+    let index: Int
+    @Binding var hosts: [(host: String, ip: String)]
+    @Binding var draggingIndex: Int?
+
+    func dropEntered(info: DropInfo) {
+        guard let from = draggingIndex, from != index else { return }
+        withAnimation {
+            hosts.move(fromOffsets: IndexSet(integer: from), toOffset: index)
+        }
+        draggingIndex = index
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingIndex = nil
+        return true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
     }
 }

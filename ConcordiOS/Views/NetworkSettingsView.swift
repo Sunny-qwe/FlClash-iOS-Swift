@@ -102,22 +102,24 @@ struct NetworkSettingsView: View {
                 // gated on having a profile (same gate as the
                 // dashboard); stopping always works.
                 UpstreamCardSection(header: nil) {
-                    UpstreamSettingRow(title: "VPN") {
-                        Toggle("VPN", isOn: Binding(
-                            get: { proxyStore.isRunning },
-                            set: { want in
-                                Task {
-                                    if want != proxyStore.isRunning {
-                                        await proxyStore.toggle()
-                                    }
+                    // v0.2.234 (c): toggle rows are direct card
+                    // children and the 16pt inset lives inside the
+                    // Button label (rowPadding: 16), so the ink
+                    // covers the whole row including the padding —
+                    // and the whole row toggles, as upstream.
+                    Toggle("VPN", isOn: Binding(
+                        get: { proxyStore.isRunning },
+                        set: { want in
+                            Task {
+                                if want != proxyStore.isRunning {
+                                    await proxyStore.toggle()
                                 }
                             }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                        .disabled(!proxyStore.isRunning && profileStore.activeProfile == nil)
-                        .opacity(proxyStore.isRunning || profileStore.activeProfile != nil ? 1 : 0.4)
-                    }
+                        }
+                    ))
+                    .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                    .disabled(!proxyStore.isRunning && profileStore.activeProfile == nil)
+                    .opacity(proxyStore.isRunning || profileStore.activeProfile != nil ? 1 : 0.4)
                 }
                 // v0.2.233: upstream VpnSections (network.dart:474-524)
                 // moved ABOVE 虚拟网卡 (upstream order). iOS rows
@@ -129,22 +131,16 @@ struct NetworkSettingsView: View {
                 // core ipv6 (general.json) — live-patched; the
                 // tunnel side applies at the next VPN start.
                 UpstreamCardSection(header: "VPN") {
-                    UpstreamSettingRow(title: "IPv6") {
-                        Toggle("IPv6", isOn: $settingsStore.ipv6)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.ipv6) { _, _ in
-                        settingsStore.save()
-                        Task { await settingsStore.applyGeneralToCore() }
-                    }
+                    Toggle("IPv6", isOn: $settingsStore.ipv6)
+                        .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                        .onChange(of: settingsStore.ipv6) { _, _ in
+                            settingsStore.save()
+                            Task { await settingsStore.applyGeneralToCore() }
+                        }
                     UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "DNS 劫持") {
-                        Toggle("DNS 劫持", isOn: $settingsStore.dnsHijack)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.dnsHijack) { _, _ in settingsStore.save() }
+                    Toggle("DNS 劫持", isOn: $settingsStore.dnsHijack)
+                        .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                        .onChange(of: settingsStore.dnsHijack) { _, _ in settingsStore.save() }
                 }
                 // B-43 (v0.2.192): the 虚拟网卡 card is upstream's
                 // tunItems (network.dart:330-388) — MTU (tap-to-edit
@@ -183,35 +179,47 @@ struct NetworkSettingsView: View {
                     }
                     .buttonStyle(UpstreamInkButtonStyle())
                     UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "TCP 拥塞控制") {
-                        Picker("TCP 拥塞控制", selection: Binding(
-                            get: { congestionValue },
-                            set: {
-                                overrideStore.setValue(scope: nil, section: .tun, key: "congestion-controller", value: .string($0))
-                                // v0.2.219: live-apply — setValue only
-                                // saves overrides.json; the running
-                                // core needs a config re-apply.
-                                Task { await overrideStore.applyOverrides() }
+                    // v0.2.234 (b): the whole row is a Button with
+                    // Ink (the OverrideView options-row pattern) —
+                    // the Picker inside still opens its menu, and
+                    // the Button's action is intentionally empty.
+                    Button {} label: {
+                        HStack {
+                            Text("TCP 拥塞控制")
+                                .font(.body)
+                                .foregroundStyle(Color(.label))
+                            Spacer()
+                            Picker("TCP 拥塞控制", selection: Binding(
+                                get: { congestionValue },
+                                set: {
+                                    overrideStore.setValue(scope: nil, section: .tun, key: "congestion-controller", value: .string($0))
+                                    // v0.2.219: live-apply — setValue only
+                                    // saves overrides.json; the running
+                                    // core needs a config re-apply.
+                                    Task { await overrideStore.applyOverrides() }
+                                }
+                            )) {
+                                ForEach(congestionOptions, id: \.self) { option in
+                                    Text(option).tag(option)
+                                }
                             }
-                        )) {
-                            ForEach(congestionOptions, id: \.self) { option in
-                                Text(option).tag(option)
-                            }
+                            .pickerStyle(.menu)
+                            // Silent gate (tun.dart:30-35): when the core
+                            // reports no congestion controller, the
+                            // option is unavailable rather than offering
+                            // a choice that cannot take effect.
+                            .disabled(overrideStore.congestionControllers?.isEmpty == true)
                         }
-                        .pickerStyle(.menu)
-                        // Silent gate (tun.dart:30-35): when the core
-                        // reports no congestion controller, the
-                        // option is unavailable rather than offering
-                        // a choice that cannot take effect.
-                        .disabled(overrideStore.congestionControllers?.isEmpty == true)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
                     UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "绕过私有路由地址") {
-                        Toggle("绕过私有路由地址", isOn: $settingsStore.bypassPrivateRoute)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.bypassPrivateRoute) { _, _ in settingsStore.save() }
+                    Toggle("绕过私有路由地址", isOn: $settingsStore.bypassPrivateRoute)
+                        .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                        .onChange(of: settingsStore.bypassPrivateRoute) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     NavigationLink {
                         NetworkRouteListPage(
@@ -255,47 +263,29 @@ struct NetworkSettingsView: View {
                 // now unreachable from this page (the view itself
                 // stays — other entry points may exist).
                 UpstreamCardSection(header: "系统隧道网络") {
-                    UpstreamSettingRow(title: "包含所有网络") {
-                        Toggle("包含所有网络", isOn: $settingsStore.includeAllNetworks)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.includeAllNetworks) { _, _ in settingsStore.save() }
+                    Toggle("包含所有网络", isOn: $settingsStore.includeAllNetworks)
+                        .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                        .onChange(of: settingsStore.includeAllNetworks) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "排除本地网络") {
-                        Toggle("排除本地网络", isOn: $settingsStore.excludeLocalNetworks)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.excludeLocalNetworks) { _, _ in settingsStore.save() }
+                    Toggle("排除本地网络", isOn: $settingsStore.excludeLocalNetworks)
+                        .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                        .onChange(of: settingsStore.excludeLocalNetworks) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "排除 APN") {
-                        Toggle("排除 APN", isOn: $settingsStore.excludeAPNs)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.excludeAPNs) { _, _ in settingsStore.save() }
+                    Toggle("排除 APN", isOn: $settingsStore.excludeAPNs)
+                        .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                        .onChange(of: settingsStore.excludeAPNs) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "排除蜂窝服务") {
-                        Toggle("排除蜂窝服务", isOn: $settingsStore.excludeCellularServices)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.excludeCellularServices) { _, _ in settingsStore.save() }
+                    Toggle("排除蜂窝服务", isOn: $settingsStore.excludeCellularServices)
+                        .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                        .onChange(of: settingsStore.excludeCellularServices) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "强制路由") {
-                        Toggle("强制路由", isOn: $settingsStore.enforceRoutes)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.enforceRoutes) { _, _ in settingsStore.save() }
+                    Toggle("强制路由", isOn: $settingsStore.enforceRoutes)
+                        .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                        .onChange(of: settingsStore.enforceRoutes) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    UpstreamSettingRow(title: "排除设备间通信") {
-                        Toggle("排除设备间通信", isOn: $settingsStore.excludeDeviceCommunication)
-                            .labelsHidden()
-                            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-                    }
-                    .onChange(of: settingsStore.excludeDeviceCommunication) { _, _ in settingsStore.save() }
+                    Toggle("排除设备间通信", isOn: $settingsStore.excludeDeviceCommunication)
+                        .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                        .onChange(of: settingsStore.excludeDeviceCommunication) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     Text("下次启动 VPN 时生效。")
                         .font(.footnote)
@@ -327,12 +317,13 @@ struct NetworkSettingsView: View {
         .alert("MTU", isPresented: $showMtuDialog) {
             TextField("MTU（1280–65535）", text: $mtuText)
                 .keyboardType(.numberPad)
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
             Button("重置为 9000") {
+                UpstreamHaptics.tap()
                 settingsStore.tunMtu = 9000
                 settingsStore.save()
             }
-            Button("保存") { saveMtu() }
+            Button("保存") { UpstreamHaptics.tap(); saveMtu() }
         } message: {
             Text(mtuError ?? "MTU 取值 1280–65535，默认 9000，下次启动 VPN 时生效。")
         }
@@ -389,8 +380,11 @@ private struct NetworkRouteListPage: View {
                     Text(items[index])
                         .font(.system(.body, design: .monospaced))
                         .foregroundStyle(Color(.label))
+                        // v0.2.234 (a): the label spans the row so
+                        // the ink covers it, like the MTU button.
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(UpstreamTintButtonStyle())
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
             }
             .onDelete { offsets in
                 items.remove(atOffsets: offsets)
@@ -418,8 +412,8 @@ private struct NetworkRouteListPage: View {
             TextField(placeholder, text: $addText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("取消", role: .cancel) {}
-            Button("添加") { addItem() }
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
+            Button("添加") { UpstreamHaptics.tap(); addItem() }
         } message: {
             Text(addError ?? "CIDR 格式，如 0.0.0.0/0。")
         }
@@ -430,8 +424,8 @@ private struct NetworkRouteListPage: View {
             TextField(placeholder, text: $editText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("取消", role: .cancel) { editingIndex = nil }
-            Button("保存") { saveEditedItem() }
+            Button("取消", role: .cancel) { UpstreamHaptics.tap(); editingIndex = nil }
+            Button("保存") { UpstreamHaptics.tap(); saveEditedItem() }
         } message: {
             Text(editError ?? "CIDR 格式，如 0.0.0.0/0。")
         }
@@ -474,28 +468,6 @@ private struct NetworkRouteListPage: View {
         editError = nil
         items[index] = value
         editingIndex = nil
-    }
-}
-
-/// One no-icon setting row (upstream network.dart _vpnToggle /
-/// _networkToggle build ConfigToggleItem with no leading: the
-/// Network/TUN field rows carry no glyph, so the title starts at the
-/// 16pt card inset and the divider below starts there too).
-private struct UpstreamSettingRow<Control: View>: View {
-    let title: String
-    @ViewBuilder let control: () -> Control
-
-    var body: some View {
-        HStack {
-            Text(title)
-                .font(.body)
-                .foregroundStyle(Color(.label))
-            Spacer()
-            control()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(minHeight: 56)
     }
 }
 

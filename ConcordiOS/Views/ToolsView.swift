@@ -123,44 +123,53 @@ struct ToolsView: View {
                         // localised strings immediately (no restart,
                         // no separate page); only the ~50 .l10n keys
                         // switch, the rest of the app stays Chinese.
-                        HStack(spacing: 16) {
-                            UpstreamRowIcon(systemName: "character.bubble")
-                            Text("tools.language".l10n)
-                                .font(.body)
-                                .foregroundStyle(Color(.label))
-                            Spacer()
-                            // v0.2.158: the menu Picker's synthesised
-                            // value label ignores .font() — measured
-                            // on IMG_1402, the value glyphs are 43px
-                            // tall vs 33px for the 13pt row titles,
-                            // i.e. it renders at the 17pt default,
-                            // not the .footnote on the Picker. An
-                            // explicit label forces the upstream
-                            // _OptionsValueButton style: 17pt regular
-                            // in onSurfaceVariant grey, with the
-                            // picker glyph after it.
-                            Picker(selection: $localization.language) {
-                                ForEach(LocalizationManager.supportedLanguages, id: \.code) { language in
-                                    Text(language.name).tag(language.code)
+                    // v0.2.234: the whole row is a Button with
+                    // Ink (the OverrideView options-row pattern) —
+                    // the Picker inside still opens its menu, and
+                    // the Button's action is intentionally empty.
+                    // The dead zone is gone: previously only the
+                    // value label was tappable.
+                    Button {} label: {
+                            HStack(spacing: 16) {
+                                UpstreamRowIcon(systemName: "character.bubble")
+                                Text("tools.language".l10n)
+                                    .font(.body)
+                                    .foregroundStyle(Color(.label))
+                                Spacer()
+                                // v0.2.158: the menu Picker's synthesised
+                                // value label ignores .font() — measured
+                                // on IMG_1402, the value glyphs are 43px
+                                // tall vs 33px for the 13pt row titles,
+                                // i.e. it renders at the 17pt default,
+                                // not the .footnote on the Picker. An
+                                // explicit label forces the upstream
+                                // _OptionsValueButton style: 17pt regular
+                                // in onSurfaceVariant grey, with the
+                                // picker glyph after it.
+                                Picker(selection: $localization.language) {
+                                    ForEach(LocalizationManager.supportedLanguages, id: \.code) { language in
+                                        Text(language.name).tag(language.code)
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(currentLanguageName)
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.system(size: 14, weight: .semibold))
+                                    }
+                                    .font(.body)
+                                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
                                 }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(currentLanguageName)
-                                    Image(systemName: "chevron.up.chevron.down")
-                                        .font(.system(size: 14, weight: .semibold))
-                                }
-                                .font(.body)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                .pickerStyle(.menu)
+                                .tint(ConcordTheme.onSurfaceVariant)
                             }
-                            .pickerStyle(.menu)
-                            .tint(ConcordTheme.onSurfaceVariant)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                        UpstreamDivider()
-                        UpstreamNavRow(icon: "paintbrush", title: "tools.theme".l10n) { navPath.append(.theme) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 56)
+                    }
+                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+                    UpstreamDivider()
+                    UpstreamNavRow(icon: "paintbrush", title: "tools.theme".l10n) { navPath.append(.theme) }
                         UpstreamDivider()
                         UpstreamNavRow(icon: "arrow.clockwise.icloud", title: "tools.backup".l10n) { navPath.append(.backup) }
                         UpstreamDivider()

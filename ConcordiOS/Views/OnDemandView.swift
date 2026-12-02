@@ -13,11 +13,14 @@ import SwiftUI
 // reads the list from the App Group (ssid-direct.json) and switches
 // the core's mode itself. Every change saves immediately.
 //
-// The fork shows the actions as swipe-left = direct / swipe-right =
-// disconnect cards; the same three actions are offered here as
-// native SwiftUI swipe actions (right swipe = direct, left swipe =
-// disconnect / delete) plus the per-row menu — same defaults (a
-// newly added SSID defaults to direct, renaming keeps the action).
+// v0.2.234 (1:1): the 前置条件 card (location-permission row +
+// red 点击授权 pill; 忽略电池优化 is Android-only), the SSID
+// add/edit centred InputDialog (no 动作 picker — the action is
+// changed from the row's long-press menu), the blue-wifi empty
+// state ("SSIDs为空"), the single-sentence list footer, the ⊕
+// white circle, multi-select delete with confirm, no swipe-delete.
+// The 直连 action itself is a MuYu-fork feature upstream does NOT
+// have — kept per the blanket rule, reachable from the row menu.
 //
 // Reading the current Wi-Fi name needs the wifi-info entitlement
 // plus location permission (fork: "根据系统要求，获取Wi-Fi名称需要
@@ -32,8 +35,8 @@ import SwiftUI
 // install), the 当前 Wi-Fi section (only way to request location
 // permission / add the current SSID), the 直连覆盖生效中 banner
 // (live status) and the 重新应用按需规则 button. The list keeps
-// its List structure (swipe actions, reorder, multi-select
-// delete); only fonts/nav-bar/wording change.
+// its List structure (reorder, multi-select delete); only
+// fonts/nav-bar/wording change.
 
 struct OnDemandView: View {
     @ObservedObject private var store = OnDemandStore.shared
@@ -44,17 +47,37 @@ struct OnDemandView: View {
     /// selected, delete + select-all while selecting).
     @State private var isSelecting = false
     @State private var selectedSSIDs: Set<String> = []
-    /// Add / edit sheet (upstream _handleAddOrUpdate dialog): the
-    /// SSID plus its action — a new SSID defaults to direct.
-    @State private var showSSIDEditor = false
-    @State private var editingSSID: String?
-    @State private var editingSSIDText = ""
-    @State private var editingSSIDDirect = true
+    @State private var showDeleteConfirm = false
+    /// Add / edit dialog (upstream _handleAddOrUpdate InputDialog):
+    /// the SSID being edited (nil = adding a new one) + its draft
+    /// text. A new SSID defaults to direct (store.addSSID); a
+    /// rename keeps the action. The 直连/不自动连接 action itself
+    /// is changed from the row's long-press menu, not here —
+    /// upstream has no action picker in the dialog.
+    @State private var showSSIDDialog = false
+    @State private var ssidDialogEditing: String?
+    @State private var ssidDialogText = ""
 
     var body: some View {
         List {
+            // v0.2.234: 前置条件 (upstream _buildPrerequisites) —
+            // the location-permission row with the red 点击授权
+            // pill. 忽略电池优化 is Android-only, do NOT add.
+            // iOS needs location permission for the Wi-Fi name.
             Section {
-                Text("按需运行：打开后，iPhone 会在网络变化时自动按规则连接或断开 VPN。列表里的 Wi-Fi 各有动作：直连的 Wi-Fi 上 VPN 保持连接、核心切换为直连模式；不自动连接的 Wi-Fi 上 VPN 不会自动连接；不在列表里的网络都会自动连接。手动从仪表盘启动 VPN 不受这些规则限制。\n\n默认关闭：启动 VPN 时不会自动开启按需连接；打开下面的开关后，断网或切换网络（Wi-Fi ↔ 蜂窝）后系统会自动重连，不用手动再开。")
+                HStack {
+                    Text("位置权限")
+                        .font(.body)
+                        .foregroundStyle(Color(.label))
+                    Spacer()
+                    locationAuthorizePill
+                }
+            } header: {
+                Text("前置条件")
+            } footer: {
+                // Upstream locationPermissionDesc, minus the
+                // Android "始终允许" sentence.
+                Text("根据系统要求，获取 Wi-Fi 名称需要您授予位置权限。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -85,15 +108,18 @@ struct OnDemandView: View {
                 Toggle("启用按需运行", isOn: $store.enabled)
                     .toggleStyle(UpstreamToggleStyle())
             }
-            Section(header: ssidSectionHeader) {
+            Section {
                 if store.excludedSSIDs.isEmpty {
-                    // B-56: upstream NullStatus + wifi illustration
-                    // (on_demand.dart ssidsEmpty), not a footnote.
-                    ContentUnavailableView(
-                        "暂无 SSID",
-                        systemImage: "wifi",
-                        description: Text("开启后所有网络都会自动连接。点右上角 ⊕ 或「当前 Wi-Fi」添加。")
-                    )
+                    // v0.2.234: upstream NullStatus — blue wifi
+                    // illustration + "SSIDs为空", no description.
+                    VStack(spacing: 12) {
+                        OnDemandEmptyIllustration()
+                        Text("SSIDs为空")
+                            .font(.headline)
+                            .foregroundStyle(Color(.label))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
                 }
                 ForEach(store.excludedSSIDs, id: \.self) { ssid in
                     HStack {
@@ -123,28 +149,47 @@ struct OnDemandView: View {
                         .buttonStyle(UpstreamInkButtonStyle())
                         Spacer()
                     }
-                    // B-54: no visible ⋯ menu, no swipe actions —
-                    // tap opens the edit sheet; long-press selects.
+                    // B-54: no visible ⋯ menu, no swipe actions.
+                    // The long-press menu changes the action (直连
+                    // is a MuYu-fork feature upstream does NOT have
+                    // — kept per the blanket rule, reachable here),
+                    // edits, or enters multi-select.
                     .contextMenu {
+                        Button {
+                            UpstreamHaptics.tap()
+                            store.setAction(ssid: ssid, direct: true)
+                        } label: {
+                            Label("直连", systemImage: store.isDirect(ssid: ssid) ? "checkmark" : "wifi")
+                        }
+                        Button {
+                            UpstreamHaptics.tap()
+                            store.setAction(ssid: ssid, direct: false)
+                        } label: {
+                            Label("不自动连接", systemImage: store.isDirect(ssid: ssid) ? "wifi.slash" : "checkmark")
+                        }
+                        Button {
+                            UpstreamHaptics.tap()
+                            openSSIDEditor(ssid: ssid)
+                        } label: {
+                            Label("编辑", systemImage: "square.and.pencil")
+                        }
                         if !isSelecting {
                             Button("选择") {
+                                UpstreamHaptics.tap()
                                 isSelecting = true
                                 selectedSSIDs = [ssid]
                             }
                         }
                     }
                 }
-                .onDelete { offsets in
-                    // Collect first: removing one shifts the later indices.
-                    let removed = offsets.map { store.excludedSSIDs[$0] }
-                    for ssid in removed {
-                        store.removeSSID(ssid)
-                    }
-                }
                 .onMove { from, to in
                     store.excludedSSIDs.move(fromOffsets: from, toOffset: to)
                 }
-                Text("新加入的 Wi-Fi 默认动作为直连；点按列表里的 SSID 可以改名和改动作，拖动可以排序，长按一行可以多选删除。删除后恢复默认（自动连接）。直连的 Wi-Fi 上隧道保持运行、核心切换为直连；不自动连接的 Wi-Fi 只影响自动连接，正在运行的隧道不会因此断开。")
+            } header: {
+                ssidSectionHeader
+            } footer: {
+                // Upstream excludeSsidsDesc — the single sentence.
+                Text("连接到被排除 SSID 的 Wi-Fi 时，将会自动切换应用运行状态。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -184,55 +229,80 @@ struct OnDemandView: View {
                 Task { await ssidDirect.refreshAll() }
             }
         }
-        // Upstream _handleAddOrUpdate (on_demand.dart): the edit
-        // sheet holds the SSID and its action — renaming keeps the
-        // action, and the action itself is editable here (the old
-        // ⋯ menu / swipe actions that used to change it are gone,
-        // B-54, so this sheet is the only place left).
-        .sheet(isPresented: $showSSIDEditor) {
-            NavigationStack {
-                Form {
-                    Section {
-                        TextField("Wi-Fi 名称（SSID）", text: $editingSSIDText)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    }
-                    Section("动作") {
-                        Picker("动作", selection: $editingSSIDDirect) {
-                            Text("直连").tag(true)
-                            Text("不自动连接").tag(false)
+        // v0.2.234: SSID add/edit is a centred InputDialog
+        // (upstream _handleAddOrUpdate) — title with NO space,
+        // 32-char limit, inline red errors, 提交 always tappable.
+        // The bottom form + its 动作 segmented picker are gone;
+        // the action is changed from the row's long-press menu.
+        .overlay {
+            if showSSIDDialog {
+                UpstreamInputDialog(
+                    title: ssidDialogEditing == nil ? "添加SSID" : "编辑SSID",
+                    maxLength: 32,
+                    text: $ssidDialogText,
+                    validate: { value in
+                        let trimmed = value.trimmingCharacters(in: .whitespaces)
+                        if trimmed.isEmpty { return "SSID不能为空" }
+                        if trimmed != ssidDialogEditing, store.excludedSSIDs.contains(trimmed) {
+                            return "SSID当前已存在"
                         }
-                        .pickerStyle(.segmented)
-                        Text("直连：该 Wi-Fi 上 VPN 保持连接、核心切换为直连模式；不自动连接：该 Wi-Fi 上 VPN 不会自动连接。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let error = ssidEditorError {
-                        Section {
-                            Text(error)
-                                .font(.footnote)
-                                .foregroundStyle(.red)
+                        return nil
+                    },
+                    onSubmit: { value in
+                        let trimmed = value.trimmingCharacters(in: .whitespaces)
+                        if let old = ssidDialogEditing {
+                            if trimmed != old {
+                                guard store.renameSSID(from: old, to: trimmed) else { return }
+                            }
+                        } else {
+                            guard store.addSSID(trimmed) else { return }
                         }
-                    }
-                }
-                .navigationTitle(editingSSID == nil ? "添加 SSID" : "编辑 SSID")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { showSSIDEditor = false }
-                            // v0.2.219 (P4 F): toolbar text button — Tint.
-                            .buttonStyle(UpstreamTintButtonStyle())
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("保存") { saveSSIDEditor() }
-                            // v0.2.219 (P4 F): toolbar text button — Tint.
-                            .buttonStyle(UpstreamTintButtonStyle())
-                            .disabled(ssidEditorError != nil)
-                    }
-                }
+                        showSSIDDialog = false
+                    },
+                    onCancel: { showSSIDDialog = false }
+                )
             }
-            .formSheetChrome()
         }
+        .alert("提示", isPresented: $showDeleteConfirm) {
+            Button("删除", role: .destructive) {
+                UpstreamHaptics.tap()
+                deleteSelectedSSIDs()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("确定删除选中的 SSID 吗？")
+        }
+    }
+
+    /// The 前置条件 authorize pill (upstream _buildAuthorizeButton:
+    /// FilledButton, min 80×40, padding 12). Not authorized: red
+    /// 点击授权 pill (errorContainer bg + onErrorContainer fg);
+    /// authorized: default filled pill, 已授权. A denied /
+    /// restricted status opens the system settings instead of
+    /// re-requesting (same routing as the 当前 Wi-Fi group).
+    private var locationAuthorizePill: some View {
+        Button {
+            UpstreamHaptics.tap()
+            if ssidDirect.permissionStatus == .denied || ssidDirect.permissionStatus == .restricted {
+                ssidDirect.openSystemSettings()
+            } else {
+                ssidDirect.requestLocationPermission()
+            }
+        } label: {
+            Text(ssidDirect.locationAuthorized ? "已授权" : "点击授权")
+                .font(.subheadline)
+                .fontWeight(.semibold)
+                .foregroundStyle(ssidDirect.locationAuthorized ? Color.white : Color.red)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(minWidth: 80, minHeight: 40)
+                .background(
+                    ssidDirect.locationAuthorized ? ConcordTheme.accent : Color.red.opacity(0.12),
+                    in: Capsule()
+                )
+        }
+        // A filled button: Tint is the press mechanism.
+        .buttonStyle(UpstreamTintButtonStyle())
     }
 
     /// The SSID section header (B-51/B-57, upstream
@@ -248,7 +318,9 @@ struct OnDemandView: View {
             Spacer()
             if isSelecting {
                 Button(role: .destructive) {
-                    deleteSelectedSSIDs()
+                    // v0.2.234: multi-select delete needs a confirm
+                    // (was a direct delete with no confirm).
+                    if !selectedSSIDs.isEmpty { showDeleteConfirm = true }
                 } label: {
                     Image(systemName: "trash")
                         .foregroundStyle(.red)
@@ -262,24 +334,19 @@ struct OnDemandView: View {
                 .buttonStyle(UpstreamTintButtonStyle())
                 .font(.subheadline)
             } else {
-                Button {
+                // v0.2.234: ⊕ white circle (was an accent
+                // plus.circle + Swell).
+                UpstreamBarButton(systemName: "plus", label: "添加 SSID", whiteCircle: true) {
                     openSSIDEditor(ssid: nil)
-                } label: {
-                    Image(systemName: "plus.circle")
-                        .foregroundStyle(ConcordTheme.accent)
                 }
-                // v0.2.216 P1-14: a ± circle button swells.
-                .buttonStyle(UpstreamSwellButtonStyle())
-                .accessibilityLabel("添加 SSID")
             }
         }
     }
 
     private func openSSIDEditor(ssid: String?) {
-        editingSSID = ssid
-        editingSSIDText = ssid ?? ""
-        editingSSIDDirect = ssid.map { store.isDirect(ssid: $0) } ?? true
-        showSSIDEditor = true
+        ssidDialogEditing = ssid
+        ssidDialogText = ssid ?? ""
+        showSSIDDialog = true
     }
 
     private func toggleSSIDSelection(_ ssid: String) {
@@ -371,32 +438,35 @@ struct OnDemandView: View {
                 .foregroundStyle(.secondary)
         }
     }
+}
 
-    /// The editor's validation error (FlClash on_demand.dart
-    /// _handleAddOrUpdate): empty and duplicate names are rejected.
-    private var ssidEditorError: String? {
-        let value = editingSSIDText.trimmingCharacters(in: .whitespaces)
-        if value.isEmpty { return "SSID 不能为空" }
-        if value != editingSSID, store.excludedSSIDs.contains(value) { return "这个 SSID 已存在" }
-        return nil
+// MARK: - Empty state illustration (upstream NullStatus, blue wifi)
+
+/// Blue wifi illustration for the empty state (frame_10):
+/// 160pt rounded square, accent 15% fill, blue wifi glyph,
+/// four accent decorations (+, ring, ~, dot). Static — the video
+/// shows no entry animation on this page.
+private struct OnDemandEmptyIllustration: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 32, style: .continuous)
+                .fill(ConcordTheme.accent.opacity(0.15))
+                .frame(width: 160, height: 160)
+            Image(systemName: "wifi")
+                .font(.system(size: 64, weight: .semibold))
+                .foregroundStyle(ConcordTheme.accent)
+            decoration(Text("+").font(.system(size: 20, weight: .bold)), offset: CGPoint(x: -96, y: -88))
+            decoration(Circle().stroke(ConcordTheme.accent, lineWidth: 3).frame(width: 22, height: 22), offset: CGPoint(x: 96, y: -40))
+            decoration(Text("~").font(.system(size: 22, weight: .bold)), offset: CGPoint(x: 88, y: -96))
+            decoration(Circle().fill(ConcordTheme.accent).frame(width: 10, height: 10), offset: CGPoint(x: -92, y: 88))
+        }
+        .frame(width: 220, height: 220)
     }
 
-    /// Saves the add / edit sheet (FlClash on_demand.dart
-    /// _handleAddOrUpdate): a rename keeps the action unless the
-    /// sheet changed it; a new SSID takes the sheet's action.
-    private func saveSSIDEditor() {
-        guard ssidEditorError == nil else { return }
-        let value = editingSSIDText.trimmingCharacters(in: .whitespaces)
-        if let old = editingSSID {
-            if value != old {
-                guard store.renameSSID(from: old, to: value) else { return }
-            }
-            store.setAction(ssid: value, direct: editingSSIDDirect)
-        } else {
-            guard store.addSSID(value) else { return }
-            store.setAction(ssid: value, direct: editingSSIDDirect)
-        }
-        showSSIDEditor = false
+    private func decoration<V: View>(_ content: V, offset: CGPoint) -> some View {
+        content
+            .foregroundStyle(ConcordTheme.accent)
+            .offset(x: offset.x, y: offset.y)
     }
 }
 

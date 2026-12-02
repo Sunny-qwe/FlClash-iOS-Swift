@@ -104,7 +104,9 @@ struct OverrideView: View {
                                 value: "\(store.state(scope: scope, section: section).count) 项已启用"
                             )
                         }
-                        .buttonStyle(RowOpenMorphButtonStyle())
+                        // v0.2.234 (Part 3): upstream rows are ink
+                        // only — no morph (scale + opacity).
+                        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
                     }
                 }
                 // B-131: no YAML preview section (upstream
@@ -652,6 +654,11 @@ struct OverrideSectionEditor: View {
         let enabled = Set(enabledKeys)
         return OverrideStore.specs(for: section).filter { spec in
             guard !enabled.contains(spec.key) else { return false }
+            // v0.2.234: the general section offers only the four
+            // upstream items (see OverrideSectionEditorCard).
+            if section == .general, (spec.key == "routing-mark" || spec.key == "geodata-loader") {
+                return false
+            }
             // C13-c2 (MuYu tunCongestionAvailable): the
             // congestion-controller key is only offered when the
             // core reports a congestion controller. Unknown (never
@@ -679,7 +686,7 @@ struct OverrideSectionEditor: View {
                     ContentUnavailableView(
                         "暂无已启用的覆盖项",
                         systemImage: "square.stack",
-                        description: Text(showInlineAddRow ? "点下面的「添加覆盖项」启用一项。" : "点右上角 ⊕ 添加一项。")
+                        description: Text(showInlineAddRow ? "点下面的「添加覆写项」启用一项。" : "点右上角 ⊕ 添加一项。")
                     )
                     Button("添加…") {
                         showAddSheet = true
@@ -702,17 +709,19 @@ struct OverrideSectionEditor: View {
                     OverrideKeyRow(section: section, scope: $scope, spec: spec)
                 }
             }
-            if showInlineAddRow {
+            // v0.2.234: hidden, not disabled, when nothing
+            // remains to add (upstream listed.length <
+            // spec.values.length).
+            if showInlineAddRow, !remainingSpecs.isEmpty {
                 Button {
                     showAddSheet = true
                 } label: {
-                    Label("添加覆盖项", systemImage: "plus.circle")
+                    Label("添加覆写项", systemImage: "plus.circle")
                 }
                 // v0.2.216 P1-14: the row-inline 添加 button
                 // swells. Longest side is the label's ~120pt width
-                // (icon + 添加覆盖项）.
+                // (icon + 添加覆写项）.
                 .buttonStyle(UpstreamSwellButtonStyle(longestSide: 120))
-                .disabled(remainingSpecs.isEmpty)
             }
         }
         .sheet(isPresented: $showAddSheet) {
@@ -753,6 +762,31 @@ struct OverrideSectionEditor: View {
 /// for the ScrollView pages (OverrideSectionPage, the per-profile
 /// inline card). The Section version above is kept unchanged for
 /// TunOverrideView, which still embeds it in a List.
+/// Upstream display labels for the general section (override.dart
+/// _generalOverrideSpec). The store's labels differ — 测速地址 /
+/// 统一延迟测试 / TCP 并发 / the ipv6 + test-url descriptions —
+/// and OverrideStore is NOT in this task's file set, so the
+/// mapping lives at the display sites (the add sheet + the key
+/// row) instead of in the spec.
+private func generalOverrideDisplayLabel(section: OverrideSection, spec: OverrideKeySpec) -> String {
+    guard section == .general else { return spec.label }
+    switch spec.key {
+    case "test-url": return "测速链接"
+    case "unified-delay": return "统一延迟"
+    case "tcp-concurrent": return "TCP并发"
+    default: return spec.label
+    }
+}
+
+private func generalOverrideDisplayDescription(section: OverrideSection, spec: OverrideKeySpec) -> String? {
+    guard section == .general else { return spec.description }
+    switch spec.key {
+    case "test-url": return nil
+    case "ipv6": return "开启 IPv6 后才会接收 IPv6 流量。"
+    default: return spec.description
+    }
+}
+
 struct OverrideSectionEditorCard: View {
     let section: OverrideSection
     @Binding var scope: String?
@@ -769,16 +803,23 @@ struct OverrideSectionEditorCard: View {
     /// the inline row exists only in embedded OverrideSections
     /// (override.dart:614-655).
     let showInlineAddRow: Bool
+    /// Embedded in another card (v0.2.234): render the enabled
+    /// rows + the inline add row WITHOUT the card wrapper, the
+    /// header, the empty state, or the tonal "添加…" button —
+    /// the host card (Settings 常规 → 核心） owns the chrome.
+    /// The SettingsView 常规 page passes true.
+    let embedded: Bool
     @ObservedObject private var store = OverrideStore.shared
     @State private var showAddSheet = false
     @State private var showYamlSheet = false
 
-    init(section: OverrideSection, scope: Binding<String?>, showToolbarAdd: Bool = false, showToolbarQuickEdit: Bool = false, showInlineAddRow: Bool = true) {
+    init(section: OverrideSection, scope: Binding<String?>, showToolbarAdd: Bool = false, showToolbarQuickEdit: Bool = false, showInlineAddRow: Bool = true, embedded: Bool = false) {
         self.section = section
         self._scope = scope
         self.showToolbarAdd = showToolbarAdd
         self.showToolbarQuickEdit = showToolbarQuickEdit
         self.showInlineAddRow = showInlineAddRow
+        self.embedded = embedded
     }
 
     private var enabledKeys: [String] {
@@ -789,6 +830,15 @@ struct OverrideSectionEditorCard: View {
         let enabled = Set(enabledKeys)
         return OverrideStore.specs(for: section).filter { spec in
             guard !enabled.contains(spec.key) else { return false }
+            // v0.2.234: the general section has exactly FOUR
+            // upstream items — routing-mark and geodata-loader
+            // are dead UI on iOS (no effect) and are NOT offered
+            // in the add sheet. Already-enabled rows of those
+            // two keys stay visible (user data; their row delete
+            // still works) — only the add path is closed.
+            if section == .general, (spec.key == "routing-mark" || spec.key == "geodata-loader") {
+                return false
+            }
             if section == .tun, spec.key == "congestion-controller",
                let controllers = store.congestionControllers, controllers.isEmpty {
                 return false
@@ -797,62 +847,80 @@ struct OverrideSectionEditorCard: View {
         }
     }
 
-    var body: some View {
-        UpstreamCardSection(header: section.label) {
-            // B-130: upstream NullStatus — an empty section shows
-            // an illustration + a tonal "添加…" button (upstream
-            // override.dart:581-596), not a footnote.
-            if enabledKeys.isEmpty {
-                VStack(spacing: 12) {
-                    ContentUnavailableView(
-                        "暂无已启用的覆盖项",
-                        systemImage: "square.stack",
-                        description: Text(showInlineAddRow ? "点下面的「添加覆盖项」启用一项。" : "点右上角 ⊕ 添加一项。")
-                    )
-                    Button("添加…") {
-                        showAddSheet = true
-                    }
-                    .font(.headline)
-                    .foregroundStyle(Color(.label))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(ConcordTheme.tonalFill, in: Capsule())
-                    // v0.2.216 P1-14: a tonal capsule button swells
-                    // on press. Longest side is the capsule's
-                    // ~90pt width.
-                    .buttonStyle(UpstreamSwellButtonStyle(longestSide: 90))
-                    .disabled(remainingSpecs.isEmpty)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-            }
-            ForEach(Array(enabledKeys.enumerated()), id: \.element) { index, key in
-                if index > 0 { UpstreamDivider(leading: 16) }
-                if let spec = OverrideStore.specs(for: section).first(where: { $0.key == key }) {
-                    OverrideKeyRow(section: section, scope: $scope, spec: spec)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                }
-            }
-            if showInlineAddRow {
-                if !enabledKeys.isEmpty { UpstreamDivider(leading: 16) }
-                Button {
-                    showAddSheet = true
-                } label: {
-                    HStack(spacing: 16) {
-                        UpstreamRowIcon(systemName: "plus.circle")
-                        Text("添加覆盖项")
-                            .font(.body)
-                            .foregroundStyle(remainingSpecs.isEmpty ? Color(.tertiaryLabel) : ConcordTheme.accent)
-                        Spacer()
-                    }
+    /// The enabled rows + the inline add row, shared by the
+    /// card mode and the embedded mode.
+    @ViewBuilder
+    private var editorRows: some View {
+        ForEach(Array(enabledKeys.enumerated()), id: \.element) { index, key in
+            if index > 0 { UpstreamDivider(leading: 16) }
+            if let spec = OverrideStore.specs(for: section).first(where: { $0.key == key }) {
+                OverrideKeyRow(section: section, scope: $scope, spec: spec)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .frame(minHeight: 56)
+            }
+        }
+        // v0.2.234: upstream's add row is an accent ⊕ + accent
+        // text "添加覆写项" — and it is HIDDEN, not disabled,
+        // when nothing remains to add (upstream listed.length <
+        // spec.values.length).
+        if showInlineAddRow, !remainingSpecs.isEmpty {
+            if !enabledKeys.isEmpty { UpstreamDivider(leading: 16) }
+            Button {
+                showAddSheet = true
+            } label: {
+                HStack(spacing: 16) {
+                    Image(systemName: "plus.circle")
+                        .font(.system(size: 22))
+                        .foregroundStyle(ConcordTheme.accent)
+                    Text("添加覆写项")
+                        .font(.body)
+                        .foregroundStyle(ConcordTheme.accent)
+                    Spacer()
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
-                .disabled(remainingSpecs.isEmpty)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(minHeight: 56)
+            }
+            .buttonStyle(UpstreamInkButtonStyle())
+        }
+    }
+
+    var body: some View {
+        Group {
+            if embedded {
+                editorRows
+            } else {
+                UpstreamCardSection(header: section.label) {
+                    // B-130: upstream NullStatus — an empty section shows
+                    // an illustration + a tonal "添加…" button (upstream
+                    // override.dart:581-596), not a footnote.
+                    if enabledKeys.isEmpty {
+                        VStack(spacing: 12) {
+                            ContentUnavailableView(
+                                "暂无已启用的覆盖项",
+                                systemImage: "square.stack",
+                                description: Text(showInlineAddRow ? "点下面的「添加覆写项」启用一项。" : "点右上角 ⊕ 添加一项。")
+                            )
+                            Button("添加…") {
+                                showAddSheet = true
+                            }
+                            .font(.headline)
+                            .foregroundStyle(Color(.label))
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
+                            .background(ConcordTheme.tonalFill, in: Capsule())
+                            // v0.2.216 P1-14: a tonal capsule button swells
+                            // on press. Longest side is the capsule's
+                            // ~90pt width.
+                            .buttonStyle(UpstreamSwellButtonStyle(longestSide: 90))
+                            .disabled(remainingSpecs.isEmpty)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                    }
+                    editorRows
+                }
             }
         }
         .sheet(isPresented: $showAddSheet) {
@@ -1054,6 +1122,10 @@ struct InlineProfileOverrideCard: View {
 
 /// The add sheet: the section's remaining keys with their
 /// descriptions. Tapping one enables it at its default value.
+/// Add-override sheet (upstream showOverrideAddSheet /
+/// SelectionSheet, override.dart:520-560): tapping an item adds it
+/// at its default and REMOVES that row from the sheet — the sheet
+/// closes only when the LAST item is picked (removeOnSelect).
 private struct OverrideAddSheet: View {
     let section: OverrideSection
     @Binding var scope: String?
@@ -1061,35 +1133,53 @@ private struct OverrideAddSheet: View {
     let onDone: () -> Void
     @ObservedObject private var store = OverrideStore.shared
     @Environment(\.dismiss) private var dismiss
+    /// The items still offered — a picked item leaves this list
+    /// (upstream removeOnSelect); the sheet closes when empty.
+    @State private var visibleSpecs: [OverrideKeySpec]
+
+    init(section: OverrideSection, scope: Binding<String?>, specs: [OverrideKeySpec], onDone: @escaping () -> Void) {
+        self.section = section
+        self._scope = scope
+        self.specs = specs
+        self.onDone = onDone
+        self._visibleSpecs = State(initialValue: specs)
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(specs, id: \.key) { spec in
-                    Button {
-                        store.addKey(scope: scope, section: section, key: spec.key)
-                        dismiss()
-                        onDone()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(spec.label)
-                            if let description = spec.description {
-                                Text(description)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                // Upstream SelectionSheet section label.
+                Section("选项") {
+                    ForEach(visibleSpecs, id: \.key) { spec in
+                        Button {
+                            store.addKey(scope: scope, section: section, key: spec.key)
+                            visibleSpecs.removeAll { $0.key == spec.key }
+                            if visibleSpecs.isEmpty {
+                                dismiss()
+                                onDone()
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(generalOverrideDisplayLabel(section: section, spec: spec))
+                                if let description = generalOverrideDisplayDescription(section: section, spec: spec) {
+                                    Text(description)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
+                        .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
                 }
             }
-            .navigationTitle("添加\(section.label)覆盖项")
+            .navigationTitle("添加覆写项")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        // v0.2.218 P2-6: toolbar text button — Tint.
-                        .buttonStyle(UpstreamTintButtonStyle())
+                    // v0.2.234: × white circle (was a text 取消）.
+                    UpstreamWhiteCircleBarButton(systemName: "xmark", label: "取消") {
+                        dismiss()
+                    }
                 }
             }
         }
@@ -1106,6 +1196,17 @@ private struct OverrideKeyRow: View {
 
     private var value: JSONValue? {
         store.state(scope: scope, section: section)[spec.key]
+    }
+
+    /// Upstream display label/description for the general section
+    /// (see generalOverrideDisplayLabel above — the store's
+    /// labels are mapped at the display site, not in the spec).
+    private var displayLabel: String {
+        generalOverrideDisplayLabel(section: section, spec: spec)
+    }
+
+    private var displayDescription: String? {
+        generalOverrideDisplayDescription(section: section, spec: spec)
     }
 
     var body: some View {
@@ -1144,7 +1245,7 @@ private struct OverrideKeyRow: View {
                 }
                 // v0.2.216 P1-14: the delete circle swells on press.
                 .buttonStyle(UpstreamSwellButtonStyle())
-                Text(spec.label)
+                Text(displayLabel)
                 if spec.kind != .sniff {
                     Spacer()
                     editor
@@ -1153,7 +1254,7 @@ private struct OverrideKeyRow: View {
             if spec.kind == .sniff {
                 editor
             }
-            if let description = spec.description {
+            if let description = displayDescription {
                 Text(description)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -1166,34 +1267,34 @@ private struct OverrideKeyRow: View {
     private var editor: some View {
         switch spec.kind {
         case .toggle:
-            Toggle(spec.label, isOn: boolBinding())
+            Toggle(displayLabel, isOn: boolBinding())
                 .labelsHidden()
                 .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
         case .text:
-            TextField(spec.label, text: stringBinding())
+            TextField(displayLabel, text: stringBinding())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .multilineTextAlignment(.trailing)
         case .number:
             HStack {
-                TextField(spec.label, value: intBinding(), format: .number)
+                TextField(displayLabel, value: intBinding(), format: .number)
                     .keyboardType(.numberPad)
                     .multilineTextAlignment(.trailing)
             }
         case .stringList:
             NavigationLink("编辑列表（\(stringListBinding().wrappedValue.count) 项）") {
-                OverrideStringListPage(title: spec.label, items: stringListBinding()).modifier(FullScreenDragBack())
+                OverrideStringListPage(title: displayLabel, items: stringListBinding()).modifier(FullScreenDragBack())
             }
         case .numberList:
             NavigationLink("编辑列表（\(numberListBinding().wrappedValue.count) 项）") {
-                OverrideNumberListPage(title: spec.label, items: numberListBinding()).modifier(FullScreenDragBack())
+                OverrideNumberListPage(title: displayLabel, items: numberListBinding()).modifier(FullScreenDragBack())
             }
         case .stringMap:
             NavigationLink("编辑映射（\(stringMapBinding().wrappedValue.count) 项）") {
-                OverrideStringMapPage(title: spec.label, items: stringMapBinding()).modifier(FullScreenDragBack())
+                OverrideStringMapPage(title: displayLabel, items: stringMapBinding()).modifier(FullScreenDragBack())
             }
         case .options:
-            Picker(spec.label, selection: stringBinding()) {
+            Picker(displayLabel, selection: stringBinding()) {
                 ForEach(spec.options ?? [], id: \.self) { option in
                     Text(spec.optionLabels?[option] ?? option).tag(option)
                 }

@@ -33,11 +33,23 @@ struct LogsView: View {
     @State private var bootReport: String?
     @State private var delayReport: String?
     /// v0.2.139 (L-D6): the one-time scroll that opens the page at
-    /// the newest row. The list itself stays pinned to the bottom
-    /// through `.defaultScrollAnchor(.bottom)` (see below); this
-    /// flag only covers the first population, when the anchor has
-    /// no content change to maintain yet.
+    /// the newest row. The list itself stays pinned to the top
+    /// through `.defaultScrollAnchor(.top)` (see below, v0.2.234
+    /// flip); this flag only covers the first population, when the
+    /// anchor has no content change to maintain yet.
     @State private var didInitialScroll = false
+    /// v0.2.234: the filter popup is custom (see LogFilterPopup
+    /// below) — the native Menu closes on pick and cannot toggle
+    /// a level off.
+    @State private var showFilterPopup = false
+
+    /// v0.2.234: upstream RecordFeedList(reverse: true) shows the
+    /// newest log FIRST. LogStore keeps entries oldest-first, so
+    /// the view reverses the filtered list for display (the store
+    /// itself is untouched — it belongs to another file).
+    private var displayedEntries: [ConcordLogEntry] {
+        Array(logStore.filtered.reversed())
+    }
 
     var body: some View {
         // No NavigationStack here on purpose: this page is pushed
@@ -79,7 +91,9 @@ struct LogsView: View {
                 // xmark.circle.fill, h10/v5); lowercase level name.
                 if logStore.levelFilter != .all {
                     HStack {
-                        HStack(spacing: 4) {
+                        // v0.2.234: chip text↔× gap is 6pt
+                        // (reaudit-v2: was 4).
+                        HStack(spacing: 6) {
                             Text(logStore.levelFilter.rawValue.lowercased())
                             Button { logStore.levelFilter = .all } label: {
                                 Image(systemName: "xmark")
@@ -138,8 +152,10 @@ struct LogsView: View {
                         ZStack(alignment: .trailing) {
                             // v0.2.233: one separate 24-radius card
                             // per log (8pt gaps), replacing the
-                            // insetGrouped List. Scroll anchoring +
-                            // the floating scrollbar are unchanged.
+                            // insetGrouped List. v0.2.234: the list
+                            // is newest-first (displayedEntries),
+                            // so the anchoring + the floating
+                            // scrollbar follow the TOP end (below).
                             ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 8) {
                                     // Native iOS VPN diagnostic logs
@@ -147,6 +163,9 @@ struct LogsView: View {
                                     // diagnostic files, prepended to the
                                     // core logs like upstream prepends its
                                     // native logs (logs.dart _setLogs).
+                                    // They stay at the TOP: they are the
+                                    // newest snapshot rows, and the list
+                                    // is newest-first since v0.2.234.
                                     if !logStore.vpnDiagnosticEntries.isEmpty {
                                         Text("VPN 诊断日志")
                                             .font(.headline)
@@ -156,7 +175,7 @@ struct LogsView: View {
                                             LogRowView(entry: entry, selectedEntry: $selectedEntry)
                                         }
                                     }
-                                    ForEach(logStore.filtered) { entry in
+                                    ForEach(displayedEntries) { entry in
                                         LogRowView(entry: entry, selectedEntry: $selectedEntry)
                                     }
                                 }
@@ -167,17 +186,27 @@ struct LogsView: View {
                                 .padding(.bottom, ConcordTheme.dockedSearchContentInset)
                             }
                             .scrollIndicators(.hidden)
-                            // v0.2.139 (L-D6): upstream's `reverse:
-                            // true` — the list is anchored at the
-                            // bottom (newest) and new rows pin it
-                            // there while the user is at the end,
-                            // without a scrollTo on every update
-                            // (SwiftUI's native equivalent of
-                            // FollowEndScrollPhysics). The one-time
+                            // v0.2.234: upstream's `reverse: true`
+                            // (RecordFeedList) — the newest log is
+                            // FIRST and the list is anchored at the
+                            // TOP, so new rows pin it there while
+                            // the user is at the top end, without a
+                            // scrollTo on every update (SwiftUI's
+                            // native equivalent of
+                            // FollowEndScrollPhysics, mirrored to
+                            // the top). v0.2.139 had this backwards
+                            // (.bottom, newest last). The one-time
                             // scroll below covers the first
                             // population, when the anchor has no
                             // content change to maintain yet.
-                            .defaultScrollAnchor(.bottom)
+                            // NOTE: there is no scroll-offset API on
+                            // iOS 17 (.onScrollGeometryChange is
+                            // iOS 18+), so — as before — the anchor
+                            // is the only follow mechanism; the
+                            // one-time scroll fires only once, so a
+                            // user reading older rows is never
+                            // yanked back to the top by a refresh.
+                            .defaultScrollAnchor(.top)
                             .onAppear { scrollToNewestOnce(proxy) }
                             .onChange(of: logStore.filtered.count) { _, _ in
                                 scrollToNewestOnce(proxy)
@@ -194,7 +223,7 @@ struct LogsView: View {
                             // The strip is now pinned by explicit
                             // .position inside the scrollbar itself.
                             if !logStore.filtered.isEmpty {
-                                LogsFloatingScrollbar(entries: logStore.filtered, proxy: proxy)
+                                LogsFloatingScrollbar(entries: displayedEntries, proxy: proxy)
                             }
                         }
                     }
@@ -204,10 +233,34 @@ struct LogsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             // v0.2.165 (B): docked search pill, replacing the old
             // top search row; same $logStore.searchText binding.
-            DockedSearchBar(text: $logStore.searchText, prompt: "搜索")
+            // v0.2.234: Logs-local docked search — the shared
+            // DockedSearchBar lives in DesignSystem.swift (owned
+            // by the parallel agent in this batch), and its
+            // in-use affordance is still the "取消" text button.
+            // This copy is the same capsule, but the in-use
+            // affordance is a × glyph (upstream scaffold.dart).
+            LogsDockedSearchBar(text: $logStore.searchText, prompt: "搜索")
                 .padding(.horizontal, 16)
                 .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
         }
+        // v0.2.234: custom filter popup, anchored top-trailing
+        // under the bar (video reaudit-v2 frame_05). The
+        // near-transparent scrim dismisses on tap-outside; the
+        // popup itself stays open across picks (see
+        // LogFilterPopup) and re-tapping the filter button
+        // toggles it closed. Leaving the page closes it too.
+        .overlay(alignment: .topTrailing) {
+            if showFilterPopup && !logStore.entries.isEmpty {
+                ZStack(alignment: .topTrailing) {
+                    Color.black.opacity(0.001)
+                        .onTapGesture { showFilterPopup = false }
+                    LogFilterPopup(levels: presentLevels, levelFilter: $logStore.levelFilter)
+                        .padding(.top, 8)
+                        .padding(.trailing, 12)
+                }
+            }
+        }
+        .onDisappear { showFilterPopup = false }
         // v0.2.63: the keyboard must not shift this page. The gap
         // in IMG_1195 is ~244pt tall — about a keyboard tall — and
         // only on the Events tab, so the likeliest cause is the
@@ -227,20 +280,20 @@ struct LogsView: View {
                 // while logs exist (upstream logs.dart:148-152 —
                 // shown when filter options exist, not only when
                 // one is active). White circle, bare filter glyph
-                // (no .circle). The menu offers only the levels
+                // (no .circle). The popup offers only the levels
                 // present in the loaded logs, lowercase, under a
                 // "筛选" header, with no "全部" — clearing is via
-                // the active-filter chip's ×.
+                // the active-filter chip's × or re-tapping the
+                // selected level (v0.2.234 toggle).
                 if !logStore.entries.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        UpstreamBarButtonMenu(systemName: "line.3.horizontal.decrease", label: "筛选", whiteCircle: true) {
-                            Section("筛选") {
-                                Picker("级别", selection: $logStore.levelFilter) {
-                                    ForEach(presentLevels) { level in
-                                        Text(level.rawValue.lowercased()).tag(level)
-                                    }
-                                }
-                            }
+                        // v0.2.234: a plain bar button toggling the
+                        // custom popup (overlay above) — the native
+                        // Menu closed on pick and could not toggle
+                        // a level off (re-audit item 3). Same white
+                        // circle + filter glyph as v0.2.233.
+                        UpstreamBarButton(systemName: "line.3.horizontal.decrease", label: "筛选", whiteCircle: true) {
+                            showFilterPopup.toggle()
                         }
                     }
                 }
@@ -252,7 +305,7 @@ struct LogsView: View {
                 // "复制日志文本" is deleted.
                 ToolbarItem(placement: .topBarTrailing) {
                     UpstreamBarButtonMenu(systemName: "ellipsis.vertical", label: "更多", whiteCircle: true) {
-                        Button { exportLogFile() } label: {
+                        Button { UpstreamHaptics.tap(); exportLogFile() } label: {
                             Label("导出日志", systemImage: "square.and.arrow.up")
                         }
                         // v0.2.86 (item 9): upstream logs.dart
@@ -341,6 +394,7 @@ struct LogsView: View {
             // next VPN start (extension) or not at all for the
             // overlay until a live-patch channel is added.
             .onChange(of: settingsStore.logLevel) { _, _ in
+                UpstreamHaptics.tap()
                 settingsStore.save()
                 Task { await settingsStore.applyGeneralToCore() }
             }
@@ -356,12 +410,12 @@ struct LogsView: View {
             // showAlert "exportSuccess" (logs.dart:115-128) — no
             // share sheet.
             .alert("导出成功", isPresented: $showExportSuccess) {
-                Button("好", role: .cancel) {}
+                Button("好", role: .cancel) { UpstreamHaptics.tap() }
             } message: {
                 Text("日志已保存到「文件」：\(exportedFileName ?? "")")
             }
             .alert("导出失败", isPresented: $showExportError) {
-                Button("好", role: .cancel) {}
+                Button("好", role: .cancel) { UpstreamHaptics.tap() }
             } message: {
                 Text(exportError ?? "未知错误")
             }
@@ -397,13 +451,15 @@ struct LogsView: View {
 
     /// Opens the page at the newest row, once: the first time the
     /// list is populated (or on appear when it already holds rows).
-    /// Deferred to the next runloop (v0.2.82: never scroll
-    /// synchronously inside onChange/layout).
+    /// v0.2.234: the newest row is now displayedEntries.first
+    /// (newest-on-top), scrolled to anchor .top. Deferred to the
+    /// next runloop (v0.2.82: never scroll synchronously inside
+    /// onChange/layout).
     private func scrollToNewestOnce(_ proxy: ScrollViewProxy) {
-        guard !didInitialScroll, let last = logStore.filtered.last else { return }
+        guard !didInitialScroll, let first = displayedEntries.first else { return }
         didInitialScroll = true
         DispatchQueue.main.async {
-            proxy.scrollTo(last.id, anchor: .bottom)
+            proxy.scrollTo(first.id, anchor: .top)
         }
     }
 
@@ -541,6 +597,15 @@ struct LogsView: View {
         @Binding var selectedEntry: ConcordLogEntry?
         @EnvironmentObject private var logStore: LogStore
         @State private var pressed = false
+        /// Pending 150 ms press-reveal timer (v0.2.234, G0-2).
+        @State private var pressRevealWorkItem: DispatchWorkItem?
+
+        /// Cancels a pending press reveal (scroll / lift-off /
+        /// disappear before the 150 ms elapsed).
+        private func cancelPressReveal() {
+            pressRevealWorkItem?.cancel()
+            pressRevealWorkItem = nil
+        }
 
         var body: some View {
             // v0.2.233: one separate card per log (radius 24,
@@ -570,7 +635,9 @@ struct LogsView: View {
                     }
                     // P2-9 (v0.2.218): the level pill is an ink TonalChip
                     // (the × button in the filter chip above stays Tint).
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    // v0.2.234: 150 ms reveal delay (list row, G0-2)
+                    // and cornerRadius 8, the chip's own radius.
+                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 8, revealDelay: .milliseconds(150)))
                 }
                 // v0.2.128 item 4: the body takes its ideal height, so
                 // the List cannot compress a multi-line row into a
@@ -599,17 +666,42 @@ struct LogsView: View {
                         // scroll, not a press: drop the Ink the way
                         // a row drops its highlight.
                         if abs(value.translation.width) > 10 || abs(value.translation.height) > 10 {
+                            cancelPressReveal()
                             pressed = false
-                        } else if !pressed {
-                            pressed = true
+                        } else if !pressed && pressRevealWorkItem == nil {
+                            // v0.2.234 (G0-2): upstream reveals the
+                            // press layer 150 ms after touch-down
+                            // in lists, so a scroll that starts on
+                            // the row never flashes the highlight.
+                            // A real tap still shows it (the tap
+                            // lands after the delay); a scroll past
+                            // 10pt or lift-off cancels it first.
+                            let workItem = DispatchWorkItem { pressed = true }
+                            pressRevealWorkItem = workItem
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
                         }
                     }
-                    .onEnded { _ in pressed = false }
+                    .onEnded { _ in
+                        cancelPressReveal()
+                        pressed = false
+                    }
             )
             .onTapGesture {
+                UpstreamHaptics.tap()
                 selectedEntry = entry
+                // Quick tap (< 150 ms): the reveal timer never
+                // fired, so flash the highlight briefly on tap-up
+                // — upstream shows its splash on release too. A
+                // hold already shows it via the timer above.
+                pressed = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    pressed = false
+                }
             }
-            .onDisappear { pressed = false }
+            .onDisappear {
+                cancelPressReveal()
+                pressed = false
+            }
             .id(entry.id)
         }
 
@@ -724,14 +816,17 @@ struct LogsView: View {
 /// SwiftUI's List exposes no scroll offset on iOS 17
 /// (`.onScrollGeometryChange` is iOS 18+), so the thumb does NOT
 /// track manual list scrolling — it rests at the last scrub
-/// position (initially the bottom = newest). Tapping the track
-/// jumps the list to that fraction, like upstream's scrollbar.
+/// position (initially the top = newest, v0.2.234 flip: entries
+/// arrive newest-first now). Tapping the track jumps the list to
+/// that fraction, like upstream's scrollbar.
 private struct LogsFloatingScrollbar: View {
     let entries: [ConcordLogEntry]
     let proxy: ScrollViewProxy
 
-    /// Thumb position, 0 = top (oldest) … 1 = bottom (newest).
-    @State private var fraction: CGFloat = 1
+    /// Thumb position, 0 = top (newest) … 1 = bottom (oldest).
+    /// v0.2.234 flip: the list is newest-first, so the thumb
+    /// starts at the TOP (fraction 0), as upstream.
+    @State private var fraction: CGFloat = 0
     @State private var hint: String?
     @State private var scrubbing = false
     @State private var hideToken = 0
@@ -859,12 +954,155 @@ private struct LogsFloatingScrollbar: View {
     }
 }
 
+/// Custom filter popup (v0.2.234, re-audit item 3): the native
+/// SwiftUI Menu closes on every pick and cannot toggle a level
+/// off, but upstream's record_filter.dart toggle() keeps the
+/// popup OPEN after a pick, and tapping the selected level turns
+/// the filter off. A floating white card under the filter bar
+/// button (video reaudit-v2 frame_05: header "筛选", lowercase
+/// level rows, checkmark on the selected row) with a
+/// tap-outside scrim to dismiss (the scrim lives in LogsView's
+/// overlay). The ⋮ menu's 日志等级 submenu stays native —
+/// upstream closes that one on pick.
+private struct LogFilterPopup: View {
+    let levels: [LogLevelFilter]
+    @Binding var levelFilter: LogLevelFilter
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("筛选")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+            ForEach(levels) { level in
+                LogFilterLevelRow(level: level, isSelected: levelFilter == level) {
+                    UpstreamHaptics.tap()
+                    // Upstream toggle(): re-tapping the selected
+                    // level clears the filter; the popup stays open.
+                    levelFilter = (levelFilter == level) ? .all : level
+                }
+            }
+        }
+        .padding(.bottom, 8)
+        .frame(minWidth: 180)
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: Color.black.opacity(0.15), radius: 12, x: 0, y: 4)
+    }
+}
+
+/// One level row in the custom filter popup: lowercase level
+/// name, checkmark when selected, and its own PressRegion grey
+/// overlay (light 0x66BCBCBC = alpha 0x66 over 0xBCBCBC, 50 ms
+/// fade-in) + haptics on tap (fired by the caller).
+private struct LogFilterLevelRow: View {
+    let level: LogLevelFilter
+    let isSelected: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack {
+                Text(level.rawValue.lowercased())
+                    .font(.subheadline)
+                    .foregroundStyle(Color(.label))
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color(.label))
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LogFilterRowPressStyle())
+    }
+}
+
+/// Press style for a filter-popup row: the grey state layer only
+/// (no ink, no scale), fading in over 50 ms while held.
+private struct LogFilterRowPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay {
+                Color(red: 188 / 255, green: 188 / 255, blue: 188 / 255)
+                    .opacity(configuration.isPressed ? 0.4 : 0)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+            .animation(.linear(duration: 0.05), value: configuration.isPressed)
+    }
+}
+
+/// Logs-local docked search (v0.2.234): the same capsule as the
+/// shared DockedSearchBar (magnifier, TextField, 48pt capsule,
+/// card shadow), but the in-use affordance is a × glyph
+/// (upstream scaffold.dart), not the shared bar's "取消" text
+/// button. Local because DesignSystem.swift is owned by the
+/// parallel agent in this batch — do not edit it. If the shared
+/// bar ever gains the × glyph, this copy should be deleted and
+/// LogsView should use DockedSearchBar again.
+private struct LogsDockedSearchBar: View {
+    @Binding var text: String
+    var prompt: String = "搜索"
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20))
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+            TextField(prompt, text: $text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($isFocused)
+            if isFocused || !text.isEmpty {
+                Button {
+                    text = ""
+                    isFocused = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(UpstreamTintButtonStyle())
+                .accessibilityLabel("取消搜索")
+            }
+        }
+        .font(.body)
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+        .background(ConcordTheme.cardBackground, in: Capsule())
+        .shadow(color: ConcordTheme.cardShadow, radius: 8, x: 0, y: 2)
+    }
+}
+
 /// One log row, full text selectable, with a copy button (C8):
 /// the list truncates rows to 3 lines, so long rows are only
 /// fully readable here.
+/// v0.2.234: time row is the full date-time (was HH:mm:ss
+/// only), level is lowercase (was uppercase), content is
+/// subheadline 15 non-mono selectable (was caption 12 mono).
 private struct LogEntryDetailView: View {
     let entry: ConcordLogEntry
     @State private var copied = false
+
+    /// Full date-time ("2026-12-02 15:15:10"): the row header
+    /// already shows it; the detail time row showed HH:mm:ss
+    /// only. Same shared-instance pattern as LogRowView.
+    private static let fullDateTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter
+    }()
+
+    private static func fullDateTime(_ epochMillis: Int64) -> String {
+        fullDateTimeFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(epochMillis) / 1000))
+    }
 
     var body: some View {
         NavigationStack {
@@ -877,20 +1115,20 @@ private struct LogEntryDetailView: View {
                         Text("时间")
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Text(ConcordFormat.time(entry.time))
+                        Text(Self.fullDateTime(entry.time))
                     }
                     .font(.caption)
                     HStack {
                         Text("等级")
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Text(entry.level.uppercased())
+                        Text(entry.level.uppercased() == "WARN" ? "warning" : entry.level.lowercased())
                     }
                     .font(.caption)
                 }
                 Section("内容") {
                     Text(entry.text)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(.subheadline)
                         .textSelection(.enabled)
                 }
             }

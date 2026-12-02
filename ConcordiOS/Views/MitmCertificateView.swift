@@ -1,24 +1,26 @@
 import SwiftUI
 import Security
+import UniformTypeIdentifiers
 
 // MARK: - MITM options (FlClash: mitm.dart MitmOptionsView, "选项")
-// ONE page, as upstream has it (v0.2.143 merged the certificate
-// page into this one — the certificate page had no entry point
-// since the 136 Tools re-org): install guidance, the CA section
-// (details, install / export / generate / regenerate / delete),
-// trust detection, the trusted-fingerprint field, the capture
-// section and the four toggles. The enable toggle and the hostname
-// link are NOT here: upstream keeps them in the Advanced Config
-// MITM section (advanced.dart), which our 进阶配置 MITM card
-// already mirrors. The CA itself must be installed and trusted
-// by the user in iOS Settings — the app cannot install a trusted
-// CA. The exchange log lives in MitmView (reachable from 常规）.
-// v0.2.137: the "校验 MITM 配置" / "保存并应用" buttons and the
-// "签发叶证书" section are gone (upstream mitm.dart has neither —
-// it writes config live and has no leaf-issuance UI); the
-// validate / apply / issue functions were removed with them in
-// v0.2.144 (dead-code removal) — nothing of them remains in
-// SettingsStore.
+// TWO sections, as upstream has them (v0.2.234): the certificate
+// card (no "CA 证书" header) and the four toggles card, with the
+// footer note "只有信任用户证书的应用（多为浏览器）会被解密。" under
+// the certificate card. The trust-check section, the capture
+// section (抓包 / 重启隧道）, the "MITM 的改动需重启隧道后生效。"
+// note, the mitmStatusMessage line, the engine-capability note,
+// the install hint/message lines and the export confirm dialog are
+// gone (upstream has none of them). Two flagged keeps: the
+// trusted-fingerprint field (core-supported `trusted-fingerprint`,
+// no upstream UI) and the 保留条数 picker (the only UI for the
+// capture-entries limit — deleting it would remove the setting
+// entirely; it lives as an extra row in the toggles card). The
+// enable toggle and the hostname link are NOT here: upstream keeps
+// them in the Advanced Config MITM section (advanced.dart), which
+// our 进阶配置 MITM card already mirrors. The CA itself must be
+// installed and trusted by the user in iOS Settings — the app
+// cannot install a trusted CA. The exchange log lives in MitmView
+// (reachable from 常规）.
 //
 // Trust check (FlClash: lib/common/mitm_trust.dart
 // IOSMitmTrustStore.check): the core signs a leaf for
@@ -115,34 +117,42 @@ private func mitmDerData(fromPEM pem: String) -> Data? {
 
 // MARK: - MITM hostname list editor (FlClash: _MitmHostnameView,
 // lib/views/config/mitm.dart:682-760)
-// One hostname per row: in-place edit, swipe delete, drag reorder,
-// per-line validation, multi-select delete, plus a bulk quick-edit
-// (one per line, upstream onQuickEdit).
-// Stored as the comma-joined string in SettingsStore.mitmHostnames,
-// exactly as the MITM section read it before.
+// One hostname per row in a continuous 24-radius card, with a
+// trailing circular checkbox that is always visible (tap it to
+// select; the row body taps to edit, or toggles selection while
+// selecting). Long-press drag reorders (upstream
+// ReorderDragStartListener); swipe-delete is gone; multi-select
+// delete asks first. Add / edit is the upstream EntryDialog
+// (centred card, one blue 确定 button, inline error, stays open).
+// 快速编辑 is a full EditorPage (line numbers, find bar, ⋯ menu,
+// save-on-pop with per-line validation). The docked search pill is
+// always visible at the bottom. Stored as the comma-joined string
+// in SettingsStore.mitmHostnames, exactly as the MITM section read
+// it before.
 
 struct MitmHostnameEditorView: View {
     @EnvironmentObject private var settingsStore: SettingsStore
     @State private var hostnames: [String] = []
-    @State private var newHostname = ""
-    @State private var addError: String?
-    @State private var showAddSheet = false
-    @State private var showBulkEdit = false
-    @State private var bulkText = ""
     @State private var searchText = ""
-    /// The bottom search pill is hidden by default (B-87/B-91):
-    /// the top-bar search button toggles it.
-    @State private var showSearch = false
-    /// The edit dialog's target (B-90): the row's index in
-    /// `hostnames`, with its text and validation error.
-    @State private var editIndex: Int?
-    @State private var editText = ""
-    @State private var editError: String?
-    @State private var showEditDialog = false
+    /// The entry dialog's target (nil = add, index = edit), its
+    /// text and its inline validation error. The dialog stays open
+    /// while the error is set (upstream EntryDialog).
+    @State private var showEntryDialog = false
+    @State private var entryTarget: Int?
+    @State private var entryText = ""
+    @State private var entryError: String?
     /// Multi-select delete (upstream ListEditorPage): indices into
     /// `hostnames` of the rows currently selected.
     @State private var isSelecting = false
     @State private var selectedIndices: Set<Int> = []
+    @State private var showDeleteConfirm = false
+    @State private var showQuickEdit = false
+    /// Empty-state entry animation phase (v0.2.234, same shape as
+    /// ScriptsView): three-shape loading indicator, then
+    /// cross-fade + scale into the illustration + label.
+    @State private var emptyPhase: HostnameEmptyPhase = .loading
+
+    private enum HostnameEmptyPhase { case loading, content }
 
     /// The rows the search shows, as indices into `hostnames`.
     private var visibleIndices: [Int] {
@@ -151,121 +161,68 @@ struct MitmHostnameEditorView: View {
         }
     }
 
+    /// Drag reorder is only meaningful on the unfiltered list, and
+    /// never while selecting (a move shifts indices and would
+    /// corrupt the selection).
+    private var isReorderAllowed: Bool {
+        searchText.isEmpty && !isSelecting
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            List {
+            Group {
                 if hostnames.isEmpty {
-                    // B-92: empty state is an illustration view,
-                    // not an inline grey text row.
-                    ContentUnavailableView("暂无主机名", systemImage: "globe", description: Text("点右上角 ＋ 添加要解密的主机名"))
+                    hostnameEmptyStateView
+                } else {
+                    hostnamesListView
                 }
-                ForEach(visibleIndices, id: \.self) { index in
-                    HostnameRowView(
-                        hostnames: $hostnames,
-                        index: index,
-                        isSelecting: isSelecting,
-                        isSelected: selectedIndices.contains(index),
-                        onToggleSelect: { toggleSelection(index) },
-                        onEdit: {
-                            editIndex = index
-                            editText = hostnames[index]
-                            editError = nil
-                            showEditDialog = true
-                        },
-                        onSelectMode: {
-                            isSelecting = true
-                            selectedIndices.insert(index)
-                        }
-                    )
-                }
-                .onDelete { offsets in
-                    // Offsets are positions in the visible list;
-                    // translate them back to `hostnames` indices.
-                    for index in offsets.map({ visibleIndices[$0] }).sorted(by: >) {
-                        hostnames.remove(at: index)
-                    }
-                    save()
-                }
-                .onMove { from, to in
-                    // A filtered move would reorder the visible
-                    // subset, not the list — only move unfiltered.
-                    // No moving while selecting either: a move
-                    // shifts indices and would corrupt the
-                    // selection.
-                    guard searchText.isEmpty, !isSelecting else { return }
-                    hostnames.move(fromOffsets: from, toOffset: to)
-                    save()
-                }
-                if let addError {
-                    Text(addError)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-                // B-88: the bottom "批量编辑" row button is gone —
-                // bulk edit lives in the top-bar ⊕ menu now.
             }
-            // B-89: the bottom red full-width delete bar is gone —
-            // delete + 全选 are in the top-bar capsule while
-            // selecting. The bottom pill is the search pill only,
-            // shown on demand (B-87/B-91).
-            if showSearch, !isSelecting {
-                // v0.2.165 (B): the old bottomSearchPill is now the
-                // shared DockedSearchBar (48pt, 20pt magnifier,
-                // cancel button); placement / inset unchanged.
-                DockedSearchBar(text: $searchText)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
-            }
+            // The docked search pill is ALWAYS visible (upstream
+            // ListEditorPage): no top-bar search button, no 取消.
+            HostnameDockedSearchBar(text: $searchText)
+                .padding(.horizontal, 16)
+                .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
-        .contentMargins(.bottom, showSearch && !isSelecting ? ConcordTheme.dockedSearchContentInset : ConcordTheme.pushedPageClearance)
+        .contentMargins(.bottom, ConcordTheme.dockedSearchContentInset)
         .contentMargins(.top, 40)
         .upstreamNavBar(title: "主机名")
         .concordNavBarBackground()
         .toolbar {
-            // B-87: no "选择" / "完成" text buttons — the top bar
-            // is a search button + a ⊕ menu (添加 / 快速编辑).
-            // B-89: while selecting, the pair becomes one tonal
-            // capsule (delete + 全选), the upstream ListEditorPage
-            // grouping.
             ToolbarItem(placement: .topBarTrailing) {
                 if isSelecting {
-                    UpstreamBarButtonGroup(
-                        firstSystemName: "trash",
-                        firstLabel: "删除所选",
-                        firstAction: { deleteSelected() },
-                        firstDisabled: selectedIndices.isEmpty,
-                        secondSystemName: "checkmark.circle",
-                        secondLabel: "全选",
-                        secondAction: { toggleSelectAll() }
-                    )
-                } else {
-                    UpstreamBarButton(systemName: "magnifyingglass", label: "搜索") {
-                        showSearch.toggle()
-                        if !showSearch { searchText = "" }
+                    // v0.2.234: bare delete + select-all icons, not
+                    // the tonal capsule (upstream selectionActions).
+                    // SwellTint stays (G0-3 open) — no de-tint.
+                    UpstreamBarButton(systemName: "trash", label: "删除所选") {
+                        showDeleteConfirm = true
                     }
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                if !isSelecting {
+                    .disabled(selectedIndices.isEmpty)
+                } else {
                     // v0.2.198: tonal pill via tonal: true (painted
                     // inside the label — a background on the Menu
                     // container does not render in a toolbar).
                     // User request, IMG_1509.
                     UpstreamBarButtonMenu(systemName: "plus", label: "添加", tonal: true) {
                         Button {
-                            newHostname = ""
-                            addError = nil
-                            showAddSheet = true
+                            UpstreamHaptics.tap()
+                            openAddEntry()
                         } label: {
-                            Label("添加", systemImage: "square.and.pencil")
+                            Label("添加", systemImage: "plus")
                         }
                         Button {
-                            bulkText = hostnames.joined(separator: "\n")
-                            showBulkEdit = true
+                            UpstreamHaptics.tap()
+                            showQuickEdit = true
                         } label: {
-                            Label("快速编辑", systemImage: "list.bullet")
+                            Label("快速编辑", systemImage: "square.and.pencil")
                         }
+                    }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if isSelecting {
+                    UpstreamBarButton(systemName: "checkmark.circle", label: "全选") {
+                        toggleSelectAll()
                     }
                 }
             }
@@ -278,7 +235,7 @@ struct MitmHostnameEditorView: View {
         }
         .onChange(of: hostnames) { _, _ in
             save()
-            // A structural change (add / swipe-delete / bulk edit /
+            // A structural change (add / delete / bulk edit /
             // reorder) shifts indices — drop the selection rather
             // than risk deleting the wrong rows. (Selection
             // toggling itself never touches `hostnames`.)
@@ -289,64 +246,155 @@ struct MitmHostnameEditorView: View {
                 isSelecting = false
             }
         }
-        // Upstream _handleAddOrUpdate → showListEntryDialog
-        // (mitm.dart:692): adding a hostname is a dialog, not a
-        // sheet. A failed add writes addError, which the list
-        // above shows (the dialog itself closes on tap).
-        .alert("添加主机名", isPresented: $showAddSheet) {
-            TextField("域名，如 *.example.com", text: $newHostname)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("取消", role: .cancel) {
-                newHostname = ""
-                addError = nil
-            }
-            Button("添加") { addHostname() }
-        } message: {
-            Text("以 - 开头表示排除该域名（不解密）。支持 *.example.com 这样的通配符。")
+        // Entry animation: while the list is empty, show the
+        // loading indicator briefly, then the empty state. The id
+        // re-runs the sequence when the list becomes empty (e.g.
+        // the last hostname was just deleted).
+        .task(id: hostnames.isEmpty) {
+            guard hostnames.isEmpty else { return }
+            emptyPhase = .loading
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard hostnames.isEmpty else { return }
+            emptyPhase = .content
         }
-        // Upstream _handleQuickEdit → showListQuickEdit
-        // (mitm.dart:715): bulk edit is a dialog, not a sheet.
-        .alert("批量编辑主机名", isPresented: $showBulkEdit) {
-            TextField("每行一个域名", text: $bulkText, axis: .vertical)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("取消", role: .cancel) {}
-            Button("保存") {
-                hostnames = bulkText
-                    .components(separatedBy: .newlines)
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { !$0.isEmpty }
-                save()
-            }
-        } message: {
-            Text("每行一个域名，空行会被忽略。")
+        .navigationDestination(isPresented: $showQuickEdit) {
+            MitmHostnameQuickEditorView(
+                initialText: hostnames.joined(separator: "\n"),
+                onSave: { lines in hostnames = lines }
+            )
         }
-        // B-90: editing a hostname is a dialog (upstream
-        // _handleAddOrUpdate → showListEntryDialog, mitm.dart:692):
-        // the stored value as-is, with "- 前缀表示排除" in the
-        // message. A failed save re-opens the dialog with the
-        // error (the established reopen pattern).
-        .alert("编辑主机名", isPresented: $showEditDialog) {
-            TextField("域名，如 *.example.com", text: $editText)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("取消", role: .cancel) {
-                editIndex = nil
-                editError = nil
+        .alert("确定删除选中的主机名吗？", isPresented: $showDeleteConfirm) {
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
+            Button("删除", role: .destructive) {
+                UpstreamHaptics.tap()
+                deleteSelected()
             }
-            Button("保存") { saveEditedHostname() }
-        } message: {
-            Text(editError ?? "以 - 开头表示排除该域名（不解密）。支持 *.example.com 这样的通配符。")
         }
+        .overlay {
+            if showEntryDialog {
+                MitmHostnameEntryDialog(
+                    title: entryTarget == nil ? "添加" : "编辑",
+                    text: $entryText,
+                    error: entryError,
+                    onSubmit: { commitEntry() },
+                    onDismiss: { showEntryDialog = false }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: showEntryDialog)
+    }
+
+    /// Empty state with the upstream entry animation (v0.2.234):
+    /// three-shape loading indicator first, then cross-fade +
+    /// scale 0.92→1.0 into the illustration + label, slightly
+    /// above centre. No description text — "暂无主机名" only.
+    private var hostnameEmptyStateView: some View {
+        ZStack {
+            if emptyPhase == .loading {
+                MitmThreeShapeIndicator()
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            } else {
+                hostnameEmptyContent
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: emptyPhase)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var hostnameEmptyContent: some View {
+        GeometryReader { geo in
+            VStack(spacing: 24) {
+                MitmHostnameEmptyIllustration(appeared: emptyPhase == .content)
+                Text("暂无主机名")
+                    .font(.headline)
+                    .offset(y: emptyPhase == .content ? 0 : 12)
+                    .opacity(emptyPhase == .content ? 1 : 0)
+                    .animation(.easeOut(duration: 0.3).delay(0.1), value: emptyPhase)
+            }
+            .position(x: geo.size.width / 2, y: geo.size.height * 0.4)
+        }
+    }
+
+    /// The list, split out so the type-checker solves it on its
+    /// own: one continuous 24-radius card (first row top radius,
+    /// last row bottom radius, 1pt dividers trailing indent 14).
+    private var hostnamesListView: some View {
+        List {
+            ForEach(visibleIndices, id: \.self) { index in
+                HostnameRowView(
+                    hostname: hostnames[index],
+                    issue: Self.hostnameIssue(hostnames[index]),
+                    isSelected: selectedIndices.contains(index),
+                    isSelecting: isSelecting,
+                    onToggleSelect: { toggleSelection(index) },
+                    onEdit: {
+                        entryTarget = index
+                        entryText = hostnames[index]
+                        entryError = nil
+                        showEntryDialog = true
+                    }
+                )
+                .listRowBackground(rowBackground(
+                    isFirst: index == visibleIndices.first,
+                    isLast: index == visibleIndices.last,
+                    invalid: Self.hostnameIssue(hostnames[index]) != nil
+                ))
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                // Long-press drag reorder (upstream
+                // ReorderDragStartListener): the dragged index
+                // rides in the payload, so a drop of anything else
+                // (e.g. text from another app) is ignored.
+                .onDrag {
+                    NSItemProvider(object: "concord-hostname-drag:\(index)" as NSString)
+                }
+                .onDrop(of: [.text], delegate: HostnameReorderDelegate(
+                    destinationIndex: index,
+                    hostnames: $hostnames,
+                    isReorderAllowed: isReorderAllowed,
+                    onMoved: save
+                ))
+            }
+        }
+        // Drops in the empty space below the last row land at the
+        // end of the list (the row delegates above win for drops
+        // on a row itself).
+        .onDrop(of: [.text], delegate: HostnameReorderDelegate(
+            destinationIndex: hostnames.count,
+            hostnames: $hostnames,
+            isReorderAllowed: isReorderAllowed,
+            onMoved: save
+        ))
+        // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
+        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
+        .scrollContentBackground(.hidden)
+        .listStyle(.plain)
+        .padding(.horizontal, 16)
+    }
+
+    /// The continuous-card row background: 24pt radius on the
+    /// outer corners only (first row top, last row bottom). An
+    /// invalid row takes the error-container tint instead of the
+    /// card fill (upstream SelectedDecorationListItem invalid).
+    private func rowBackground(isFirst: Bool, isLast: Bool, invalid: Bool) -> some View {
+        UnevenRoundedRectangle(
+            topLeadingRadius: isFirst ? 24 : 0,
+            bottomLeadingRadius: isLast ? 24 : 0,
+            bottomTrailingRadius: isLast ? 24 : 0,
+            topTrailingRadius: isFirst ? 24 : 0,
+            style: .continuous
+        )
+        .fill(invalid ? Color.red.opacity(0.08) : ConcordTheme.cardBackground)
     }
 
     /// The per-line issue for an invalid hostname (upstream
     /// _MitmHostnameView, mitm.dart:665-669: the issue is the row
     /// subtitle, in the error colour); nil when the hostname is
-    /// valid. Same wording as the add dialog's error, so the
-    /// bottom summary line it replaces is gone — the issue now
-    /// sits on the offending row, as upstream shows it.
+    /// valid. Upstream's text comes from core checkMitmRules, which
+    /// our client has no API for — the local wording stays, in the
+    /// upstream style.
     static func hostnameIssue(_ value: String) -> String? {
         guard !isValidHostname(value) else { return nil }
         var host = value
@@ -360,31 +408,53 @@ struct MitmHostnameEditorView: View {
         return "格式不对，应为域名或 *.域名，如 *.example.com"
     }
 
-    private func addHostname() {
-        let value = newHostname.trimmingCharacters(in: .whitespaces)
-        guard !value.isEmpty else { return }
+    private func openAddEntry() {
+        entryTarget = nil
+        entryText = ""
+        entryError = nil
+        showEntryDialog = true
+    }
+
+    /// Validates the entry dialog's text (upstream
+    /// showListEntryDialog: empty / duplicate / invalid). On error
+    /// the message shows inline and the dialog STAYS OPEN; on
+    /// success the value is committed and the dialog closes.
+    private func commitEntry() {
+        let value = entryText.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else {
+            entryError = "主机名不能为空"
+            return
+        }
         guard Self.isValidHostname(value) else {
-            addError = "格式不对，应为域名或 *.域名，如 *.example.com"
+            entryError = "格式不对，应为域名或 *.域名，如 *.example.com"
             return
         }
-        guard !hostnames.contains(value) else {
-            addError = "这个域名已存在"
+        guard !hostnames.enumerated().contains(where: { $0.offset != entryTarget && $0.element == value }) else {
+            entryError = "主机名当前已存在"
             return
         }
-        addError = nil
-        hostnames.append(value)
-        newHostname = ""
-        save()
+        if let target = entryTarget {
+            hostnames[target] = value
+        } else {
+            hostnames.append(value)
+        }
+        showEntryDialog = false
+        entryTarget = nil
+        entryError = nil
     }
 
     /// Multi-select delete (upstream ListEditorPage): toggle one
-    /// row's selection. Indices, not values — two identical
-    /// entries stay distinguishable.
+    /// row's selection. Tapping a checkbox while not selecting
+    /// enters selection mode; deselecting the last row leaves it.
     private func toggleSelection(_ index: Int) {
         if selectedIndices.contains(index) {
             selectedIndices.remove(index)
+            if selectedIndices.isEmpty {
+                isSelecting = false
+            }
         } else {
             selectedIndices.insert(index)
+            isSelecting = true
         }
     }
 
@@ -401,9 +471,9 @@ struct MitmHostnameEditorView: View {
         save()
     }
 
-    /// 全选 (B-89): selects every visible row; when everything
-    /// visible is already selected it clears the selection and
-    /// exits selection mode.
+    /// 全选: selects every visible row; when everything visible is
+    /// already selected it clears the selection and exits
+    /// selection mode.
     private func toggleSelectAll() {
         if !visibleIndices.isEmpty, Set(visibleIndices).isSubset(of: selectedIndices) {
             selectedIndices.removeAll()
@@ -411,33 +481,6 @@ struct MitmHostnameEditorView: View {
         } else {
             selectedIndices = Set(visibleIndices)
         }
-    }
-
-    /// Validates and saves the edit dialog's text (B-90): empty /
-    /// invalid / duplicate re-opens the dialog with the error,
-    /// the established reopen pattern.
-    private func saveEditedHostname() {
-        guard let index = editIndex, hostnames.indices.contains(index) else { return }
-        let value = editText.trimmingCharacters(in: .whitespaces)
-        guard !value.isEmpty else {
-            editError = "域名不能为空"
-            DispatchQueue.main.async { showEditDialog = true }
-            return
-        }
-        guard Self.isValidHostname(value) else {
-            editError = "格式不对，应为域名或 *.域名，如 *.example.com"
-            DispatchQueue.main.async { showEditDialog = true }
-            return
-        }
-        guard !hostnames.enumerated().contains(where: { $0.offset != index && $0.element == value }) else {
-            editError = "这个域名已存在"
-            DispatchQueue.main.async { showEditDialog = true }
-            return
-        }
-        editError = nil
-        hostnames[index] = value
-        editIndex = nil
-        save()
     }
 
     private func save() {
@@ -470,101 +513,807 @@ struct MitmHostnameEditorView: View {
     }
 }
 
-/// One MITM hostname row, extracted into its own view so the List
-/// body stays trivial for the type checker (the inline row previously
-/// timed out type-checking).
-///
-/// B-90 (upstream _MitmHostnameView, mitm.dart:665-669): a plain
-/// row — the stored value as-is (a leading "-" means excluded),
-/// with an invalid line's issue as a red subtitle. No exclude
-/// radio, no inline text field: tapping the row opens the edit
-/// dialog, and a long-press enters multi-select. While selecting,
-/// the row shows a checkmark and the whole row toggles selection.
+/// One MITM hostname row (upstream _MitmHostnameView,
+/// mitm.dart:665-669): the stored value as-is (a leading "-" means
+/// excluded), with an invalid line's issue as a footnote subtitle
+/// in the error colour. The trailing circular checkbox is ALWAYS
+/// visible (48pt target, 18pt box); tapping it toggles selection.
+/// Tapping the row body edits it, or toggles selection while
+/// selecting. No red trailing icon, no long-press menu (long-press
+/// is the drag reorder).
 private struct HostnameRowView: View {
-    @Binding var hostnames: [String]
-    let index: Int
-    /// Multi-select delete (upstream ListEditorPage): when
-    /// selecting, the row shows a checkmark and the whole row
-    /// toggles selection — a tap can never edit while selecting.
+    let hostname: String
+    let issue: String?
     var isSelecting = false
     var isSelected = false
     var onToggleSelect: (() -> Void)? = nil
     var onEdit: (() -> Void)? = nil
-    var onSelectMode: (() -> Void)? = nil
 
     var body: some View {
-        // Upstream _MitmHostnameView (mitm.dart:665-669): an
-        // invalid line shows its issue as the row subtitle, in
-        // the error colour.
-        let issue = MitmHostnameEditorView.hostnameIssue(hostnames[index])
-        if isSelecting {
-            Button(action: { onToggleSelect?() }) {
+        Button(action: {
+            if isSelecting {
+                onToggleSelect?()
+            } else {
+                onEdit?()
+            }
+        }) {
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        // P2-4 (v0.2.218): animated checkbox — the
-                        // fill fades in and the check draws over
-                        // 150 ms easeOut, not an instant symbol swap.
-                        UpstreamAnimatedCheckmark(isSelected: isSelected)
-                        Text(hostnames[index])
-                            .foregroundStyle(issue == nil ? Color.primary : Color.red)
-                        Spacer()
-                        if issue != nil {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .foregroundStyle(.red)
-                        }
-                    }
+                    Text(hostname)
+                        .foregroundStyle(Color(.label))
                     if let issue {
                         Text(issue)
-                            .font(.subheadline)
+                            .font(.footnote)
                             .foregroundStyle(.red)
                     }
                 }
+                Spacer()
+                // Upstream Checkbox has no grey fill on press
+                // (G0-7): plain style + tap haptic, not Ink. The
+                // check itself still draws over 150 ms easeOut
+                // (UpstreamAnimatedCheckmark).
+                Button(action: {
+                    UpstreamHaptics.tap()
+                    onToggleSelect?()
+                }) {
+                    UpstreamAnimatedCheckmark(isSelected: isSelected, kind: .circle, size: 18)
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isSelected ? "取消选择 \(hostname)" : "选择 \(hostname)")
             }
-            .buttonStyle(UpstreamInkButtonStyle())
-            .accessibilityLabel(isSelected ? "取消选择 \(hostnames[index])" : "选择 \(hostnames[index])")
-        } else {
-            Button(action: { onEdit?() }) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(hostnames[index])
-                            .foregroundStyle(issue == nil ? Color.primary : Color.red)
-                        Spacer()
-                        if issue != nil {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .foregroundStyle(.red)
-                        }
-                    }
-                    if let issue {
-                        Text(issue)
-                            .font(.subheadline)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 56)
+        }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+    }
+}
+
+/// The long-press drag reorder target (upstream
+/// ReorderDragStartListener + onReorder): dropping the dragged row
+/// onto `destinationIndex` moves it there, Flutter convention —
+/// when the source sits above the destination the destination
+/// shifts down by one after the removal (prototyped in
+/// /tmp/mitm_reorder_proto.py). The dragged index rides in the
+/// drop payload, so drops of anything else are ignored.
+private struct HostnameReorderDelegate: DropDelegate {
+    let destinationIndex: Int
+    @Binding var hostnames: [String]
+    var isReorderAllowed: Bool
+    var onMoved: () -> Void
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard isReorderAllowed else { return nil }
+        return DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard isReorderAllowed,
+              let provider = info.itemProviders(for: [.text]).first else { return false }
+        provider.loadObject(ofClass: NSString.self) { value, _ in
+            guard let raw = value as? String,
+                  raw.hasPrefix("concord-hostname-drag:"),
+                  let from = Int(raw.dropFirst("concord-hostname-drag:".count)) else { return }
+            Task { @MainActor in
+                guard hostnames.indices.contains(from) else { return }
+                var to = min(destinationIndex, hostnames.count)
+                if from < to { to -= 1 }
+                guard from != to else { return }
+                hostnames.move(fromOffsets: IndexSet(integer: from), toOffset: to)
+                onMoved()
+            }
+        }
+        return true
+    }
+}
+
+/// The add / edit dialog (upstream EntryDialog, input.dart:52 +
+/// list_edit_view.dart:431): a centred card, title "添加" / "编辑",
+/// field hint "主机名", ONE blue full-width 确定 button, no 取消，
+/// no message text; the error shows inline under the field and the
+/// dialog stays open until the value validates. Scrim tap
+/// dismisses (upstream AlertDialog).
+private struct MitmHostnameEntryDialog: View {
+    var title: String
+    @Binding var text: String
+    var error: String?
+    var onSubmit: () -> Void
+    var onDismiss: () -> Void
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.4)
+                .ignoresSafeArea()
+                .onTapGesture { onDismiss() }
+            VStack(alignment: .leading, spacing: 16) {
+                Text(title)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("主机名", text: $text)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($isFocused)
+                        .onSubmit { onSubmit() }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    if let error {
+                        Text(error)
+                            .font(.footnote)
                             .foregroundStyle(.red)
                     }
                 }
-            }
-            .buttonStyle(UpstreamInkButtonStyle())
-            .contextMenu {
                 Button {
-                    onSelectMode?()
+                    UpstreamHaptics.tap()
+                    onSubmit()
                 } label: {
-                    Label("选择", systemImage: "checkmark.circle")
+                    Text("确定")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(ConcordTheme.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(20)
+            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .padding(.horizontal, 32)
+        }
+        .onAppear { isFocused = true }
+    }
+}
+
+/// The empty-state illustration (v0.2.234, upstream
+/// EmptyIllustration): 160pt rounded square, primary 15% fill,
+/// blue archive glyph (the resources glyph), 3 blue decorations
+/// entering one by one over ~900ms once `appeared` flips.
+private struct MitmHostnameEmptyIllustration: View {
+    var appeared: Bool
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 32, style: .continuous)
+                .fill(ConcordTheme.accent.opacity(0.15))
+                .frame(width: 160, height: 160)
+            Image(systemName: "archivebox.fill")
+                .font(.system(size: 64, weight: .semibold))
+                .foregroundStyle(ConcordTheme.accent)
+            decoration(Circle().fill(ConcordTheme.accent).frame(width: 10, height: 10), offset: CGPoint(x: -96, y: -88), delay: 0.15)
+            decoration(Circle().stroke(ConcordTheme.accent, lineWidth: 3).frame(width: 22, height: 22), offset: CGPoint(x: 96, y: -40), delay: 0.3)
+            decoration(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(ConcordTheme.accent).frame(width: 20, height: 20), offset: CGPoint(x: -92, y: 88), delay: 0.45)
+        }
+        .frame(width: 220, height: 220)
+    }
+
+    private func decoration<V: View>(_ content: V, offset: CGPoint, delay: Double) -> some View {
+        content
+            .foregroundStyle(ConcordTheme.accent)
+            .offset(x: offset.x, y: offset.y)
+            .opacity(appeared ? 1 : 0)
+            .scaleEffect(appeared ? 1 : 0.5)
+            .animation(.easeOut(duration: 0.3).delay(delay), value: appeared)
+    }
+}
+
+/// The three-shape loading indicator (upstream entry animation:
+/// 1200ms bounce loop, shown when the load runs past 400ms).
+/// Same shapes as ScriptsLoadingIndicator (circle, Cookie12Shape,
+/// rounded square + dashes).
+private struct MitmThreeShapeIndicator: View {
+    @State private var bounce = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 52) {
+            ForEach(0..<3) { index in
+                VStack(spacing: 12) {
+                    shape(for: index)
+                        .offset(y: bounce ? -30 : 0)
+                        .animation(
+                            .timingCurve(0.3, 0, 0.3, 1, duration: 1.2).repeatForever(autoreverses: true)
+                            .delay(Double(index) * 0.2),
+                            value: bounce
+                        )
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(ConcordTheme.accent.opacity(0.4))
+                        .frame(width: 44, height: 6)
                 }
             }
+        }
+        .frame(width: 160, height: 160)
+        .scaleEffect(bounce ? 1 : 0.6)
+        .animation(.timingCurve(0.3, 0, 0.3, 1, duration: 0.24), value: bounce)
+        .onAppear { bounce = true }
+    }
+
+    @ViewBuilder
+    private func shape(for index: Int) -> some View {
+        switch index {
+        case 0:
+            Circle()
+                .fill(ConcordTheme.accent)
+                .frame(width: 40, height: 40)
+        case 1:
+            Cookie12Shape()
+                .fill(ConcordTheme.accent)
+                .frame(width: 40, height: 40)
+        default:
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(ConcordTheme.accent)
+                .frame(width: 40, height: 40)
+        }
+    }
+}
+
+/// The docked search pill (upstream ListEditorPage): always
+/// visible at the bottom, 48pt, no 取消 button — a × clears the
+/// text (same in-use affordance as the Logs docked search).
+private struct HostnameDockedSearchBar: View {
+    @Binding var text: String
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20))
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+            TextField("搜索", text: $text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($isFocused)
+            if !text.isEmpty {
+                Button {
+                    UpstreamHaptics.tap()
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .font(.body)
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+        .background(ConcordTheme.cardBackground, in: Capsule())
+        .shadow(color: ConcordTheme.cardShadow, radius: 8, x: 0, y: 2)
+    }
+}
+
+// MARK: - Hostname quick edit (FlClash: showListQuickEdit,
+// quick_edit.dart:106 — EditorPage, save-on-pop with per-line
+// validation). One hostname per line; empty lines are dropped.
+// Popping with invalid lines shows the line issues and offers to
+// discard; popping with valid changes saves them.
+
+struct MitmHostnameQuickEditorView: View {
+    let initialText: String
+    var onSave: ([String]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @StateObject private var editorController = HostnameEditorController()
+    @State private var showFind = false
+    @State private var findText = ""
+    @State private var findIndex = 0
+    @State private var replaceMode = false
+    @State private var replaceText = ""
+    @State private var findBarPressed = false
+    @State private var editorFontSize: CGFloat = 14
+    @State private var editorWraps = true
+    @State private var showInvalidAlert = false
+    /// Set when the user chooses to discard invalid changes, so
+    /// the swipe-back auto-save in onDisappear does not resurrect
+    /// them.
+    @State private var discarded = false
+
+    private var isDirty: Bool { text != initialText }
+
+    init(initialText: String, onSave: @escaping ([String]) -> Void) {
+        self.initialText = initialText
+        self.onSave = onSave
+        _text = State(initialValue: initialText)
+    }
+
+    /// Non-empty lines, trimmed, with their 1-based line numbers.
+    private var parsedLines: [(line: Int, value: String)] {
+        text.components(separatedBy: "\n").enumerated().compactMap { index, raw in
+            let value = raw.trimmingCharacters(in: .whitespaces)
+            return value.isEmpty ? nil : (line: index + 1, value: value)
+        }
+    }
+
+    /// Per-line validation issues, in line order (upstream
+    /// _throwIssues → lineIssueTip, first BatchInput.maxShownIssues
+    /// shown).
+    private var lineIssues: [(line: Int, issue: String)] {
+        parsedLines.compactMap { entry in
+            MitmHostnameEditorView.hostnameIssue(entry.value).map { (line: entry.line, issue: $0) }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if showFind {
+                findBar
+            }
+            if replaceMode {
+                replaceBar
+            }
+            HostnameListEditorView(text: $text, fontSize: editorFontSize, wraps: editorWraps, controller: editorController)
+        }
+        .background(ConcordTheme.pageBackground)
+        .contentMargins(.top, 40)
+        .upstreamNavBar(title: "主机名")
+        .concordNavBarBackground()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "magnifyingglass", label: "查找") {
+                    showFind.toggle()
+                    if !showFind { replaceMode = false }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                UpstreamBarButton(systemName: "checkmark", label: "保存") {
+                    attemptSaveAndDismiss()
+                }
+                .disabled(!isDirty)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                editorMoreMenu
+            }
+        }
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    attemptSaveAndDismiss()
+                } label: {
+                    Path { path in
+                        path.move(to: CGPoint(x: 8, y: 0))
+                        path.addLine(to: CGPoint(x: 0, y: 7.5))
+                        path.addLine(to: CGPoint(x: 8, y: 15))
+                    }
+                    .stroke(Color(.label), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                    .frame(width: 8, height: 15)
+                    .frame(width: 44, height: 44)
+                    .background(ConcordTheme.cardBackground, in: Circle())
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+            }
+        }
+        .alert("无法保存", isPresented: $showInvalidAlert) {
+            Button("放弃更改", role: .destructive) {
+                UpstreamHaptics.tap()
+                discarded = true
+                dismiss()
+            }
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(lineIssues.prefix(5).map { "第 \($0.line) 行：\($0.issue)" }.joined(separator: "\n") + "\n\n放弃这些更改吗？")
+        }
+        .onDisappear {
+            // Swipe-back bypasses the back button: save valid
+            // changes the same way a pop would (upstream
+            // save-on-pop); invalid text is discarded.
+            guard isDirty, !discarded else { return }
+            if lineIssues.isEmpty {
+                onSave(parsedLines.map(\.value))
+            }
+        }
+    }
+
+    /// The pop path (upstream EditorPage onPop): unchanged → pop;
+    /// valid changes → save + pop; invalid lines → show the issues
+    /// and let the user discard or stay.
+    private func attemptSaveAndDismiss() {
+        guard isDirty else {
+            dismiss()
+            return
+        }
+        if lineIssues.isEmpty {
+            onSave(parsedLines.map(\.value))
+            dismiss()
+        } else {
+            showInvalidAlert = true
+        }
+    }
+
+    /// The ⋯ menu (upstream editor.dart:376-440): undo / redo /
+    /// font size (标准·大·特大) / auto-wrap.
+    private var editorMoreMenu: some View {
+        UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
+            Button {
+                UpstreamHaptics.tap()
+                editorController.undo()
+            } label: {
+                Label("撤销", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(!editorController.canUndo)
+            Button {
+                UpstreamHaptics.tap()
+                editorController.redo()
+            } label: {
+                Label("重做", systemImage: "arrow.uturn.forward")
+            }
+            .disabled(!editorController.canRedo)
+            Menu("字号") {
+                ForEach([("标准", CGFloat(14)), ("大", CGFloat(17)), ("特大", CGFloat(20))], id: \.0) { name, size in
+                    Button {
+                        UpstreamHaptics.tap()
+                        editorFontSize = size
+                    } label: {
+                        HStack {
+                            Text(name)
+                            if editorFontSize == size {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+            Toggle("自动换行", isOn: $editorWraps)
+                .toggleStyle(UpstreamToggleStyle())
+        }
+    }
+
+    /// All matches of the find text (case-insensitive, literal).
+    private var findMatches: [NSRange] {
+        guard !findText.isEmpty else { return [] }
+        var out: [NSRange] = []
+        var searchFrom = text.startIndex
+        while searchFrom < text.endIndex,
+              let range = text.range(of: findText, options: [.caseInsensitive], range: searchFrom..<text.endIndex) {
+            out.append(NSRange(range, in: text))
+            searchFrom = range.upperBound
+        }
+        return out
+    }
+
+    private var findBar: some View {
+        HStack(spacing: 8) {
+            TextField("查找", text: $findText)
+                .font(.footnote.weight(.semibold))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onChange(of: findText) { _, _ in findIndex = 0; jumpToFindMatch() }
+            if !findText.isEmpty {
+                Text(findMatches.isEmpty ? "无匹配" : "\(findIndex + 1)/\(findMatches.count)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            // Upstream TonalButtonGroup — the pair is one press
+            // unit (SharedPress): either chevron held swells +
+            // tints the pair together.
+            MergedPressEffect(isPressed: findBarPressed, longestSide: 44) {
+                HStack(spacing: 0) {
+                    Button { stepFind(by: -1) } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
+                    .disabled(findMatches.isEmpty)
+                    Button { stepFind(by: 1) } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
+                    .disabled(findMatches.isEmpty)
+                }
+            }
+            Button {
+                UpstreamHaptics.tap()
+                replaceMode.toggle()
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .foregroundStyle(replaceMode ? ConcordTheme.accent : Color(.label))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("替换")
+            Button {
+                UpstreamHaptics.tap()
+                showFind = false
+                replaceMode = false
+            } label: {
+                Image(systemName: "xmark")
+                    .foregroundStyle(Color(.label))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭查找")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var replaceBar: some View {
+        HStack(spacing: 8) {
+            TextField("替换为", text: $replaceText)
+                .font(.footnote.weight(.semibold))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button("替换") {
+                replaceCurrentMatch()
+            }
+            .buttonStyle(UpstreamTintButtonStyle())
+            .disabled(findMatches.isEmpty)
+            Button("全部替换") {
+                replaceAllMatches()
+            }
+            .buttonStyle(UpstreamTintButtonStyle())
+            .disabled(findMatches.isEmpty || findText.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func jumpToFindMatch() {
+        guard !findMatches.isEmpty else { return }
+        if findIndex >= findMatches.count { findIndex = 0 }
+        editorController.select(findMatches[findIndex])
+    }
+
+    private func stepFind(by delta: Int) {
+        guard !findMatches.isEmpty else { return }
+        findIndex = (findIndex + delta + findMatches.count) % findMatches.count
+        jumpToFindMatch()
+    }
+
+    private func replaceCurrentMatch() {
+        guard !findMatches.isEmpty, findIndex < findMatches.count else { return }
+        editorController.replace(findMatches[findIndex], with: replaceText)
+    }
+
+    private func replaceAllMatches() {
+        guard !findText.isEmpty else { return }
+        text = text.replacingOccurrences(of: findText, with: replaceText, options: [.caseInsensitive])
+        findIndex = 0
+    }
+}
+
+/// Carries undo/redo + find-jump + replace for
+/// HostnameListEditorView through the text view's own undoManager
+/// (the same shape as MitmEditorController in MitmModulesView and
+/// ScriptEditorController in ScriptsView).
+private final class HostnameEditorController: ObservableObject {
+    var undoHandler: (() -> Void)?
+    var redoHandler: (() -> Void)?
+    var selectHandler: ((NSRange) -> Void)?
+    var replaceHandler: ((NSRange, String) -> Void)?
+    @Published var canUndo = false
+    @Published var canRedo = false
+
+    func undo() { undoHandler?() }
+    func redo() { redoHandler?() }
+
+    /// Select a range in the text view (find jumps) and scroll it
+    /// into view.
+    func select(_ range: NSRange) { selectHandler?(range) }
+
+    /// Replace a range with new text, undoably.
+    func replace(_ range: NSRange, with replacement: String) { replaceHandler?(range, replacement) }
+}
+
+/// A monospace UITextView with a line-number gutter (upstream
+/// EditorPage, editor.dart _lineNumberStyle 12pt). The gutter is a
+/// subview of the text view, so it scrolls with the text; its rows
+/// come from the TextKit 2 layout manager (first fragment of each
+/// logical line), so wrapped lines report their real first row.
+/// Same shape as YamlEditorView's gutter, without folds or YAML
+/// highlighting (hostnames are plain text, one per line).
+private struct HostnameListEditorView: UIViewRepresentable {
+    @Binding var text: String
+    var fontSize: CGFloat
+    var wraps: Bool
+    var controller: HostnameEditorController
+
+    /// Gutter width: numbers right-aligned ending ~30pt, text at
+    /// inset 44pt.
+    static let gutterWidth: CGFloat = 36
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        textView.autocorrectionType = .no
+        textView.autocapitalizationType = .none
+        textView.smartQuotesType = .no
+        textView.smartDashesType = .no
+        textView.smartInsertDeleteType = .no
+        textView.spellCheckingType = .no
+        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        textView.textContainerInset = UIEdgeInsets(top: 8, left: Self.gutterWidth + 8, bottom: 8, right: 16)
+        textView.textContainer.lineFragmentPadding = 0
+        textView.delegate = context.coordinator
+        textView.text = text
+        context.coordinator.lastAppliedText = text
+        applyWrap(textView)
+        context.coordinator.lastAppliedWraps = wraps
+        context.coordinator.textView = textView
+        controller.undoHandler = { [weak textView] in
+            guard let textView else { return }
+            textView.undoManager?.undo()
+            context.coordinator.refreshUndoState(textView)
+        }
+        controller.redoHandler = { [weak textView] in
+            guard let textView else { return }
+            textView.undoManager?.redo()
+            context.coordinator.refreshUndoState(textView)
+        }
+        controller.selectHandler = { [weak textView] range in
+            guard let textView else { return }
+            textView.selectedRange = range
+            textView.scrollRangeToVisible(range)
+        }
+        controller.replaceHandler = { [weak textView] range, replacement in
+            guard let textView else { return }
+            // UITextInput.replace takes a UITextRange, not an
+            // NSRange — convert through the document positions.
+            guard let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
+                  let end = textView.position(from: start, offset: range.length),
+                  let textRange = textView.textRange(from: start, to: end) else { return }
+            textView.replace(textRange, withText: replacement)
+            context.coordinator.textViewDidChange(textView)
+        }
+        context.coordinator.refreshUndoState(textView)
+        let gutter = HostnameGutterView()
+        gutter.coordinator = context.coordinator
+        gutter.frame = CGRect(x: 0, y: 0, width: Self.gutterWidth, height: textView.contentSize.height)
+        textView.addSubview(gutter)
+        context.coordinator.gutterView = gutter
+        context.coordinator.syncGutter(in: textView)
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        if textView.font?.pointSize != fontSize {
+            textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        }
+        if context.coordinator.lastAppliedWraps != wraps {
+            applyWrap(textView)
+            context.coordinator.lastAppliedWraps = wraps
+        }
+        // External change (load / replace-all): the binding moved
+        // without a user edit, so replace the text and keep the
+        // caret.
+        if context.coordinator.lastAppliedText != text {
+            let caret = textView.selectedRange
+            textView.text = text
+            textView.selectedRange = caret
+            context.coordinator.lastAppliedText = text
+        }
+        context.coordinator.syncGutter(in: textView)
+    }
+
+    private func applyWrap(_ textView: UITextView) {
+        if wraps {
+            textView.textContainer.widthTracksTextView = true
+        } else {
+            textView.textContainer.widthTracksTextView = false
+            textView.textContainer.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: HostnameListEditorView
+        var lastAppliedText = ""
+        var lastAppliedWraps: Bool?
+        weak var textView: UITextView?
+        fileprivate weak var gutterView: HostnameGutterView?
+
+        init(_ parent: HostnameListEditorView) {
+            self.parent = parent
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            let plain = textView.text ?? ""
+            lastAppliedText = plain
+            parent.text = plain
+            refreshUndoState(textView)
+            syncGutter(in: textView)
+        }
+
+        func refreshUndoState(_ textView: UITextView) {
+            parent.controller.canUndo = textView.undoManager?.canUndo ?? false
+            parent.controller.canRedo = textView.undoManager?.canRedo ?? false
+        }
+
+        /// Resize the gutter to the content height and redraw it.
+        func syncGutter(in textView: UITextView) {
+            guard let gutter = gutterView else { return }
+            var frame = gutter.frame
+            frame.size.height = max(textView.contentSize.height, textView.bounds.height)
+            gutter.frame = frame
+            gutter.setNeedsDisplay()
+        }
+
+        /// Rows the gutter draws: (logical line, first-fragment y).
+        /// From the TextKit 2 layout manager, so wrapped lines
+        /// report their real first row.
+        func gutterRows(in textView: UITextView) -> [(line: Int, y: CGFloat)] {
+            guard let layoutManager = textView.textLayoutManager else { return [] }
+            let docRange = layoutManager.documentRange
+            var rows: [(line: Int, y: CGFloat)] = []
+            var seen = Set<Int>()
+            let topInset = textView.textContainerInset.top
+            layoutManager.enumerateTextLayoutFragments(from: docRange.location, options: [.ensuresLayout, .ensuresExtraLineFragment]) { fragment in
+                let y = topInset + fragment.layoutFragmentFrame.minY
+                let offset = layoutManager.offset(from: docRange.location, to: fragment.rangeInElement.location)
+                let line = lineIndex(at: offset, in: textView)
+                guard !seen.contains(line) else { return true }
+                seen.insert(line)
+                rows.append((line: line, y: y))
+                return true
+            }
+            return rows
+        }
+
+        /// Logical line index of a character offset.
+        private func lineIndex(at offset: Int, in textView: UITextView) -> Int {
+            let display = textView.text ?? ""
+            let ns = display as NSString
+            let clamped = min(max(offset, 0), ns.length)
+            var line = 0
+            var idx = 0
+            while idx < clamped {
+                let found = ns.range(of: "\n", options: [], range: NSRange(location: idx, length: clamped - idx))
+                guard found.location != NSNotFound else { break }
+                line += 1
+                idx = found.location + 1
+            }
+            return line
+        }
+    }
+}
+
+/// The line-number gutter (v0.2.234). A subview of the UITextView,
+/// so it scrolls with the text; 36pt wide, drawn from the
+/// coordinator's fragment rows (12pt tabular numbers, upstream
+/// editor.dart _lineNumberStyle).
+private final class HostnameGutterView: UIView {
+    weak var coordinator: HostnameListEditorView.Coordinator?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let coordinator, let textView = coordinator.textView else { return }
+        let rows = coordinator.gutterRows(in: textView)
+        let font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let color = UIColor.secondaryLabel
+        let lineHeight = textView.font?.lineHeight ?? 20
+        for row in rows {
+            let string = "\(row.line + 1)" as NSString
+            let size = string.size(withAttributes: [.font: font])
+            let y = row.y + (lineHeight - size.height) / 2
+            string.draw(
+                at: CGPoint(x: bounds.width - 6 - size.width, y: y),
+                withAttributes: [.font: font, .foregroundColor: color]
+            )
         }
     }
 }
 
 // MARK: - MITM options (FlClash: mitm.dart MitmOptionsView, "选项")
-// ONE page, as upstream has it (v0.2.143 merged the certificate
-// page into this one — it had no entry point since the 136 Tools
-// re-org): install guidance, the CA section (details, install /
-// export / generate / regenerate / delete, engine note,
-// trusted-fingerprint field), trust detection, the capture section
-// and the four toggles. Certificate first, then the four toggles,
-// is upstream's order (mitm.dart); trust detection and capture are
-// the iOS MITM controls, kept (v0.2.159). The enable toggle and
-// the hostname link are NOT here: upstream keeps them in the
-// Advanced Config MITM section (advanced.dart), which our
-// 进阶配置 MITM card already mirrors. The video's labels:
+// TWO sections only (v0.2.234): the certificate card (no "CA 证书"
+// header) and the four toggles card, with the footer note under
+// the certificate card. Certificate first, then the four toggles,
+// is upstream's order (mitm.dart). The enable toggle and the
+// hostname link are NOT here: upstream keeps them in the Advanced
+// Config MITM section (advanced.dart). The video's labels:
 // 跳过服务器证书验证, HTTP/2, 本机未信任时也解密.
 // No "解密 TLS" toggle (upstream has none — enable IS HTTPS
 // decryption, v0.2.137).
@@ -577,25 +1326,35 @@ struct MitmOptionsView: View {
     @AppStorage("ConcordiOS.mitmH2") private var mitmH2 = false
     @AppStorage("ConcordiOS.mitmDecryptUntrusted") private var mitmDecryptUntrusted = false
 
-    @State private var isRestartingVpn = false
-    @State private var restartMessage: String?
     @State private var trustResult: MitmTrustResult?
     @State private var isCheckingTrust = false
     @State private var showRegenerateConfirm = false
-    @State private var regenerateNote: String?
-    @State private var showExportCAConfirm = false
+    @State private var showOldCertAlert = false
     @State private var caExportMessage: String?
     @State private var showCAExportAlert = false
     @State private var isInstallingProfile = false
-    @State private var installMessage: String?
-    @State private var installFailed = false
-    @State private var installHint: String?
-    /// The certificate detail sheet (B-79/B-82): fingerprint +
-    /// validity + removal live there, not in the CA section.
-    @State private var showCertificateDetail = false
+    @State private var isGeneratingCert = false
+    @State private var certErrorMessage: String?
+    @State private var showCertErrorAlert = false
+    @State private var installErrorMessage: String?
+    @State private var showInstallErrorAlert = false
+    /// The certificate detail alert's subject (nil = closed).
+    /// Upstream _showDetails is an alert, not a sheet: title =
+    /// subject, message = 有效期至 + SHA-256 fingerprint, with a
+    /// 移除 option when the certificate is removable.
+    @State private var detailInfo: ConcordCertificateInfo?
+    /// Entry animation phase (v0.2.234): three-shape indicator
+    /// while the certificate loads, then cross-fade + scale into
+    /// the content.
+    @State private var optionsPhase: OptionsLoadPhase = .loading
 
-    private var captureStatusText: String {
-        settingsStore.mitmCapture ? "已开启" : "未开启"
+    private enum OptionsLoadPhase { case loading, content }
+
+    /// Blue linear progress at the top while a certificate is
+    /// being generated / regenerated / installed (upstream
+    /// Scaffold isLoading, mitm.dart:53-73).
+    private var isCertBusy: Bool {
+        isGeneratingCert || isInstallingProfile
     }
 
     private var trustStatusText: String {
@@ -609,25 +1368,32 @@ struct MitmOptionsView: View {
         return AppCore.caCertificateFileExists() ? "未完全信任" : "未安装"
     }
 
+    /// Whether the detail alert offers 移除 (upstream _showDetails
+    /// removable: trust ready or untrusted — not when the CA was
+    /// never installed).
+    private var certDetailRemovable: Bool {
+        trustResult?.isReady == true || AppCore.caCertificateFileExists()
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                caCertificateSection
-                trustCheckSection
-                captureSection
-                Text("MITM 的改动需重启隧道后生效。")
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                mitmTogglesSection
-                if let message = settingsStore.mitmStatusMessage {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+        VStack(spacing: 0) {
+            if isCertBusy {
+                ProgressView()
+                    .progressViewStyle(.linear)
+                    .tint(ConcordTheme.accent)
+                    .frame(height: 2)
+            }
+            Group {
+                if optionsPhase == .loading {
+                    MitmThreeShapeIndicator()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
+                } else {
+                    optionsContent
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, ConcordTheme.pushedPageClearance)
+            .animation(.easeOut(duration: 0.25), value: optionsPhase)
         }
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "选项")
@@ -635,16 +1401,19 @@ struct MitmOptionsView: View {
         .task {
             await settingsStore.refreshMitmStatus()
             await checkTrust()
+            // Entry animation hold (same 600ms as the Scripts empty
+            // state): the indicator shows, then the content fades
+            // and scales in.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            optionsPhase = .content
         }
         // FlClash mitm.dart:53-73: re-check trust when the app
         // comes back from iOS Settings (the user may just have
         // installed / trusted the CA there). Only re-runs when a CA
         // is present and the tunnel is running: the auto-check stays
         // tunnel-gated on purpose (a VPN-off check would boot the
-        // in-app core on every foreground), while the manual
-        // "检测信任状态" button works VPN-off via AppCore (audit
-        // B38). Either way a failed check must NOT overwrite a good
-        // result with "无法检测".
+        // in-app core on every foreground). Either way a failed
+        // check must NOT overwrite a good result with "无法检测".
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active,
                   !isCheckingTrust,
@@ -653,6 +1422,73 @@ struct MitmOptionsView: View {
                   settingsStore.client.mode == .live,
                   TunnelManager.shared.isRunning else { return }
             Task { await checkTrust() }
+        }
+        .alert("重新生成证书", isPresented: $showRegenerateConfirm) {
+            Button("重新生成", role: .destructive) {
+                UpstreamHaptics.tap()
+                Task { await regenerateCertificate() }
+            }
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            // Upstream regenerateCertificateTip (l10n_zh).
+            Text("新证书会替换当前证书，FlClash 会尽量把当前证书从本机信任的根证书中移除。信任当前证书的其他设备都需要安装新证书。")
+        }
+        .alert("提示", isPresented: $showOldCertAlert) {
+            Button("好", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text("旧 CA 还留在 iPhone「设置 → 通用 → VPN 与设备管理」里，请先删掉旧的，再安装并完全信任新的 CA，否则 HTTPS 解密会失败。")
+        }
+        .alert("导出证书", isPresented: $showCAExportAlert) {
+            Button("好", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(caExportMessage ?? "CA 证书已保存。")
+        }
+        .alert("生成证书失败", isPresented: $showCertErrorAlert) {
+            Button("好", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(certErrorMessage ?? "生成证书失败，请重试")
+        }
+        .alert("安装失败", isPresented: $showInstallErrorAlert) {
+            Button("好", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(installErrorMessage ?? "打不开安装页面。")
+        }
+        .alert(detailInfo?.subject ?? "", isPresented: Binding(
+            get: { detailInfo != nil },
+            set: { if !$0 { detailInfo = nil } }
+        ), presenting: detailInfo) { info in
+            if certDetailRemovable {
+                Button("移除证书", role: .destructive) {
+                    UpstreamHaptics.tap()
+                    detailInfo = nil
+                    deleteCA()
+                }
+            }
+            Button("关闭", role: .cancel) { UpstreamHaptics.tap() }
+        } message: { info in
+            Text("有效期至 \(info.notAfter)\n\nSHA-256\n\(info.fingerprint)")
+        }
+    }
+
+    private var optionsContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 8) {
+                    caCertificateSection
+                    // Upstream _certificateTip footer (Android
+                    // wording, mitm.dart): only apps that trust
+                    // user certificates — mostly browsers — are
+                    // decrypted.
+                    Text("只有信任用户证书的应用（多为浏览器）会被解密。")
+                        .font(.footnote)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        .padding(.leading, 16)
+                }
+                mitmTogglesSection
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
     }
 
@@ -666,170 +1502,82 @@ struct MitmOptionsView: View {
             .frame(minHeight: 56)
     }
 
-    /// The trust-check card (ours-only section, kept: the manual
-    /// trust check + status is the iOS MITM control).
-    @ViewBuilder
-    private var trustCheckSection: some View {
-        UpstreamCardSection(header: "信任检测") {
-            cardRow(
-                Text("检测会请核心签发一张 mitm-check.flclash.invalid 的叶证书，再用系统信任库验证它（只在本地验证，不联网）。通过 = CA 已安装且已完全信任；不通过时看状态：显示「未安装」是本机找不到 CA 文件，显示「未完全信任」是 CA 已装但没在「证书信任设置」里打开完全信任。")
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-            )
-            if let trustResult {
-                UpstreamDivider(leading: 16)
-                cardRow(
-                    HStack(spacing: 8) {
-                        Image(systemName: trustResult.isReady ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                            .foregroundStyle(trustResult.isReady ? .green : .orange)
-                        Text(trustResult.message)
-                            .font(.footnote)
-                    }
-                )
-            }
-            if isCheckingTrust {
-                UpstreamDivider(leading: 16)
-                cardRow(ProgressView())
-            }
-            UpstreamDivider(leading: 16)
-            cardRow(
-                Button("检测信任状态") {
-                    Task { await checkTrust() }
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
-                .foregroundStyle(Color(.label))
-                .disabled(isCheckingTrust || !settingsStore.mitmAvailable || settingsStore.mitmCertificate == nil)
-            )
-        }
-    }
-
-    /// The capture card (ours-only section, kept: the capture
-    /// switch + limit live here as well as in the Requests filter
-    /// sheet — this page is the MITM control surface).
-    @ViewBuilder
-    private var captureSection: some View {
-        UpstreamCardSection(header: nil) {
-            // 抓包 is a status row in the video, not a toggle:
-            // tapping the row flips the capture switch.
-            cardRow(
-                Button {
-                    settingsStore.mitmCapture.toggle()
-                    settingsStore.save()
-                } label: {
-                    HStack {
-                        Text("抓包")
-                            .foregroundStyle(Color(.label))
-                        Spacer()
-                        Text(captureStatusText)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    }
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
-                .disabled(!settingsStore.mitmAvailable)
-            )
-            UpstreamDivider(leading: 16)
-            // FlClash clash_config.dart:2264-2272: the capture
-            // limit is a picker — desktop [500..20000], default
-            // 2000. v0.2.137 restores it (the value was fixed at
-            // 64 with no UI since the picker was removed).
-            cardRow(
-                Picker("保留条数", selection: $settingsStore.mitmCaptureEntries) {
-                    ForEach([500, 1000, 2000, 5000, 10000, 20000], id: \.self) { value in
-                        Text("\(value) 条").tag(value)
-                    }
-                }
-                .pickerStyle(.menu)
-                .disabled(!settingsStore.mitmAvailable)
-                .onChange(of: settingsStore.mitmCaptureEntries) { _, _ in settingsStore.save() }
-            )
-            UpstreamDivider(leading: 16)
-            cardRow(
-                Button(isRestartingVpn ? "重启中…" : "重启隧道") {
-                    Task { await restartVpn() }
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
-                .foregroundStyle(Color(.label))
-                .disabled(isRestartingVpn)
-            )
-            if let restartMessage {
-                UpstreamDivider(leading: 16)
-                cardRow(
-                    Text(restartMessage)
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                )
-            }
-        }
-    }
-
     /// The four MITM toggles, in upstream order (mitm.dart:474-530):
     /// 跳过服务器证书验证 / 阻止 QUIC / HTTP/2 / 本机未信任时也解密.
+    /// Upstream never greys them — the `!mitmAvailable` disable is
+    /// gone. The 保留条数 picker is a flagged keep (the only UI for
+    /// the capture-entries limit): the whole row is an Ink Button
+    /// with the Picker inside the label, so only the value area
+    /// opens the menu (常规 UpstreamPickerRow pattern).
     @ViewBuilder
     private var mitmTogglesSection: some View {
         UpstreamCardSection(header: nil) {
             cardRow(
                 Toggle("跳过服务器证书验证", isOn: $settingsStore.mitmSkipServerCertVerify)
                     .toggleStyle(UpstreamToggleStyle())
-                    .disabled(!settingsStore.mitmAvailable)
                     .onChange(of: settingsStore.mitmSkipServerCertVerify) { _, _ in settingsStore.save() }
             )
             UpstreamDivider(leading: 16)
             cardRow(
                 Toggle("阻止 QUIC", isOn: $settingsStore.mitmAutoQuicBlock)
                     .toggleStyle(UpstreamToggleStyle())
-                    .disabled(!settingsStore.mitmAvailable)
                     .onChange(of: settingsStore.mitmAutoQuicBlock) { _, _ in settingsStore.save() }
             )
             UpstreamDivider(leading: 16)
             cardRow(
                 Toggle("HTTP/2", isOn: $mitmH2)
                     .toggleStyle(UpstreamToggleStyle())
-                    .disabled(!settingsStore.mitmAvailable)
                     .onChange(of: mitmH2) { _, _ in settingsStore.save() }
             )
             UpstreamDivider(leading: 16)
             cardRow(
                 Toggle("本机未信任时也解密", isOn: $mitmDecryptUntrusted)
                     .toggleStyle(UpstreamToggleStyle())
-                    .disabled(!settingsStore.mitmAvailable)
                     .onChange(of: mitmDecryptUntrusted) { _, _ in settingsStore.save() }
             )
+            UpstreamDivider(leading: 16)
+            Button(action: {}) {
+                UpstreamPickerRow(title: "保留条数", selection: $settingsStore.mitmCaptureEntries) {
+                    ForEach([500, 1000, 2000, 5000, 10000, 20000], id: \.self) { value in
+                        Text("\(value) 条").tag(value)
+                    }
+                }
+                .onChange(of: settingsStore.mitmCaptureEntries) { _, _ in settingsStore.save() }
+            }
+            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
         }
     }
 
-    /// The CA glyph colour (B-83, upstream mitm.dart:376-389
-    /// _trustGlyph): green when the CA is installed and fully
-    /// trusted, red when a certificate exists and trust was
-    /// checked but is not ready (the error state), grey when
-    /// trust has not been checked yet. The glyph itself stays
-    /// `checkmark.seal` at 32pt — SF has no `certificate` symbol
-    /// (no such glyph anywhere in the tree), so the name cannot
-    /// be matched exactly.
+    /// The CA glyph colour (upstream mitm.dart:376-389 _trustGlyph):
+    /// green when the CA is installed and fully trusted, red only
+    /// when the trust check itself errored, grey otherwise (not
+    /// installed / not fully trusted / not yet checked). The glyph
+    /// itself stays `checkmark.seal` at 32pt — SF has no
+    /// `certificate` symbol (no such glyph anywhere in the tree),
+    /// so the name cannot be matched exactly.
     private var certGlyphColor: Color {
+        guard settingsStore.mitmCertificate != nil else { return ConcordTheme.onSurfaceVariant }
         if trustResult?.isReady == true { return .green }
-        if trustResult != nil { return .red }
+        if let message = trustResult?.message, message.hasPrefix("无法检测") { return .red }
         return ConcordTheme.onSurfaceVariant
     }
 
-    /// The "CA 证书" section: CA details, install / export /
-    /// regenerate / delete (with their nested confirm alerts) and
-    /// the upstream engine-capability note, plus the trusted
-    /// server-certificate fingerprint field (Q8-kept). Extracted so
-    /// the main `body` stays small enough for the type checker.
+    /// The certificate card (upstream mitm.dart _certificateItems):
+    /// with a CA, the certificate row (tap installs when not ready,
+    /// else shows the detail alert; long-press exports) and the
+    /// red 重新生成证书 row, which only exists while a CA exists;
+    /// without a CA, the 生成证书 row. The trusted-fingerprint
+    /// field is a flagged keep (core-supported, no upstream UI).
+    /// There is no separate install row: installing is tapping the
+    /// certificate row, as upstream does.
     @ViewBuilder
     private var caCertificateSection: some View {
-        UpstreamCardSection(header: "CA 证书") {
-            if settingsStore.mitmAvailable, let info = settingsStore.mitmCertificate {
-                // B-78: the certificate row is tappable — when the
-                // CA is installed and fully trusted it opens the
-                // detail sheet (fingerprint / validity / removal);
-                // otherwise it runs the install flow. Export and
-                // 详情 live in the row's long-press menu (B-80).
+        UpstreamCardSection(header: nil) {
+            if let info = settingsStore.mitmCertificate {
                 cardRow(
                     Button {
                         if trustResult?.isReady == true {
-                            showCertificateDetail = true
+                            detailInfo = info
                         } else {
                             installProfile()
                         }
@@ -840,8 +1588,7 @@ struct MitmOptionsView: View {
                             // icon is a green certificate with a
                             // ribbon seal and SF has no equivalent
                             // — checkmark.seal is the closest honest
-                            // approximation (B-83, partial: colour
-                            // fixed, glyph name unmatched).
+                            // approximation.
                             Image(systemName: "checkmark.seal")
                                 .font(.system(size: 32, weight: .semibold))
                                 .foregroundStyle(certGlyphColor)
@@ -852,171 +1599,72 @@ struct MitmOptionsView: View {
                                     .foregroundStyle(Color(.label))
                                 Text(trustStatusText)
                                     .font(.subheadline)
-                                    .foregroundStyle(certGlyphColor)
+                                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
                             }
                             Spacer()
                         }
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24))
                     .contextMenu {
                         Button {
-                            showCertificateDetail = true
-                        } label: {
-                            Label("详情", systemImage: "info.circle")
-                        }
-                        Button {
-                            showExportCAConfirm = true
+                            UpstreamHaptics.tap()
+                            exportCA(pem: info.pem)
                         } label: {
                             Label("导出证书", systemImage: "square.and.arrow.up")
                         }
                     }
-                    .alert("导出证书？", isPresented: $showExportCAConfirm) {
-                        Button("导出") { exportCA(pem: info.pem) }
-                        Button("取消", role: .cancel) {}
-                    } message: {
-                        Text("CA 证书是解密流量的信任根，请只导出到自己的设备上使用。")
-                    }
-                    .alert("导出证书", isPresented: $showCAExportAlert) {
-                        Button("好", role: .cancel) {}
-                    } message: {
-                        Text(caExportMessage ?? "CA 证书已保存。")
-                    }
-                    .sheet(isPresented: $showCertificateDetail) {
-                        MitmCertificateDetailSheet(
-                            info: info,
-                            trustStatusText: trustStatusText,
-                            glyphColor: certGlyphColor,
-                            onRemove: {
-                                showCertificateDetail = false
-                                deleteCA()
-                            }
-                        )
-                    }
                 )
                 UpstreamDivider(leading: 16)
-                // Primary entry: the system install flow. The
-                // app builds a .mobileconfig with the CA and
-                // hands it to iOS, which prompts the install —
-                // the app itself cannot install a system CA.
+                // FlClash mitm.dart:253-340 _regenerate: confirm,
+                // then generate a new CA. Only rendered while a CA
+                // exists — no dead disabled red row without one.
                 cardRow(
-                    Button {
-                        installProfile()
-                    } label: {
-                        HStack(spacing: 16) {
-                            UpstreamRowIcon(systemName: "arrow.down.doc.fill")
-                            Text("安装描述文件（去 Safari 安装）")
-                                .font(.body)
-                                .foregroundStyle(Color(.label))
-                        }
+                    Button("重新生成证书", role: .destructive) {
+                        showRegenerateConfirm = true
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
-                    .disabled(isInstallingProfile)
+                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24))
+                    .foregroundStyle(Color.red)
                 )
-                if isInstallingProfile {
-                    UpstreamDivider()
-                    cardRow(ProgressView())
-                }
-                if let installHint {
-                    UpstreamDivider(leading: 16)
-                    cardRow(
-                        Text(installHint)
-                            .font(.footnote)
-                            .foregroundStyle(Color.orange)
-                    )
-                }
-                if let installMessage {
-                    UpstreamDivider(leading: 16)
-                    cardRow(
-                        Text(installMessage)
-                            .font(.footnote)
-                            .foregroundStyle(installFailed ? Color.red : ConcordTheme.onSurfaceVariant)
-                    )
-                }
             } else {
                 cardRow(
-                    Text(settingsStore.mitmStatusMessage ?? "尚未读取 CA 状态")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                )
-            }
-            // B-81: 生成证书 only shows when there is no CA —
-            // with a certificate present the row is hidden.
-            if settingsStore.mitmCertificate == nil {
-                UpstreamDivider(leading: 16)
-                cardRow(
-                    Button("生成证书") {
-                        Task {
-                            if await settingsStore.ensureMitmCertificate() {
-                                installHint = "CA 已生成：下一步点「安装描述文件」，按系统提示装好，再去「设置 → 通用 → 关于本机 → 证书信任设置」里打开完全信任。"
-                            }
+                    Button {
+                        Task { await generateCertificate() }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "checkmark.seal")
+                                .font(.system(size: 32, weight: .semibold))
+                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                .frame(width: 36, height: 36)
+                            Text("生成证书")
+                                .font(.body)
+                                .foregroundStyle(Color(.label))
+                            Spacer()
                         }
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
-                    .foregroundStyle(Color(.label))
+                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24))
                 )
             }
             UpstreamDivider(leading: 16)
-            // FlClash mitm.dart:253-340 _regenerate: confirm,
-            // then generate a new CA. The old CA stays installed
-            // in iOS Settings until the user removes it — the
-            // note after regenerating says so.
-            cardRow(
-                Button("重新生成证书", role: .destructive) {
-                    showRegenerateConfirm = true
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
-                .foregroundStyle(Color.red)
-                .disabled(!settingsStore.mitmAvailable || settingsStore.mitmCertificate == nil)
-                .alert("重新生成证书吗？", isPresented: $showRegenerateConfirm) {
-                    Button("重新生成", role: .destructive) {
-                        Task {
-                            // Only claim a new CA when generation
-                            // actually succeeded (Item C rule 2).
-                            if await settingsStore.ensureMitmCertificate() {
-                                regenerateNote = "已生成新的 CA 证书。旧 CA 还留在 iPhone「设置 → 通用 → VPN 与设备管理」里，请先删掉旧的，再安装并完全信任新的 CA，否则 HTTPS 解密会失败。"
-                                await checkTrust()
-                            }
-                        }
-                    }
-                    Button("取消", role: .cancel) {}
-                } message: {
-                    Text("旧 CA 会失效，所有用旧 CA 解密过的配置都要换新 CA。生成后需要重新安装并信任新 CA。")
-                }
-            )
-            if let regenerateNote {
-                UpstreamDivider(leading: 16)
-                cardRow(
-                    Text(regenerateNote)
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                )
-            }
-            UpstreamDivider(leading: 16)
-            // Upstream engine capability note: what the MITM
-            // engine does and does not do.
-            cardRow(
-                Text("支持指定域名的 HTTPS 解密、URL 跳转/拦截、请求头和正文重写、本地响应、请求/响应脚本、$httpClient、$task.fetch、计时器与持久存储。脚本有较短的运行时间和大小限制。暂不支持定时/事件脚本、二进制/完整头脚本模式，超大正文原样传输。模块为部分兼容。")
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-            )
-            UpstreamDivider(leading: 16)
-            // v0.2.68 (MuYu): the trusted-server-certificate
-            // fingerprint input — the 选项 page (this page) is
-            // where it lives now (merged from the certificate
-            // page, v0.2.143).
-            cardRow(
-                TextField("受信任的服务器证书指纹（可选）", text: $settingsStore.mitmTrustedFingerprint)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .onChange(of: settingsStore.mitmTrustedFingerprint) { _, _ in settingsStore.save() }
-            )
-            UpstreamDivider(leading: 16)
-            cardRow(
-                Text("填入某个服务器证书的 SHA-256 指纹后，只信任该指纹的证书（解密 TLS 随之开启）；留空则用本应用 CA 的指纹。")
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-            )
+            fingerprintRows
         }
+    }
+
+    /// The trusted-server-certificate fingerprint field (flagged
+    /// keep) and its explanation, in the certificate card.
+    @ViewBuilder
+    private var fingerprintRows: some View {
+        cardRow(
+            TextField("受信任的服务器证书指纹（可选）", text: $settingsStore.mitmTrustedFingerprint)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onChange(of: settingsStore.mitmTrustedFingerprint) { _, _ in settingsStore.save() }
+        )
+        UpstreamDivider(leading: 16)
+        cardRow(
+            Text("填入某个服务器证书的 SHA-256 指纹后，只信任该指纹的证书（解密 TLS 随之开启）；留空则用本应用 CA 的指纹。")
+                .font(.footnote)
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+        )
     }
 
     /// FlClash IOSMitmTrustStore.check, in-process: the core signs
@@ -1026,12 +1674,12 @@ struct MitmOptionsView: View {
     /// "untrusted" — those are reported separately.
     ///
     /// Tunnel off: the leaf is issued by the in-app core
-    /// (AppCore.mitmIssueCertificate, audit B38) — the manual
-    /// "检测信任状态" button works with the VPN off. The
-    /// scenePhase auto-check above stays tunnel-gated on purpose:
-    /// booting the in-app core on every foreground just to check
-    /// trust would be slow. A failed VPN-off check never overwrites
-    /// a previous good ("已受信任") result.
+    /// (AppCore.mitmIssueCertificate, audit B38) — the manual check
+    /// works with the VPN off. The scenePhase auto-check above
+    /// stays tunnel-gated on purpose: booting the in-app core on
+    /// every foreground just to check trust would be slow. A failed
+    /// VPN-off check never overwrites a previous good ("已受信任")
+    /// result.
     private func checkTrust() async {
         // v0.2.145: the trust outcome is also the decrypt-tls gate
         // (SettingsStore mitmCaTrustReady, upstream _record): the
@@ -1063,35 +1711,60 @@ struct MitmOptionsView: View {
         }
     }
 
+    /// Generates the first CA (upstream _generateCertificate).
+    /// The top progress bar runs while it works; a failure reports
+    /// with the store's message.
+    private func generateCertificate() async {
+        isGeneratingCert = true
+        defer { isGeneratingCert = false }
+        guard await settingsStore.ensureMitmCertificate() else {
+            certErrorMessage = settingsStore.mitmStatusMessage ?? "生成证书失败，请重试"
+            showCertErrorAlert = true
+            return
+        }
+        await checkTrust()
+    }
+
+    /// Regenerates the CA (upstream _regenerate). The old CA stays
+    /// installed in iOS Settings until the user removes it — the
+    /// alert after regenerating says so.
+    private func regenerateCertificate() async {
+        isGeneratingCert = true
+        defer { isGeneratingCert = false }
+        guard await settingsStore.ensureMitmCertificate() else {
+            certErrorMessage = settingsStore.mitmStatusMessage ?? "生成证书失败，请重试"
+            showCertErrorAlert = true
+            return
+        }
+        await checkTrust()
+        showOldCertAlert = true
+    }
+
     /// System install flow: build a .mobileconfig with the CA and
     /// hand it to iOS, which prompts the user to install the
     /// profile. A success here only means iOS accepted the open —
     /// the app cannot observe whether the user finished installing,
-    /// so the message says what to do next instead of claiming the
-    /// CA is installed. A failure is reported honestly with the
-    /// PEM-share fallback.
+    /// so nothing is claimed; the trust check re-runs when the app
+    /// comes back from Settings. A failure is reported with the
+    /// PEM-export fallback.
     private func installProfile() {
         guard let pem = settingsStore.mitmCertificate?.pem else { return }
         isInstallingProfile = true
-        installMessage = nil
-        installFailed = false
         MobileConfigInstaller.install(caPEM: pem) { result in
             isInstallingProfile = false
             switch result {
             case .success:
-                installHint = nil
-                installFailed = false
-                installMessage = "已交给系统打开安装页面：按提示装好描述文件，然后去「设置 → 通用 → 关于本机 → 证书信任设置」里打开 FlClash CA 的完全信任，再回来点「检测信任状态」确认。"
+                break
             case .failure(let error):
-                installFailed = true
-                installMessage = "打不开安装页面：\(error.localizedDescription)。可以改用下面的「导出 CA 证书（PEM）」把证书发到电脑上安装。"
+                installErrorMessage = "打不开安装页面：\(error.localizedDescription)。可以长按证书行，选择「导出证书」把证书发到电脑上安装。"
+                showInstallErrorAlert = true
             }
         }
     }
 
     /// Upstream _export (mitm.dart:233): writes the PEM file to
-    /// disk and shows an exportSuccess banner — no share sheet.
-    /// Documents is visible in the Files app.
+    /// disk and shows an exportSuccess notice — no share sheet, no
+    /// confirm dialog. Documents is visible in the Files app.
     private func exportCA(pem: String) {
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
             .appendingPathComponent("FlClash CA.crt")
@@ -1101,8 +1774,8 @@ struct MitmOptionsView: View {
             caExportMessage = "CA 证书已保存到「文件」：FlClash CA.crt"
             showCAExportAlert = true
         } catch {
-            installFailed = true
-            installMessage = "导出 CA 证书失败：\(error.localizedDescription)"
+            certErrorMessage = "导出 CA 证书失败：\(error.localizedDescription)"
+            showCertErrorAlert = true
         }
     }
 
@@ -1123,104 +1796,13 @@ struct MitmOptionsView: View {
         settingsStore.mitmCaTrustReady = false
         settingsStore.mitmIssuedPem = nil
         settingsStore.save()
+        trustResult = nil
         if deletion.hasFailures {
             settingsStore.mitmStatusMessage = "CA 证书删除失败：\(deletion.failures.joined(separator: "；"))，请重试"
         } else if deletion.deleted.isEmpty {
             settingsStore.mitmStatusMessage = "本机没有可删除的 CA 证书文件"
         } else {
             settingsStore.mitmStatusMessage = "CA 证书已删除。正在运行的隧道仍会使用内存中的旧 CA，直到重启；重启后请先生成新 CA，并在「设置 → 通用 → VPN 与设备管理」里删掉旧描述文件、重新安装并完全信任新 CA，否则 HTTPS 解密会失败。"
-        }
-    }
-
-    /// Restarts the tunnel (stop, then start) so MITM changes
-    /// take effect — same action as the restart tip elsewhere.
-    private func restartVpn() async {
-        isRestartingVpn = true
-        defer { isRestartingVpn = false }
-        restartMessage = nil
-        await TunnelManager.shared.stop()
-        do {
-            try await TunnelManager.shared.start()
-            restartMessage = "隧道已重启，MITM 改动已生效。"
-        } catch {
-            restartMessage = "重启隧道失败：\(error.localizedDescription)"
-        }
-    }
-}
-
-/// The certificate detail sheet (B-79/B-82, upstream
-/// mitm.dart:125-150 _remove + the detail rows): fingerprint and
-/// validity live here, not in the CA section; removal lives here
-/// too, with its own confirm alert. Export is NOT here — it is in
-/// the certificate row's long-press menu.
-private struct MitmCertificateDetailSheet: View {
-    let info: ConcordCertificateInfo
-    let trustStatusText: String
-    let glyphColor: Color
-    var onRemove: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var showRemoveConfirm = false
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 12) {
-                        Image(systemName: "checkmark.seal")
-                            .font(.system(size: 32, weight: .semibold))
-                            .foregroundStyle(glyphColor)
-                            .frame(width: 36, height: 36)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(info.subject)
-                                .font(.body)
-                            Text(trustStatusText)
-                                .font(.subheadline)
-                                .foregroundStyle(glyphColor)
-                        }
-                        Spacer()
-                    }
-                }
-                Section {
-                    detailRow("指纹", info.fingerprint)
-                    detailRow("有效期自", info.notBefore)
-                    detailRow("有效期至", info.notAfter)
-                }
-                Section {
-                    Button("移除证书", role: .destructive) {
-                        showRemoveConfirm = true
-                    }
-                    // v0.2.219 (P4 F): a List section row — Ink.
-                    .buttonStyle(UpstreamInkButtonStyle())
-                }
-            }
-            .navigationTitle("证书详情")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
-                        // v0.2.219 (P4 F): toolbar text button — Tint.
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
-            }
-            .alert("移除证书吗？", isPresented: $showRemoveConfirm) {
-                Button("移除", role: .destructive) { onRemove() }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("移除后，MITM 将无法解密 HTTPS，直到重新生成 CA 并安装信任。已装在 iPhone 里的旧描述文件也要手动删除（设置 → 通用 → VPN 与设备管理）。")
-            }
-        }
-    }
-
-    private func detailRow(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title)
-                .font(.body)
-                .foregroundStyle(Color(.label))
-            Spacer()
-            Text(value)
-                .font(.subheadline)
-                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                .multilineTextAlignment(.trailing)
         }
     }
 }

@@ -12,10 +12,13 @@ import UIKit
 /// One 56pt upstream toggle row: 17pt title, optional 15pt grey
 /// subtitle, UpstreamToggleStyle switch (52x32, solid grey OFF
 /// track). The whole row toggles (upstream ListItem.toggle).
+/// v0.2.234: minHeight is 51 on the Resources page (the video
+/// measures ~51dp for the 自动更新 row); 56 everywhere else.
 struct UpstreamToggleRow: View {
     let title: String
     var subtitle: String? = nil
     @Binding var isOn: Bool
+    var minHeight: CGFloat = 56
 
     var body: some View {
         Toggle(isOn: $isOn) {
@@ -33,12 +36,17 @@ struct UpstreamToggleRow: View {
         .toggleStyle(UpstreamToggleStyle())
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
     }
 }
 
 /// One 56pt upstream options row: 17pt title, optional 15pt grey
 /// subtitle, menu Picker showing the current value.
+/// v0.2.234 (press audit): the whole row is a Button with Ink
+/// (revealDelay 150ms in lists, cornerRadius 24 for the card) —
+/// the menu is still opened by the Picker inside; the Button's
+/// action is intentionally empty (the OverrideView .options-row
+/// pattern). Before, only the trailing Picker value was tappable.
 struct UpstreamPickerRow<Value: Hashable, Options: View>: View {
     let title: String
     var subtitle: String? = nil
@@ -46,30 +54,37 @@ struct UpstreamPickerRow<Value: Hashable, Options: View>: View {
     @ViewBuilder let options: () -> Options
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body)
-                    .foregroundStyle(Color(.label))
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+        Button {} label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body)
+                        .foregroundStyle(Color(.label))
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    }
                 }
+                Spacer()
+                Picker("", selection: $selection) { options() }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
             }
-            Spacer()
-            Picker("", selection: $selection) { options() }
-                .pickerStyle(.menu)
-                .labelsHidden()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
     }
 }
 
 /// One 56pt upstream stepper row: 17pt title, 15pt grey value
 /// subtitle, − / + stepper.
+/// v0.2.234 (press audit): the native Stepper's −/+ fire a haptic
+/// on each tap (onIncrement/onDecrement); the control itself keeps
+/// its system press highlight (a ButtonStyle cannot reach the
+/// Stepper's internal buttons, so no Tint is applied).
 struct UpstreamStepperRow: View {
     let title: String
     var valueText: String
@@ -88,12 +103,309 @@ struct UpstreamStepperRow: View {
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
             }
             Spacer()
-            Stepper("", value: $value, in: range, step: step)
-                .labelsHidden()
+            Stepper("", onIncrement: {
+                if value + step <= range.upperBound {
+                    value += step
+                    UpstreamHaptics.tap()
+                }
+            }, onDecrement: {
+                if value - step >= range.lowerBound {
+                    value -= step
+                    UpstreamHaptics.tap()
+                }
+            })
+            .labelsHidden()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+    }
+}
+
+// MARK: - Shared upstream atoms (v0.2.234)
+// Defined here — not in DesignSystem.swift (coordinator-owned):
+// the three-shape loading indicator, the centred InputDialog, the
+// top error banner, the swell-only white-circle bar button and the
+// icon-less nav row. Used by SettingsView, ResourcesView,
+// HostsView, OnDemandView and UserAgentsView.
+
+/// The three-shape loading indicator (upstream
+/// ActivityIndicator.page): circle / gear / rounded square, each
+/// jumping 30pt on a 1200ms loop, staggered 1/6, with a 44×6 bar
+/// under each (primary 40%). The whole indicator scales in over
+/// 240ms. Twin of ScriptsView's ScriptsLoadingIndicator (private
+/// there); this one is shared by the Resources entry animation
+/// and the Hosts quick editor.
+struct ThreeShapeLoadingIndicator: View {
+    @State private var bounce = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 52) {
+            ForEach(0..<3) { index in
+                VStack(spacing: 12) {
+                    shape(for: index)
+                        .offset(y: bounce ? -30 : 0)
+                        .animation(
+                            .timingCurve(0.3, 0, 0.3, 1, duration: 1.2).repeatForever(autoreverses: true)
+                            .delay(Double(index) * 0.2),
+                            value: bounce
+                        )
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(ConcordTheme.accent.opacity(0.4))
+                        .frame(width: 44, height: 6)
+                }
+            }
+        }
+        .frame(width: 160, height: 160)
+        .scaleEffect(bounce ? 1 : 0.6)
+        .animation(.timingCurve(0.3, 0, 0.3, 1, duration: 0.24), value: bounce)
+        .onAppear { bounce = true }
+    }
+
+    @ViewBuilder
+    private func shape(for index: Int) -> some View {
+        switch index {
+        case 0:
+            Circle()
+                .fill(ConcordTheme.accent)
+                .frame(width: 40, height: 40)
+        case 1:
+            Cookie12Shape()
+                .fill(ConcordTheme.accent)
+                .frame(width: 40, height: 40)
+        default:
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(ConcordTheme.accent)
+                .frame(width: 40, height: 40)
+        }
+    }
+}
+
+/// Centred input dialog (upstream dialogs.showCommonDialog →
+/// InputDialog): a floating card over a dim scrim, title centred,
+/// one filled field (optional suffix, optional label placeholder),
+/// inline red error under the field, [取消 grey pill | 提交 blue
+/// pill]. Submit is ALWAYS tappable; an invalid submit shows the
+/// inline error and keeps the dialog open (upstream autovalidates
+/// on user interaction). A scrim tap cancels. Present with
+/// `.overlay { if shown { UpstreamInputDialog(...) } }` on the
+/// page root (the AboutView update-dialog pattern).
+struct UpstreamInputDialog: View {
+    let title: String
+    var fieldLabel: String? = nil
+    var suffixText: String? = nil
+    var keyboardType: UIKeyboardType = .default
+    var autocapitalization: TextInputAutocapitalization = .never
+    var maxLength: Int? = nil
+    /// When non-nil, a small reset button is shown under the field.
+    var resetTitle: String? = nil
+    @Binding var text: String
+    /// Inline error for the current text, or nil when valid.
+    /// Called on submit and (after the first attempt) live.
+    var validate: (String) -> String?
+    /// Digits-only / length filtering, applied on every edit.
+    var textFilter: ((String) -> String)? = nil
+    var onReset: (() -> Void)? = nil
+    var onSubmit: (String) -> Void
+    var onCancel: () -> Void
+    @State private var attempted = false
+    @FocusState private var fieldFocused: Bool
+
+    private var error: String? {
+        attempted ? validate(text) : nil
+    }
+
+    private func submit() {
+        attempted = true
+        guard validate(text) == nil else { return }
+        UpstreamHaptics.tap()
+        onSubmit(text)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.4)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    UpstreamHaptics.tap()
+                    onCancel()
+                }
+            VStack(spacing: 16) {
+                Text(title)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        TextField(fieldLabel ?? "", text: $text)
+                            .keyboardType(keyboardType)
+                            .textInputAutocapitalization(autocapitalization)
+                            .autocorrectionDisabled()
+                            .font(.body)
+                            .focused($fieldFocused)
+                            .onChange(of: text) { _, newValue in
+                                var filtered = newValue
+                                if let textFilter { filtered = textFilter(filtered) }
+                                if let maxLength, filtered.count > maxLength {
+                                    filtered = String(filtered.prefix(maxLength))
+                                }
+                                if filtered != newValue { text = filtered }
+                            }
+                            .onSubmit { submit() }
+                        if let suffixText {
+                            Text(suffixText)
+                                .font(.body)
+                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 52)
+                    .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    if let error {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                    if let resetTitle {
+                        HStack {
+                            Spacer()
+                            Button(resetTitle) {
+                                UpstreamHaptics.tap()
+                                onReset?()
+                            }
+                            .font(.footnote)
+                            .foregroundStyle(ConcordTheme.accent)
+                            .buttonStyle(UpstreamTintButtonStyle())
+                        }
+                    }
+                }
+                HStack(spacing: 12) {
+                    Button("取消") {
+                        UpstreamHaptics.tap()
+                        onCancel()
+                    }
+                    .font(.body)
+                    .foregroundStyle(Color(.label))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(ConcordTheme.softFill, in: Capsule())
+                    .buttonStyle(UpstreamTintButtonStyle())
+                    Button("提交") { submit() }
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(ConcordTheme.accent, in: Capsule())
+                        .buttonStyle(UpstreamTintButtonStyle())
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: 320)
+            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .shadow(radius: 16)
+            .padding(.horizontal, 32)
+        }
+        .onAppear { fieldFocused = true }
+    }
+}
+
+/// Top error banner (upstream dialogs.showFailures → BannerHost,
+/// error level): a pink bar with a ⚠ glyph, the message and an ×
+/// to dismiss. Also the FormPage error banner in form sheets
+/// (Port, Hosts entry form), where it has no × and clears itself
+/// when the validation passes.
+struct UpstreamErrorBanner: View {
+    let message: String
+    var onDismiss: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .multilineTextAlignment(.leading)
+            Spacer()
+            if let onDismiss {
+                Button {
+                    UpstreamHaptics.tap()
+                    onDismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(UpstreamTintButtonStyle())
+                .accessibilityLabel("关闭")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// White-circle top-bar icon button with a SWELL-ONLY press
+/// (upstream top-bar icon buttons are ElasticPress only — the
+/// port form ✓ used Tint, which is reversed). NOT
+/// UpstreamBarButton (SwellTint): G0-3 leaves the tint component
+/// of top-bar buttons open, and this button is the one place the
+/// press audit pins swell-only.
+struct UpstreamWhiteCircleBarButton: View {
+    let systemName: String
+    let label: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16))
+                .foregroundStyle(Color(.label))
+                .frame(width: 44, height: 44)
+                .background(ConcordTheme.cardBackground, in: Circle())
+                .accessibilityLabel(label)
+        }
+        .buttonStyle(UpstreamSwellButtonStyle())
+    }
+}
+
+/// A nav row with NO leading icon (Android 常规 has none on any
+/// row) and an optional trailing chevron. Layout otherwise
+/// identical to UpstreamNavRowContent (16pt insets, 56pt min
+/// height, title + optional subtitle/value).
+struct GeneralNavRowContent: View {
+    let title: String
+    var subtitle: String? = nil
+    var value: String? = nil
+    var showChevron: Bool = true
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(Color(.label))
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                }
+            }
+            Spacer()
+            if let value {
+                Text(value)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+            }
+            if showChevron {
+                UpstreamChevron()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(minHeight: 56)
+        .contentShape(Rectangle())
     }
 }
 
@@ -145,15 +457,16 @@ struct SettingsView: View {
     }
 
     /// Hosts summary for the 核心 → Hosts row: "无" when the
-    /// user has no hosts.json entries, else "N 条". Read from the
-    /// shared hosts.json (same file HostsView edits).
+    /// user has no hosts.json entries, else "N 项" (upstream
+    /// itemsCount). Read from the shared hosts.json (same file
+    /// HostsView edits).
     private static func readHostsSummary() -> String {
         guard let url = ConfigStore.sharedFileURL(name: ConfigStore.hostsFileName),
               let data = try? Data(contentsOf: url),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
             return "common.none".l10n
         }
-        return json.isEmpty ? "common.none".l10n : String(format: "common.count.hosts".l10n, "\(json.count)")
+        return json.isEmpty ? "common.none".l10n : "\(json.count) 项"
     }
 
     private var hostsSummary: String { hostsSummaryCache }
@@ -195,6 +508,25 @@ struct SettingsView: View {
         )
     }
 
+    /// B-02 (general.dart:119-186, same logic as
+    /// GeneralAuthView): enabling auth with empty fields
+    /// auto-generates a random 8-char account + 16-char
+    /// password. Persists on every flip; the page's onChange
+    /// watcher live-applies (applyGeneralToCore).
+    private var authBinding: Binding<Bool> {
+        Binding(
+            get: { settingsStore.authEnabled },
+            set: { newValue in
+                settingsStore.authEnabled = newValue
+                if newValue, settingsStore.authUsername.isEmpty {
+                    settingsStore.authUsername = GeneralAuthView.randomSecret(length: 8)
+                    settingsStore.authPassword = GeneralAuthView.randomSecret(length: 16)
+                }
+                settingsStore.save()
+            }
+        )
+    }
+
     // 启动与后台 (upstream general.dart _startupItems):
     // 自动运行 + 按需运行。上游另三行 minimizeOnExit /
     // exclude(hidden) / showNotificationStopAction 是
@@ -208,9 +540,9 @@ struct SettingsView: View {
                 NavigationLink {
                     OnDemandView().modifier(FullScreenDragBack())
                 } label: {
-                    UpstreamNavRowContent(icon: "wifi", title: "settings.ondemand".l10n)
+                    GeneralNavRowContent(title: "settings.ondemand".l10n)
                 }
-                .buttonStyle(RowOpenMorphButtonStyle())
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
             }
             Text("自动运行会在打开应用时启动代理。")
                 .font(.footnote)
@@ -231,14 +563,13 @@ struct SettingsView: View {
                 NavigationLink {
                     UserAgentsView().modifier(FullScreenDragBack())
                 } label: {
-                    UpstreamNavRowContent(
-                        icon: "globe",
+                    GeneralNavRowContent(
                         title: "settings.userAgent".l10n,
                         subtitle: settingsStore.globalUa.isEmpty ? "common.default".l10n : settingsStore.globalUa
                     )
                 }
-                .buttonStyle(RowOpenMorphButtonStyle())
-                UpstreamDivider()
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+                UpstreamDivider(leading: 16)
                 UpstreamToggleRow(title: "settings.checkCertificate".l10n, isOn: $settingsStore.checkCertificate)
             }
             Text("关闭证书校验后，订阅和备份可能遭中间人攻击。")
@@ -249,36 +580,41 @@ struct SettingsView: View {
     }
 
     // 入站 (upstream _inboundItems): 端口 row (subtitle
-    // = mixed-port number) → form sheet with the same
-    // fields (general/port_form.dart:26-76);
+    // = mixed-port number, no chevron) → form sheet with the
+    // same fields (general/port_form.dart:26-76);
     // 局域网代理; 外部控制器 toggle + 密钥行（仅开启
-    // 时）+ CORS toggle（仅开启时，general.dart:303-321）
-    // inline; 鉴权子页链接（保留，GeneralAuthView 不动）;
-    // 认证 toggle.
+    // 时， plain text field upstream）+ CORS toggle（仅开启
+    // 时，general.dart:303-321）inline; 认证 toggle +
+    // 账号/密码 inline rows（仅开启时，general.dart:119-186 —
+    // v0.2.234: the GeneralAuthView sub-page link is deleted,
+    // the rows live here now; the store logic + randomSecret
+    // stay in GeneralAuthView/SettingsStore).
     private var inboundSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             UpstreamCardSection(header: "settings.section.inbound".l10n) {
                 Button { showPortForm = true } label: {
-                    UpstreamNavRowContent(icon: "number", title: "端口", subtitle: "\(settingsStore.mixedPort)")
+                    GeneralNavRowContent(title: "端口", subtitle: "\(settingsStore.mixedPort)", showChevron: false)
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
-                UpstreamDivider()
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+                UpstreamDivider(leading: 16)
                 UpstreamToggleRow(title: "settings.allowLan".l10n, isOn: $settingsStore.allowLan)
                 UpstreamDivider(leading: 16)
                 // B-02 (general.dart:303-321): the external
                 // controller toggle lives inline on this
                 // page upstream, with the secret row and
                 // the CORS toggle only while it is on.
-                // The GeneralAuthView sub-page link below
-                // is kept as well (it holds the auth rows).
-                UpstreamToggleRow(title: "开启外部控制器", isOn: externalControllerBinding)
+                // v0.2.234: label "开启外部控制器"→"外部控制器"
+                // (upstream externalController).
+                UpstreamToggleRow(title: "外部控制器", isOn: externalControllerBinding)
                 if settingsStore.externalControllerEnabled {
                     UpstreamDivider(leading: 16)
                     HStack(spacing: 16) {
-                        Text("控制器密钥")
+                        Text("外部控制器密钥")
                             .font(.body)
                             .foregroundStyle(Color(.label))
-                        SecureField("控制器密钥", text: $settingsStore.externalControllerSecret)
+                        // Upstream ExternalControllerSecretItem is
+                        // a plain ConfigTextItem, not obscured.
+                        TextField("外部控制器密钥", text: $settingsStore.externalControllerSecret)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .font(.body)
@@ -292,21 +628,53 @@ struct SettingsView: View {
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                     UpstreamDivider(leading: 16)
-                    UpstreamToggleRow(title: "允许跨域访问（CORS）", isOn: $settingsStore.externalControllerCors)
+                    UpstreamToggleRow(title: "允许跨域访问", isOn: $settingsStore.externalControllerCors)
                 }
                 UpstreamDivider(leading: 16)
-                NavigationLink {
-                    GeneralAuthView().modifier(FullScreenDragBack())
-                } label: {
-                    UpstreamNavRowContent(
-                        icon: "key",
-                        title: "settings.externalControllerSecret".l10n,
-                        value: settingsStore.externalControllerSecret.isEmpty ? "common.notset".l10n : settingsStore.externalControllerSecret
-                    )
+                // general.dart:119-186 AuthenticationItem:
+                // enabling auth with empty fields auto-generates
+                // a random 8-char account + 16-char password.
+                UpstreamToggleRow(title: "settings.auth".l10n, isOn: authBinding)
+                if settingsStore.authEnabled {
+                    UpstreamDivider(leading: 16)
+                    HStack(spacing: 16) {
+                        Text("账号")
+                            .font(.body)
+                            .foregroundStyle(Color(.label))
+                        TextField("账号", text: $settingsStore.authUsername)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.body)
+                            .multilineTextAlignment(.trailing)
+                            .onSubmit {
+                                settingsStore.save()
+                                Task { await settingsStore.applyGeneralToCore() }
+                            }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                    UpstreamDivider(leading: 16)
+                    HStack(spacing: 16) {
+                        Text("密码")
+                            .font(.body)
+                            .foregroundStyle(Color(.label))
+                        // Upstream AuthenticationPasswordItem is
+                        // a plain ConfigTextItem, not obscured.
+                        TextField("密码", text: $settingsStore.authPassword)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.body)
+                            .multilineTextAlignment(.trailing)
+                            .onSubmit {
+                                settingsStore.save()
+                                Task { await settingsStore.applyGeneralToCore() }
+                            }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                 }
-                .buttonStyle(RowOpenMorphButtonStyle())
-                UpstreamDivider()
-                UpstreamToggleRow(title: "settings.auth".l10n, isOn: $settingsStore.authEnabled)
             }
             // v0.2.219: upstream inbound footer is
             // externalControllerDesc (+ externalControllerCorsDesc
@@ -386,17 +754,17 @@ struct SettingsView: View {
                     }
                 }
                 UpstreamDivider(leading: 16)
-                // NOTED DIFFERENCE (flagged, kept on purpose):
-                // MuYu shows 始终查找进程 as a toggle; ours keeps
-                // the 3-way Picker (默认 strict / 始终 always /
-                // 关闭 off) — collapsing it to a toggle would force
-                // "off" on everyone who never touched it and disable
-                // PROCESS-NAME / PROCESS-PATH rules (config B4).
-                UpstreamPickerRow(title: "查找进程", selection: $settingsStore.findProcessModeSetting) {
-                    Text("settings.findProcess.strict".l10n).tag("strict")
-                    Text("settings.findProcess.always".l10n).tag("always")
-                    Text("settings.findProcess.off".l10n).tag("off")
-                }
+                // Upstream _connectionItems (general.dart:330-352):
+                // 始终查找进程 is a TOGGLE (on = always, off =
+                // strict). A stored "off" reads as off → strict on
+                // the next save; the core default is strict.
+                UpstreamToggleRow(title: "始终查找进程", isOn: Binding(
+                    get: { settingsStore.findProcessModeSetting == "always" },
+                    set: { newValue in
+                        settingsStore.findProcessModeSetting = newValue ? "always" : "strict"
+                        settingsStore.save()
+                    }
+                ))
                 UpstreamDivider(leading: 16)
                 UpstreamToggleRow(title: "settings.autoCloseConnections".l10n, isOn: $settingsStore.autoCloseConnections)
                 UpstreamDivider(leading: 16)
@@ -414,16 +782,24 @@ struct SettingsView: View {
     // 核心 (upstream OverrideSection, title
     // appLocalizations.core = '内核'; the old hardcoded
     // "核心" was wrong — use the l10n key).
+    // v0.2.234: upstream is ONE card — _coreItems (Hosts,
+    // 追加系统DNS) + the enabled override rows + the ⊕
+    // 添加覆写项 row — with the generalOverrideDesc footer.
+    // The separate "添加覆写项" nav row and the second
+    // card (whose "暂无已启用的覆盖项" empty state was
+    // misplaced from the standalone OverrideView pattern)
+    // are deleted; the override rows embed via
+    // OverrideSectionEditorCard(embedded:).
     private var coreSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             UpstreamCardSection(header: "settings.section.core".l10n) {
                 NavigationLink {
                     HostsView().modifier(FullScreenDragBack())
                 } label: {
-                    UpstreamNavRowContent(icon: "list.bullet", title: "Hosts", subtitle: hostsSummary)
+                    GeneralNavRowContent(title: "Hosts", subtitle: hostsSummary)
                 }
-                .buttonStyle(RowOpenMorphButtonStyle())
-                UpstreamDivider()
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+                UpstreamDivider(leading: 16)
                 // FlClash general.dart:360 _coreItems:
                 // appendSystemDns — append the system DNS
                 // servers to dns.nameserver at config build
@@ -432,15 +808,8 @@ struct SettingsView: View {
                 // and appended to dns.json's nameserver list.
                 UpstreamToggleRow(title: "settings.appendSystemDns".l10n, isOn: $settingsStore.appendSystemDns)
                 UpstreamDivider(leading: 16)
-                NavigationLink {
-                    OverrideView().modifier(FullScreenDragBack())
-                } label: {
-                    UpstreamNavRowContent(icon: "slider.horizontal.3", title: "settings.addOverride".l10n)
-                }
-                .buttonStyle(RowOpenMorphButtonStyle())
+                OverrideSectionEditorCard(section: .general, scope: .constant(nil), embedded: true)
             }
-            OverrideSectionEditorCard(section: .general, scope: .constant(nil))
-                .padding(.top, 16) // 8 (group spacing) + 16 = 24, the page's inter-card gap
             // v0.2.219: upstream override-section footer is
             // generalOverrideDesc (l10n_zh:2932). The old
             // 追加系统 DNS explainer is deleted — upstream
@@ -486,16 +855,16 @@ struct SettingsView: View {
                 NavigationLink {
                     NtpSettingsView().modifier(FullScreenDragBack())
                 } label: {
-                    UpstreamNavRowContent(icon: "clock", title: "NTP")
+                    GeneralNavRowContent(title: "NTP")
                 }
-                .buttonStyle(RowOpenMorphButtonStyle())
-                UpstreamDivider()
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+                UpstreamDivider(leading: 16)
                 NavigationLink {
                     SnifferSettingsView().modifier(FullScreenDragBack())
                 } label: {
-                    UpstreamNavRowContent(icon: "waveform", title: "settings.sniff".l10n)
+                    GeneralNavRowContent(title: "settings.sniff".l10n)
                 }
-                .buttonStyle(RowOpenMorphButtonStyle())
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
             }
             Text("settings.sniff.hint".l10n)
                 .font(.footnote)
@@ -601,23 +970,23 @@ struct SettingsView: View {
             NavigationLink {
                 RulesView().modifier(FullScreenDragBack())
             } label: {
-                UpstreamNavRowContent(icon: "list.bullet.rectangle", title: "规则")
+                GeneralNavRowContent(title: "规则")
             }
-            .buttonStyle(RowOpenMorphButtonStyle())
-            UpstreamDivider()
+            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+            UpstreamDivider(leading: 16)
             NavigationLink {
                 ShortcutsView().modifier(FullScreenDragBack())
             } label: {
-                UpstreamNavRowContent(icon: "bolt", title: "快捷指令")
+                GeneralNavRowContent(title: "快捷指令")
             }
-            .buttonStyle(RowOpenMorphButtonStyle())
-            UpstreamDivider()
+            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+            UpstreamDivider(leading: 16)
             NavigationLink {
                 MitmCaptureListView().modifier(FullScreenDragBack())
             } label: {
-                UpstreamNavRowContent(icon: "eye", title: "MITM 拦截记录")
+                GeneralNavRowContent(title: "MITM 拦截记录")
             }
-            .buttonStyle(RowOpenMorphButtonStyle())
+            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
         }
     }
 
@@ -630,7 +999,8 @@ struct SettingsView: View {
     // section vars inside are AnyView-wrapped (see below).
     private var settingsScrollView: some View {
     ScrollView {
-        VStack(alignment: .leading, spacing: 24) {
+        // v0.2.234: outer group spacing 24→35 (Android 1:1).
+        VStack(alignment: .leading, spacing: 35) {
             AnyView(startupSection)
 
             AnyView(requestSection)
@@ -803,37 +1173,39 @@ private struct PortFormSheet: View {
     /// — no field, no validation; the stored value is carried
     /// through untouched on save/reset.
     private var fieldTexts: [String] { [mixedText, httpText, socksText, redirText] }
-    private var fieldLabels: [String] { ["settings.port.mixed".l10n, "HTTP", "SOCKS", "redir"] }
+    /// Upstream labels (l10n_zh: mixedPort / port / socksPort /
+    /// redirPort) — the old "混合" came from the wrong key.
+    private var fieldLabels: [String] { ["混合端口", "端口", "Socks端口", "Redir端口"] }
     private var fieldAllowDisabled: [Bool] { [false, true, true, true] }
 
-    private func fieldIssue(text: String, label: String, allowDisabled: Bool) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard let value = Int(trimmed) else { return "\(label)请输入数字" }
-        if value == 0 {
-            return allowDisabled ? nil : "settings.ports.mixedRequired".l10n
-        }
-        if value < 1024 || value > 49151 {
-            return "\(label)\("settings.ports.rangeError".l10n)"
+    /// One field's validation problem (upstream _PortFormState
+    /// validatePort, port_form.dart:118-152) — the four texts:
+    /// empty → "X不能为空", non-numeric → "X必须为数字", out of
+    /// range → "X 必须在 1024 到 49151 之间", clash with another
+    /// enabled port → "请输入不同的端口". A 0 mixed port is a
+    /// range error (there is no separate mixed-required text).
+    private func fieldIssue(index: Int) -> String? {
+        let label = fieldLabels[index]
+        let trimmed = fieldTexts[index].trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { return "\(label)不能为空" }
+        guard let value = Int(trimmed) else { return "\(label)必须为数字" }
+        if fieldAllowDisabled[index] && value == 0 { return nil }
+        if value < 1024 || value > 49151 { return "\(label) 必须在 1024 到 49151 之间" }
+        for other in fieldTexts.indices where other != index {
+            if Int(fieldTexts[other].trimmingCharacters(in: .whitespaces)) == value {
+                return "请输入不同的端口"
+            }
         }
         return nil
     }
 
-    /// First validation problem across the five fields, or nil.
+    /// Per-field issues, in field order; the first is the top
+    /// error banner (upstream FormPage error).
+    private var fieldIssues: [String?] { fieldTexts.indices.map { fieldIssue(index: $0) } }
+
+    /// First validation problem across the four fields, or nil.
     private var issue: String? {
-        var seen: [Int: String] = [:]
-        for index in fieldTexts.indices {
-            if let problem = fieldIssue(text: fieldTexts[index], label: fieldLabels[index], allowDisabled: fieldAllowDisabled[index]) {
-                return problem
-            }
-            let value = Int(fieldTexts[index].trimmingCharacters(in: .whitespaces)) ?? 0
-            if value != 0 {
-                if let other = seen[value] {
-                    return "\(fieldLabels[index])\("settings.ports.conflictWith".l10n)\(other)\("settings.ports.conflictSuffix".l10n)"
-                }
-                seen[value] = fieldLabels[index]
-            }
-        }
-        return nil
+        fieldIssues.compactMap { $0 }.first
     }
 
     /// Commits the four visible fields (plus the untouched
@@ -852,46 +1224,40 @@ private struct PortFormSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        UpstreamCardSection(header: nil) {
-                            portField(label: fieldLabels[0], text: $mixedText)
-                            UpstreamDivider(leading: 16)
-                            portField(label: fieldLabels[1], text: $httpText)
-                            UpstreamDivider(leading: 16)
-                            portField(label: fieldLabels[2], text: $socksText)
-                            UpstreamDivider(leading: 16)
-                            portField(label: fieldLabels[3], text: $redirText)
-                        }
-                        if let issue {
-                            Text(issue)
-                                .font(.footnote)
-                                .foregroundStyle(.red)
-                                .padding(.horizontal, 16)
-                        }
-                        Text("端口 0 表示停用；启用的端口须在 1024–49151 之间且互不冲突。HTTP / redir 在 iOS 上一般用不到，FlClash 仍在 iOS 上提供这两项，这里同样提供。改动在下次启动 VPN 时生效；切换出站模式时也会立即应用。")
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                            .padding(.horizontal, 16)
+                    // v0.2.234: upstream FormPage error is a top
+                    // banner (the first issue, live) — the old
+                    // red line under card 1 is deleted, and the
+                    // two footers (port explainer + reset
+                    // explainer) are deleted: upstream has none.
+                    if let issue {
+                        UpstreamErrorBanner(message: issue)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         UpstreamCardSection(header: nil) {
-                            Button("重置为默认值") {
+                            portField(label: fieldLabels[0], text: $mixedText, invalid: fieldIssues[0] != nil, roundTop: true)
+                            UpstreamDivider(leading: 16)
+                            portField(label: fieldLabels[1], text: $httpText, invalid: fieldIssues[1] != nil)
+                            UpstreamDivider(leading: 16)
+                            portField(label: fieldLabels[2], text: $socksText, invalid: fieldIssues[2] != nil)
+                            UpstreamDivider(leading: 16)
+                            portField(label: fieldLabels[3], text: $redirText, invalid: fieldIssues[3] != nil, roundBottom: true)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        UpstreamCardSection(header: nil) {
+                            // v0.2.234: reset is a plain FormRow
+                            // (upstream port_form.dart reset) —
+                            // NOT red.
+                            Button("重置") {
                                 showResetConfirm = true
                             }
                             .font(.body)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color(.label))
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                            // v0.2.219 (P4 F): upstream port_form.dart
-                            // is FormRow(title: reset, onPressed:) —
-                            // a tappable row, i.e. Ink.
                             .buttonStyle(UpstreamInkButtonStyle())
                         }
-                        Text("重置后恢复为混合端口 7890，其余端口停用。")
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                            .padding(.horizontal, 16)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -903,26 +1269,26 @@ private struct PortFormSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("取消") { dismiss() }
-                        // v0.2.219 (P4 F): toolbar text button — Tint.
-                        .buttonStyle(UpstreamTintButtonStyle())
+                    // v0.2.234: × white circle (swell-only —
+                    // Part 3: top-bar icon buttons are swell).
+                    UpstreamWhiteCircleBarButton(systemName: "xmark", label: "取消") {
+                        dismiss()
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
+                    // v0.2.234: ✓ white circle, swell-only
+                    // (Part 3: UpstreamTintButtonStyle was the
+                    // reversed mechanism). Always tappable — an
+                    // invalid tap just stays open (the top
+                    // banner already shows the first issue).
+                    UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "保存") {
+                        guard issue == nil else { return }
                         commit()
                         dismiss()
-                    } label: {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color(.label))
-                            .frame(width: 44, height: 44)
-                            .accessibilityLabel("保存")
                     }
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .disabled(issue != nil)
                 }
             }
-            .alert("重置端口？", isPresented: $showResetConfirm) {
+            .alert("提示", isPresented: $showResetConfirm) {
                 Button("重置", role: .destructive) {
                     mixedText = "7890"
                     httpText = "0"
@@ -934,19 +1300,23 @@ private struct PortFormSheet: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("恢复为混合端口 7890，其余端口停用。")
+                // Upstream resetTip.
+                Text("确定要重置吗？")
             }
         }
-        .presentationDetents([.medium])
+        .formSheetChrome()
     }
 
-    private func portField(label: String, text: Binding<String>) -> some View {
+    /// One port row. An invalid row is pink-tinted (upstream
+    /// FormRow invalid fill); the card's rounded corners are
+    /// kept by rounding only the outer row edges.
+    private func portField(label: String, text: Binding<String>, invalid: Bool = false, roundTop: Bool = false, roundBottom: Bool = false) -> some View {
         HStack(spacing: 16) {
             Text(label)
                 .font(.body)
                 .foregroundStyle(Color(.label))
             Spacer()
-            TextField("0", text: text)
+            TextField("必填", text: text)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
                 .font(.body)
@@ -955,6 +1325,16 @@ private struct PortFormSheet: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .background(
+            invalid ? Color.red.opacity(0.08) : Color.clear,
+            in: UnevenRoundedRectangle(
+                topLeadingRadius: roundTop ? 24 : 0,
+                bottomLeadingRadius: roundBottom ? 24 : 0,
+                bottomTrailingRadius: roundBottom ? 24 : 0,
+                topTrailingRadius: roundTop ? 24 : 0,
+                style: .continuous
+            )
+        )
     }
 }
 
@@ -1198,12 +1578,18 @@ struct ProvidersView: View {
         // RULE-SET rules stripped along with the provider.
         .alert("删除提供方？", isPresented: $showRuleProviderDeleteAlert) {
             Button("common.delete".l10n, role: .destructive) {
+                // v0.2.234 (Part 3): haptics in alert-button
+                // actions, where no ButtonStyle can provide them.
+                UpstreamHaptics.tap()
                 if let pending = pendingRuleProviderDelete {
                     deleteRuleProvider(sub: pending.sub, provider: pending.provider)
                 }
                 pendingRuleProviderDelete = nil
             }
-            Button("取消", role: .cancel) { pendingRuleProviderDelete = nil }
+            Button("取消", role: .cancel) {
+                UpstreamHaptics.tap()
+                pendingRuleProviderDelete = nil
+            }
         } message: {
             if let pending = pendingRuleProviderDelete {
                 let users = ruleProviderDeleteUsers(sub: pending.sub, name: pending.provider.name)
@@ -1508,17 +1894,26 @@ struct ResourcesView: View {
     /// the dialog opens; the stored value updates on save.
     @State private var showIntervalDialog = false
     @State private var intervalDraft = ""
-    @State private var geoIntervalIssue: String?
     /// Per-row Geo URL edit dialog (upstream UpdateGeoUrlFormDialog):
-    /// which kind is being edited + its draft URL. Empty = core default.
+    /// which kind is being edited + its draft URL. The draft opens
+    /// with the effective URL (custom, else the resolved core
+    /// default); empty is not allowed — the dialog validates.
     @State private var urlEditKind: GeoResourceKind?
     @State private var urlEditText = ""
-    @State private var geoURLIssue: String?
     /// Per-item update state (FlClash ResourcesView): the names of
-    /// the items currently updating, plus the update-all result.
+    /// the items currently updating.
     @State private var updatingItems: Set<String> = []
     @State private var isUpdatingAll = false
-    @State private var updateAllMessage: String?
+    /// Update-all failures, shown as a top error banner (upstream
+    /// _updateAll shows NOTHING on success — no "已更新…" line).
+    @State private var updateAllBanner: String?
+    /// Entry phase (upstream NullStatusSwitcher(isLoading:
+    /// resources == null, holdsArrival: true)): the page pushes in
+    /// with the three-shape indicator ~1s, then content fades in.
+    /// NO auto-update on entry — the spinning in the video was an
+    /// update already in progress.
+    private enum ResourcesLoadPhase { case loading, content }
+    @State private var resourcesPhase: ResourcesLoadPhase = .loading
     // C3: default on, 24 h — upstream FlClash 1b2ea11 flipped the
     // geo auto-update default false -> true; an explicitly saved
     // false stays off (@AppStorage only supplies the default when
@@ -1549,12 +1944,22 @@ struct ResourcesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                // v0.2.234: update-all failures go to a top error
+                // banner (upstream showFailures); success shows
+                // nothing — the "已更新…" line is deleted.
+                if let updateAllBanner {
+                    UpstreamErrorBanner(message: updateAllBanner) {
+                        self.updateAllBanner = nil
+                    }
+                }
                 // 自动更新 (upstream: untitled first section) —
                 // toggle + [if on] 更新间隔 row, subtitle "N 小时",
                 // tap → number input dialog.
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: nil) {
-                        UpstreamToggleRow(title: "resources.geo.autoUpdate".l10n, isOn: $geoAutoUpdate)
+                        // v0.2.234: toggle row 56→51 (video
+                        // measures ~51dp, not 56).
+                        UpstreamToggleRow(title: "resources.geo.autoUpdate".l10n, isOn: $geoAutoUpdate, minHeight: 51)
                             // C3: the toggle writes general-overlay.json
                             // (via settingsStore.save) so the tunnel core
                             // picks the change up at the next VPN start /
@@ -1563,46 +1968,32 @@ struct ResourcesView: View {
                             // the old value until an unrelated settings save.
                             .onChange(of: geoAutoUpdate) { _, _ in settingsStore.save() }
                         if geoAutoUpdate {
-                            UpstreamDivider(leading: 16)
-                            Button {
-                                intervalDraft = "\(Int(geoAutoUpdateHours))"
-                                showIntervalDialog = true
-                            } label: {
-                                // v0.2.219: upstream ListItem is
-                                // title + subtitle only — no leading
-                                // icon, no chevron (resources.dart
-                                // _updateInterval row; reference
-                                // 1000086799). ResourceMenuRow with
-                                // showMenu false renders exactly
-                                // that (title/subtitle, 16/10,
-                                // minHeight 56).
-                                ResourceMenuRow(
-                                    title: "resources.geo.interval".l10n,
-                                    subtitle: "\(Int(geoAutoUpdateHours)) \("resources.geo.hours".l10n)",
-                                    showMenu: false
-                                ) {
-                                    EmptyView()
+                            UpstreamDivider(leading: 16, trailing: 15)
+                            // v0.2.219: upstream ListItem is
+                            // title + subtitle only — no leading
+                            // icon, no chevron (resources.dart
+                            // _updateInterval row; reference
+                            // 1000086799). ResourceMenuRow with
+                            // showMenu false renders exactly
+                            // that (title/subtitle, 16/10,
+                            // minHeight 56).
+                            ResourceMenuRow(
+                                title: "resources.geo.interval".l10n,
+                                subtitle: "\(Int(geoAutoUpdateHours)) \("resources.geo.hours".l10n)",
+                                showMenu: false,
+                                onTap: {
+                                    intervalDraft = "\(Int(geoAutoUpdateHours))"
+                                    showIntervalDialog = true
                                 }
+                            ) {
+                                EmptyView()
                             }
-                            .buttonStyle(UpstreamInkButtonStyle())
                         }
                     }
                     // v0.2.219: upstream has no footnote under this
                     // card (resources.dart, reference 1000086799) —
                     // the explainer line is removed. The switch
                     // itself still drives the same setting.
-                    if let geoIntervalIssue {
-                        Text(geoIntervalIssue)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 16)
-                    }
-                    if let message = updateAllMessage {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                            .padding(.horizontal, 16)
-                    }
                 }
 
                 // Geo 资源 (upstream _GeoResourceItem per GeoResource):
@@ -1615,19 +2006,15 @@ struct ResourcesView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     UpstreamCardSection(header: "resources.section.geo".l10n) {
                         ForEach(Array(GeoResourceKind.allCases.enumerated()), id: \.element) { index, kind in
-                            if index > 0 { UpstreamDivider(leading: 16) }
+                            if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
                             geoRow(kind: kind)
                         }
                     }
                     // v0.2.219: upstream has no footnote under the
                     // Geo card either (resources.dart, reference
                     // 1000086799) — the explainer line is removed.
-                    if let geoURLIssue {
-                        Text(geoURLIssue)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 16)
-                    }
+                    // (v0.2.234: URL-dialog errors are inline in
+                    // the dialog now, not under this card.)
                 }
                 .padding(.top, 11)
 
@@ -1643,7 +2030,7 @@ struct ResourcesView: View {
                     if !iconSetStore.importedPacks.isEmpty {
                         UpstreamCardSection(header: "resources.section.iconSets".l10n) {
                             ForEach(Array(iconSetStore.importedPacks.enumerated()), id: \.element.id) { index, pack in
-                                if index > 0 { UpstreamDivider(leading: 16) }
+                                if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
                                 ResourceMenuRow(
                                     title: pack.name,
                                     subtitle: updatedSubtitle(Int64(pack.lastUpdate.timeIntervalSince1970)),
@@ -1695,7 +2082,7 @@ struct ResourcesView: View {
                     if !ruleStore.ruleProviders.isEmpty {
                         UpstreamCardSection(header: "规则集") {
                             ForEach(Array(ruleStore.ruleProviders.enumerated()), id: \.element.id) { index, provider in
-                                if index > 0 { UpstreamDivider(leading: 16) }
+                                if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
                                 ResourceMenuRow(
                                     title: provider.name,
                                     subtitle: updatedSubtitle(provider.updatedAt),
@@ -1738,7 +2125,7 @@ struct ResourcesView: View {
                     if !scriptStore.scripts.isEmpty {
                         UpstreamCardSection(header: "脚本") {
                             ForEach(Array(scriptStore.scripts.enumerated()), id: \.element.id) { index, script in
-                                if index > 0 { UpstreamDivider(leading: 16) }
+                                if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
                                 ResourceMenuRow(
                                     title: script.label,
                                     subtitle: updatedSubtitle(Int64(script.lastUpdateTime.timeIntervalSince1970)),
@@ -1776,7 +2163,7 @@ struct ResourcesView: View {
                     if !mitmModuleStore.modules.isEmpty {
                         UpstreamCardSection(header: "resources.section.mitmModules".l10n) {
                             ForEach(Array(mitmModuleStore.modules.enumerated()), id: \.element.id) { index, module in
-                                if index > 0 { UpstreamDivider(leading: 16) }
+                                if index > 0 { UpstreamDivider(leading: 16, trailing: 15) }
                                 ResourceMenuRow(
                                     title: module.name,
                                     subtitle: updatedSubtitle(Int64(module.lastUpdateTime.timeIntervalSince1970)),
@@ -1822,12 +2209,19 @@ struct ResourcesView: View {
             // (resources.dart:184-193), not a button on the page.
             ToolbarItem(placement: .topBarTrailing) {
                 if isUpdatingAll {
-                    // v0.2.192 (B-16): upstream spins the sync
-                    // icon itself while updating — a bare spinner,
-                    // no white circle (matches the bare sync
-                    // button below).
-                    ProgressView()
-                        .frame(width: 44, height: 44)
+                    // v0.2.234: the button STAYS a white circle
+                    // while updating, with the blue spinner inside
+                    // (reaudit-v3 frame_06/10). The bare
+                    // ProgressView was wrong — the video proves
+                    // the circle is kept.
+                    ZStack {
+                        Circle()
+                            .fill(ConcordTheme.cardBackground)
+                            .frame(width: 44, height: 44)
+                        ProgressView()
+                            .tint(ConcordTheme.accent)
+                            .scaleEffect(1.2)
+                    }
                 } else {
                     // v0.2.233: white circle (Android 1:1) — the
                     // bare icon does not match the target.
@@ -1837,37 +2231,84 @@ struct ResourcesView: View {
                 }
             }
         }
+        // v0.2.234: entry animation (upstream
+        // NullStatusSwitcher): three-shape indicator ~1s on
+        // push, then the content fades + scales in.
+        .opacity(resourcesPhase == .content ? 1 : 0)
+        .scaleEffect(resourcesPhase == .content ? 1 : 0.92)
+        .animation(.easeOut(duration: 0.25), value: resourcesPhase)
+        .overlay {
+            if resourcesPhase == .loading {
+                ZStack {
+                    ConcordTheme.pageBackground
+                    ThreeShapeLoadingIndicator()
+                }
+            }
+        }
         .task {
             scanGeoFiles()
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { resourcesPhase = .content }
         }
-        .alert("resources.geo.interval".l10n, isPresented: $showIntervalDialog) {
-            TextField("24", text: $intervalDraft)
-                .keyboardType(.numberPad)
-            Button("保存") { saveInterval() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("更新间隔（小时），须大于 0。")
-        }
-        .alert("编辑下载地址", isPresented: Binding(
-            get: { urlEditKind != nil },
-            set: { if !$0 { urlEditKind = nil } }
-        )) {
-            TextField("https://…", text: $urlEditText)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("保存") { saveGeoURL() }
-            Button("恢复默认") {
-                if let kind = urlEditKind {
-                    var binding = geoURLBinding(for: kind)
-                    binding.wrappedValue = ""
-                }
-                geoURLIssue = nil
-                urlEditKind = nil
+        .overlay {
+            if showIntervalDialog {
+                // v0.2.234: centred InputDialog (upstream
+                // _updateInterval) — title, "小时" suffix, digits
+                // only, 6-char limit, inline red errors. The old
+                // system .alert + under-card error line are gone.
+                UpstreamInputDialog(
+                    title: "自动更新间隔",
+                    suffixText: "小时",
+                    keyboardType: .numberPad,
+                    maxLength: 6,
+                    text: $intervalDraft,
+                    validate: { value in
+                        if value.isEmpty { return "自动更新间隔不能为空" }
+                        guard let hours = Int(value) else { return "自动更新间隔必须为数字" }
+                        return hours > 0 ? nil : "自动更新间隔必须大于0"
+                    },
+                    textFilter: { $0.filter(\.isNumber) },
+                    onSubmit: { value in
+                        geoAutoUpdateHours = Double(Int(value) ?? 24)
+                        settingsStore.save()
+                        showIntervalDialog = false
+                    },
+                    onCancel: { showIntervalDialog = false }
+                )
             }
-            Button("取消", role: .cancel) { urlEditKind = nil }
-        } message: {
-            Text("留空使用核心默认地址。")
+        }
+        .overlay {
+            if let kind = urlEditKind {
+                // v0.2.234: centred InputDialog (upstream
+                // UpdateGeoUrlFormDialog), titled with the type
+                // name, with a restore-default button and inline
+                // errors. The old .alert titled "编辑下载地址"
+                // + under-card error line are gone.
+                UpstreamInputDialog(
+                    title: kind.title,
+                    fieldLabel: SettingsStore.resolvedGeoURLs()[kind.rawValue.lowercased()],
+                    keyboardType: .url,
+                    text: $urlEditText,
+                    validate: { value in
+                        let trimmed = value.trimmingCharacters(in: .whitespaces)
+                        if trimmed.isEmpty { return "值不能为空" }
+                        guard let parsed = URL(string: trimmed),
+                              parsed.scheme?.hasPrefix("http") == true,
+                              parsed.host != nil else { return "值必须为URL" }
+                        return nil
+                    },
+                    resetTitle: "恢复默认",
+                    onReset: {
+                        urlEditText = SettingsStore.resolvedGeoURLs()[kind.rawValue.lowercased()] ?? ""
+                    },
+                    onSubmit: { value in
+                        var binding = geoURLBinding(for: kind)
+                        binding.wrappedValue = value.trimmingCharacters(in: .whitespaces)
+                        urlEditKind = nil
+                    },
+                    onCancel: { urlEditKind = nil }
+                )
+            }
         }
     }
 
@@ -1926,9 +2367,21 @@ struct ResourcesView: View {
         }
     }
 
+    /// The URL the Geo edit dialog opens with: the custom URL
+    /// when set, else the resolved core-default URL (upstream
+    /// UpdateGeoUrlFormDialog shows the effective URL; its reset
+    /// fills the same default).
+    private func effectiveGeoURL(for kind: GeoResourceKind) -> String {
+        let custom = geoURLBinding(for: kind).wrappedValue
+        if !custom.isEmpty { return custom }
+        return SettingsStore.resolvedGeoURLs()[kind.rawValue.lowercased()] ?? ""
+    }
+
     /// One Geo row: title = type name, subtitle = last-update or
     /// 未知, trailing chip = file size, menu: 同步 / 编辑 URL /
     /// 复制链接 (upstream _GeoResourceItem + _ResourceItem menu).
+    /// v0.2.234: tap opens the edit-URL dialog (upstream onEdit)
+    /// — it was long-press-menu-only before.
     private func geoRow(kind: GeoResourceKind) -> some View {
         let file = geoFile(for: kind)
         let url = geoURLBinding(for: kind).wrappedValue
@@ -1936,7 +2389,11 @@ struct ResourcesView: View {
             title: kind.title,
             subtitle: updatedSubtitle(file?.modified.map { Int64($0.timeIntervalSince1970) }),
             chip: file.map { noSpaceTraffic($0.size) },
-            isUpdating: updatingItems.contains("geo:\(kind.rawValue)")
+            isUpdating: updatingItems.contains("geo:\(kind.rawValue)"),
+            onTap: {
+                urlEditText = effectiveGeoURL(for: kind)
+                urlEditKind = kind
+            }
         ) {
             Button("同步") {
                 Task {
@@ -1950,7 +2407,7 @@ struct ResourcesView: View {
             // ignores the style, but the style is specified per audit).
             .buttonStyle(UpstreamTintButtonStyle())
             Button("编辑 URL") {
-                urlEditText = url
+                urlEditText = effectiveGeoURL(for: kind)
                 urlEditKind = kind
             }
             .buttonStyle(UpstreamTintButtonStyle())
@@ -1966,43 +2423,6 @@ struct ResourcesView: View {
             }
             .buttonStyle(UpstreamTintButtonStyle())
         }
-    }
-
-    /// Interval dialog save (FlClash input_limits.dart
-    /// geoUpdateInterval: digits only, max 6 chars, must be > 0).
-    private func saveInterval() {
-        let digits = intervalDraft.filter(\.isNumber)
-        guard !digits.isEmpty, digits.count <= 6, let hours = Int(digits), hours > 0 else {
-            geoIntervalIssue = "resources.geo.intervalInvalid".l10n
-            return
-        }
-        geoAutoUpdateHours = Double(hours)
-        geoIntervalIssue = nil
-        settingsStore.save()
-    }
-
-    /// Geo URL dialog save (upstream UpdateGeoUrlFormDialog):
-    /// empty = core default; otherwise must be an http(s) URL.
-    private func saveGeoURL() {
-        guard let kind = urlEditKind else { return }
-        var binding = geoURLBinding(for: kind)
-        let value = urlEditText.trimmingCharacters(in: .whitespaces)
-        if value.isEmpty {
-            binding.wrappedValue = ""
-            geoURLIssue = nil
-            urlEditKind = nil
-            return
-        }
-        guard let parsed = URL(string: value),
-              parsed.scheme?.hasPrefix("http") == true,
-              parsed.host != nil else {
-            geoURLIssue = "resources.geo.invalidUrl".l10n
-            urlEditKind = nil
-            return
-        }
-        binding.wrappedValue = value
-        geoURLIssue = nil
-        urlEditKind = nil
     }
 
     /// Updates one provider and refreshes the provider list so the
@@ -2024,7 +2444,7 @@ struct ResourcesView: View {
     }
 
     /// Updates every updatable resource, one after another, and
-    /// reports how many failed instead of stopping at the first
+    /// reports failures instead of stopping at the first
     /// (upstream resources.dart ResourcesAction.updateAll: the
     /// three Geo files, remote icon sets, remote rule providers,
     /// scripts with a URL, remote MITM modules — failures
@@ -2036,23 +2456,31 @@ struct ResourcesView: View {
     /// bypassing RuleStore (see updateProvider). Modules are
     /// remote-only here, like upstream; a local module has
     /// nothing to fetch).
+    /// v0.2.234: every item's row spins while it updates
+    /// (updatingItems — providers, icon sets, modules and Geo;
+    /// scripts spin via scriptStore.updatingIds). Success shows
+    /// nothing; failures go to the top error banner.
     private func updateAllResources() async {
         isUpdatingAll = true
         defer { isUpdatingAll = false }
         var failures: [String] = []
         for provider in ruleStore.providers {
+            updatingItems.insert("provider:\(provider.name)")
             do {
                 try await ruleStore.updateProviderThrowing(provider)
             } catch {
                 failures.append(provider.name)
             }
+            updatingItems.remove("provider:\(provider.name)")
         }
         for pack in iconSetStore.importedPacks where pack.isRemote {
+            updatingItems.insert("iconset:\(pack.id)")
             let before = iconSetStore.lastError
             await iconSetStore.syncPack(pack)
             if iconSetStore.lastError != nil && iconSetStore.lastError != before {
                 failures.append(pack.name)
             }
+            updatingItems.remove("iconset:\(pack.id)")
         }
         for script in scriptStore.scripts where script.isRemote {
             let before = scriptStore.lastError
@@ -2062,25 +2490,29 @@ struct ResourcesView: View {
             }
         }
         for module in mitmModuleStore.modules where module.isRemote {
+            updatingItems.insert("module:\(module.id)")
             let before = mitmModuleStore.lastError
             await mitmModuleStore.update(module)
             if mitmModuleStore.lastError != nil && mitmModuleStore.lastError != before {
                 failures.append(module.name)
             }
+            updatingItems.remove("module:\(module.id)")
         }
         for kind in ["MMDB", "ASN", "GEOSITE"] {
+            updatingItems.insert("geo:\(kind)")
             do {
                 try await client.geoUpdate(kind: kind)
             } catch {
                 failures.append("Geo \(kind)")
             }
+            updatingItems.remove("geo:\(kind)")
         }
         await ruleStore.refresh()
         await trafficStore.refreshMemory()
         scanGeoFiles()
-        updateAllMessage = failures.isEmpty
-            ? "resources.updateAll.done".l10n
-            : "\("resources.updateAll.donePrefix".l10n)\(failures.count) \("resources.updateAll.failedSuffix".l10n)\(failures.joined(separator: "common.listSeparator".l10n))"
+        updateAllBanner = failures.isEmpty ? nil
+            : failures.count == 1 ? "\(failures[0])：更新失败"
+            : "\(failures.count) 项更新失败"
     }
 
     /// Scan the App Group container root for Geo database files.
@@ -2129,12 +2561,18 @@ private enum GeoResourceKind: String, CaseIterable {
 /// trailing size/count text (or spinner while updating), per-row menu
 /// (同步 / 编辑 URL / 复制链接). Local items pass showMenu: false
 /// and render plain.
+/// v0.2.234 (Part 3 P0): every data row is tappable — the row is a
+/// Button with Ink (150ms reveal) + haptics on tap. Geo rows pass
+/// onTap → the edit-URL dialog (upstream onEdit); other rows pass
+/// nil (upstream has no tap action for them) and get ink-only
+/// feedback. The long-press menu is kept.
 private struct ResourceMenuRow<MenuContent: View>: View {
     let title: String
     let subtitle: String
     var chip: String? = nil
     var isUpdating: Bool = false
     var showMenu: Bool = true
+    var onTap: (() -> Void)? = nil
     @ViewBuilder let menuContent: () -> MenuContent
 
     var body: some View {
@@ -2143,14 +2581,26 @@ private struct ResourceMenuRow<MenuContent: View>: View {
         // false) render plain with no menu at all.
         Group {
             if showMenu {
-                rowContent
+                rowButton
                     .contextMenu {
                         menuContent()
                     }
             } else {
-                rowContent
+                rowButton
             }
         }
+    }
+
+    private var rowButton: some View {
+        Button {
+            if let onTap {
+                UpstreamHaptics.tap()
+                onTap()
+            }
+        } label: {
+            rowContent
+        }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
     }
 
     private var rowContent: some View {
@@ -2166,20 +2616,31 @@ private struct ResourceMenuRow<MenuContent: View>: View {
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
             }
             Spacer()
-            if isUpdating {
-                ProgressView()
-                    .controlSize(.small)
-            } else if let chip {
-                // v0.2.233: the size chip is plain 12pt grey text
-                // now, no capsule (Android 1:1).
-                Text(chip)
-                    .font(.caption)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+            // v0.2.234: trailing spinner ~24dp (upstream
+            // ActivityIndicator(size: 24)) with a fade between
+            // chip and spinner — the 16pt hard switch is gone.
+            ZStack {
+                if let chip {
+                    // v0.2.233: the size chip is plain 12pt grey text
+                    // now, no capsule (Android 1:1).
+                    Text(chip)
+                        .font(.caption)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        .opacity(isUpdating ? 0 : 1)
+                }
+                if isUpdating {
+                    ProgressView()
+                        .tint(ConcordTheme.accent)
+                        .scaleEffect(1.2)
+                        .frame(width: 24, height: 24)
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeOut(duration: 0.2), value: isUpdating)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        // v0.2.233: row height 56→60 (Android rows measure ~60-62).
-        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        // v0.2.234: row height 60→58 (video measures ~58dp).
+        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
     }
 }

@@ -143,6 +143,12 @@ final class MitmModuleStore: ObservableObject {
     /// the tunnel is stopped: the merge takes effect at next start).
     @Published var applyMessage: String?
     @Published var isBusy = false
+    /// v0.2.234: the modules currently re-downloading, by id
+    /// (upstream isUpdatingProvider(module.updatingKey)) — the
+    /// list row shows a 24pt spinner instead of its toggle and
+    /// its long-press menu is disabled while it updates. Same
+    /// shape as MitmScriptStore.updatingIds.
+    @Published private(set) var updatingIds: Set<String> = []
 
     /// Called after the merged files are rewritten, so the app can
     /// re-apply the active profile live. Wired in ConcordiOSApp to
@@ -1249,6 +1255,8 @@ final class MitmModuleStore: ObservableObject {
         guard guardCoreRunning(named: module.name) else { return nil }
         isBusy = true
         defer { isBusy = false }
+        updatingIds.insert(module.id)
+        defer { updatingIds.remove(module.id) }
         do {
             let previousText = readText(module)
             let text: String

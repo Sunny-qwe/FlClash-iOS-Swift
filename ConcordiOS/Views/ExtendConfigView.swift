@@ -326,6 +326,22 @@ struct ExtendConfigView: View {
             if selectedScriptID == nil, let profile {
                 selectedScriptID = extendStore.settings(for: profile.id).scriptId
             }
+            // v0.2.234: re-sync after returning from ScriptsView.
+            // Deleting a script there clears the store's reference
+            // (deleteScriptAndClearReferences), but the in-memory
+            // draft still holds the old scriptId — and onDisappear
+            // would save it back, resurrecting the reference on
+            // double pop-back. Adopt the store's cleared fields
+            // only when the store no longer references a script:
+            // a stored dangling id (legacy data) is left alone,
+            // per the onChange guard above.
+            if let profile, let d = draft {
+                let stored = extendStore.settings(for: profile.id)
+                if stored.scriptId == nil, d.scriptId != nil {
+                    setDraft { $0.scriptId = nil; $0.scriptText = ""; $0.scriptEnabled = false }
+                    selectedScriptID = nil
+                }
+            }
             // Unapplied-on-open (FlClash _checkUnappliedOnOpen):
             // compare the stored settings with what is actually
             // baked into the active profile's YAML.

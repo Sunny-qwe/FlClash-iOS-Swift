@@ -96,6 +96,9 @@ struct FiltersView: View {
     @State private var showNamedSearch = false
     @State private var selectedNamed: Set<String> = []
     @State private var showNamedDeleteConfirm = false
+    /// v0.2.234: the named-filter row whose long-press is
+    /// currently held (grey hold fill while held, G0-6).
+    @State private var longPressingFilterID: String?
 
     /// B-26: select-all toggles the whole named-filter list.
     private func toggleSelectAllNamed() {
@@ -126,6 +129,10 @@ struct FiltersView: View {
                 }
             }
             .pickerStyle(.segmented)
+            // v0.2.234 (G0-1): haptics on selection change only —
+            // the visual stays the system segmented control
+            // (upstream's selected segment is PressLook.none).
+            .onChange(of: tab) { _, _ in UpstreamHaptics.tap() }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             if tab == .named {
@@ -198,8 +205,8 @@ struct FiltersView: View {
             TextField("正则表达式", text: $editingFilter)
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
-            Button("保存") { saveFilter() }
-            Button("取消", role: .cancel) {}
+            Button("保存") { UpstreamHaptics.tap(); saveFilter() }
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
         } message: {
             if let group = editingGroup {
                 Text("代理组 \(group) 的过滤器（正则，匹配节点名）。")
@@ -207,10 +214,11 @@ struct FiltersView: View {
         }
         .alert("删除所选的 \(selectedNamed.count) 个过滤器？", isPresented: $showNamedDeleteConfirm) {
             Button("删除", role: .destructive) {
+                UpstreamHaptics.tap()
                 namedStore.delete(selectedNamed)
                 selectedNamed.removeAll()
             }
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
         }
     }
 
@@ -279,13 +287,16 @@ struct FiltersView: View {
         // selection mode); tapping the text edits when nothing is
         // selected, otherwise toggles selection too.
         // v0.2.218 P2-5: the round checkbox is a real Checkbox —
-        // press paints a grey fill (Ink) and the check scales in
-        // 0→1 over 150 ms instead of popping. The filled disc +
-        // white check reproduce checkmark.circle.fill, so the
-        // checkmark itself can scale independently (was Tint).
+        // the check scales in 0→1 over 150 ms instead of popping.
+        // The filled disc + white check reproduce
+        // checkmark.circle.fill, so the checkmark itself can scale
+        // independently (was Tint). v0.2.234 (G0-7): NO press layer
+        // on the checkbox itself (upstream PressLook.none) — plain
+        // style + haptics only, 48pt tap area.
         let selected = selectedNamed.contains(filter.id)
         return HStack(spacing: 8) {
             Button {
+                UpstreamHaptics.tap()
                 if selected { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
             } label: {
                 Image(systemName: "circle")
@@ -303,7 +314,13 @@ struct FiltersView: View {
                     }
                     .animation(.easeOut(duration: 0.15), value: selected)
             }
-            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 11))
+            // v0.2.234 (G0-7): checkboxes have NO press layer
+            // (upstream PressLook.none) — plain style + haptics
+            // only; the 48pt frame is the tap area, and the
+            // 150ms easeOut check animation above is unchanged.
+            .frame(minWidth: 48, minHeight: 48)
+            .contentShape(Rectangle())
+            .buttonStyle(.plain)
             Button {
                 if !selectedNamed.isEmpty {
                     if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
@@ -326,7 +343,18 @@ struct FiltersView: View {
             }
             .buttonStyle(UpstreamInkButtonStyle())
         }
-        .onLongPressGesture {
+        .overlay {
+            if longPressingFilterID == filter.id {
+                Color(red: 188 / 255, green: 188 / 255, blue: 188 / 255)
+                    .opacity(102 / 255)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+        }
+        .onLongPressGesture(minimumDuration: 0.5, pressing: { pressing in
+            longPressingFilterID = pressing ? filter.id : nil
+        }) {
+            UpstreamHaptics.tap()
             if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
         }
     }
@@ -481,10 +509,12 @@ private struct NamedFilterFormView: View {
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    // v0.2.234: form-sheet bottom buttons are
+                    // TextButtons upstream — Tint, not Ink.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     Spacer()
                     Button("保存") { Task { await save() } }
-                        .buttonStyle(UpstreamInkButtonStyle())
+                        .buttonStyle(UpstreamTintButtonStyle())
                         .foregroundStyle(ConcordTheme.accent)
                         .disabled(isChecking || filter.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter.regex.isEmpty)
                 }

@@ -1,8 +1,49 @@
 import SwiftUI
 
-/// Upstream String.webUri (FlClash common/string.dart:13-22):
-/// http/https/ftp with a host. The URL-input dialog's validator
-/// (showUrlInput: empty → "值不能为空", not a URL → "值必须为URL").
+/// A script run's output as dialog text (upstream _runOutput +
+/// _resultText in mitm_modules.dart): the error, the result and
+/// the logs, joined with newlines — or mitmScriptNoOutput when
+/// there is nothing.
+private func mitmRunOutputText(_ output: MitmScriptOutput) -> String {
+    var parts: [String] = []
+    if let error = output.error, !error.isEmpty {
+        parts.append(error)
+    }
+    if let result = mitmRunResultText(output.result) {
+        parts.append(result)
+    }
+    parts.append(contentsOf: output.logs)
+    return parts.isEmpty ? "脚本已运行完毕，没有输出" : parts.joined(separator: "\n")
+}
+
+/// Upstream _resultText: a JSON string is itself; a {"title",
+/// "content"} object is "title\ncontent"; an empty object is
+/// nothing; anything else is the raw text.
+private func mitmRunResultText(_ result: String?) -> String? {
+    guard let result, !result.isEmpty else { return nil }
+    guard let data = result.data(using: .utf8),
+          let value = try? JSONSerialization.jsonObject(with: data) else {
+        return result
+    }
+    switch value {
+    case let text as String:
+        return text
+    case let map as [String: Any]:
+        if map.isEmpty { return nil }
+        if let title = map["title"] {
+            let lines = [String(describing: title), map["content"].map(String.init(describing:)) ?? ""]
+                .filter { !$0.isEmpty }
+            return lines.isEmpty ? nil : lines.joined(separator: "\n")
+        }
+        return result
+    default:
+        return result
+    }
+}
+
+/// Validates a module URL: http/https/ftp with a non-empty host.
+/// (Declaration restored 2026-12-02: the 234 rewrite had dropped it,
+/// leaving only the body at file scope.)
 private func isMitmModuleURL(_ text: String) -> Bool {
     guard let url = URL(string: text),
           let scheme = url.scheme?.lowercased(),
@@ -74,6 +115,17 @@ struct MitmModulesView: View {
     /// its navigationDestination(item:) does not clash with the
     /// detail page's (two destinations for the same type conflict).
     @State private var editTarget: EditTarget?
+    /// Empty-state entry animation phase (v0.2.234): the list loads
+    /// synchronously, so the upstream sequence is a pure effect —
+    /// three-shape loading indicator, then cross-fade + scale into
+    /// the empty state with its decorations entering one by one
+    /// (same pattern as Scripts in 233).
+    @State private var emptyPhase: MitmModulesEmptyPhase = .loading
+    /// Transient top banner (upstream dialogs.showBanner — e.g. the
+    /// duplicate-import "模块当前已存在") — auto-dismissed.
+    @State private var bannerMessage: String?
+    /// The URL-import dialog's inline validation error.
+    @State private var importUrlError: String?
 
     /// A row-menu "编辑" target (see editTarget).
     private struct EditTarget: Identifiable, Hashable {
@@ -82,35 +134,30 @@ struct MitmModulesView: View {
     }
 
     var body: some View {
-        List {
-            restartTipSection
+        Group {
             if moduleStore.modules.isEmpty {
-                // B-67: upstream NullStatus illustration + label,
-                // not a plain footnote.
-                ContentUnavailableView(
-                    "暂无模块",
-                    systemImage: "puzzlepiece.extension",
-                    description: Text("点右上角 ⊕ 新建或导入模块。")
-                )
-            }
-            ForEach(moduleStore.modules) { module in
-                moduleRow(for: module)
-            }
-            .onMove { from, to in
-                moveModule(from: from, to: to)
+                modulesEmptyStateView
+            } else {
+                modulesListView
             }
         }
-        // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
-        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
-        .contentMargins(.top, 40)
-        .scrollContentBackground(.hidden)
         .background(ConcordTheme.pageBackground)
-        .listStyle(.insetGrouped)
         .environment(\.editMode, .constant(isSorting ? .active : .inactive))
         .upstreamNavBar(title: "模块")
         .concordNavBarBackground()
         .toolbar {
             modulesToolbar
+        }
+        // Entry animation: while the list is empty, show the
+        // loading indicator briefly, then the empty state. The id
+        // re-runs the sequence when the list becomes empty (e.g.
+        // the last module was just deleted).
+        .task(id: moduleStore.modules.isEmpty) {
+            guard moduleStore.modules.isEmpty else { return }
+            emptyPhase = .loading
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard moduleStore.modules.isEmpty else { return }
+            emptyPhase = .content
         }
         .navigationDestination(item: $detailModule) { module in
             MitmModuleDetailView(moduleId: module.id)
@@ -144,47 +191,48 @@ struct MitmModulesView: View {
             }
         }
         // Upstream mitm_modules.dart:160: URL import is an input
-        // dialog (dialogs.showUrlInput), not a sheet.
-        .alert("从链接导入模块", isPresented: $showImportURLDialog) {
-            TextField("模块链接，每行一个", text: $urlText, axis: .vertical)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("取消", role: .cancel) {}
-            Button("导入") {
-                Task { await importURLs() }
+        // dialog (dialogs.showUrlInput), not a sheet — a centred
+        // dialog here (MitmUrlInputDialog), not a native alert.
+        .overlay {
+            if showImportURLDialog {
+                MitmUrlInputDialog(
+                    title: "通过URL导入",
+                    text: $urlText,
+                    error: importUrlError,
+                    onCancel: {
+                        showImportURLDialog = false
+                        importUrlError = nil
+                    },
+                    onSubmit: submitImportURLs
+                )
             }
-        } message: {
-            Text("每行一个模块链接，也支持 surge:// / loon:// 安装链接。")
         }
         // Upstream _editModuleUrl (mitm_modules.dart:147): the
         // module's subscription URL is edited in a URL-input dialog
-        // (dialogs.showUrlInput, title "URL").
-        .alert("URL", isPresented: $showUrlEditDialog) {
-            TextField("模块链接", text: $urlEditText, axis: .vertical)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("取消", role: .cancel) {
-                urlEditModule = nil
-                urlEditError = nil
+        // (dialogs.showUrlInput, title "URL") — a centred dialog
+        // here (MitmUrlInputDialog), not a native alert.
+        .overlay {
+            if showUrlEditDialog {
+                MitmUrlInputDialog(
+                    title: "URL",
+                    text: $urlEditText,
+                    error: urlEditError,
+                    onCancel: {
+                        showUrlEditDialog = false
+                        urlEditModule = nil
+                        urlEditError = nil
+                    },
+                    onSubmit: { Task { await saveUrlEdit() } }
+                )
             }
-            Button("保存") {
-                Task { await saveUrlEdit() }
-            }
-        } message: {
-            Text(urlEditError ?? "输入新的订阅链接。")
         }
-        // Upstream mitm_modules.dart:189: file import is the
-        // system file picker. v0.2.186: picked through
-        // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
-        // orphans its coordinator here, so the pick never fires.
-        // handleModulePickedFile is unchanged, see below.
         // Upstream openMitmModuleEditor(module: null) pushes
         // EditorPage (module_editor.dart:48) — a full page push,
         // not a sheet.
         .navigationDestination(isPresented: $showBlankEditorPage) {
             MitmModuleTextEditorView(
                 module: nil,
-                initialText: MitmModuleStore.blankTemplate(name: "新模块"),
+                initialText: MitmModuleStore.blankTemplate(name: "模块"),
                 onSaved: { saved in offerConsent(saved) },
                 pushed: true
             )
@@ -195,12 +243,14 @@ struct MitmModulesView: View {
         // the decline, so the module stops awaiting consent.
         .alert(listConsentTitle, isPresented: $showConsentAlert) {
             Button("取消", role: .cancel) {
+                UpstreamHaptics.tap()
                 if let module = consentModule {
                     consentModule = nil
                     Task { await moduleStore.answerConsent(module, agreed: false) }
                 }
             }
-            Button("启用") {
+            Button("开启") {
+                UpstreamHaptics.tap()
                 if let module = consentModule {
                     consentModule = nil
                     Task { await moduleStore.answerConsent(module, agreed: true) }
@@ -209,20 +259,26 @@ struct MitmModulesView: View {
         } message: {
             Text(listConsentMessage)
         }
-        .alert("删除模块", isPresented: $showDeleteConfirm) {
-            Button("取消", role: .cancel) { deleteModule = nil }
+        // Upstream _MitmModuleRow._delete (mitm_modules.dart):
+        // title = tip, body = deleteTip(mitmModule).
+        .alert("提示", isPresented: $showDeleteConfirm) {
+            Button("取消", role: .cancel) {
+                UpstreamHaptics.tap()
+                deleteModule = nil
+            }
             Button("删除", role: .destructive) {
+                UpstreamHaptics.tap()
                 if let module = deleteModule {
                     deleteModule = nil
                     Task { await moduleStore.delete(module) }
                 }
             }
         } message: {
-            Text("删除“\(deleteModule?.name ?? "")”？它的文本和已下载的脚本都会删掉。")
+            Text("确定删除当前模块吗？")
         }
         // The confirm dialog for a failed module operation (item 7).
         .alert(listErrorTitle, isPresented: $showListErrorAlert) {
-            Button("确定", role: .cancel) {}
+            Button("确定", role: .cancel) { UpstreamHaptics.tap() }
         } message: {
             Text(listErrorMessage)
         }
@@ -236,65 +292,129 @@ struct MitmModulesView: View {
             listErrorMessage = "核心未运行，请在核心启动后重试"
             showListErrorAlert = true
         }
-    }
-
-    /// The restart-tip banner (MuYu showMitmRestartTip), as its own
-    /// section so the list body stays small enough to type-check
-    /// (v0.2.85 CI run #241 timeout).
-    @ViewBuilder
-    private var restartTipSection: some View {
-        if showRestartTip {
-            Section {
-                HStack {
-                    Text("VPN 相关配置已改动，点击重启")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                    Spacer()
-                    Button(isRestartingVpn ? "重启中…" : "重启 VPN") {
-                        Task { await restartVpn() }
-                    }
-                    .font(.footnote)
-                    // v0.2.216: upstream has no such button — the
-                    // restart tip is a whole-tappable banner
-                    // (dialogs.showBanner, no press effect of its
-                    // own). By kind this in-row text button is a
-                    // TextButton (pressLook tint), same as the
-                    // xmark beside it.
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .disabled(isRestartingVpn)
-                    Button(action: { showRestartTip = false }) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .accessibilityLabel("不再提示")
+        // The restart tip (MuYu showMitmRestartTip) is a floating
+        // warning banner (upstream dialogs.showBanner), the whole
+        // banner tappable → restart — not an in-list section with
+        // a 重启 VPN button + ×. The transient banner (e.g. the
+        // duplicate-import "模块当前已存在") shares the slot.
+        .overlay(alignment: .top) {
+            if showRestartTip {
+                MitmFloatingBanner(
+                    message: "VPN 相关配置已改动，点击重启",
+                    isWarning: true,
+                    isBusy: isRestartingVpn
+                ) {
+                    Task { await restartVpn() }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            } else if let bannerMessage {
+                MitmFloatingBanner(message: bannerMessage)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
             }
         }
     }
 
-    /// One module row, as a helper so the ForEach in `body` is a
-    /// one-liner: the 15-param MitmModuleRow call timed out the
-    /// type-checker when inlined (v0.2.85 CI run #241).
-    private func moduleRow(for module: MitmModule) -> some View {
-        MitmModuleRow(
-            module: module,
-            onToggle: { on in toggle(module, on: on) },
-            onDelete: {
-                deleteModule = module
-                showDeleteConfirm = true
-            },
-            onShowDetail: { detailModule = module },
-            onUpdate: { Task { await updateModule(module) } },
-            onEditUrl: {
-                urlEditModule = module
-                urlEditText = module.url ?? ""
-                urlEditError = nil
-                showUrlEditDialog = true
-            },
-            onEdit: { editTarget = EditTarget(module: module) }
+    /// Empty state with the upstream entry animation (v0.2.234,
+    /// same pattern as Scripts in 233): three-shape loading
+    /// indicator first, then cross-fade + scale 0.92→1.0 into the
+    /// illustration + label, slightly above centre
+    /// (Align(0, −0.2)). No description text — adding is only via
+    /// the top-bar +.
+    private var modulesEmptyStateView: some View {
+        ZStack {
+            if emptyPhase == .loading {
+                MitmModulesLoadingIndicator()
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            } else {
+                modulesEmptyContent
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: emptyPhase)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var modulesEmptyContent: some View {
+        GeometryReader { geo in
+            VStack(spacing: 24) {
+                MitmModulesEmptyIllustration(appeared: emptyPhase == .content)
+                Text("暂无模块")
+                    .font(.headline)
+                    .offset(y: emptyPhase == .content ? 0 : 12)
+                    .opacity(emptyPhase == .content ? 1 : 0)
+                    .animation(.easeOut(duration: 0.3).delay(0.1), value: emptyPhase)
+            }
+            .position(x: geo.size.width / 2, y: geo.size.height * 0.4)
+        }
+    }
+
+    /// The list, split out so the type-checker solves it on its
+    /// own (v0.2.234, same shape as Scripts in 233): one
+    /// continuous 24-radius card (first row top radius, last row
+    /// bottom radius, 1pt dividers trailing indent 14) instead of
+    /// insetGrouped (~10 radius).
+    private var modulesListView: some View {
+        List {
+            ForEach(Array(moduleStore.modules.enumerated()), id: \.element.id) { index, module in
+                MitmModuleRow(
+                    module: module,
+                    isFirst: index == 0,
+                    isLast: index == moduleStore.modules.count - 1,
+                    isUpdating: moduleStore.updatingIds.contains(module.id),
+                    onToggle: { on in toggle(module, on: on) },
+                    onDelete: {
+                        deleteModule = module
+                        showDeleteConfirm = true
+                    },
+                    onShowDetail: { detailModule = module },
+                    onUpdate: { Task { await updateModule(module) } },
+                    onEditUrl: {
+                        urlEditModule = module
+                        urlEditText = module.url ?? ""
+                        urlEditError = nil
+                        showUrlEditDialog = true
+                    },
+                    onEdit: { editTarget = EditTarget(module: module) }
+                )
+                .listRowBackground(rowBackground(isFirst: index == 0, isLast: index == moduleStore.modules.count - 1))
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            }
+            .onMove { from, to in
+                moveModule(from: from, to: to)
+            }
+        }
+        // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
+        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
+        .contentMargins(.top, 16)
+        .scrollContentBackground(.hidden)
+        .listStyle(.plain)
+        .padding(.horizontal, 16)
+    }
+
+    /// The continuous-card row background: 24pt radius on the
+    /// outer corners only (first row top, last row bottom).
+    private func rowBackground(isFirst: Bool, isLast: Bool) -> some View {
+        UnevenRoundedRectangle(
+            topLeadingRadius: isFirst ? 24 : 0,
+            bottomLeadingRadius: isLast ? 24 : 0,
+            bottomTrailingRadius: isLast ? 24 : 0,
+            topTrailingRadius: isFirst ? 24 : 0,
+            style: .continuous
         )
+        .fill(ConcordTheme.cardBackground)
+    }
+
+    /// Shows a transient top banner (upstream dialogs.showBanner)
+    /// for ~2.5s, then clears it.
+    private func showTransientBanner(_ message: String) {
+        bannerMessage = message
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            if bannerMessage == message { bannerMessage = nil }
+        }
     }
 
     /// Drag reorder (B-63): the store only exposes moveUp/moveDown
@@ -337,50 +457,50 @@ struct MitmModulesView: View {
     /// validates like showUrlInput (empty → "值不能为空", not a URL
     /// → "值必须为URL"), returns silently when unchanged, then
     /// moves the module with changeUrl and offers the consent prompt
-    /// when it awaits it. A failed check re-opens the dialog with
-    /// the error as its message (upstream's dialog stays open on a
-    /// validation error); the core-down case is the store event's
-    /// confirm dialog instead, so the dialog just closes.
+    /// when it awaits it. A validation failure keeps the centred
+    /// dialog open with the error inline under the field; a
+    /// duplicate closes it and shows the "模块当前已存在" banner
+    /// (upstream _editModuleUrl shows the banner and returns); the
+    /// core-down case is the store event's confirm dialog instead,
+    /// so the dialog just closes.
     private func saveUrlEdit() async {
         guard let module = urlEditModule else { return }
         let url = urlEditText.trimmingCharacters(in: .whitespacesAndNewlines)
         if url.isEmpty {
             urlEditError = "值不能为空"
-            reopenUrlEditDialog()
             return
         }
         if !isMitmModuleURL(url) {
             urlEditError = "值必须为URL"
-            reopenUrlEditDialog()
             return
         }
         if url == module.url {
+            showUrlEditDialog = false
             urlEditModule = nil
             urlEditError = nil
             return
         }
         if let updated = await moduleStore.changeUrl(module, url: url) {
+            showUrlEditDialog = false
             urlEditModule = nil
             urlEditError = nil
             offerConsent(updated)
         } else if let error = moduleStore.lastError {
             if error == "核心未运行，请在核心启动后重试" {
+                showUrlEditDialog = false
                 urlEditModule = nil
                 urlEditError = nil
+            } else if error == "模块当前已存在" {
+                showUrlEditDialog = false
+                urlEditModule = nil
+                urlEditError = nil
+                showTransientBanner("模块当前已存在")
             } else {
-                // Duplicate ("模块当前已存在") or download failure:
-                // back into the dialog with the error as its message.
+                // Download failure: the dialog stays open with the
+                // error inline under the field.
                 urlEditError = error
-                reopenUrlEditDialog()
             }
         }
-    }
-
-    /// Re-presents the URL-edit dialog on the next runloop turn:
-    /// setting isPresented synchronously inside the dismissing
-    /// button's action is swallowed by the dismissal.
-    private func reopenUrlEditDialog() {
-        DispatchQueue.main.async { showUrlEditDialog = true }
     }
 
     @ToolbarContentBuilder
@@ -399,17 +519,21 @@ struct MitmModulesView: View {
             // User request, IMG_1509; the sort button stays bare.
             UpstreamBarButtonMenu(systemName: "plus", label: "导入模块", tonal: true) {
                 Button {
+                    UpstreamHaptics.tap()
                     showBlankEditorPage = true
                 } label: {
                     Label("新建模块", systemImage: "square.and.pencil")
                 }
                 Button {
+                    UpstreamHaptics.tap()
                     urlText = ""
+                    importUrlError = nil
                     showImportURLDialog = true
                 } label: {
                     Label("通过URL导入", systemImage: "cloud.download")
                 }
                 Button {
+                    UpstreamHaptics.tap()
                     FileImportPresenter.shared.present { url in
                         handleModulePickedFile(.success(url))
                     }
@@ -483,6 +607,28 @@ struct MitmModulesView: View {
         }
     }
 
+    /// The URL-import dialog's 提交 (upstream _importFromUrl):
+    /// validates like showUrlInput (empty → "值不能为空", no URL
+    /// in the text → "值必须为URL") with the error inline under
+    /// the field, then imports. The dialog closes on submit — a
+    /// duplicate-only import shows the "模块当前已存在" banner
+    /// (upstream _importFromUrl), a download failure the error
+    /// dialog.
+    private func submitImportURLs() {
+        let trimmed = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            importUrlError = "值不能为空"
+            return
+        }
+        if mitmModuleUrls(trimmed).isEmpty {
+            importUrlError = "值必须为URL"
+            return
+        }
+        showImportURLDialog = false
+        importUrlError = nil
+        Task { await importURLs() }
+    }
+
     /// Imports every URL on its own line, skipping ones already
     /// installed (FlClash mitm_modules.dart:174-205), then offers
     /// script consent for any newly imported module that awaits it
@@ -501,14 +647,24 @@ struct MitmModulesView: View {
         // http(s) URL the import stores, so it imported twice.
         let existingURLs = Set(moduleStore.modules.compactMap(\.url))
         var imported = 0
+        var duplicates = 0
         for line in lines {
             let extracted = mitmModuleUrls(line).first ?? line
-            guard !existingURLs.contains(extracted) else { continue }
+            if existingURLs.contains(extracted) {
+                duplicates += 1
+                continue
+            }
             await moduleStore.addFromURL(line)
             if moduleStore.lastError == nil { imported += 1 }
         }
-        if imported == 0 && moduleStore.lastError == nil {
-            moduleStore.lastError = "这些链接都已导入过了"
+        if imported == 0 {
+            if duplicates == lines.count {
+                showTransientBanner("模块当前已存在")
+            } else if let error = moduleStore.lastError {
+                listErrorTitle = "通过URL导入"
+                listErrorMessage = error
+                showListErrorAlert = true
+            }
         }
         offerConsentForNewModules(beforeIDs: beforeIDs)
     }
@@ -548,10 +704,224 @@ struct MitmModulesView: View {
     }
 }
 
+/// Empty-state entry animation phase (v0.2.234, same as Scripts
+/// in 233).
+private enum MitmModulesEmptyPhase {
+    case loading
+    case content
+}
+
+/// The three-shape loading indicator (v0.2.234, upstream
+/// ActivityIndicator.page — same as Scripts in 233): circle /
+/// gear / rounded square, each jumping 30pt on a 1200ms loop,
+/// staggered 1/6, with a 44×6 bar under each (primary 40%). The
+/// whole indicator scales in over 240ms.
+private struct MitmModulesLoadingIndicator: View {
+    @State private var bounce = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 52) {
+            ForEach(0..<3) { index in
+                VStack(spacing: 12) {
+                    shape(for: index)
+                        .offset(y: bounce ? -30 : 0)
+                        .animation(
+                            .timingCurve(0.3, 0, 0.3, 1, duration: 1.2).repeatForever(autoreverses: true)
+                            .delay(Double(index) * 0.2),
+                            value: bounce
+                        )
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(ConcordTheme.accent.opacity(0.4))
+                        .frame(width: 44, height: 6)
+                }
+            }
+        }
+        .frame(width: 160, height: 160)
+        .scaleEffect(bounce ? 1 : 0.6)
+        .animation(.timingCurve(0.3, 0, 0.3, 1, duration: 0.24), value: bounce)
+        .onAppear { bounce = true }
+    }
+
+    @ViewBuilder
+    private func shape(for index: Int) -> some View {
+        switch index {
+        case 0:
+            Circle()
+                .fill(ConcordTheme.accent)
+                .frame(width: 40, height: 40)
+        case 1:
+            Cookie12Shape()
+                .fill(ConcordTheme.accent)
+                .frame(width: 40, height: 40)
+        default:
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(ConcordTheme.accent)
+                .frame(width: 40, height: 40)
+        }
+    }
+}
+
+/// The empty-state illustration (v0.2.234, upstream
+/// EmptyIllustration — same pattern as Scripts in 233, but the
+/// blob is the blue scalloped Cookie12Shape the video shows):
+/// 160pt scalloped blob, primary 15% fill, blue `</>` glyph, 4
+/// blue decorations (dot, dot, dash, ×) entering one by one over
+/// ~900ms once `appeared` flips.
+private struct MitmModulesEmptyIllustration: View {
+    var appeared: Bool
+
+    var body: some View {
+        ZStack {
+            Cookie12Shape()
+                .fill(ConcordTheme.accent.opacity(0.15))
+                .frame(width: 160, height: 160)
+            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                .font(.system(size: 64, weight: .semibold))
+                .foregroundStyle(ConcordTheme.accent)
+            decoration(Circle().fill(ConcordTheme.accent).frame(width: 14, height: 14), offset: CGPoint(x: -88, y: -92), delay: 0.15)
+            decoration(Circle().fill(ConcordTheme.accent).frame(width: 8, height: 8), offset: CGPoint(x: -108, y: -32), delay: 0.3)
+            decoration(RoundedRectangle(cornerRadius: 2).fill(ConcordTheme.accent).frame(width: 18, height: 4).rotationEffect(.degrees(-30)), offset: CGPoint(x: 84, y: -88), delay: 0.45)
+            decoration(Text("×").font(.system(size: 22, weight: .bold)), offset: CGPoint(x: 92, y: 64), delay: 0.6)
+        }
+        .frame(width: 220, height: 220)
+    }
+
+    private func decoration<V: View>(_ content: V, offset: CGPoint, delay: Double) -> some View {
+        content
+            .foregroundStyle(ConcordTheme.accent)
+            .offset(x: offset.x, y: offset.y)
+            .opacity(appeared ? 1 : 0)
+            .scaleEffect(appeared ? 1 : 0.5)
+            .animation(.easeOut(duration: 0.3).delay(delay), value: appeared)
+    }
+}
+
+/// The centred URL-input dialog (upstream dialogs.showUrlInput →
+/// showCommonDialog InputDialog): title, a grey-filled field with
+/// placeholder "URL", a red inline error under the field, and
+/// 取消 (grey pill) / 提交 (blue pill) buttons. The field stays
+/// multi-line: URL import takes one link per line (surge:// /
+/// loon:// install links included).
+private struct MitmUrlInputDialog: View {
+    let title: String
+    @Binding var text: String
+    var error: String?
+    var onCancel: () -> Void
+    var onSubmit: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.4)
+                .ignoresSafeArea()
+                .onTapGesture { onCancel() }
+            VStack(alignment: .leading, spacing: 16) {
+                Text(title)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                TextField("URL", text: $text, axis: .vertical)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                if let error {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+                HStack(spacing: 12) {
+                    Button("取消") {
+                        onCancel()
+                    }
+                    .font(.headline)
+                    .foregroundStyle(Color(.label))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Color(.systemGray5), in: Capsule())
+                    .buttonStyle(UpstreamTintButtonStyle())
+                    Button("提交") {
+                        onSubmit()
+                    }
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(ConcordTheme.accent, in: Capsule())
+                    .buttonStyle(UpstreamTintButtonStyle())
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: 320)
+            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .shadow(radius: 16)
+            .padding(.horizontal, 32)
+        }
+    }
+}
+
+/// A floating top banner (upstream dialogs.showBanner via
+/// BannerHost): a card on the page surface, whole-banner tappable
+/// when it has an action (the restart tip restarts the VPN; the
+/// transient duplicate banner has none). No press effect of its
+/// own (showBanner); the tap still fires a light haptic.
+private struct MitmFloatingBanner: View {
+    let message: String
+    var isWarning: Bool = false
+    var isBusy: Bool = false
+    var onTap: (() -> Void)? = nil
+
+    var body: some View {
+        Group {
+            if let onTap {
+                Button {
+                    UpstreamHaptics.tap()
+                    onTap()
+                } label: {
+                    bannerContent
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+            } else {
+                bannerContent
+            }
+        }
+    }
+
+    private var bannerContent: some View {
+        HStack(spacing: 8) {
+            if isWarning {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+            Text(message)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(isWarning ? .orange : Color(.label))
+                .multilineTextAlignment(.leading)
+            Spacer()
+            if isBusy {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
+    }
+}
+
 // MARK: - One module row
 
 private struct MitmModuleRow: View {
     let module: MitmModule
+    /// v0.2.234: position in the continuous card (first row top
+    /// radius, last row bottom radius + no divider after it).
+    let isFirst: Bool
+    let isLast: Bool
+    /// v0.2.234: while an update is in flight the trailing toggle
+    /// is a 24pt spinner and the long-press menu is disabled
+    /// (upstream _MitmModuleRow isUpdating).
+    let isUpdating: Bool
     let onToggle: (Bool) -> Void
     let onDelete: () -> Void
     /// Opens the module detail page (B-64: a row tap pushes the
@@ -566,33 +936,58 @@ private struct MitmModuleRow: View {
     let onEdit: () -> Void
 
     var body: some View {
-        // v0.2.68 (MuYu): collapsed row = name + "远程"/"本地"
-        // subtitle + toggle on the RIGHT.
-        HStack(spacing: 10) {
-            Button(action: onShowDetail) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(module.name)
-                        .font(.body)
-                        .foregroundStyle(Color(.label))
-                        .lineLimit(1)
-                    Text(module.url != nil ? "远程" : "本地")
-                        .font(.subheadline)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+        // v0.2.234: while an update is in flight the long-press
+        // menu is disabled (upstream _MitmModuleRow — the menu is
+        // null while updating).
+        Group {
+            if isUpdating {
+                rowContent
+            } else {
+                rowContent.contextMenu {
+                    rowContextMenu
                 }
             }
-            .buttonStyle(UpstreamInkButtonStyle())
-            Spacer()
-            Toggle("", isOn: Binding(
-                get: { module.enabled },
-                set: { onToggle($0) }
-            ))
-            .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
-            .labelsHidden()
         }
-        // B-65: no swipe-to-delete — deletion lives in the
-        // long-press menu only.
-        .contextMenu {
-            rowContextMenu
+    }
+
+    private var rowContent: some View {
+        VStack(spacing: 0) {
+            // v0.2.68 (MuYu): collapsed row = name + "远程"/"本地"
+            // subtitle + toggle on the RIGHT.
+            HStack(spacing: 10) {
+                Button(action: onShowDetail) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(module.name)
+                            .font(.body)
+                            .foregroundStyle(Color(.label))
+                            .lineLimit(1)
+                        Text(module.url != nil ? "远程" : "本地")
+                            .font(.footnote)
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    }
+                }
+                .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
+                Spacer()
+                if isUpdating {
+                    ProgressView()
+                        .frame(width: 24, height: 24)
+                } else {
+                    Toggle("", isOn: Binding(
+                        get: { module.enabled },
+                        set: { onToggle($0) }
+                    ))
+                    .toggleStyle(UpstreamToggleStyle(hidesLabel: true))
+                    .labelsHidden()
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 62)
+            // B-65: no swipe-to-delete — deletion lives in the
+            // long-press menu only.
+            if !isLast {
+                UpstreamDivider(leading: 16, trailing: 14)
+            }
         }
     }
 
@@ -602,18 +997,30 @@ private struct MitmModuleRow: View {
     @ViewBuilder
     private var rowContextMenu: some View {
         if module.url != nil {
-            Button(action: onUpdate) {
+            Button {
+                UpstreamHaptics.tap()
+                onUpdate()
+            } label: {
                 Label("更新", systemImage: "arrow.clockwise")
             }
-            Button(action: onEditUrl) {
+            Button {
+                UpstreamHaptics.tap()
+                onEditUrl()
+            } label: {
                 Label("URL", systemImage: "link")
             }
         } else {
-            Button(action: onEdit) {
+            Button {
+                UpstreamHaptics.tap()
+                onEdit()
+            } label: {
                 Label("编辑", systemImage: "square.and.pencil")
             }
         }
-        Button(role: .destructive, action: onDelete) {
+        Button(role: .destructive) {
+            UpstreamHaptics.tap()
+            onDelete()
+        } label: {
             Label("删除", systemImage: "trash")
         }
     }
@@ -631,9 +1038,16 @@ struct MitmModuleDetailView: View {
 
     @State private var showEditorPage = false
     @State private var showConsent = false
-    @State private var runMessage: String?
-    @State private var runResult: JSONValue?
+    /// A script run's output (upstream _runScript shows it in a
+    /// dialog titled with the script name, not an in-page
+    /// section).
+    @State private var runOutputTitle = ""
+    @State private var runOutputMessage = ""
+    @State private var showRunOutputAlert = false
     @State private var runningScript: String?
+    /// Transient top banner (upstream dialogs.showBanner — e.g. the
+    /// duplicate-URL "模块当前已存在") — auto-dismissed.
+    @State private var bannerMessage: String?
     /// The core's live status for this module (mitm.moduleStatus,
     /// B-71 resources section) — fetched with the core parse.
     @State private var moduleStatus: ConcordMitmModuleStatus?
@@ -680,7 +1094,6 @@ struct MitmModuleDetailView: View {
 
     var body: some View {
         List {
-            detailRestartTipSection
             detailInfoSection
             localAttachmentsSection
             parsedContentSection
@@ -746,8 +1159,12 @@ struct MitmModuleDetailView: View {
         // orphans its coordinator here, so the pick never fires.
         // handleAttachmentPickedFile is unchanged, see below.
         .alert("移除附件", isPresented: $showDetachConfirm) {
-            Button("取消", role: .cancel) { detachAttachment = nil }
+            Button("取消", role: .cancel) {
+                UpstreamHaptics.tap()
+                detachAttachment = nil
+            }
             Button("移除", role: .destructive) {
+                UpstreamHaptics.tap()
                 if let module, let name = detachAttachment {
                     detachAttachment = nil
                     Task { await moduleStore.detachAttachment(module, name: name) }
@@ -761,11 +1178,13 @@ struct MitmModuleDetailView: View {
         // awaiting consent.
         .alert(detailConsentTitle, isPresented: $showConsent) {
             Button("取消", role: .cancel) {
+                UpstreamHaptics.tap()
                 if let module {
                     Task { await moduleStore.answerConsent(module, agreed: false, content: shownContent) }
                 }
             }
-            Button("启用") {
+            Button("开启") {
+                UpstreamHaptics.tap()
                 if let module {
                     Task { await moduleStore.answerConsent(module, agreed: true, content: shownContent) }
                 }
@@ -775,9 +1194,16 @@ struct MitmModuleDetailView: View {
         }
         // The confirm dialog for a failed module operation (item 7).
         .alert(detailErrorTitle, isPresented: $showDetailErrorAlert) {
-            Button("确定", role: .cancel) {}
+            Button("确定", role: .cancel) { UpstreamHaptics.tap() }
         } message: {
             Text(detailErrorMessage)
+        }
+        // A script run's output (upstream _runScript): a dialog
+        // titled with the script name.
+        .alert(runOutputTitle, isPresented: $showRunOutputAlert) {
+            Button("确定", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(runOutputMessage)
         }
         .onChange(of: moduleStore.coreUnavailableCount) { _, _ in
             detailErrorTitle = moduleStore.coreUnavailableName
@@ -786,60 +1212,62 @@ struct MitmModuleDetailView: View {
         }
         // Upstream _editModuleUrl (mitm_modules.dart:147): the
         // module's subscription URL is edited in a URL-input dialog
-        // (dialogs.showUrlInput, title "URL").
-        .alert("URL", isPresented: $showUrlEditDialog) {
-            TextField("模块链接", text: $urlEditText, axis: .vertical)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("取消", role: .cancel) {
-                urlEditModule = nil
-                urlEditError = nil
+        // (dialogs.showUrlInput, title "URL") — a centred dialog
+        // here (MitmUrlInputDialog), not a native alert.
+        .overlay {
+            if showUrlEditDialog {
+                MitmUrlInputDialog(
+                    title: "URL",
+                    text: $urlEditText,
+                    error: urlEditError,
+                    onCancel: {
+                        showUrlEditDialog = false
+                        urlEditModule = nil
+                        urlEditError = nil
+                    },
+                    onSubmit: { Task { await saveUrlEdit() } }
+                )
             }
-            Button("保存") {
-                Task { await saveUrlEdit() }
+        }
+        // The restart tip (MuYu showMitmRestartTip) is a floating
+        // warning banner (upstream dialogs.showBanner), the whole
+        // banner tappable → restart — not an in-list section with
+        // a 重启 VPN button + ×. The transient banner (e.g. the
+        // duplicate-URL "模块当前已存在") shares the slot.
+        .overlay(alignment: .top) {
+            if showRestartTip {
+                MitmFloatingBanner(
+                    message: "VPN 相关配置已改动，点击重启",
+                    isWarning: true,
+                    isBusy: isRestartingVpn
+                ) {
+                    Task { await restartVpn() }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            } else if let bannerMessage {
+                MitmFloatingBanner(message: bannerMessage)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
             }
-        } message: {
-            Text(urlEditError ?? "输入新的订阅链接。")
         }
     }
 
-    /// The restart-tip banner (MuYu showMitmRestartTip), as its own
-    /// section so the detail body stays small enough to type-check
-    /// (v0.2.86: the ~180-line detail body was already over the
-    /// 150-line risk limit before Batch 2 added to it).
-    @ViewBuilder
-    private var detailRestartTipSection: some View {
-        if showRestartTip {
-            Section {
-                HStack {
-                    Text("VPN 相关配置已改动，点击重启")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                    Spacer()
-                    Button(isRestartingVpn ? "重启中…" : "重启 VPN") {
-                        Task { await restartVpn() }
-                    }
-                    .font(.footnote)
-                    // v0.2.216: see restartTipSection — upstream
-                    // has no such button (whole-tappable banner);
-                    // by kind this is a TextButton, pressLook tint.
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .disabled(isRestartingVpn)
-                    Button(action: { showRestartTip = false }) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .accessibilityLabel("不再提示")
-                }
-            }
+    /// Shows a transient top banner (upstream dialogs.showBanner)
+    /// for ~2.5s, then clears it.
+    private func showTransientBanner(_ message: String) {
+        bannerMessage = message
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            if bannerMessage == message { bannerMessage = nil }
         }
     }
 
     /// The info section (enabled toggle, description, source, last
     /// update), as its own section so the detail body stays small
-    /// enough to type-check (see detailRestartTipSection).
+    /// enough to type-check (v0.2.86: the ~180-line detail body was
+    /// already over the 150-line risk limit before Batch 2 added
+    /// to it).
     @ViewBuilder
     private var detailInfoSection: some View {
         if let module {
@@ -884,7 +1312,7 @@ struct MitmModuleDetailView: View {
                     }) {
                         LabeledContent("来源", value: url)
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
                     // B-73: the remote module's 更新 lives in the
                     // 来源区 (upstream mitm_modules.dart:526-537),
                     // with a trailing spinner while updating.
@@ -901,7 +1329,7 @@ struct MitmModuleDetailView: View {
                             }
                         }
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
                     .disabled(moduleStore.isBusy)
                 } else {
                     LabeledContent("来源", value: "本地")
@@ -911,7 +1339,7 @@ struct MitmModuleDetailView: View {
                     Button("编辑原文") { showEditorPage = true }
                         .foregroundStyle(Color(.label))
                         // v0.2.218 P2-6: ListItem ink row — Ink.
-                        .buttonStyle(UpstreamInkButtonStyle())
+                        .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
                 }
                 LabeledContent("上次更新", value: ConcordRelativeTime.string(since: module.lastUpdateTime))
             }
@@ -924,13 +1352,8 @@ struct MitmModuleDetailView: View {
     @ViewBuilder
     private var localAttachmentsSection: some View {
         if let module, module.url == nil {
-            Section("附件") {
+            Section {
                 let attachments = moduleStore.attachments(of: module)
-                if attachments.isEmpty {
-                    Text("还没有本地附件。Map Local 行里 data=引用的文件可以先贴在这里，模块会用它。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                }
                 ForEach(attachments, id: \.self) { name in
                     HStack {
                         Text(name)
@@ -941,6 +1364,7 @@ struct MitmModuleDetailView: View {
                     // — no visible red trash button per row.
                     .contextMenu {
                         Button(role: .destructive) {
+                            UpstreamHaptics.tap()
                             detachAttachment = name
                             showDetachConfirm = true
                         } label: {
@@ -958,13 +1382,14 @@ struct MitmModuleDetailView: View {
                 }
                     .foregroundStyle(Color(.label))
                     // v0.2.218 P2-6: List section row — Ink.
-                    .buttonStyle(UpstreamInkButtonStyle())
-                Text("附件按内容命名存在核心资源目录；Map Local 行用 data=文件名引用它。")
+                    .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
+            } header: {
+                Text("附件")
+            } footer: {
+                // Upstream mitmAttachmentsDesc.
+                Text("行内按文件名引用附件，如 script-path=a.js。")
                     .font(.footnote)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                if let error = moduleStore.lastError {
-                    Text(error).font(.footnote).foregroundStyle(.red)
-                }
             }
         }
     }
@@ -985,7 +1410,12 @@ struct MitmModuleDetailView: View {
                     MitmModuleArgumentsSection(
                         module: module,
                         arguments: content.arguments,
-                        onAwaitingConsent: { showConsent = true }
+                        onAwaitingConsent: { showConsent = true },
+                        onSaveError: { error in
+                            detailErrorTitle = module.name
+                            detailErrorMessage = error
+                            showDetailErrorAlert = true
+                        }
                     )
                 }
 
@@ -1018,9 +1448,6 @@ struct MitmModuleDetailView: View {
                 }
 
                 Section {
-                    if content.coreParsed {
-                        coreNote(content: content)
-                    }
                     linesRow(title: "主机名", key: "hostname", section: "mitm", lines: content.insertedHostname + content.hostname, content: content)
                     linesRow(title: "URL 重写", key: "url-rewrite", section: "url rewrite", lines: content.urlRewrite, content: content)
                     linesRow(title: "Header 重写", key: "header-rewrite", section: "header rewrite", lines: content.headerRewrite, content: content)
@@ -1028,38 +1455,30 @@ struct MitmModuleDetailView: View {
                     linesRow(title: "本地映射", key: "map-local", section: "map local", lines: content.mapLocal, content: content)
                     linesRow(title: "请求体替换", key: "request-body-mock", section: "request body mock", lines: content.requestBodyMock, content: content)
                     linesRow(title: "不校验证书的主机", key: nil, section: "mitm", lines: content.skipVerifyHostname, content: content)
-                    linesRow(title: "客户端地址", key: nil, section: "mitm", lines: content.clientSourceAddress, content: content)
+                    // Upstream _linesItem: the client-address list
+                    // carries the TUN note (mitmClientSourceTunTip).
+                    linesRow(title: "客户端地址", key: nil, section: "mitm", lines: content.clientSourceAddress, content: content, note: "开启 TUN 时，需包含 TUN 地址才能解密本机应用。")
                     linesRow(title: "脚本", key: "script", section: "script", lines: content.script, content: content)
                     linesRow(title: "分流规则", key: "rules", section: "rule", lines: content.rules, content: content, note: extendedMatchingNote(for: content))
                     if !content.skipped.isEmpty {
-                        NavigationLink("忽略的行（\(content.skipped.count)）") {
+                        NavigationLink {
                             MitmModuleSkippedView(skipped: content.skipped).concordNavBarBackground().modifier(FullScreenDragBack())
+                        } label: {
+                            HStack {
+                                Text("忽略的行")
+                                Spacer()
+                                Text("\(content.skipped.count) 项")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                            }
                         }
+                        // v0.2.234: no buttonStyle today, only the
+                        // system List highlight — pure Ink like the
+                        // lines rows (revealDelay 150ms, radius 24).
+                        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
                     }
                 } header: {
                     Text("规则")
-                } footer: {
-                    Text("先于配置自身的规则匹配。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                }
-
-                // B-72: the standalone 脚本 section is gone (running
-                // moved to the lines view's long-press menu), but a
-                // run's feedback still needs somewhere to land —
-                // it shows here, only after a run.
-                if runMessage != nil || runResult != nil {
-                    Section("脚本运行结果") {
-                        if let runMessage {
-                            Text(runMessage)
-                                .font(.footnote)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        }
-                        if let runResult {
-                            JSONValueView(value: runResult)
-                                .frame(minHeight: 60)
-                        }
-                    }
                 }
             } else {
                 Section {
@@ -1164,7 +1583,7 @@ struct MitmModuleDetailView: View {
         let urls = content.resourceUrls.sorted()
         let live = moduleStatus?.resources ?? []
         if !urls.isEmpty || !live.isEmpty {
-            Section("资源") {
+            Section("远程文件") {
                 if !live.isEmpty {
                     ForEach(Array(live.enumerated()), id: \.offset) { _, resource in
                         resourceStatusRow(resource)
@@ -1307,20 +1726,20 @@ struct MitmModuleDetailView: View {
         let url = urlEditText.trimmingCharacters(in: .whitespacesAndNewlines)
         if url.isEmpty {
             urlEditError = "值不能为空"
-            reopenUrlEditDialog()
             return
         }
         if !isMitmModuleURL(url) {
             urlEditError = "值必须为URL"
-            reopenUrlEditDialog()
             return
         }
         if url == module.url {
+            showUrlEditDialog = false
             urlEditModule = nil
             urlEditError = nil
             return
         }
         if let updated = await moduleStore.changeUrl(module, url: url) {
+            showUrlEditDialog = false
             urlEditModule = nil
             urlEditError = nil
             if moduleStore.awaitsConsent(updated) {
@@ -1328,22 +1747,20 @@ struct MitmModuleDetailView: View {
             }
         } else if let error = moduleStore.lastError {
             if error == "核心未运行，请在核心启动后重试" {
+                showUrlEditDialog = false
                 urlEditModule = nil
                 urlEditError = nil
+            } else if error == "模块当前已存在" {
+                showUrlEditDialog = false
+                urlEditModule = nil
+                urlEditError = nil
+                showTransientBanner("模块当前已存在")
             } else {
-                // Duplicate ("模块当前已存在") or download failure:
-                // back into the dialog with the error as its message.
+                // Download failure: the dialog stays open with the
+                // error inline under the field.
                 urlEditError = error
-                reopenUrlEditDialog()
             }
         }
-    }
-
-    /// Re-presents the URL-edit dialog on the next runloop turn:
-    /// setting isPresented synchronously inside the dismissing
-    /// button's action is swallowed by the dismissal.
-    private func reopenUrlEditDialog() {
-        DispatchQueue.main.async { showUrlEditDialog = true }
     }
 
     /// MuYu showMitmRestartTip's gate, on iOS: only when the VPN
@@ -1378,16 +1795,15 @@ struct MitmModuleDetailView: View {
 
     /// One MITM list as an openable row (upstream _linesItem):
     /// the count, or how many lines are flagged invalid out of the
-    /// count, opening the list's lines. Empty lists stay a plain
-    /// count row. The script list's lines get a run button, like
-    /// upstream's per-line run menu.
+    /// count, opening the list's lines. Empty lists are not shown
+    /// at all (upstream renders a _linesItem only when the list is
+    /// non-empty — no "0" rows). The script list's lines get a run
+    /// button, like upstream's per-line run menu.
     @ViewBuilder
     private func linesRow(title: String, key: String?, section: String, lines: [String], content: MitmModuleContent, note: String? = nil) -> some View {
-        let issues = lineIssues(for: key, section: section, lines: lines, content: content)
-        let invalid = lines.filter { issues[$0] != nil }.count
-        if lines.isEmpty {
-            LabeledContent(title, value: "0")
-        } else {
+        if !lines.isEmpty {
+            let issues = lineIssues(for: key, section: section, lines: lines, content: content)
+            let invalid = lines.filter { issues[$0] != nil }.count
             NavigationLink {
                 MitmModuleLinesView(
                     title: title,
@@ -1403,7 +1819,9 @@ struct MitmModuleDetailView: View {
                     Text(title)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(invalid == 0 ? "\(lines.count) 条" : "\(invalid) 条无效 · 共 \(lines.count) 条")
+                        // Upstream itemsCount / invalidOfCount:
+                        // "N 项", or "N 条中 M 条无效".
+                        Text(invalid == 0 ? "\(lines.count) 项" : "\(lines.count) 条中 \(invalid) 条无效")
                         if let note {
                             Text(note)
                         }
@@ -1412,10 +1830,11 @@ struct MitmModuleDetailView: View {
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 }
             }
-            // v0.2.218 P2-6: List row — Ink. This stacks with the
-            // system List highlight on the row (the task's call:
-            // Ink wins over relying on the system highlight alone).
-            .buttonStyle(RowOpenMorphButtonStyle())
+            // v0.2.234: pure Ink (revealDelay 150ms, cornerRadius
+            // 24) — the RowOpenMorph scale + opacity stacked with
+            // the system List highlight (Ink + system grey + scale
+            // triple overlap).
+            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
         }
     }
 
@@ -1497,48 +1916,27 @@ struct MitmModuleDetailView: View {
     }
 
     /// Runs one module script line by name (mitm.runScript).
+    /// Upstream _runScript shows the output in a dialog titled
+    /// with the script name (dialogs.showAlert).
     private func runScriptLine(_ line: String) async {
         let name = Self.scriptName(of: line)
         guard !name.isEmpty else {
-            runMessage = "这行没有脚本名，无法运行"
+            runOutputTitle = "运行脚本"
+            runOutputMessage = "这行没有脚本名，无法运行"
+            showRunOutputAlert = true
             return
         }
         runningScript = name
         defer { runningScript = nil }
         do {
-            runResult = ConcordSampleData.jsonValue(try await client.mitmRunScript(name: name).result)
-            runMessage = "脚本 \(name) 已运行"
+            let output = try await client.mitmRunScript(name: name).result
+            runOutputTitle = name
+            runOutputMessage = mitmRunOutputText(output)
+            showRunOutputAlert = true
         } catch {
-            runResult = nil
-            runMessage = "运行失败：\(error.localizedDescription)"
-        }
-    }
-
-    /// The core's report for this module (mitm.readModule): what
-    /// format it read, whether the module takes effect as a whole,
-    /// and the lines it does not take. A short note, not a redesign.
-    private func coreNote(content: MitmModuleContent) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("核心已解析（\(content.coreFormat ?? "?")）")
-                .font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
-            if let off = content.coreOffReason {
-                Text("该模块整体不生效：\(off == "requirement" ? "前置条件不满足" : "前置条件无法读取")")
-                    .font(.footnote).foregroundStyle(.orange)
-            }
-            if content.coreAsksConsent {
-                Text("该模块会改动 DNS / hosts / 路由等你未设置的项")
-                    .font(.footnote).foregroundStyle(.orange)
-            }
-            if content.coreIssueCount > 0 {
-                Text("核心有 \(content.coreIssueCount) 行无法读取（见下方校验）")
-                    .font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
-            }
-            ForEach(Array(content.coreIgnored.prefix(10)), id: \.self) { line in
-                Text(line).font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
-            }
-            if content.coreIgnored.count > 10 {
-                Text("等 \(content.coreIgnored.count) 行").font(.footnote).foregroundStyle(ConcordTheme.onSurfaceVariant)
-            }
+            runOutputTitle = name
+            runOutputMessage = "运行失败：\(error.localizedDescription)"
+            showRunOutputAlert = true
         }
     }
 }
@@ -1552,14 +1950,28 @@ private struct MitmModuleArgumentsSection: View {
     /// something it never agreed to (fork `setArguments` offers
     /// the consent prompt right after); the detail view shows it.
     var onAwaitingConsent: () -> Void = {}
+    /// Called with a save failure (upstream safeRun shows the
+    /// error dialog); the detail view shows it.
+    var onSaveError: (String) -> Void = { _ in }
 
     @EnvironmentObject private var moduleStore: MitmModuleStore
     @State private var values: [String: String] = [:]
     @State private var suppressNextSave = false
-    @State private var savedMessage: String?
+
+    /// Upstream _argumentsFooter (mitm_modules.dart): the
+    /// arguments' descriptions, one "label: description" line
+    /// each — the module carries no meta argumentsDesc, so the
+    /// footer is only these lines (nil when none has one).
+    private var argumentsFooter: String? {
+        let lines = arguments.compactMap { argument -> String? in
+            guard let description = argument.description, !description.isEmpty else { return nil }
+            return "\(argument.title): \(description)"
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
 
     var body: some View {
-        Section("参数") {
+        Section {
             ForEach(arguments, id: \.name) { argument in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(argument.title)
@@ -1594,12 +2006,14 @@ private struct MitmModuleArgumentsSection: View {
             // each change — no Save button. Discrete controls
             // (toggle / select) save immediately; text input saves
             // on submit, so typing does not re-parse per keystroke.
-            if let savedMessage {
-                Text(savedMessage).font(.footnote).foregroundStyle(.green)
+        } header: {
+            Text("参数")
+        } footer: {
+            if let argumentsFooter {
+                Text(argumentsFooter)
+                    .font(.footnote)
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
             }
-            Text("参数会填进模块的每一行（Surge 的 {{{参数}}}、Loon 的 ${参数}、Stash 的 ${args.参数}）。改参数后需要资源的行会重新下载。")
-                .font(.footnote)
-                .foregroundStyle(ConcordTheme.onSurfaceVariant)
         }
         .onAppear {
             var initial: [String: String] = [:]
@@ -1622,14 +2036,13 @@ private struct MitmModuleArgumentsSection: View {
         Task {
             await moduleStore.setArguments(module, values: values)
             if let error = moduleStore.lastError {
-                savedMessage = error
+                onSaveError(error)
                 return
             }
             if let fresh = moduleStore.modules.first(where: { $0.id == module.id }),
                moduleStore.awaitsConsent(fresh) {
                 onAwaitingConsent()
             }
-            savedMessage = "参数已保存"
         }
     }
 
@@ -1644,7 +2057,7 @@ private struct MitmModuleArgumentsSection: View {
 // MARK: - One MITM list's lines
 
 /// One MITM list's lines, each with why the core or the parser
-/// flags it, and a long-press "运行脚本" item on script lines
+/// flags it, and a long-press "立即运行" item on script lines
 /// (upstream _MitmModuleLinesView + _linesItem: `issues` keyed by
 /// line text, each value the issue lines in display order (the
 /// aggregated line message first, then per-item hostname reasons),
@@ -1695,9 +2108,10 @@ struct MitmModuleLinesView: View {
                 .contextMenu {
                     if let onRun, canRun {
                         Button {
+                            UpstreamHaptics.tap()
                             onRun(line)
                         } label: {
-                            Label("运行脚本", systemImage: "play.fill")
+                            Label("立即运行", systemImage: "play.fill")
                         }
                         .disabled(runningScript != nil)
                     }
@@ -1722,11 +2136,6 @@ struct MitmModuleSkippedView: View {
 
     var body: some View {
         List {
-            Section {
-                Text("这些行 FlClash 也带不过来：原因写在每行下面。改模块原文可以去掉它们。")
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-            }
             ForEach(Array(skipped.enumerated()), id: \.offset) { _, skip in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(skip.line)
@@ -1763,11 +2172,12 @@ struct MitmModuleTextEditorView: View {
     /// Called with the saved module after a successful save, so the
     /// caller can offer the consent prompt when it awaits it.
     var onSaved: ((MitmModule?) -> Void)? = nil
-    /// Upstream openMitmModuleEditor pushes EditorPage: when true
-    /// the editor renders as a pushed page in the caller's stack
-    /// (no own NavigationStack, no 取消 button — the back chevron
-    /// dismisses); when false it is the old sheet with its own
-    /// stack and 取消 button.
+    /// Upstream openMitmModuleEditor pushes EditorPage — the
+    /// editor always renders as a pushed page in the caller's
+    /// stack (no own NavigationStack, no 取消 button — the back
+    /// chevron dismisses). The `pushed` parameter is legacy (the
+    /// sheet form was deleted in v0.2.234); it stays so MitmView's
+    /// call site keeps compiling.
     let pushed: Bool
 
     @EnvironmentObject private var moduleStore: MitmModuleStore
@@ -1782,12 +2192,35 @@ struct MitmModuleTextEditorView: View {
     @State private var showFind = false
     @State private var findText = ""
     @State private var findIndex = 0
+    /// Find options (v0.2.234): case-sensitive, regex, replace
+    /// mode + replace text — upstream editor.dart FindPanel, the
+    /// same as Scripts in 233.
+    @State private var matchCase = false
+    @State private var useRegex = false
+    @State private var replaceMode = false
+    @State private var replaceText = ""
     /// Shared press for the find prev/next pair (v0.2.218 P2-6):
     /// upstream puts both chevrons in one TonalButtonGroup, so
     /// the pair swells as one unit (UpstreamSharedPressButtonStyle).
     @State private var findBarPressed = false
-    @State private var editorFontSize: CGFloat = 14
-    @State private var editorWraps = true
+    /// Editor font size + line wrap (v0.2.234): the GLOBAL
+    /// persisted editor settings, shared with the YAML/Scripts
+    /// editors (same AppStorage keys, same EditorFontSize
+    /// 16/18/20). Was per-editor @State (14/17/20), lost on every
+    /// open.
+    @AppStorage("ConcordiOS.editorFontSize") private var fontSizeRaw = "standard"
+    @AppStorage("ConcordiOS.editorLineWrap") private var editorWraps = true
+    /// The unsaved-changes guard (upstream _handleEditorPop):
+    /// backing out with unsaved changes asks first.
+    @State private var showUnsavedConfirm = false
+    /// A save failure (upstream safeRun silence:false): the editor
+    /// stays open and the error shows in a dialog.
+    @State private var saveErrorMessage: String?
+    @State private var showSaveErrorAlert = false
+
+    private var editorFontSize: EditorFontSize {
+        EditorFontSize(rawValue: fontSizeRaw) ?? .standard
+    }
 
     private var isDirty: Bool { text != initialText }
 
@@ -1800,28 +2233,57 @@ struct MitmModuleTextEditorView: View {
     }
 
     var body: some View {
-        if pushed {
-            editorContent
-                .contentMargins(.top, 40)
-                .upstreamNavBar(title: module?.name ?? "新建模块")
-                .concordNavBarBackground()
-        } else {
-            NavigationStack {
-                editorContent
-                    .navigationTitle(module?.name ?? "新建模块")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("取消") { dismiss() }
-                                // v0.2.218 P2-6: toolbar text button — Tint.
-                                .buttonStyle(UpstreamTintButtonStyle())
+        editorContent
+            .contentMargins(.top, 40)
+            .navigationBarBackButtonHidden(true)
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    HStack(spacing: 16) {
+                        // The circular icon-only back button, but
+                        // with this editor's unsaved-changes guard
+                        // (upstream _handleEditorPop): leaving with
+                        // unsaved changes asks first — the plain
+                        // dismiss in UpstreamBackButton would lose
+                        // the guard.
+                        UpstreamBackButton {
+                            if isDirty {
+                                showUnsavedConfirm = true
+                            } else {
+                                dismiss()
+                            }
                         }
+                        Text(module?.name ?? "新建模块")
+                            .font(.headline)
+                            .foregroundStyle(Color(.label))
                     }
+                }
             }
-        }
+            .confirmationDialog("提示", isPresented: $showUnsavedConfirm) {
+                Button("保存") {
+                    UpstreamHaptics.tap()
+                    saveAndDismiss()
+                }
+                Button("不保存", role: .destructive) {
+                    UpstreamHaptics.tap()
+                    dismiss()
+                }
+                Button("取消", role: .cancel) { UpstreamHaptics.tap() }
+            } message: {
+                Text("是否保存更改？")
+            }
+            .alert(module?.name ?? "新建模块", isPresented: $showSaveErrorAlert) {
+                Button("确定", role: .cancel) { UpstreamHaptics.tap() }
+            } message: {
+                Text(saveErrorMessage ?? "")
+            }
+            .concordNavBarBackground()
     }
 
-    /// The editor page itself, shared by the sheet and pushed forms.
+    /// The editor page itself (pushed; the sheet form was deleted
+    /// in v0.2.234 — no callers passed pushed: false).
     private var editorContent: some View {
         VStack(spacing: 0) {
             if showFind {
@@ -1829,19 +2291,8 @@ struct MitmModuleTextEditorView: View {
             }
             List {
                 Section {
-                    MitmPlainEditorView(text: $text, fontSize: editorFontSize, wraps: editorWraps, controller: editorController)
+                    MitmPlainEditorView(text: $text, fontSize: editorFontSize.value, wraps: editorWraps, controller: editorController)
                         .frame(minHeight: 420)
-                    Text("支持 Surge、Loon、Quantumult X 和 Stash 覆写语法。保存后会重新解析、重新下载资源；带新脚本的模块会先暂停。")
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    if module == nil {
-                        Text("空白模板本身还不是一个模块：先加一行规则、重写或域名再保存。")
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                    }
-                    if let error = moduleStore.lastError {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -1855,7 +2306,7 @@ struct MitmModuleTextEditorView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 UpstreamBarButton(systemName: "checkmark", label: "保存") {
-                    Task { await saveEditor() }
+                    saveAndDismiss()
                 }
                 .disabled(!isDirty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || moduleStore.isBusy)
             }
@@ -1866,48 +2317,67 @@ struct MitmModuleTextEditorView: View {
     }
 
     /// The ⋯ menu (upstream editor.dart:376-440): undo / redo /
-    /// font size (标准·大·特大) / auto-wrap.
+    /// font size (标准·大·超大） / auto-wrap. The sizes are the
+    /// GLOBAL editor settings (v0.2.234) — the same EditorFontSize
+    /// cases the YAML/Scripts editors offer.
     private var editorMoreMenu: some View {
         // v0.2.219 (P4 F): the raw Menu label had no press
         // feedback — UpstreamBarButtonMenu wraps it in
         // UpstreamPressEffect (swell+tint), like every other
         // top-bar ⋯ menu.
         UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
-            Button { editorController.undo() } label: {
+            Button {
+                UpstreamHaptics.tap()
+                editorController.undo()
+            } label: {
                 Label("撤销", systemImage: "arrow.uturn.backward")
             }
             .disabled(!editorController.canUndo)
-            Button { editorController.redo() } label: {
+            Button {
+                UpstreamHaptics.tap()
+                editorController.redo()
+            } label: {
                 Label("重做", systemImage: "arrow.uturn.forward")
             }
             .disabled(!editorController.canRedo)
-            Menu("字号") {
-                ForEach([("标准", CGFloat(14)), ("大", CGFloat(17)), ("特大", CGFloat(20))], id: \.0) { name, size in
+            Menu {
+                ForEach(EditorFontSize.allCases, id: \.self) { size in
                     Button {
-                        editorFontSize = size
+                        UpstreamHaptics.tap()
+                        fontSizeRaw = size.rawValue
                     } label: {
                         HStack {
-                            Text(name)
+                            Text(size.label)
                             if editorFontSize == size {
                                 Image(systemName: "checkmark")
                             }
                         }
                     }
                 }
+            } label: {
+                Label("大小", systemImage: "textformat.size")
             }
             Toggle("自动换行", isOn: $editorWraps)
             .toggleStyle(UpstreamToggleStyle())
         }
     }
 
-    /// All matches of the find text (case-insensitive, literal) —
-    /// the same computation as ConfigEditorView's find bar.
+    /// All matches of the find text (v0.2.234, upstream
+    /// editor.dart FindPanel — same as Scripts in 233): literal by
+    /// default, case-sensitive when Aa is on, NSRegularExpression
+    /// when .* is on (an invalid pattern matches nothing).
     private var findMatches: [NSRange] {
         guard !findText.isEmpty else { return [] }
+        if useRegex {
+            guard let regex = try? NSRegularExpression(pattern: findText, options: matchCase ? [] : .caseInsensitive) else { return [] }
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            return regex.matches(in: text, options: [], range: range).map { $0.range }
+        }
         var out: [NSRange] = []
         var searchFrom = text.startIndex
+        let options: String.CompareOptions = matchCase ? [] : [.caseInsensitive]
         while searchFrom < text.endIndex,
-              let range = text.range(of: findText, options: [.caseInsensitive], range: searchFrom..<text.endIndex) {
+              let range = text.range(of: findText, options: options, range: searchFrom..<text.endIndex) {
             out.append(NSRange(range, in: text))
             searchFrom = range.upperBound
         }
@@ -1915,33 +2385,54 @@ struct MitmModuleTextEditorView: View {
     }
 
     private var findBar: some View {
-        HStack(spacing: 8) {
-            TextField("查找", text: $findText)
-                .font(.footnote.weight(.semibold))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .onChange(of: findText) { _, _ in findIndex = 0; jumpToFindMatch() }
-            if !findText.isEmpty {
-                Text(findMatches.isEmpty ? "无匹配" : "\(findIndex + 1)/\(findMatches.count)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("搜索", text: $findText)
+                    .font(.footnote.weight(.semibold))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .onChange(of: findText) { _, _ in findIndex = 0; jumpToFindMatch() }
+                if !findText.isEmpty {
+                    Text(findMatches.isEmpty ? "无" : "\(findIndex + 1)/\(findMatches.count)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                findToggle("Aa", isOn: $matchCase)
+                findToggle(".*", isOn: $useRegex)
+                findToggle("替换", isOn: $replaceMode)
+                // v0.2.218 P2-6: upstream TonalButtonGroup — the pair
+                // is one press unit (SharedPress): either chevron held
+                // swells + tints the pair together. The TextField and
+                // the count stay outside the group, so they never scale.
+                MergedPressEffect(isPressed: findBarPressed, longestSide: 44) {
+                    HStack(spacing: 0) {
+                        Button { stepFind(by: -1) } label: {
+                            Image(systemName: "chevron.up")
+                        }
+                        .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
+                        .disabled(findMatches.isEmpty)
+                        Button { stepFind(by: 1) } label: {
+                            Image(systemName: "chevron.down")
+                        }
+                        .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
+                        .disabled(findMatches.isEmpty)
+                    }
+                }
+                Button { showFind = false } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
             }
-            // v0.2.218 P2-6: upstream TonalButtonGroup — the pair
-            // is one press unit (SharedPress): either chevron held
-            // swells + tints the pair together. The TextField and
-            // the count stay outside the group, so they never scale.
-            MergedPressEffect(isPressed: findBarPressed, longestSide: 44) {
-                HStack(spacing: 0) {
-                    Button { stepFind(by: -1) } label: {
-                        Image(systemName: "chevron.up")
-                    }
-                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
-                    .disabled(findMatches.isEmpty)
-                    Button { stepFind(by: 1) } label: {
-                        Image(systemName: "chevron.down")
-                    }
-                    .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $findBarPressed))
-                    .disabled(findMatches.isEmpty)
+            if replaceMode {
+                HStack(spacing: 8) {
+                    TextField("替换为", text: $replaceText)
+                        .font(.footnote.weight(.semibold))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    Button("替换") { replaceCurrent() }
+                        .disabled(findMatches.isEmpty)
+                    Button("全部替换") { replaceAll() }
+                        .disabled(findMatches.isEmpty)
                 }
             }
         }
@@ -1949,8 +2440,28 @@ struct MitmModuleTextEditorView: View {
         .padding(.vertical, 8)
     }
 
+    /// A small toggle chip for the find bar (Aa / .* / 替换）,
+    /// upstream FindPanel: active = accent-tinted, inactive =
+    /// plain. Toggling re-runs the search from the first match.
+    private func findToggle(_ label: String, isOn: Binding<Bool>) -> some View {
+        Button {
+            isOn.wrappedValue.toggle()
+            findIndex = 0
+            jumpToFindMatch()
+        } label: {
+            Text(label)
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(isOn.wrappedValue ? ConcordTheme.accent.opacity(0.15) : Color.clear)
+                .foregroundStyle(isOn.wrappedValue ? ConcordTheme.accent : .secondary)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(UpstreamInkButtonStyle())
+    }
+
     private func jumpToFindMatch() {
-        guard !findMatches.isEmpty else { return }
+        guard !findMatches.isEmpty, findIndex < findMatches.count else { return }
         editorController.select(findMatches[findIndex])
     }
 
@@ -1960,20 +2471,84 @@ struct MitmModuleTextEditorView: View {
         jumpToFindMatch()
     }
 
-    /// The old in-body 保存 button's logic, unchanged: save the
-    /// module (or create it from text), then dismiss and offer the
-    /// consent prompt via onSaved.
-    private func saveEditor() async {
+    /// Replace the match at findIndex with replaceText, then jump
+    /// to the next match (the index stays put — after the edit the
+    /// following match slides into it). The new text goes through
+    /// the controller so the text view already shows it when the
+    /// jump lands (a bare binding write would leave the view one
+    /// render behind); the binding is assigned too, so the text
+    /// still updates if the view is not wired yet.
+    private func replaceCurrent() {
+        guard !findMatches.isEmpty, findIndex < findMatches.count else { return }
+        let match = findMatches[findIndex]
+        guard let range = Range(match, in: text) else { return }
+        let newText = text.replacingCharacters(in: range, with: replaceText)
+        editorController.setText(newText)
+        text = newText
+        guard !findMatches.isEmpty else { return }
+        if findIndex >= findMatches.count { findIndex = 0 }
+        jumpToFindMatch()
+    }
+
+    /// Replace every match (literal loop honouring case; regex via
+    /// NSRegularExpression with the replacement template escaped
+    /// so `$` in the text stays literal).
+    private func replaceAll() {
+        guard !findText.isEmpty else { return }
+        let newText: String
+        if useRegex {
+            guard let regex = try? NSRegularExpression(pattern: findText, options: matchCase ? [] : .caseInsensitive) else { return }
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            newText = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: NSRegularExpression.escapedTemplate(for: replaceText))
+        } else {
+            var result = text
+            var searchFrom = result.startIndex
+            let options: String.CompareOptions = matchCase ? [] : [.caseInsensitive]
+            while searchFrom < result.endIndex,
+                  let range = result.range(of: findText, options: options, range: searchFrom..<result.endIndex) {
+                result.replaceSubrange(range, with: replaceText)
+                // Continue after the inserted text, so a
+                // replacement containing the search text does not
+                // re-match itself.
+                searchFrom = result.index(range.lowerBound, offsetBy: replaceText.count)
+            }
+            newText = result
+        }
+        editorController.setText(newText)
+        text = newText
+        findIndex = 0
+    }
+
+    /// Save and pop on success (the ✓ button and the guard's 保存):
+    /// save the module (or create it from text), then dismiss and
+    /// offer the consent prompt via onSaved. On failure the editor
+    /// stays open and the error shows in a dialog (upstream
+    /// safeRun silence:false) — the old in-body red error line is
+    /// gone with the other extra texts.
+    private func saveAndDismiss() {
+        Task {
+            if let saved = await saveEditor() {
+                dismiss()
+                onSaved?(saved)
+            }
+        }
+    }
+
+    /// Persist the editor text. Returns the saved module, or nil
+    /// when the store reports an error (page stays, error dialog).
+    private func saveEditor() async -> MitmModule? {
         let saved: MitmModule?
         if let module {
             saved = await moduleStore.edit(module, text: text)
         } else {
             saved = await moduleStore.addFromText(text, fileName: nil)
         }
-        if moduleStore.lastError == nil {
-            dismiss()
-            onSaved?(saved)
+        if moduleStore.lastError != nil {
+            saveErrorMessage = moduleStore.lastError
+            showSaveErrorAlert = true
+            return nil
         }
+        return saved
     }
 }
 
@@ -1987,6 +2562,13 @@ private final class MitmEditorController: ObservableObject {
     var undoHandler: (() -> Void)?
     var redoHandler: (() -> Void)?
     var selectHandler: ((NSRange) -> Void)?
+    /// v0.2.234: replace the whole document (find-replace applies
+    /// the new text to the text view at once, so the following find
+    /// jump lands on the new text — a binding round-trip would
+    /// leave the text view one render behind the jump). No folds
+    /// in the INI editor, so unfold is a no-op (nil handler).
+    var unfoldHandler: (() -> Void)?
+    var setTextHandler: ((String) -> Void)?
     @Published var canUndo = false
     @Published var canRedo = false
 
@@ -1996,18 +2578,149 @@ private final class MitmEditorController: ObservableObject {
     /// Select a range in the text view (find jumps) and scroll it
     /// into view.
     func select(_ range: NSRange) { selectHandler?(range) }
+
+    func unfold() { unfoldHandler?() }
+
+    func setText(_ text: String) { setTextHandler?(text) }
 }
 
-/// A monospace UITextView for module text (Surge/Loon/QX/Stash
-/// syntax, not YAML: YamlEditorView's highlighting is wrong here
-/// and its font is a fixed 14pt, so this file owns a plain
-/// variant). Font size and auto-wrap are parameters — the ⋯ menu
-/// drives them.
+/// INI syntax highlighting (v0.2.234): a per-line scanner in the
+/// atom-one palettes (the same palettes YamlHighlighter uses —
+/// upstream editor.dart renders with highlight.js `atom-one`).
+/// Comment lines (`#` / `;`, Surge `#!…` included) are grey and
+/// italic; `[section]` lines and the key before `=` are red
+/// (atom-one `name` red); everything else is the root colour.
+private enum IniHighlighter {
+    private struct Palette {
+        let root: UIColor
+        let comment: UIColor
+        let red: UIColor
+    }
+
+    private static func palette(dark: Bool) -> Palette {
+        if dark {
+            return Palette(
+                root: UIColor(red: 0xab / 255, green: 0xb2 / 255, blue: 0xbf / 255, alpha: 1),
+                comment: UIColor(red: 0x5c / 255, green: 0x63 / 255, blue: 0x70 / 255, alpha: 1),
+                red: UIColor(red: 0xe0 / 255, green: 0x6c / 255, blue: 0x75 / 255, alpha: 1)
+            )
+        }
+        return Palette(
+            root: UIColor(red: 0x38 / 255, green: 0x3a / 255, blue: 0x42 / 255, alpha: 1),
+            comment: UIColor(red: 0xa0 / 255, green: 0xa1 / 255, blue: 0xa7 / 255, alpha: 1),
+            red: UIColor(red: 0xe4 / 255, green: 0x56 / 255, blue: 0x49 / 255, alpha: 1)
+        )
+    }
+
+    static func highlighted(_ text: String, fontSize: CGFloat = 16, colorScheme: ColorScheme = .light) -> NSAttributedString {
+        let palette = palette(dark: colorScheme == .dark)
+        let result = NSMutableAttributedString(string: text)
+        let nsText = text as NSString
+        let full = NSRange(location: 0, length: nsText.length)
+        let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        result.addAttribute(.font, value: font, range: full)
+        result.addAttribute(.foregroundColor, value: palette.root, range: full)
+        guard nsText.length > 0 else { return result }
+        let italicFont: UIFont = {
+            let descriptor = font.fontDescriptor.withSymbolicTraits(.traitItalic) ?? font.fontDescriptor
+            return UIFont(descriptor: descriptor, size: fontSize)
+        }()
+        nsText.enumerateSubstrings(in: full, options: [.byLines]) { _, lineRange, _, _ in
+            let line = nsText.substring(with: lineRange)
+            let nsLine = line as NSString
+            let len = nsLine.length
+            func shift(_ range: NSRange) -> NSRange {
+                NSRange(location: lineRange.location + range.location, length: range.length)
+            }
+            func paint(_ range: NSRange, color: UIColor, italic: Bool = false) {
+                guard range.length > 0 else { return }
+                let shifted = shift(range)
+                result.addAttribute(.foregroundColor, value: color, range: shifted)
+                if italic {
+                    result.addAttribute(.font, value: italicFont, range: shifted)
+                }
+            }
+            // Leading whitespace.
+            var i = 0
+            while i < len, nsLine.character(at: i) == 0x20 || nsLine.character(at: i) == 0x09 { i += 1 }
+            guard i < len else { return }
+            let c = nsLine.character(at: i)
+            // `#` / `;` comment: the whole line.
+            if c == 0x23 || c == 0x3b {
+                paint(NSRange(location: 0, length: len), color: palette.comment, italic: true)
+                return
+            }
+            // `[section]`: the bracketed part.
+            if c == 0x5b {
+                let found = nsLine.range(of: "]", options: [], range: NSRange(location: i, length: len - i))
+                if found.location != NSNotFound {
+                    paint(NSRange(location: i, length: found.location + found.length - i), color: palette.red)
+                }
+                return
+            }
+            // `key = value`: the key (trimmed) is red.
+            let found = nsLine.range(of: "=", options: [], range: NSRange(location: i, length: len - i))
+            if found.location != NSNotFound {
+                var end = found.location
+                while end > i, nsLine.character(at: end - 1) == 0x20 || nsLine.character(at: end - 1) == 0x09 { end -= 1 }
+                if end > i {
+                    paint(NSRange(location: i, length: end - i), color: palette.red)
+                }
+            }
+        }
+        return result
+    }
+}
+
+/// The line-number gutter (v0.2.234, ported from
+/// ScriptGutterView): a subview of the UITextView, so it scrolls
+/// with the text; 52pt wide, 12pt tabular numbers. No fold
+/// chevrons — INI blocks do not fold.
+private final class MitmGutterView: UIView {
+    // MitmPlainEditorView is private, so its nested Coordinator
+    // type is private too — this property must be fileprivate, not
+    // internal (same EmitSwiftModule trap as the YAML/JS gutters,
+    // v0.2.219).
+    fileprivate weak var coordinator: MitmPlainEditorView.Coordinator?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        guard let coordinator, let textView = coordinator.textView else { return }
+        let rows = coordinator.gutterRows(in: textView)
+        let numberFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let numberColor = UIColor.secondaryLabel
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .right
+        let attrs: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: numberColor, .paragraphStyle: paragraph]
+        for row in rows {
+            let number = "\(row.line + 1)" as NSString
+            let numberRect = CGRect(x: 8, y: row.y + (row.height - 12) / 2, width: 26, height: 12)
+            number.draw(in: numberRect, withAttributes: attrs)
+        }
+    }
+}
+
+/// A monospace UITextView for module text (v0.2.234): line numbers
+/// + atom-one INI highlighting — the same machinery as
+/// ScriptPlainEditorView, with an INI scanner (IniHighlighter)
+/// instead of the JS one and no folding. Font size and auto-wrap
+/// are the GLOBAL editor settings (the ⋯ menu drives them).
 private struct MitmPlainEditorView: UIViewRepresentable {
+    /// Gutter width: numbers right-aligned ending ~36pt, text at
+    /// inset 60pt (same as ScriptPlainEditorView / YamlEditorView).
+    static let gutterWidth: CGFloat = 52
     @Binding var text: String
     var fontSize: CGFloat
     var wraps: Bool
     var controller: MitmEditorController
+    @Environment(\.colorScheme) private var colorScheme
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -2023,12 +2736,29 @@ private struct MitmPlainEditorView: UIViewRepresentable {
         textView.smartInsertDeleteType = .no
         textView.spellCheckingType = .no
         textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
-        textView.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        // v0.2.234: left 60pt leaves room for the line-number
+        // gutter (52pt gutter + 8pt gap, like the JS/YAML
+        // editors); right 16pt is upstream's innerPadding;
+        // lineFragmentPadding 0 so the text starts exactly at the
+        // inset; bottom clears the floating tab bar.
+        textView.textContainerInset = UIEdgeInsets(top: 8, left: 60, bottom: 8 + ConcordTheme.pushedPageClearance, right: 16)
+        textView.textContainer.lineFragmentPadding = 0
         textView.delegate = context.coordinator
-        textView.text = text
+        textView.attributedText = IniHighlighter.highlighted(text, fontSize: fontSize, colorScheme: colorScheme)
         context.coordinator.lastAppliedText = text
+        context.coordinator.lastFontSize = fontSize
+        context.coordinator.lastLineWrap = wraps
+        context.coordinator.lastColorScheme = colorScheme
+        context.coordinator.textView = textView
         applyWrap(textView)
-        context.coordinator.lastAppliedWraps = wraps
+        // The gutter lives inside the text view so it scrolls with
+        // the text. Its height tracks the content height
+        // (Coordinator.syncGutter).
+        let gutter = MitmGutterView()
+        gutter.coordinator = context.coordinator
+        gutter.frame = CGRect(x: 0, y: 0, width: Self.gutterWidth, height: textView.contentSize.height)
+        textView.addSubview(gutter)
+        context.coordinator.gutterView = gutter
         controller.undoHandler = { [weak textView] in
             guard let textView else { return }
             textView.undoManager?.undo()
@@ -2044,26 +2774,46 @@ private struct MitmPlainEditorView: UIViewRepresentable {
             textView.selectedRange = range
             textView.scrollRangeToVisible(range)
         }
+        controller.setTextHandler = { [weak textView] newText in
+            guard let textView else { return }
+            context.coordinator.setText(newText, in: textView)
+        }
         context.coordinator.refreshUndoState(textView)
         return textView
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
         textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
-        if textView.font?.pointSize != fontSize {
+        // A light/dark switch re-highlights — the atom-one palette
+        // is per-scheme.
+        if context.coordinator.lastColorScheme != colorScheme {
+            context.coordinator.lastColorScheme = colorScheme
+            let caret = textView.selectedRange
+            textView.attributedText = IniHighlighter.highlighted(textView.text ?? "", fontSize: fontSize, colorScheme: colorScheme)
+            textView.selectedRange = caret
+            context.coordinator.syncGutter(in: textView)
+        }
+        // A font-size / wrap change re-highlights at the new size
+        // and re-applies the wrap mode.
+        if context.coordinator.lastFontSize != fontSize || context.coordinator.lastLineWrap != wraps {
+            context.coordinator.lastFontSize = fontSize
+            context.coordinator.lastLineWrap = wraps
             textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        }
-        if context.coordinator.lastAppliedWraps != wraps {
             applyWrap(textView)
-            context.coordinator.lastAppliedWraps = wraps
+            let caret = textView.selectedRange
+            textView.attributedText = IniHighlighter.highlighted(textView.text ?? "", fontSize: fontSize, colorScheme: colorScheme)
+            textView.selectedRange = caret
+            context.coordinator.syncGutter(in: textView)
         }
-        // External change (load): the binding moved without a user
-        // edit, so replace the text and keep the caret.
+        // External change (load / find-replace): the binding moved
+        // without a user edit, so replace the text and keep the
+        // caret.
         if context.coordinator.lastAppliedText != text {
             let caret = textView.selectedRange
-            textView.text = text
+            textView.attributedText = IniHighlighter.highlighted(text, fontSize: fontSize, colorScheme: colorScheme)
             textView.selectedRange = caret
             context.coordinator.lastAppliedText = text
+            context.coordinator.syncGutter(in: textView)
         }
     }
 
@@ -2079,22 +2829,115 @@ private struct MitmPlainEditorView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: MitmPlainEditorView
         var lastAppliedText = ""
-        var lastAppliedWraps: Bool?
+        /// The font size / wrap last applied, so updateUIView only
+        /// re-highlights when they change.
+        var lastFontSize: CGFloat = 16
+        var lastLineWrap = true
+        /// The colour scheme last highlighted with (the atom-one
+        /// palette is per-scheme).
+        var lastColorScheme: ColorScheme = .light
+        weak var textView: UITextView?
+        // v0.2.219 fix (CI run 46682629038): MitmGutterView is a
+        // private type, so this property must be fileprivate, not
+        // internal — otherwise EmitSwiftModule fails with
+        // "property must be declared fileprivate because its type
+        // uses a private type".
+        fileprivate weak var gutterView: MitmGutterView?
+        private var isApplying = false
 
         init(_ parent: MitmPlainEditorView) {
             self.parent = parent
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            guard !isApplying else { return }
             let plain = textView.text ?? ""
             lastAppliedText = plain
             parent.text = plain
             refreshUndoState(textView)
+            // Do not re-highlight while an IME is composing (pinyin
+            // etc.): replacing the attributed text would drop the
+            // marked text. The next committed edit re-highlights.
+            guard textView.markedTextRange == nil else { return }
+            rehighlight(textView)
+            syncGutter(in: textView)
         }
 
         func refreshUndoState(_ textView: UITextView) {
             parent.controller.canUndo = textView.undoManager?.canUndo ?? false
             parent.controller.canRedo = textView.undoManager?.canRedo ?? false
+        }
+
+        private func rehighlight(_ textView: UITextView) {
+            let caret = textView.selectedRange
+            isApplying = true
+            textView.attributedText = IniHighlighter.highlighted(textView.text ?? "", fontSize: parent.fontSize, colorScheme: parent.colorScheme)
+            textView.selectedRange = caret
+            isApplying = false
+        }
+
+        /// Replace the whole document (find-replace): show the new
+        /// text highlighted, keep the caret where it was.
+        func setText(_ newText: String, in textView: UITextView) {
+            lastAppliedText = newText
+            parent.text = newText
+            let caret = textView.selectedRange
+            isApplying = true
+            textView.attributedText = IniHighlighter.highlighted(newText, fontSize: parent.fontSize, colorScheme: parent.colorScheme)
+            textView.selectedRange = caret
+            isApplying = false
+            refreshUndoState(textView)
+            syncGutter(in: textView)
+        }
+
+        /// Resize the gutter to the content height and redraw it.
+        func syncGutter(in textView: UITextView) {
+            guard let gutter = gutterView else { return }
+            var frame = gutter.frame
+            frame.size.height = max(textView.contentSize.height, textView.bounds.height)
+            gutter.frame = frame
+            gutter.setNeedsDisplay()
+        }
+
+        /// Rows the gutter draws: (line, first-fragment y,
+        /// fragment height). From the TextKit 2 layout manager, so
+        /// wrapped lines report their real first row. Drawing needs
+        /// the whole document (the gutter is a full-height subview
+        /// that scrolls).
+        func gutterRows(in textView: UITextView, limitToVisible: Bool = false) -> [(line: Int, y: CGFloat, height: CGFloat)] {
+            guard let layoutManager = textView.textLayoutManager else { return [] }
+            let docRange = layoutManager.documentRange
+            var rows: [(line: Int, y: CGFloat, height: CGFloat)] = []
+            var seen = Set<Int>()
+            let visibleBottom = limitToVisible ? textView.contentOffset.y + textView.bounds.height + 40 : .greatestFiniteMagnitude
+            let topInset = textView.textContainerInset.top
+            layoutManager.enumerateTextLayoutFragments(from: docRange.location, options: [.ensuresLayout, .ensuresExtraLineFragment]) { fragment in
+                let y = topInset + fragment.layoutFragmentFrame.minY
+                if y > visibleBottom { return false }
+                let offset = layoutManager.offset(from: docRange.location, to: fragment.rangeInElement.location)
+                let dLine = displayLineIndex(at: offset, in: textView)
+                guard !seen.contains(dLine) else { return true }
+                seen.insert(dLine)
+                rows.append((line: dLine, y: y, height: max(fragment.layoutFragmentFrame.height, 1)))
+                return true
+            }
+            return rows
+        }
+
+        /// Display line index of a character offset in the text.
+        private func displayLineIndex(at offset: Int, in textView: UITextView) -> Int {
+            let display = textView.text ?? ""
+            let ns = display as NSString
+            let clamped = min(max(offset, 0), ns.length)
+            var line = 0
+            var idx = 0
+            while idx < clamped {
+                let found = ns.range(of: "\n", options: [], range: NSRange(location: idx, length: clamped - idx))
+                guard found.location != NSNotFound else { break }
+                line += 1
+                idx = found.location + 1
+            }
+            return line
         }
     }
 }

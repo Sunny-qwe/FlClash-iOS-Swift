@@ -48,6 +48,15 @@ struct ScriptsView: View {
     /// three-shape loading indicator, then cross-fade + scale into
     /// the empty state with its decorations entering one by one.
     @State private var emptyPhase: ScriptsEmptyPhase = .loading
+    /// v0.2.234 (#8): import / sync / URL-edit failures surface
+    /// in an error dialog. Upstream shows a sync failure via
+    /// safeRun's error banner; this codebase's equivalent for the
+    /// same failure class is MitmModulesView's error alert
+    /// (title + message, "确定" to dismiss). The deleted inline
+    /// status area is NOT restored.
+    @State private var scriptErrorTitle = "提示"
+    @State private var scriptErrorMessage = ""
+    @State private var showScriptErrorAlert = false
 
     var body: some View {
         Group {
@@ -92,8 +101,9 @@ struct ScriptsView: View {
             TextField("脚本链接（https://…/*.js）", text: $importURLText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
             Button("导入") {
+                UpstreamHaptics.tap()
                 Task { await importScriptFromURL() }
             }
         }
@@ -107,11 +117,15 @@ struct ScriptsView: View {
             TextField("脚本链接（https://…/*.js）", text: $editURLText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("取消", role: .cancel) { editURLScript = nil }
+            Button("取消", role: .cancel) { UpstreamHaptics.tap(); editURLScript = nil }
             Button("保存") {
+                UpstreamHaptics.tap()
                 let url = editURLText
                 editURLScript = nil
-                Task { await scriptStore.setURL(script, url: url) }
+                Task {
+                    await scriptStore.setURL(script, url: url)
+                    presentStoreError(title: script.label)
+                }
             }
         }
         // v0.2.186: the script file is picked through
@@ -119,8 +133,9 @@ struct ScriptsView: View {
         // orphans its coordinator here, so the pick never fires.
         // importFile is unchanged, see below.
         .alert("提示", isPresented: $showDeleteConfirm) {
-            Button("取消", role: .cancel) { deleteScript = nil }
+            Button("取消", role: .cancel) { UpstreamHaptics.tap(); deleteScript = nil }
             Button("删除", role: .destructive) {
+                UpstreamHaptics.tap()
                 if let script = deleteScript {
                     deleteScript = nil
                     Task { await deleteScriptAndClearReferences(script) }
@@ -128,6 +143,11 @@ struct ScriptsView: View {
             }
         } message: {
             Text("确定删除当前脚本吗？")
+        }
+        .alert(scriptErrorTitle, isPresented: $showScriptErrorAlert) {
+            Button("确定", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(scriptErrorMessage)
         }
     }
 
@@ -179,7 +199,12 @@ struct ScriptsView: View {
                     isLast: index == scriptStore.scripts.count - 1,
                     isUpdating: scriptStore.updatingIds.contains(script.id),
                     onEdit: { editingScript = script },
-                    onUpdate: { Task { await scriptStore.update(script) } },
+                    onUpdate: {
+                        Task {
+                            await scriptStore.update(script)
+                            presentStoreError(title: script.label)
+                        }
+                    },
                     onEditURL: {
                         editURLText = script.url ?? ""
                         editURLScript = script
@@ -227,17 +252,20 @@ struct ScriptsView: View {
             // User request, IMG_1509.
             UpstreamBarButtonMenu(systemName: "plus", label: "添加脚本", tonal: true) {
                 Button {
+                    UpstreamHaptics.tap()
                     showNewEditor = true
                 } label: {
                     Label("从零开始", systemImage: "square.and.pencil")
                 }
                 Button {
+                    UpstreamHaptics.tap()
                     importURLText = ""
                     showImportURLDialog = true
                 } label: {
                     Label("通过URL导入", systemImage: "cloud.download")
                 }
                 Button {
+                    UpstreamHaptics.tap()
                     FileImportPresenter.shared.present { url in
                         importFile(.success([url]))
                     }
@@ -264,17 +292,30 @@ struct ScriptsView: View {
     /// Imports one script from a URL (the URL-import dialog's
     /// action). Upstream scripts.dart:293-314: the label is the
     /// URL's file stem, made unique.
+    /// Presents the store's lastError (if any) in the error
+    /// dialog and clears it, so a stale error cannot trip a later
+    /// save's lastError == nil guard.
+    private func presentStoreError(title: String) {
+        guard let error = scriptStore.lastError else { return }
+        scriptErrorTitle = title
+        scriptErrorMessage = error
+        scriptStore.lastError = nil
+        showScriptErrorAlert = true
+    }
+
     private func importScriptFromURL() async {
         let urlString = importURLText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: urlString),
               url.scheme?.lowercased() == "https" || url.scheme?.lowercased() == "http" else {
             scriptStore.lastError = "不是有效的 http(s) 链接"
+            presentStoreError(title: "提示")
             return
         }
         do {
             let data = try await mitmDownloadValidated(from: url)
             guard let content = String(data: data, encoding: .utf8) else {
                 scriptStore.lastError = "下载的内容不是 UTF-8 文本"
+                presentStoreError(title: "提示")
                 return
             }
             let stem = url.lastPathComponent.isEmpty
@@ -285,25 +326,32 @@ struct ScriptsView: View {
         } catch {
             scriptStore.lastError = "下载失败：\(error.localizedDescription)"
         }
+        presentStoreError(title: "提示")
     }
 
     private func importFile(_ result: Result<[URL], Error>) {
         guard let url = try? result.get().first else {
             scriptStore.lastError = "未选择文件"
+            presentStoreError(title: "提示")
             return
         }
         guard url.startAccessingSecurityScopedResource() else {
             scriptStore.lastError = "无法读取该文件"
+            presentStoreError(title: "提示")
             return
         }
         defer { url.stopAccessingSecurityScopedResource() }
         guard let data = try? Data(contentsOf: url),
               let content = String(data: data, encoding: .utf8) else {
             scriptStore.lastError = "文件不是 UTF-8 文本"
+            presentStoreError(title: "提示")
             return
         }
         let label = scriptStore.uniqueLabel(url.deletingPathExtension().lastPathComponent)
-        Task { await scriptStore.create(label: label, url: nil, content: content) }
+        Task {
+            await scriptStore.create(label: label, url: nil, content: content)
+            presentStoreError(title: "提示")
+        }
     }
 
     /// Profiles that reference one library script (v0.2.233):
@@ -481,12 +529,14 @@ private struct ScriptRow: View {
             } else {
                 rowContent.contextMenu {
                     Button {
+                        UpstreamHaptics.tap()
                         onEdit()
                     } label: {
                         Label("编辑", systemImage: "square.and.pencil")
                     }
                     if script.isRemote {
                         Button {
+                            UpstreamHaptics.tap()
                             onEditURL()
                         } label: {
                             // v0.2.233: "链接" → "URL" (upstream
@@ -494,12 +544,14 @@ private struct ScriptRow: View {
                             Label("URL", systemImage: "link")
                         }
                         Button {
+                            UpstreamHaptics.tap()
                             onUpdate()
                         } label: {
                             Label("同步", systemImage: "arrow.clockwise")
                         }
                     }
                     Button(role: .destructive) {
+                        UpstreamHaptics.tap()
                         onDelete()
                     } label: {
                         Label("删除", systemImage: "trash")
@@ -562,6 +614,12 @@ private struct ScriptEditorView: View {
     /// Empty-title save prompts for a name (upstream
     /// scripts.dart _showNameDialog).
     @State private var showNameDialog = false
+    /// v0.2.234 (#8): a failed save keeps the editor open AND shows
+    /// the failure in a dialog (upstream _handleEditorSave shows
+    /// an alert for a duplicate name; other save failures surface
+    /// the same way).
+    @State private var saveErrorMessage = ""
+    @State private var showSaveErrorAlert = false
     @State private var nameDialogText = ""
     @State private var nameDialogError: String?
     @State private var showUnsavedConfirm = false
@@ -700,21 +758,28 @@ private struct ScriptEditorView: View {
         }
         .confirmationDialog("提示", isPresented: $showUnsavedConfirm) {
             Button("保存") {
+                UpstreamHaptics.tap()
                 Task {
-                    if await save() { dismiss() }
+                    if await save() { dismiss() } else { presentSaveError() }
                 }
             }
-            Button("不保存", role: .destructive) { dismiss() }
-            Button("取消", role: .cancel) {}
+            Button("不保存", role: .destructive) { UpstreamHaptics.tap(); dismiss() }
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
         } message: {
             Text("是否保存更改？")
+        }
+        .alert("提示", isPresented: $showSaveErrorAlert) {
+            Button("确定", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(saveErrorMessage)
         }
         .alert("保存", isPresented: $showNameDialog) {
             TextField("请输入脚本名称", text: $nameDialogText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
             Button("保存") {
+                UpstreamHaptics.tap()
                 confirmNameDialog()
             }
         } message: {
@@ -745,17 +810,18 @@ private struct ScriptEditorView: View {
         // UpstreamPressEffect (swell+tint), like every other
         // top-bar ⋯ menu.
         UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
-            Button { editorController.undo() } label: {
+            Button { UpstreamHaptics.tap(); editorController.undo() } label: {
                 Label("撤销", systemImage: "arrow.uturn.backward")
             }
             .disabled(!editorController.canUndo)
-            Button { editorController.redo() } label: {
+            Button { UpstreamHaptics.tap(); editorController.redo() } label: {
                 Label("重做", systemImage: "arrow.uturn.forward")
             }
             .disabled(!editorController.canRedo)
             Menu("大小") {
                 ForEach(EditorFontSize.allCases, id: \.self) { size in
                     Button {
+                        UpstreamHaptics.tap()
                         fontSizeRaw = size.rawValue
                     } label: {
                         HStack {
@@ -840,8 +906,12 @@ private struct ScriptEditorView: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                     Button("替换") { replaceCurrent() }
+                        // v0.2.234: text buttons — Tint, like the
+                        // title-row text buttons.
+                        .buttonStyle(UpstreamTintButtonStyle())
                         .disabled(findMatches.isEmpty)
                     Button("全部替换") { replaceAll() }
+                        .buttonStyle(UpstreamTintButtonStyle())
                         .disabled(findMatches.isEmpty)
                 }
             }
@@ -934,6 +1004,16 @@ private struct ScriptEditorView: View {
         findIndex = 0
     }
 
+    /// Presents the store's lastError (if any) in the save-error
+    /// dialog and clears it, so a stale error cannot trip a later
+    /// save's lastError == nil guard.
+    private func presentSaveError() {
+        guard let error = scriptStore.lastError else { return }
+        saveErrorMessage = error
+        scriptStore.lastError = nil
+        showSaveErrorAlert = true
+    }
+
     /// Save entry point for the 保存 button: an empty title
     /// prompts for a name first (upstream _showNameDialog);
     /// otherwise save and pop on success.
@@ -946,7 +1026,7 @@ private struct ScriptEditorView: View {
             return
         }
         Task {
-            if await save() { dismiss() }
+            if await save() { dismiss() } else { presentSaveError() }
         }
     }
 
@@ -967,7 +1047,7 @@ private struct ScriptEditorView: View {
         }
         label = name
         Task {
-            if await save() { dismiss() }
+            if await save() { dismiss() } else { presentSaveError() }
         }
     }
 

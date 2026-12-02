@@ -638,31 +638,19 @@ enum UpstreamMotion {
     }
 }
 
-/// The row-open morph (v0.2.225): upstream list_item.dart opens
-/// a row with OpenContainer (transition push = CardPageRoute,
-/// the 300ms critically damped push spring). SwiftUI's
-/// NavigationStack push transition is system-controlled on
-/// iOS 17, so the morph lives on the row itself: while the row
-/// is held it shrinks to 0.97 and fades to 0.7 on the push
-/// spring, then the system push slides the page in — the row
-/// reads as morphing into the page. The ink overlay is kept
-/// (same 10% label ink as UpstreamInkButtonStyle) so the press
-/// feedback is unchanged apart from the morph. At rest the row
-/// is identical: scale 1, opacity 1, no ink.
+/// The row-open morph (v0.2.225) — REMOVED in v0.2.234 (G0-4).
+/// Upstream rows have no morph: "Nothing scales" (audit G0-4).
+/// The 0.97 scale + 0.7 opacity on press are gone; this style is
+/// now pure ink, delegating to UpstreamInkButtonStyle (the same
+/// 10% label layer, 200ms in/out, press-down haptic from the
+/// style). Kept so existing call sites keep compiling; new rows
+/// should use UpstreamInkButtonStyle directly, passing the
+/// container's cornerRadius (G0-8).
 struct RowOpenMorphButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 16
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .overlay {
-                Color(.label)
-                    .opacity(configuration.isPressed ? 0.1 : 0)
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    .allowsHitTesting(false)
-            }
-            .animation(UpstreamMotion.pushSpring, value: configuration.isPressed)
+        UpstreamInkButtonStyle(cornerRadius: cornerRadius).makeBody(configuration: configuration)
     }
 }
 
@@ -774,16 +762,74 @@ enum ConcordTopBar {
 ///   views that are not Buttons (Menu labels get no ButtonStyle),
 ///   tracked with a simultaneous zero-distance drag so the Menu
 ///   still receives the tap.
+/// - Haptics (v0.2.234 G0-1): every tap fires one light impact on
+///   press-down only (UpstreamHaptics.tap), from inside the press
+///   styles below — call sites get it automatically. Call sites
+///   that cannot use a ButtonStyle (alert-button actions, Menu /
+///   context-menu item actions, .onTapGesture rows) call
+///   UpstreamHaptics.tap() manually at the START of the action.
+///   Never both: a styled Button's action must NOT call tap() —
+///   the style already fired on press-down, so a manual call
+///   would fire a second impact on release.
+enum UpstreamHaptics {
+    /// One light impact (upstream Feedback.forTap). Fire ONCE,
+    /// on press-down only — never on release. A shared generator
+    /// is kept so the first tap after launch has no warm-up lag;
+    /// all calls are made from the main actor.
+    private static let generator = UIImpactFeedbackGenerator(style: .light)
+
+    static func tap() {
+        generator.impactOccurred()
+    }
+}
+
 struct UpstreamInkButtonStyle: ButtonStyle {
-    /// Corner radius of the ink overlay; pass the container's
-    /// radius so the ink follows its shape (cards are 28).
+    /// Corner radius of the ink overlay. Callers MUST pass the
+    /// container's radius so the ink follows its shape (G0-8):
+    /// cards are 24 (UpstreamCardSection) / 28 (concordCard) /
+    /// 34 (dashboard cards); the 16 default is only for small
+    /// buttons and chips that are not inside a card.
     var cornerRadius: CGFloat = 16
+    /// v0.2.234 (G0-2): the ink overlay appears only if the
+    /// button is STILL pressed after this delay — a quick tap
+    /// that releases within the delay shows nothing. List rows
+    /// pass .milliseconds(150) (upstream's 150ms reveal delay
+    /// in lists); top-bar and form buttons use the default
+    /// (no delay). Release hides the ink immediately; scrolling
+    /// cancels the press (isPressed goes false), which hides it
+    /// too. Collapses to 0 under Reduce Motion
+    /// (MotionDuration.isReduced).
+    var revealDelay: Duration = .milliseconds(0)
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        InkButtonLabel(isPressed: configuration.isPressed, cornerRadius: cornerRadius, revealDelay: revealDelay) {
+            configuration.label
+        }
+    }
+}
+
+/// The Ink style's label (v0.2.234 G0-1/G0-2): the 10% label ink
+/// plus the reveal-delay state. The delay is driven by ONE
+/// cancellable Task: it is created on press-down, cancelled on
+/// release and on disappear, and its body only sets showInk
+/// when it was not cancelled — so it can neither fire late nor
+/// leak. The haptic fires here, once, on press-down only.
+private struct InkButtonLabel<Label: View>: View {
+    var isPressed: Bool
+    var cornerRadius: CGFloat
+    var revealDelay: Duration
+    @ViewBuilder var label: () -> Label
+
+    /// Whether the 10% ink overlay is currently visible.
+    @State private var showInk = false
+    /// The pending reveal task, if any.
+    @State private var revealTask: Task<Void, Never>?
+
+    var body: some View {
+        label()
             .overlay {
                 Color(.label)
-                    .opacity(configuration.isPressed ? 0.1 : 0)
+                    .opacity(showInk ? 0.1 : 0)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     // The ink is purely visual — it must never claim
                     // touches (e.g. it sits above the switch track
@@ -793,7 +839,33 @@ struct UpstreamInkButtonStyle: ButtonStyle {
             }
             // Press fades in easeInOut 200 ms; release is linear 200 ms.
             // v0.2.218 P2-8: both collapse to 0 under Reduce Motion.
-            .animation(configuration.isPressed ? .easeInOut(duration: MotionDuration.seconds(0.2)) : .linear(duration: MotionDuration.seconds(0.2)), value: configuration.isPressed)
+            .animation(isPressed ? .easeInOut(duration: MotionDuration.seconds(0.2)) : .linear(duration: MotionDuration.seconds(0.2)), value: showInk)
+            .onChange(of: isPressed) { _, pressed in
+                if pressed {
+                    UpstreamHaptics.tap()
+                    let delay = MotionDuration.isReduced ? Duration.zero : revealDelay
+                    if delay == .zero {
+                        revealTask?.cancel()
+                        revealTask = nil
+                        showInk = true
+                    } else {
+                        revealTask?.cancel()
+                        revealTask = Task { @MainActor in
+                            try? await Task.sleep(for: delay)
+                            guard !Task.isCancelled else { return }
+                            showInk = true
+                        }
+                    }
+                } else {
+                    revealTask?.cancel()
+                    revealTask = nil
+                    showInk = false
+                }
+            }
+            .onDisappear {
+                revealTask?.cancel()
+                revealTask = nil
+            }
     }
 }
 
@@ -825,6 +897,12 @@ private struct TintPressEffect<Content: View>: View {
             // v0.2.218 P2-8: the 250 ms release fade collapses to 0
             // under Reduce Motion (press was already instant).
             .animation(isPressed ? nil : .easeInOut(duration: MotionDuration.seconds(0.25)), value: isPressed)
+            // v0.2.234 (G0-1): the shared light haptic, once, on
+            // press-down only — the style fires it, so call sites
+            // must NOT call UpstreamHaptics.tap() as well.
+            .onChange(of: isPressed) { _, pressed in
+                if pressed { UpstreamHaptics.tap() }
+            }
     }
 }
 
@@ -844,6 +922,11 @@ struct UpstreamSwellButtonStyle: ButtonStyle {
             // v0.2.218 P2-8: the spring is nil (instant) under
             // Reduce Motion.
             .animation(MotionDuration.spring(response: 0.356, dampingFraction: 0.593), value: configuration.isPressed)
+            // v0.2.234 (G0-1): the shared light haptic, once, on
+            // press-down only.
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed { UpstreamHaptics.tap() }
+            }
     }
 }
 
@@ -884,14 +967,28 @@ struct StartToggleButtonStyle: ButtonStyle {
             // v0.2.218 P2-8: the spring is nil (instant) under
             // Reduce Motion.
             .animation(MotionDuration.spring(response: 0.356, dampingFraction: 0.593), value: configuration.isPressed)
+            // v0.2.234 (G0-1): the shared light haptic, once, on
+            // press-down only (upstream Feedback.forTap on every tap).
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed { UpstreamHaptics.tap() }
+            }
     }
 }
 
 /// The merged top-bar press effect (v0.2.216 C3): upstream's
 /// AppBarActionButton is an IconButton (state-layer tint) wrapped in
 /// ElasticPress (swell), so a bar button swells AND tints at once.
-/// Opacity presses instantly and releases over 250 ms easeInOut;
-/// scale springs both ways (stiffness 311, ratio 0.593).
+/// Light mode: opacity presses to 0.75 instantly, releases over
+/// 250 ms easeInOut. Dark mode (v0.2.234 G0-9): NO opacity change —
+/// the button brightens by 0.2 instead (same rule as
+/// TintPressEffect), releasing over the same 250 ms fade. Scale
+/// springs both ways (stiffness 311, ratio 0.593) in both modes.
+/// The haptic (G0-1) fires here, once, on press-down — so
+/// UpstreamSwellTintButtonStyle, UpstreamPressEffect and
+/// UpstreamBarButtonGroup all get it from this one place, and
+/// their call sites must NOT call UpstreamHaptics.tap() as well.
+/// G0-3: the SwellTint combination itself is unchanged (the open
+/// question needs a high-framerate press frame first).
 struct UpstreamSwellTintButtonStyle: ButtonStyle {
     /// Longest side of the pressed item; same size formula as Swell.
     var longestSide: CGFloat = 44
@@ -913,11 +1010,20 @@ struct UpstreamSwellTintButtonStyle: ButtonStyle {
 /// UpstreamSharedPressButtonStyle, and the capsule is wrapped in
 /// this effect with the group's longest side (two 44pt buttons
 /// -> 88, scale ~1.18).
+/// Dark mode (v0.2.234 G0-9): the tint is a 0.2 brighten, not an
+/// opacity press — implemented with `.brightness(0.2)` rather than
+/// a white overlay so it brightens only the painted pixels: a
+/// white overlay would paint a visible square over circular /
+/// capsule buttons. Brightness 0.2 matches TintPressEffect's white
+/// 0.2 overlay for dark glyphs (identical below 0.8, clamped at
+/// 1.0 above). The haptic (G0-1) fires here on press-down, once.
 struct MergedPressEffect<Content: View>: View {
     var isPressed: Bool
     var longestSide: CGFloat
     @ViewBuilder var content: () -> Content
+    @Environment(\.colorScheme) private var colorScheme
     @State private var opacity: Double = 1
+    @State private var brightness: Double = 0
     @State private var scale: CGFloat = 1
 
     private var pressedScale: CGFloat { 1 + min(0.25, 16 / max(longestSide, 1)) }
@@ -925,10 +1031,15 @@ struct MergedPressEffect<Content: View>: View {
     var body: some View {
         content()
             .opacity(opacity)
+            .brightness(brightness)
             .scaleEffect(scale)
             .onChange(of: isPressed) { _, pressed in
                 if pressed {
-                    withAnimation(nil) { opacity = 0.75 }
+                    UpstreamHaptics.tap()
+                    withAnimation(nil) {
+                        opacity = colorScheme == .dark ? 1 : 0.75
+                        brightness = colorScheme == .dark ? 0.2 : 0
+                    }
                     // v0.2.218 P2-8: the swell spring is nil
                     // (instant) under Reduce Motion; the opacity
                     // press was already instant.
@@ -936,7 +1047,10 @@ struct MergedPressEffect<Content: View>: View {
                         scale = pressedScale
                     }
                 } else {
-                    withAnimation(.easeInOut(duration: MotionDuration.seconds(0.25))) { opacity = 1 }
+                    withAnimation(.easeInOut(duration: MotionDuration.seconds(0.25))) {
+                        opacity = 1
+                        brightness = 0
+                    }
                     withAnimation(MotionDuration.spring(response: 0.356, dampingFraction: 0.593)) {
                         scale = 1
                     }
@@ -950,7 +1064,9 @@ struct MergedPressEffect<Content: View>: View {
 /// with a simultaneous zero-distance drag so the underlying control
 /// (the Menu) still receives the tap, and the merged swell+tint
 /// effect is applied. For a Menu inside a TonalButtonGroup, use the
-/// group's shared press instead (C3).
+/// group's shared press instead (C3). The haptic (v0.2.234 G0-1)
+/// fires inside MergedPressEffect on press-down — do not call
+/// UpstreamHaptics.tap() as well.
 struct UpstreamPressEffect<Content: View>: View {
     /// Longest side of the pressed item; same size formula as Swell.
     var longestSide: CGFloat = 44
@@ -981,6 +1097,10 @@ struct UpstreamPressEffect<Content: View>: View {
 /// itself. The two buttons each report into the same binding; the
 /// capsule scales 1.125 while either is held, spring release, exactly
 /// like UpstreamSwellButtonStyle.
+/// v0.2.234 (G0-1): this style reports ONLY — it fires no haptic.
+/// The wrapping MergedPressEffect fires the one light impact on
+/// press-down, so adding UpstreamHaptics.tap() here (or in the
+/// member buttons' actions) would double-fire.
 struct UpstreamSharedPressButtonStyle: ButtonStyle {
     @Binding var pressed: Bool
 
@@ -1331,16 +1451,25 @@ struct UpstreamChevron: View {
 /// the row Button's tap; the Button still handles taps on the
 /// label and the gap. Colors are unchanged — only the motion is new.
 /// v0.2.168 (B): `hidesLabel` skips `configuration.label` when the
-/// row already draws the title (e.g. the Network page's
-/// `UpstreamSettingRow(title:) { Toggle(title).labelsHidden() }` —
-/// drawing it again here showed every title twice). An explicit
-/// parameter, not `\.labelsHidden`: that environment key is not
+/// row already draws the title (a row that draws its own title
+/// next to a labelsHidden Toggle — drawing it again here showed
+/// every title twice). An explicit parameter, not `\.labelsHidden`: that environment key is not
 /// public API, and iOS 17 does not forward the hidden state to
 /// custom toggle styles at all, so reading the environment would
 /// silently do nothing on iOS 17.6.1. Without it the label is drawn
 /// exactly as before, so standalone toggles keep theirs.
 struct UpstreamToggleStyle: ToggleStyle {
     var hidesLabel: Bool = false
+    /// v0.2.234 (Network (c)): when > 0, the card inset is applied
+    /// INSIDE the Button label (horizontal padding + 10pt vertical
+    /// + 56pt min height) instead of outside the Toggle — the Ink
+    /// overlay is painted on the label, so the ink then covers the
+    /// whole row INCLUDING the padding. Use 16 for toggle rows
+    /// that are direct children of a card (NetworkSettingsView);
+    /// the default 0 keeps every other toggle exactly as before.
+    /// The row's title must be the Toggle's own label
+    /// (hidesLabel: false) for the label to span the row.
+    var rowPadding: CGFloat = 0
 
     func makeBody(configuration: Configuration) -> some View {
         Button(action: {
@@ -1359,15 +1488,25 @@ struct UpstreamToggleStyle: ToggleStyle {
                 // type 'Bool' to expected type 'Binding<Bool>'").
                 UpstreamSwitchTrack(isOn: configuration.$isOn)
             }
+            // v0.2.234 (Network (c)): the card inset lives inside
+            // the label when rowPadding > 0 (see above). The
+            // vertical padding + min height match the 56pt row
+            // geometry; both are no-ops at the default 0.
+            .padding(.horizontal, rowPadding)
+            .padding(.vertical, rowPadding > 0 ? 10 : 0)
+            .frame(minHeight: rowPadding > 0 ? 56 : 0)
         }
         // v0.2.216 C5: row-level Ink — upstream's toggle row shows the
         // state layer over the whole row INCLUDING the switch area.
-        // The Ink covers the Button's label (title + switch); the
-        // caller's outer padding is outside the label, so the Ink
-        // stops at the content edge (a 10% layer — the inset is not
-        // visible in practice). The overlay never claims touches
-        // (allowsHitTesting(false) in the style), so the switch
-        // track's drag still reaches the track.
+        // The Ink covers the Button's label (title + switch); with
+        // rowPadding the label also carries the card inset, so the
+        // Ink covers the padding too. The overlay never claims
+        // touches (allowsHitTesting(false) in the style), so the
+        // switch track's drag still reaches the track. The haptic
+        // (v0.2.234 G0-1) comes from the Ink style on label taps;
+        // track taps fire it from the track's drag instead (the
+        // track's high-priority gesture wins over the Button, so
+        // the two never fire for the same press).
         .buttonStyle(UpstreamInkButtonStyle())
     }
 }
@@ -1406,6 +1545,12 @@ private struct UpstreamSwitchTrack: View {
             .onChanged { value in
                 guard isEnabled else { return }
                 if dragProgress == nil {
+                    // v0.2.234 (G0-1): the shared light haptic, once,
+                    // on press-down. The track's high-priority drag
+                    // wins over the Toggle Button for track taps, so
+                    // the Button's Ink haptic does not fire for the
+                    // same press — no double-fire.
+                    UpstreamHaptics.tap()
                     dragStartProgress = isOn ? 1 : 0
                     dragMoved = false
                     withAnimation(.easeOut(duration: 0.15)) { pressAmount = 1 }

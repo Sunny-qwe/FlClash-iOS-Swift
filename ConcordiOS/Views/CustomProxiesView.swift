@@ -41,8 +41,8 @@ struct DiscardChangesGuard: ViewModifier {
         content
             .interactiveDismissDisabled(isDirty)
             .alert("放弃未保存的修改？", isPresented: $showConfirm) {
-                Button("放弃修改", role: .destructive, action: onDiscard)
-                Button("继续编辑", role: .cancel) {}
+                Button("放弃修改", role: .destructive) { UpstreamHaptics.tap(); onDiscard() }
+                Button("继续编辑", role: .cancel) { UpstreamHaptics.tap() }
             } message: {
                 Text("已做的修改尚未保存。")
             }
@@ -161,6 +161,12 @@ struct CustomProxiesView: View {
                             if isSelecting {
                                 Image(systemName: selectedProxyIDs.contains(proxy.id) ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(selectedProxyIDs.contains(proxy.id) ? ConcordTheme.accent : .secondary)
+                                    // v0.2.234: 150ms easeOut check
+                                    // animation + 48pt tap area (the
+                                    // row tap itself already has Ink
+                                    // + haptics from the row Button).
+                                    .frame(minWidth: 48, minHeight: 48)
+                                    .animation(.easeOut(duration: 0.15), value: selectedProxyIDs.contains(proxy.id))
                             }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(proxy.name)
@@ -179,6 +185,7 @@ struct CustomProxiesView: View {
                     // (ss://, vmess://, …).
                     .contextMenu {
                         Button("复制分享链接") {
+                            UpstreamHaptics.tap()
                             Task { await copyShareLinks(for: [proxy]) }
                         }
                     }
@@ -299,7 +306,10 @@ struct CustomProxiesView: View {
                             .frame(width: 44, height: 44)
                             .accessibilityLabel("删除所选")
                     }
-                    .buttonStyle(UpstreamTintButtonStyle())
+                    // v0.2.234: upstream's top-bar delete is an
+                    // IconButton — swell-only, not Tint. (A Tint->
+                    // swell mechanism fix, not the G0-3 question.)
+                    .buttonStyle(UpstreamSwellButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     UpstreamBarButton(systemName: "checkmark.square", label: "全选") {
@@ -316,6 +326,7 @@ struct CustomProxiesView: View {
                     // showed on-device). User request, IMG_1509.
                     UpstreamBarButtonMenu(systemName: "plus", label: "添加", tonal: true) {
                         Button {
+                            UpstreamHaptics.tap()
                             importWarnings = []
                             editing = CustomProxy()
                         } label: {
@@ -325,16 +336,19 @@ struct CustomProxiesView: View {
                         // custom_proxies.dart:289-333 _handleQuickEdit):
                         // batch share-link text edit.
                         Button {
+                            UpstreamHaptics.tap()
                             Task { await openQuickEdit() }
                         } label: {
                             Label("快速编辑", systemImage: "square.and.pencil")
                         }
                         Button {
+                            UpstreamHaptics.tap()
                             showOpenVPNImportSheet = true
                         } label: {
                             Label("导入 OpenVPN 链接", systemImage: "link")
                         }
                         Button {
+                            UpstreamHaptics.tap()
                             FileImportPresenter.shared.present { url in
                                 handleOvpnPickedFile(.success([url]))
                             }
@@ -349,13 +363,14 @@ struct CustomProxiesView: View {
         .onDisappear { selectedProxyIDs.removeAll() }
         .alert("删除所选的 \(selectedProxyIDs.count) 个代理？", isPresented: $showDeleteSelectedConfirm) {
             Button("删除", role: .destructive) {
+                UpstreamHaptics.tap()
                 let ids = selectedProxyIDs
                 store.proxies.removeAll { ids.contains($0.id) }
                 store.save()
                 selectedProxyIDs.removeAll()
                 Task { await bakeIntoProfile() }
             }
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
         }
         .sheet(isPresented: $showQuickEdit) {
             ProxyQuickEditSheetView(text: quickEditText) { edited in
@@ -1876,6 +1891,7 @@ private struct OpenVPNImportSheetView: View {
 
 struct CustomProxyFormView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var proxy: CustomProxy
     /// The proxy as opened (dirty = changed since open).
     private let original: CustomProxy
@@ -1906,6 +1922,10 @@ struct CustomProxyFormView: View {
     /// node. Reset when the type changes (withType clears the
     /// values, so a stale shown option would edit nothing).
     @State private var shownOptions: Set<String> = []
+    /// v0.2.234 (d): press-down state for the "添加选项" Menu
+    /// label — a Menu takes no ButtonStyle, so the Tint visual
+    /// + haptic are driven by this flag (see optionsSection).
+    @State private var addOptionsPressed = false
 
     /// Port field label: hysteria / hysteria2 / mieru accept a
     /// port list / range instead of a single port.
@@ -1967,6 +1987,10 @@ struct CustomProxyFormView: View {
                         }
                     }
                     .onChange(of: proxy.type) { _, newType in
+                        // v0.2.234 (e): in a Form the native row
+                        // highlight exists, so Pickers get haptics
+                        // on selection change only.
+                        UpstreamHaptics.tap()
                         // G29: switching type clears values the new
                         // type does not read and fills its defaults
                         // (vmess cipher=auto, mieru transport=TCP).
@@ -2035,6 +2059,7 @@ struct CustomProxyFormView: View {
                             Text("0").tag("0")
                             Text("1").tag("1")
                         }
+                        .onChange(of: proxy.ovpnKeyDirection) { _, _ in UpstreamHaptics.tap() }
                         Text("tls-auth 和 tls-crypt 不能同时填；tls-crypt-v2 不能和前两者同时填。保存前会用核心校验，不合要求会报错。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -2044,12 +2069,14 @@ struct CustomProxyFormView: View {
                             Text("UDP").tag("udp")
                             Text("TCP").tag("tcp")
                         }
+                        .onChange(of: proxy.ovpnProto) { _, _ in UpstreamHaptics.tap() }
                         Picker("加密方式", selection: $proxy.cipher) {
                             Text("默认（AES-128-GCM）").tag("")
                             ForEach(CustomProxy.openvpnCiphers, id: \.self) { cipher in
                                 Text(cipher).tag(cipher)
                             }
                         }
+                        .onChange(of: proxy.cipher) { _, _ in UpstreamHaptics.tap() }
                         TextField("data-ciphers，多个用逗号隔开", text: $proxy.ovpnDataCiphers)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
@@ -2059,12 +2086,14 @@ struct CustomProxyFormView: View {
                                 Text(cipher).tag(cipher)
                             }
                         }
+                        .onChange(of: proxy.ovpnDataCiphersFallback) { _, _ in UpstreamHaptics.tap() }
                         Picker("认证摘要", selection: $proxy.ovpnAuth) {
                             Text("默认（SHA256）").tag("")
                             ForEach(CustomProxy.openvpnAuths, id: \.self) { auth in
                                 Text(auth).tag(auth)
                             }
                         }
+                        .onChange(of: proxy.ovpnAuth) { _, _ in UpstreamHaptics.tap() }
                         Toggle("comp-lzo", isOn: $proxy.ovpnCompLzo)
                             .toggleStyle(UpstreamToggleStyle())
                     }
@@ -2178,6 +2207,7 @@ struct CustomProxyFormView: View {
                     Text("shadow-tls").tag("shadow-tls")
                     Text("jls").tag("jls")
                 }
+                .onChange(of: proxy.plugin) { _, _ in UpstreamHaptics.tap() }
                 if !proxy.plugin.isEmpty {
                     TextField("插件模式，如 tls / http / websocket", text: $proxy.pluginMode)
                         .autocapitalization(.none)
@@ -2254,6 +2284,7 @@ struct CustomProxyFormView: View {
                     Text("wechat-video").tag("wechat-video")
                     Text("faketcp").tag("faketcp")
                 }
+                .onChange(of: proxy.hysteriaProtocol) { _, _ in UpstreamHaptics.tap() }
                 TextField("跳端口间隔（秒）", text: optionalIntBinding(\.hysteriaHopInterval))
                     .keyboardType(.numberPad)
             case "ssr":
@@ -2287,6 +2318,7 @@ struct CustomProxyFormView: View {
                     Text("4").tag(4 as Int?)
                     Text("6").tag(6 as Int?)
                 }
+                .onChange(of: proxy.snellVersion) { _, _ in UpstreamHaptics.tap() }
                 TextField("混淆模式，如 http / tls", text: $proxy.snellObfsMode)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
@@ -2304,6 +2336,7 @@ struct CustomProxyFormView: View {
                     Text("TCP").tag("TCP")
                     Text("UDP").tag("UDP")
                 }
+                .onChange(of: proxy.mieruTransport) { _, _ in UpstreamHaptics.tap() }
             case "ssh":
                 TextField("用户名", text: $proxy.username)
                     .autocapitalization(.none)
@@ -2385,6 +2418,7 @@ struct CustomProxyFormView: View {
                         Text(network).tag(network)
                     }
                 }
+                .onChange(of: proxy.network) { _, _ in UpstreamHaptics.tap() }
                 transportSubFields
             } else if proxy.type == "trojan" {
                 // trojan always uses TLS (core forces it) — no
@@ -2399,6 +2433,7 @@ struct CustomProxyFormView: View {
                         Text(network).tag(network)
                     }
                 }
+                .onChange(of: proxy.network) { _, _ in UpstreamHaptics.tap() }
                 transportSubFields
             } else if proxy.type == "hysteria2" || proxy.type == "tuic"
                         || proxy.type == "hysteria" || proxy.type == "anytls"
@@ -2601,9 +2636,36 @@ struct CustomProxyFormView: View {
                 if !offeredOptionsList.isEmpty {
                     Menu("添加选项") {
                         ForEach(offeredOptionsList) { option in
-                            Button(option.title) { shownOptions.insert(option.id) }
+                            Button(option.title) {
+                                UpstreamHaptics.tap()
+                                shownOptions.insert(option.id)
+                            }
                         }
                     }
+                    // v0.2.234 (d): a Menu label takes no
+                    // ButtonStyle, so the Tint visual (opacity 0.75
+                    // light / white 0.2 dark, 250ms release) is
+                    // driven by a simultaneous zero-distance drag
+                    // — the UpstreamPressEffect pattern, so the Menu
+                    // still receives the tap — and the haptic fires
+                    // once on press-down.
+                    .opacity(colorScheme == .dark ? 1 : (addOptionsPressed ? 0.75 : 1))
+                    .overlay {
+                        if colorScheme == .dark {
+                            Color.white.opacity(addOptionsPressed ? 0.2 : 0)
+                        }
+                    }
+                    .animation(addOptionsPressed ? nil : .easeInOut(duration: MotionDuration.seconds(0.25)), value: addOptionsPressed)
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { _ in
+                                guard !addOptionsPressed else { return }
+                                addOptionsPressed = true
+                                UpstreamHaptics.tap()
+                            }
+                            .onEnded { _ in addOptionsPressed = false }
+                    )
+                    .onDisappear { addOptionsPressed = false }
                 } else if shownOptions.isEmpty {
                     Text("没有可添加的选项。")
                         .font(.footnote)
@@ -2660,6 +2722,7 @@ struct CustomProxyFormView: View {
                     Text("IPv4 优先").tag("ipv4-prefer")
                     Text("IPv6 优先").tag("ipv6-prefer")
                 }
+                .onChange(of: proxy.ipVersion) { _, _ in UpstreamHaptics.tap() }
             }
         case "alpn":
             optionRow(id, title: "ALPN") {

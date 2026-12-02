@@ -458,6 +458,9 @@ struct IconSetsView: View {
                     Button("导入") {
                         Task { await iconSetStore.importFromURL(importURL, name: importName) }
                     }
+                    // v0.2.234: upstream import rows are TextButtons
+                    // (Tint); the haptic comes from the style.
+                    .buttonStyle(UpstreamTintButtonStyle())
                     .disabled(importURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Spacer()
                     Button("从文件导入…") {
@@ -465,6 +468,7 @@ struct IconSetsView: View {
                             handleIconSetPickedFile(.success([url]))
                         }
                     }
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 if let error = iconSetStore.lastError {
                     Text(error)
@@ -544,12 +548,14 @@ struct IconSetsView: View {
                         .contextMenu {
                             if pack.isRemote {
                                 Button {
+                                    UpstreamHaptics.tap()
                                     Task { await iconSetStore.syncPack(pack) }
                                 } label: {
                                     Label("同步", systemImage: "arrow.clockwise")
                                 }
                             }
                             Button {
+                                UpstreamHaptics.tap()
                                 deletingPack = nil
                                 if pack.isRemote {
                                     editingRemotePack = pack
@@ -560,6 +566,7 @@ struct IconSetsView: View {
                                 Label("选项…", systemImage: "slider.horizontal.3")
                             }
                             Button(role: .destructive) {
+                                UpstreamHaptics.tap()
                                 renamingPack = nil
                                 editingRemotePack = nil
                                 deletingPack = pack
@@ -590,12 +597,14 @@ struct IconSetsView: View {
                     // dialog now, not gated on the inline section's
                     // fields (that section stays: B-108 is deferred).
                     Button {
+                        UpstreamHaptics.tap()
                         urlImportText = ""
                         showURLImportDialog = true
                     } label: {
                         Label("从链接导入", systemImage: "link")
                     }
                     Button {
+                        UpstreamHaptics.tap()
                         FileImportPresenter.shared.present { url in
                             handleIconSetPickedFile(.success([url]))
                         }
@@ -615,8 +624,9 @@ struct IconSetsView: View {
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
             Button("导入") {
+                UpstreamHaptics.tap()
                 Task { await iconSetStore.importFromURL(urlImportText) }
             }
         } message: {
@@ -648,13 +658,14 @@ struct IconSetsView: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             Button("保存") {
+                UpstreamHaptics.tap()
                 if let pack = renamingPack {
                     iconSetStore.renamePack(pack, name: pack.name)
                 }
                 renamingPack = nil
             }
             .disabled((renamingPack?.name.trimmingCharacters(in: .whitespaces).isEmpty) ?? true)
-            Button("取消", role: .cancel) { renamingPack = nil }
+            Button("取消", role: .cancel) { UpstreamHaptics.tap(); renamingPack = nil }
         }
         .alert(
             "删除这个图标集吗？",
@@ -664,12 +675,13 @@ struct IconSetsView: View {
             )
         ) {
             Button("删除", role: .destructive) {
+                UpstreamHaptics.tap()
                 if let pack = deletingPack {
                     iconSetStore.deletePack(pack)
                 }
                 deletingPack = nil
             }
-            Button("取消", role: .cancel) { deletingPack = nil }
+            Button("取消", role: .cancel) { UpstreamHaptics.tap(); deletingPack = nil }
         } message: {
             if let pack = deletingPack {
                 Text("将删除图标集「\(pack.name)」。")
@@ -898,6 +910,8 @@ private struct IconSetEditSheet: View {
                     Button("取消") {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
                     }
+                    // v0.2.234: toolbar text button — Tint.
+                    .buttonStyle(UpstreamTintButtonStyle())
                 }
                 // B-114: FormPage — the save is a top bar ✓, not a
                 // "保存" text button.

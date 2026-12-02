@@ -8,6 +8,64 @@ import SwiftUI
 // filters live in the toolbar filter menu and the active ones show as removable
 // chips above the list.
 
+/// One filter condition on the DNS list (upstream
+/// lib/models/connection_query.dart DnsField + RecordCondition):
+/// a field, a value, and how the value meets the field.
+/// Same-field conditions widen, different fields narrow, an
+/// excluding one drops whatever it holds — the same matcher as
+/// ConnectionStore.matchesQuery, over DNS entries. v0.2.234: the
+/// DNS list finally has its own condition model (upstream uses
+/// one generic ConditionFilterController with separate instances
+/// for connections and DNS); the dialog is the shared
+/// RecordConditionDialog.
+private struct DnsCondition: Identifiable, Equatable {
+    enum Field: String, CaseIterable, Identifiable {
+        case domain, type, initiator, upstream
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .domain: return "域名"
+            case .type: return "记录类型"
+            case .initiator: return "发起方"
+            case .upstream: return "上游"
+            }
+        }
+
+        /// The field's searchable values for one entry (upstream
+        /// DnsField.valuesOf).
+        func values(of entry: ConcordDnsEntry) -> [String] {
+            switch self {
+            case .domain: return [entry.domain]
+            case .type: return [entry.type]
+            case .initiator: return [entry.initiator]
+            case .upstream: return [entry.upstream]
+            }
+        }
+    }
+
+    let id = UUID()
+    var field: Field
+    var value: String
+    var op: ConnectionCondition.Op
+
+    var excludes: Bool { op == .notContains || op == .notEquals }
+    var isEquals: Bool { op == .equals || op == .notEquals }
+
+    /// Whether the entry meets this condition's value, before
+    /// exclusion is applied (upstream RecordCondition.holds).
+    func holds(_ entry: ConcordDnsEntry) -> Bool {
+        let needle = value.lowercased()
+        guard !needle.isEmpty else { return false }
+        let values = field.values(of: entry)
+        if isEquals {
+            return values.contains { $0.lowercased() == needle }
+        }
+        return values.joined(separator: "\n").lowercased().contains(needle)
+    }
+}
+
 /// DNS capsule fill (v0.2.82): neutral grey measured from the MuYu
 /// video DNS sheet (#B8B8B8, dominant fill tone in f_014). The video's
 /// type ([A]/[AAAA]), initiator （其他/代理） and cache （缓存） capsules
@@ -99,12 +157,6 @@ struct DnsQueriesView: View {
         self.onClose = onClose
         self.onSheetDragChanged = onSheetDragChanged
         self.onSheetDragEnded = onSheetDragEnded
-        // v0.2.103: follow starts ON in both modes. Sheet mode
-        // no longer scrolls at all (no .onChange / ScrollViewReader
-        // in the sheet branch — Connections parity), so there is
-        // nothing to gate; page mode follows from the start, as
-        // before.
-        self._followEnd = State(initialValue: true)
     }
 
     @EnvironmentObject private var dnsStore: DnsStore
@@ -114,6 +166,16 @@ struct DnsQueriesView: View {
     /// Manual-query sheet (v0.2.189, G36 — see DnsStore.query).
     @State private var showingManualQuery = false
     @State private var recordFilter: DnsRecordFilter = .all
+    /// v0.2.234: the DNS status menu pill's dropdown (video
+    /// frames 36-39): 全部 / 失败 / 缓存 with counts, checkmark on
+    /// the selected row.
+    @State private var showDnsStatusMenu = false
+    /// v0.2.234: the DNS add-condition dialog (RecordConditionDialog
+    /// over DnsCondition), opened by the filter row's ＋.
+    @State private var showDnsConditionEditor = false
+    /// v0.2.234: the DNS list's structured conditions (upstream
+    /// ConditionFilterController.conditions for DNS).
+    @State private var dnsConditions: [DnsCondition] = []
     /// Record-type facet (FlClash dns_queries.dart: the type facet
     /// of dnsQueryFacets): the types present in the current list.
     @State private var selectedType: String?
@@ -124,13 +186,10 @@ struct DnsQueriesView: View {
     /// filter above.
     @State private var selectedInitiator: String?
     @State private var selectedRcode: String?
-    /// Follow mode (FlClash dns_queries.dart:57-59
-    /// FollowEndScrollPhysics, autoScrollToEnd): while on, a new
-    /// record scrolls the list back to the newest row. Our list is
-    /// newest-first, so "end" here is the top. Turn it off before
-    /// scrolling down to read older rows.
-    /// Page mode only (v0.2.103): the sheet branch never scrolls.
-    @State private var followEnd: Bool
+    // v0.2.234: the 跟随最新 toggle is gone (upstream has no such
+    // toggle on this list — the feed follows the newest; see
+    // scrollToNewest, now ungated). The comment history for the
+    // v0.2.102 freeze stays on the sheet branch below.
 
     /// v0.2.119 (FIX 3): sheet list-drag coordination (MuYu
     /// parity). v0.2.118 forwarded the drag with a
@@ -162,15 +221,96 @@ struct DnsQueriesView: View {
     /// sheet branch now has no ScrollViewReader, no .task, no
     /// .onChange and no .onAppear timer — structurally identical
     /// to the Connections sheet, which never froze — and sheet
-    /// mode never scrolls. followEnd is page-mode only now.
+    /// mode never scrolls.
 
     /// Search text first (DnsStore.filtered), then the group filter,
-    /// then the record-type / initiator / rcode facets.
+    /// then the record-type / initiator / rcode facets, then the
+    /// structured DNS conditions (v0.2.234).
     private var visibleEntries: [ConcordDnsEntry] {
         dnsStore.filtered.filter { recordFilter.matches($0) }
             .filter { selectedType == nil || $0.type == selectedType }
             .filter { selectedInitiator == nil || $0.initiator == selectedInitiator }
             .filter { selectedRcode == nil || $0.rcode == selectedRcode }
+            .filter { dnsConditionsMatch($0) }
+    }
+
+    /// Whether an entry passes the structured DNS conditions
+    /// (upstream conditionsMatcher, same as
+    /// ConnectionStore.matchesQuery): excluding conditions drop
+    /// what they hold, same-field conditions widen, cross-field
+    /// conditions narrow.
+    private func dnsConditionsMatch(_ entry: ConcordDnsEntry) -> Bool {
+        for condition in dnsConditions where condition.excludes && condition.holds(entry) {
+            return false
+        }
+        let included = Dictionary(grouping: dnsConditions.filter { !$0.excludes }) { $0.field }
+        for (_, group) in included {
+            if !group.contains(where: { $0.holds(entry) }) { return false }
+        }
+        return true
+    }
+
+    /// Value suggestions with counts for the DNS condition editor
+    /// (upstream FieldDraft.suggestionsOf, same shape as
+    /// ConnectionStore.suggestedValues): the field's distinct
+    /// values across the search-filtered list, most common first,
+    /// filtered by the typed text.
+    private func dnsSuggestedValues(
+        for field: DnsCondition.Field,
+        matching text: String,
+        limit: Int = 6
+    ) -> [(value: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for entry in dnsStore.filtered {
+            for value in field.values(of: entry) where !value.isEmpty {
+                counts[value, default: 0] += 1
+            }
+        }
+        let needle = text.trimmingCharacters(in: .whitespaces).lowercased()
+        return counts
+            .filter { needle.isEmpty || $0.key.lowercased().contains(needle) }
+            .sorted { $0.value > $1.value }
+            .prefix(limit)
+            .map { ($0.key, $0.value) }
+    }
+
+    /// How many search-filtered entries a draft DNS condition
+    /// holds (the editor's "将筛出 N 次查询" preview; excluding
+    /// conditions invert it).
+    private func dnsMatchCount(_ condition: DnsCondition) -> Int {
+        let total = dnsStore.filtered.count
+        let held = dnsStore.filtered.filter { condition.holds($0) }.count
+        return condition.excludes ? total - held : held
+    }
+
+    /// Groups entries into consecutive runs sharing a `time`
+    /// minute (upstream recordMinuteGroups / RecordMinuteList).
+    /// Follows the list's existing order — never re-sorts.
+    private func dnsMinuteGroups(_ entries: [ConcordDnsEntry]) -> [(minute: Date, rows: [ConcordDnsEntry])] {
+        var groups: [(minute: Date, rows: [ConcordDnsEntry])] = []
+        for entry in entries {
+            let minute = ConnectionStore.minuteStart(
+                of: Date(timeIntervalSince1970: TimeInterval(entry.time) / 1000)
+            )
+            if groups.last?.minute == minute {
+                groups[groups.count - 1].rows.append(entry)
+            } else {
+                groups.append((minute: minute, rows: [entry]))
+            }
+        }
+        return groups
+    }
+
+    /// Thousands-grouped count (upstream `_grouped`).
+    private static let groupedNumberFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "en_US")
+        return formatter
+    }()
+
+    private static func groupedCount(_ count: Int) -> String {
+        groupedNumberFormatter.string(from: NSNumber(value: count)) ?? "\(count)"
     }
 
     /// Consecutive identical rows are NOT folded (v0.2.139, Q5):
@@ -191,10 +331,11 @@ struct DnsQueriesView: View {
     }
 
     /// The active filters, in menu order (status, type,
-    /// initiator, rcode).
+    /// initiator, rcode). v0.2.234: in segment mode the status is
+    /// shown by the menu pill, so no status chip is listed there.
     private var activeFilters: [ActiveDnsFilter] {
         var filters: [ActiveDnsFilter] = []
-        if recordFilter != .all {
+        if recordFilter != .all && mode != .segment {
             filters.append(ActiveDnsFilter(kind: .status, label: recordFilter.title))
         }
         if let type = selectedType {
@@ -222,8 +363,8 @@ struct DnsQueriesView: View {
     }
 
     /// Scrolls to the newest row (the top: the list is
-    /// newest-first). Called when follow mode is on and a new
-    /// record arrives, or when follow mode is just turned on.
+    /// newest-first). Called when a genuinely newer record arrives
+    /// while viewing (upstream DnsQueryFeed.following).
     /// Page mode only — the sheet branch has no ScrollViewReader
     /// and never scrolls (v0.2.103, Connections parity).
     /// v0.2.82 (DNS freeze): the scroll must never run
@@ -288,6 +429,7 @@ struct DnsQueriesView: View {
                                 }
                             }
                             Button("清除记录", role: .destructive) {
+                                UpstreamHaptics.tap()
                                 Task { await dnsStore.clearEntries() }
                             }
                         } label: {
@@ -340,14 +482,17 @@ struct DnsQueriesView: View {
     @ViewBuilder
     private func dnsRowContextMenu(_ entry: ConcordDnsEntry) -> some View {
         Button("复制域名") {
+            UpstreamHaptics.tap()
             UIPasteboard.general.string = entry.domain
         }
         if !entry.answers.isEmpty {
             Button("复制应答") {
+                UpstreamHaptics.tap()
                 UIPasteboard.general.string = entry.answers.joined(separator: ", ")
             }
         }
         Button("只看此域名") {
+            UpstreamHaptics.tap()
             dnsStore.searchText = entry.domain
         }
     }
@@ -568,12 +713,15 @@ struct DnsQueriesView: View {
                                     // v0.2.192 (X4, upstream
                                     // l10n_zh.dart:3245): no space.
                                     Button("清除DNS缓存") {
+                                        UpstreamHaptics.tap()
                                         Task { await dnsStore.clearCache() }
                                     }
                                     Button("释放 Fake-IP") {
+                                        UpstreamHaptics.tap()
                                         Task { await dnsStore.flushFakeIp() }
                                     }
                                     Button("手动查询…") {
+                                        UpstreamHaptics.tap()
                                         showingManualQuery = true
                                     }
                                     // v0.2.192 (C-14): the facet
@@ -610,7 +758,7 @@ struct DnsQueriesView: View {
                             // (nil -> first id) — the list is already at the top;
                             // only follow when a genuinely newer record arrives
                             // while viewing (old id non-nil -> new id).
-                            if old != nil, followEnd {
+                            if old != nil {
                                 scrollToNewest(proxy)
                             }
                         }
@@ -665,66 +813,36 @@ struct DnsQueriesView: View {
 
     /// The Requests page's DNS segment (v0.2.146, upstream
     /// RequestsSegment.dns): the same records list as the page,
-    /// with the filter menu in a row above it — no navigation
-    /// title, toolbar, back button or own search box (the parent
-    /// page drives dnsStore.searchText from its shared search).
-    /// One status filter chip (v0.2.218 P2-5): an unselected chip
-    /// is a plain capsule — Ink on press; a selected chip has no
-    /// press effect at all (plain), so the accent fill never dims
-    /// or washes. @ViewBuilder because the two branches style the
-    /// same Button with different ButtonStyle types.
-    @ViewBuilder
-    private func recordFilterChip(_ filter: DnsRecordFilter) -> some View {
-        let selected = recordFilter == filter
-        let label = Text(filter.segmentTitle)
-            .font(.caption.weight(selected ? .semibold : .regular))
-            .foregroundStyle(selected ? ConcordTheme.accent : Color(.label))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                selected ? ConcordTheme.accent.opacity(0.15) : Color.secondary.opacity(0.15),
-                in: Capsule()
-            )
-        if selected {
-            Button { recordFilter = filter } label: { label }
-                .buttonStyle(.plain)
-        } else {
-            Button { recordFilter = filter } label: { label }
-                .buttonStyle(UpstreamInkButtonStyle())
-        }
-    }
-
-    /// The ⋯ menu's clear-DNS-cache lives on the parent page.
+    /// with the filter row above it — no navigation title,
+    /// toolbar, back button or own search box (the parent page
+    /// drives dnsStore.searchText from its shared search).
+    /// v0.2.234: the filter row is ONE white menu pill ("全部 544"
+    /// + ⇅, video frames 36-39) opening a dropdown white card,
+    /// with a 36pt white ＋ circle at the right opening the DNS
+    /// condition dialog. The three small pills and the "N 条记录"
+    /// text are gone.
     private var segmentList: some View {
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
-                // v0.2.192 (C-06, upstream requests.dart:760-766
-                // + dns_queries.dart:16-31 DnsStatus): the DNS
-                // segment's status filter row — 全部 / 失败 / 缓存.
-                // It drives the existing DnsRecordFilter (all /
-                // errors / cached). The ＋ add-condition button is
-                // NOT here: the only condition editor in the tree
-                // (ConnectionConditionEditor) writes
-                // ConnectionStore.conditions, which filter only
-                // the connections list — there is no DNS condition
-                // infrastructure to wire it to. The facet menu
-                // stays on the standalone page's filter row.
-                HStack(spacing: 8) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(DnsRecordFilter.allCases, id: \.self) { filter in
-                                recordFilterChip(filter)
-                            }
-                        }
-                    }
-                    Spacer()
-                    Text("\(visibleEntries.count) 条记录")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                dnsFilterRow
+                if !dnsConditions.isEmpty {
+                    dnsConditionChips
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 4)
-                pageList(proxy: proxy)
+                // The dropdown floats over the list, anchored
+                // under the filter row: the row stays above the
+                // tap catcher, so the pill keeps toggling while
+                // the menu is open.
+                ZStack(alignment: .topLeading) {
+                    pageList(proxy: proxy)
+                    if showDnsStatusMenu {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { showDnsStatusMenu = false }
+                        dnsStatusDropdown
+                            .padding(.leading, 16)
+                            .padding(.top, 8)
+                    }
+                }
             }
             .background(ConcordTheme.pageBackground)
             .task {
@@ -738,7 +856,7 @@ struct DnsQueriesView: View {
                 }
             }
             .onChange(of: visibleEntries.first?.seq) { old, _ in
-                if old != nil, followEnd {
+                if old != nil {
                     scrollToNewest(proxy)
                 }
             }
@@ -747,16 +865,181 @@ struct DnsQueriesView: View {
                     .presentationDetents([.fraction(0.5625), .fraction(0.9)])
                     .presentationDragIndicator(.visible)
             }
+            .overlay {
+                if showDnsConditionEditor {
+                    CentredDialog(onDismiss: { showDnsConditionEditor = false }) {
+                        RecordConditionDialog(
+                            fields: DnsCondition.Field.allCases.map {
+                                RecordConditionDialogField(id: $0.rawValue, label: $0.label)
+                            },
+                            valuesInTitle: { "当前查询里的\($0)" },
+                            showsText: { "将筛出 \($0) 次查询" },
+                            tipText: "同一字段的条件满足其一即可，不同字段的都要满足。",
+                            totalCount: dnsStore.filtered.count,
+                            suggestions: { fieldId, text in
+                                guard let field = DnsCondition.Field(rawValue: fieldId) else { return [] }
+                                return dnsSuggestedValues(for: field, matching: text)
+                            },
+                            matchCount: { fieldId, op, value in
+                                guard let field = DnsCondition.Field(rawValue: fieldId) else { return 0 }
+                                return dnsMatchCount(DnsCondition(field: field, value: value, op: op))
+                            },
+                            onAdd: { fieldId, op, value in
+                                guard let field = DnsCondition.Field(rawValue: fieldId) else { return }
+                                let draft = DnsCondition(field: field, value: value, op: op)
+                                if !dnsConditions.contains(draft) {
+                                    dnsConditions.append(draft)
+                                }
+                                showDnsConditionEditor = false
+                            },
+                            onCancel: { showDnsConditionEditor = false }
+                        )
+                    }
+                }
+            }
         }
     }
 
-    /// The pushed page's full list (records + follow toggle).
-    /// v0.2.139 (C19-c1 + Q5): the manual query, Fake-IP flush,
-    /// refresh + sample badge, inline error surfaces and folding
-    /// are gone; the filters live in the toolbar filter menu and
-    /// the active ones show as removable chips pinned above the
-    /// list (upstream requests.dart: active filters as keyword
-    /// chips under the bar).
+    /// The DNS segment's filter row (v0.2.234, upstream
+    /// ConditionFilterRow + video frames 36-39): one white menu
+    /// pill — the current status + its count + ⇅ chevron — at the
+    /// left, a 36pt white ＋ circle at the right. The counts are
+    /// the search-filtered totals per status (upstream
+    /// ConditionFilterController.countOf).
+    private var dnsFilterRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                showDnsStatusMenu.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Text(recordFilter.segmentTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(.label))
+                    Text(Self.groupedCount(statusCount(for: recordFilter)))
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                }
+                .frame(height: 36)
+                .padding(.leading, 14)
+                .padding(.trailing, 10)
+                .background(ConcordTheme.cardBackground, in: Capsule())
+            }
+            // v0.2.234: the old selected filter chip had zero press
+            // feedback — the menu pill is a real button with ink
+            // (a top-bar button, so no list reveal delay).
+            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 18))
+            .accessibilityLabel("筛选状态")
+            Spacer()
+            Button {
+                showDnsConditionEditor = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color(.label))
+                    .frame(width: 36, height: 36)
+                    .background(ConcordTheme.cardBackground, in: Circle())
+            }
+            .buttonStyle(UpstreamTintButtonStyle())
+            .accessibilityLabel("添加筛选条件")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+    }
+
+    /// The per-status totals over the search-filtered list
+    /// (upstream ConditionFilterController.countOf).
+    private func statusCount(for filter: DnsRecordFilter) -> Int {
+        switch filter {
+        case .all: return dnsStore.filtered.count
+        case .errors: return dnsStore.filtered.filter { DnsErrorRow.isFailed($0) }.count
+        case .cached: return dnsStore.filtered.filter { $0.cached == true }.count
+        }
+    }
+
+    /// The status dropdown (video frames 36-39): a white card,
+    /// radius ~24, rows ~56pt — 全部 N ✓ / 失败 N / 缓存 N, the
+    /// checkmark at the trailing end of the selected row.
+    private var dnsStatusDropdown: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(DnsRecordFilter.allCases, id: \.self) { filter in
+                Button {
+                    recordFilter = filter
+                    showDnsStatusMenu = false
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(filter.segmentTitle)
+                            .font(.subheadline)
+                            .foregroundStyle(Color(.label))
+                        Text(Self.groupedCount(statusCount(for: filter)))
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        Spacer()
+                        if recordFilter == filter {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Color(.label))
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 56)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 12))
+            }
+        }
+        .frame(width: 190)
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24))
+        .shadow(color: Color.black.opacity(0.15), radius: 16, x: 0, y: 6)
+    }
+
+    /// The active DNS conditions as removable chips (upstream
+    /// ConditionBlock), under the filter row. Clearing stays
+    /// possible via each chip's × and the bulk button.
+    private var dnsConditionChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(dnsConditions) { condition in
+                    HStack(spacing: 4) {
+                        Text("\(condition.excludes ? "-" : "")\(condition.field.label):\(condition.isEquals ? "=" : "")\(condition.value)")
+                        Button {
+                            dnsConditions.removeAll { $0.id == condition.id }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(UpstreamTintButtonStyle())
+                    }
+                    .font(.footnote)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.secondary.opacity(0.15), in: Capsule())
+                }
+                Button("清除筛选") { dnsConditions.removeAll() }
+                    .buttonStyle(UpstreamTintButtonStyle())
+                    .font(.caption2)
+                    .foregroundStyle(ConcordTheme.accent)
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 4)
+    }
+
+    /// The pushed page's full list (v0.2.234, upstream
+    /// RecordMinuteList / GroupedMinuteRows): a ScrollView +
+    /// LazyVStack — one minute separator ("HH:mm  N") + one
+    /// 24-radius card per minute, no section header, no 跟随最新
+    /// toggle, no hint texts, no VPN-off red text. The filters
+    /// live in the toolbar filter menu and the active ones show
+    /// as removable chips pinned above the list (upstream
+    /// requests.dart: active filters as keyword chips under the
+    /// bar).
     private func pageList(proxy: ScrollViewProxy) -> some View {
         VStack(spacing: 0) {
             if !activeFilters.isEmpty {
@@ -788,127 +1071,160 @@ struct DnsQueriesView: View {
                     .padding(.vertical, 8)
                 }
             }
-            List {
-                Section("查询记录（dns.watch）") {
-                    Toggle("跟随最新", isOn: $followEnd)
-                        .toggleStyle(UpstreamToggleStyle())
-                        .onChange(of: followEnd) { _, on in
-                            if on { scrollToNewest(proxy) }
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    // v0.2.204: sheet list-drag bridge for the DNS
+                    // segment — the same SheetListDragPan the
+                    // connections list (connectionList) and the DNS
+                    // sheet list (sheetList) use, so a drag that
+                    // starts on the DNS list expands the overlay
+                    // sheet like live/recent do. Zero-height first
+                    // row of the LazyVStack (a zero-height row in
+                    // a List rendered at the default row height,
+                    // v0.2.128 — this is not a List any more).
+                    // Page mode passes no callbacks, so the bridge
+                    // no-ops there (SheetListDragPan guards on nil
+                    // callbacks).
+                    SheetListDragPan(
+                        onChanged: { if let onSheetDragChanged { onSheetDragChanged($0) } },
+                        onEnded: { translation, velocity in
+                            if let onSheetDragEnded { onSheetDragEnded(translation, velocity) }
                         }
-                        // v0.2.204: sheet list-drag bridge for the
-                        // DNS segment — the same SheetListDragPan
-                        // the connections list (connectionList) and
-                        // the DNS sheet list (sheetList) use, so a
-                        // drag that starts on the DNS list expands
-                        // the overlay sheet like live/recent do.
-                        // Mounted as a zero-size .background on
-                        // this first (always-present) row: the
-                        // row's content is hosted inside the
-                        // List's UITableView, so the bridge finds
-                        // it by walking up, and a background adds
-                        // no layout height — a separate zero-height
-                        // row in a List renders at the default row
-                        // height (v0.2.128) and would leave a
-                        // blank gap. Page mode passes no callbacks,
-                        // so the bridge no-ops there (SheetListDragPan
-                        // guards on nil callbacks).
-                        .background(
-                            SheetListDragPan(
-                                onChanged: { if let onSheetDragChanged { onSheetDragChanged($0) } },
-                                onEnded: { translation, velocity in
-                                    if let onSheetDragEnded { onSheetDragEnded(translation, velocity) }
-                                }
-                            )
-                            .frame(width: 0, height: 0)
-                        )
-                    Text("打开后新记录出现时回到顶部；向下翻看旧记录时请先关闭。")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    )
+                    .frame(height: 0)
                     if visibleEntries.isEmpty {
-                        Text(dnsStore.filtered.isEmpty ? "暂无 DNS 查询记录" : "没有符合筛选的记录")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        if dnsStore.filtered.isEmpty, client.mode == .live, !TunnelManager.shared.isRunning {
-                            // v0.2.82: the appear refresh is skipped with
-                            // the VPN off (see .task above), so lastError
-                            // is never set — same reason, statically.
-                            Text("VPN 隧道未运行：请先在仪表盘启动 VPN，再查看实时数据")
-                                .font(.caption2)
-                                .foregroundStyle(.red)
-                        }
+                        // v0.2.234: upstream NullStatus — title +
+                        // illustration only
+                        // (NullStatusIllustration.dns).
+                        ContentUnavailableView(
+                            dnsStore.filtered.isEmpty ? "暂无 DNS 查询记录" : "没有符合筛选的记录",
+                            systemImage: dnsStore.filtered.isEmpty ? "globe" : "magnifyingglass"
+                        )
+                        .padding(.vertical, 48)
                     } else {
-                        ForEach(visibleEntries, id: \.seq) { entry in
-                            Button {
-                                selectedEntry = entry
-                            } label: {
-                                // Upstream DnsQueryRow (dns_queries.dart):
-                                // leading 40pt type well; title = domain,
-                                // subheadline 15; subtitle = initiator ·
-                                // summary (error / failure rcode / answers),
-                                // caption1 12 tabular, red when failed;
-                                // trailing = "N ms" footnote 13 + 缓存
-                                // caption2 11 when cached. No upstream /
-                                // timestamp / keyword chips in the row —
-                                // those live in the detail sheet (or the
-                                // search box), not the feed row.
-                                HStack(alignment: .top, spacing: 12) {
-                                    UpstreamLabelWell(label: entry.type)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(entry.domain)
-                                            .font(.subheadline)
-                                            .lineLimit(1)
-                                        Text(dnsQuerySubtitle(entry))
-                                            .font(.caption)
-                                            .foregroundStyle(DnsErrorRow.isFailed(entry) ? .red : .secondary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer(minLength: 8)
-                                    VStack(alignment: .trailing, spacing: 2) {
-                                        Text("\(entry.delay) ms")
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                            .monospacedDigit()
-                                        if entry.cached == true {
-                                            Text("缓存")
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
+                        ForEach(Array(dnsMinuteGroups(visibleEntries).enumerated()), id: \.offset) { item in
+                            VStack(alignment: .leading, spacing: 0) {
+                                dnsMinuteSeparatorRow(item.element)
+                                VStack(spacing: 0) {
+                                    ForEach(Array(item.element.rows.enumerated()), id: \.element.seq) { rowIndex, entry in
+                                        if rowIndex > 0 {
+                                            // Divider starts where the row
+                                            // title starts: 16 card padding
+                                            // + 40 well + 12 spacing = 68.
+                                            UpstreamDivider(leading: 68, trailing: 14)
                                         }
+                                        dnsQueryRowButton(entry)
                                     }
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 2)
+                                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24))
                             }
-                            .buttonStyle(UpstreamInkButtonStyle())
-                            .contextMenu { dnsRowContextMenu(entry) }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                // v0.2.66: bottom clearance for the floating tab bar
+                // on pushed pages. v0.2.165 (B): 64 for the docked
+                // search pill (16 + 48); pageList is shared with
+                // the Requests DNS segment, whose parent page
+                // carries the same pill, so the extra inset also
+                // applies there.
+                .padding(.bottom, ConcordTheme.dockedSearchContentInset)
+            }
+        }
+    }
+
+    /// Per-minute header (upstream RecordMinuteHeader,
+    /// record_minute_list.dart): the minute label, emphasized
+    /// tabular, two spaces, then the count — the same shape as
+    /// the connections list's separator.
+    private func dnsMinuteSeparatorRow(_ group: (minute: Date, rows: [ConcordDnsEntry])) -> some View {
+        (Text(ConnectionStore.minuteLabel(group.minute))
+            .font(.footnote.weight(.semibold))
+            + Text("  \(group.rows.count)")
+            .font(.footnote))
+            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+            .monospacedDigit()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 6)
+    }
+
+    /// One DNS row as a button (tap → detail) inside its minute's
+    /// card (upstream DnsQueryRow in the RecordMinuteList):
+    /// padded 16 / 10 / 16 / 12, like the connection rows.
+    private func dnsQueryRowButton(_ entry: ConcordDnsEntry) -> some View {
+        Button { selectedEntry = entry } label: {
+            dnsQueryRow(entry)
+                .padding(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+        .contextMenu { dnsRowContextMenu(entry) }
+    }
+
+    /// One DNS row (video frames 36-39): leading 40pt type well;
+    /// title = domain, subheadline 15; subtitle row = answer IP
+    /// text + initiator chip + 缓存 chip (same row), the answer
+    /// text red when failed; trailing = "N ms" only, aligned with
+    /// the title row. Upstream rs.1's subtitle is plain text and
+    /// disagrees with the MuYu video here — the video wins.
+    private func dnsQueryRow(_ entry: ConcordDnsEntry) -> some View {
+        let summary = dnsQuerySummary(entry)
+        let hasSubtitle = !summary.isEmpty || !entry.initiator.isEmpty || entry.cached == true
+        return HStack(alignment: .top, spacing: 12) {
+            UpstreamLabelWell(label: entry.type)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.domain)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                if hasSubtitle {
+                    HStack(spacing: 6) {
+                        if !summary.isEmpty {
+                            Text(summary)
+                                .font(.caption)
+                                .foregroundStyle(DnsErrorRow.isFailed(entry) ? .red : .secondary)
+                                .lineLimit(1)
+                        }
+                        if !entry.initiator.isEmpty {
+                            Text(entry.initiator)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(dnsCapsuleFill, in: Capsule())
+                        }
+                        if entry.cached == true {
+                            Text("缓存")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(dnsCapsuleFill, in: Capsule())
                         }
                     }
                 }
             }
-            // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
-            // v0.2.165 (B): 64 for the docked search pill (16 + 48);
-            // pageList is shared with the Requests DNS segment, whose
-            // parent page carries the same pill, so the extra inset
-            // also applies there (in the Dashboard sheet it is just
-            // 64pt of extra space at the very bottom of the list).
-            .contentMargins(.bottom, ConcordTheme.dockedSearchContentInset)
-            .contentMargins(.top, 16)
-            .scrollContentBackground(.hidden)
+            Spacer(minLength: 8)
+            Text("\(entry.delay) ms")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Upstream DnsQueryExt.summary (common.dart): the error, else the
-    /// failure rcode, else the answers; the row subtitle prefixes the
-    /// initiator when present.
-    private func dnsQuerySubtitle(_ entry: ConcordDnsEntry) -> String {
-        let summary: String
+    /// failure rcode, else the answers. (The old subtitle prefixed
+    /// the initiator — v0.2.234 renders the initiator as a chip
+    /// instead, per the video.)
+    private func dnsQuerySummary(_ entry: ConcordDnsEntry) -> String {
         if let error = entry.error, !error.isEmpty {
-            summary = error
-        } else if let rcode = entry.rcode, !rcode.isEmpty, rcode != "NOERROR", rcode != "NoError" {
-            summary = rcode
-        } else {
-            summary = entry.answers.joined(separator: ", ")
+            return error
         }
-        return [entry.initiator, summary].filter { !$0.isEmpty }.joined(separator: " · ")
+        if let rcode = entry.rcode, !rcode.isEmpty, rcode != "NOERROR", rcode != "NoError" {
+            return rcode
+        }
+        return entry.answers.joined(separator: ", ")
     }
 }
 
@@ -1051,14 +1367,17 @@ private struct DnsEntryDetailView: View {
                     // it in UpstreamPressEffect (swell+tint).
                     UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多操作") {
                         Button("复制域名") {
+                            UpstreamHaptics.tap()
                             UIPasteboard.general.string = entry.domain
                         }
                         if !entry.answers.isEmpty {
                             Button("复制应答") {
+                                UpstreamHaptics.tap()
                                 UIPasteboard.general.string = entry.answers.joined(separator: ", ")
                             }
                         }
                         Button("只看此域名") {
+                            UpstreamHaptics.tap()
                             dnsStore.searchText = entry.domain
                             dismiss()
                         }
