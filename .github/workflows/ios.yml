@@ -2,7 +2,7 @@
 # Runs on macOS runners because iOS builds need Xcode / iOS SDK.
 # Builds the REAL Concord core: upstream Vialibrex/concord is checked
 # out at the pinned commit below, patches/ are applied, and the full
-# staticlib is built for aarch64-apple-ios and linked into the app.
+# Concord core is built as a cdylib for aarch64-apple-ios, packaged as ConcordCore.framework, and linked into the app and extension.
 name: iOS
 
 on:
@@ -22,8 +22,8 @@ env:
   # Pinned upstream commit the patches in patches/ are diffs against.
   UPSTREAM_REF: 742e309e4e3a2ad92cd75324485b74a4eeddd0d2
   CONCORD_PRODUCT_NAME: FlClash
-  STATICLIB_DIR: upstream/target/aarch64-apple-ios/release
-  STATICLIB: upstream/target/aarch64-apple-ios/release/libconcord_ios.a
+  DYLIB: upstream/target/aarch64-apple-ios/release/libconcord_ios.dylib
+  FRAMEWORK_DIR: build/Frameworks
   FFI_LIB_DIR: rust/concord-ios-ffi/target/aarch64-apple-ios/release
 
 jobs:
@@ -86,7 +86,7 @@ jobs:
           cp "$bundle" assets/ca-certificates.crt
           ls -la assets/ca-certificates.crt
 
-      - name: Build Concord staticlib (full workspace, no trimming)
+      - name: Build Concord dylib (full workspace, no trimming)
         working-directory: upstream
         run: |
           # Upstream pins its toolchain (rust-toolchain.toml, channel
@@ -95,6 +95,8 @@ jobs:
           rustup target add aarch64-apple-ios
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path) --target=arm64-apple-ios"
           cargo build --release --target aarch64-apple-ios -p concord-ios
+      - name: Package ConcordCore.framework
+        run: bash tools/package-framework.sh
 
       - name: Build Rust FFI wrapper
         working-directory: rust/concord-ios-ffi
@@ -117,8 +119,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="" \
-            "LIBRARY_SEARCH_PATHS=\$(inherited) $PWD/$STATICLIB_DIR $PWD/$FFI_LIB_DIR" \
-            "OTHER_LDFLAGS=\$(inherited) -lconcord_ios -lconcord_ios_ffi" \
+            "LIBRARY_SEARCH_PATHS=\$(inherited) $PWD/$FFI_LIB_DIR" \
+          "FRAMEWORK_SEARCH_PATHS=\$(inherited) $PWD/$FRAMEWORK_DIR" \
+            "OTHER_LDFLAGS=\$(inherited) -framework ConcordCore -lconcord_ios_ffi" \
             archive
 
       - name: Ad-hoc sign with entitlements (for re-signers like SideKite)
@@ -220,7 +223,7 @@ jobs:
           cp "$bundle" assets/ca-certificates.crt
           ls -la assets/ca-certificates.crt
 
-      - name: Build Concord staticlib (full workspace, no trimming)
+      - name: Build Concord dylib (full workspace, no trimming)
         if: steps.check.outputs.has_secrets == 'true'
         working-directory: upstream
         run: |
@@ -230,6 +233,8 @@ jobs:
           rustup target add aarch64-apple-ios
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path) --target=arm64-apple-ios"
           cargo build --release --target aarch64-apple-ios -p concord-ios
+      - name: Package ConcordCore.framework
+        run: bash tools/package-framework.sh
 
       - name: Build Rust FFI wrapper
         if: steps.check.outputs.has_secrets == 'true'
@@ -266,8 +271,9 @@ jobs:
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath build/ConcordiOS.xcarchive \
-            "LIBRARY_SEARCH_PATHS=\$(inherited) $PWD/$STATICLIB_DIR $PWD/$FFI_LIB_DIR" \
-            "OTHER_LDFLAGS=\$(inherited) -lconcord_ios -lconcord_ios_ffi" \
+            "LIBRARY_SEARCH_PATHS=\$(inherited) $PWD/$FFI_LIB_DIR" \
+          "FRAMEWORK_SEARCH_PATHS=\$(inherited) $PWD/$FRAMEWORK_DIR" \
+            "OTHER_LDFLAGS=\$(inherited) -framework ConcordCore -lconcord_ios_ffi" \
             archive
 
       - name: Export signed IPA
