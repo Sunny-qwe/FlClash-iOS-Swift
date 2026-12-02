@@ -95,7 +95,7 @@ struct OverrideView: View {
                     ForEach(OverrideSection.allCases) { section in
                         if section != OverrideSection.allCases.first { UpstreamDivider() }
                         NavigationLink {
-                            OverrideSectionPage(section: section, scope: scope)
+                            OverrideSectionPage(section: section, scope: scope).modifier(FullScreenDragBack())
                                 .concordNavBarBackground()
                         } label: {
                             UpstreamNavRowContent(
@@ -104,7 +104,7 @@ struct OverrideView: View {
                                 value: "\(store.state(scope: scope, section: section).count) 项已启用"
                             )
                         }
-                        .buttonStyle(UpstreamInkButtonStyle())
+                        .buttonStyle(RowOpenMorphButtonStyle())
                     }
                 }
                 // B-131: no YAML preview section (upstream
@@ -1182,15 +1182,15 @@ private struct OverrideKeyRow: View {
             }
         case .stringList:
             NavigationLink("编辑列表（\(stringListBinding().wrappedValue.count) 项）") {
-                OverrideStringListPage(title: spec.label, items: stringListBinding())
+                OverrideStringListPage(title: spec.label, items: stringListBinding()).modifier(FullScreenDragBack())
             }
         case .numberList:
             NavigationLink("编辑列表（\(numberListBinding().wrappedValue.count) 项）") {
-                OverrideNumberListPage(title: spec.label, items: numberListBinding())
+                OverrideNumberListPage(title: spec.label, items: numberListBinding()).modifier(FullScreenDragBack())
             }
         case .stringMap:
             NavigationLink("编辑映射（\(stringMapBinding().wrappedValue.count) 项）") {
-                OverrideStringMapPage(title: spec.label, items: stringMapBinding())
+                OverrideStringMapPage(title: spec.label, items: stringMapBinding()).modifier(FullScreenDragBack())
             }
         case .options:
             Picker(spec.label, selection: stringBinding()) {

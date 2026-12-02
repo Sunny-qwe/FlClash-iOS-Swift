@@ -1033,7 +1033,7 @@ struct MitmModuleDetailView: View {
                     linesRow(title: "分流规则", key: "rules", section: "rule", lines: content.rules, content: content, note: extendedMatchingNote(for: content))
                     if !content.skipped.isEmpty {
                         NavigationLink("忽略的行（\(content.skipped.count)）") {
-                            MitmModuleSkippedView(skipped: content.skipped).concordNavBarBackground()
+                            MitmModuleSkippedView(skipped: content.skipped).concordNavBarBackground().modifier(FullScreenDragBack())
                         }
                     }
                 } header: {
@@ -1415,7 +1415,7 @@ struct MitmModuleDetailView: View {
             // v0.2.218 P2-6: List row — Ink. This stacks with the
             // system List highlight on the row (the task's call:
             // Ink wins over relying on the system highlight alone).
-            .buttonStyle(UpstreamInkButtonStyle())
+            .buttonStyle(RowOpenMorphButtonStyle())
         }
     }
 

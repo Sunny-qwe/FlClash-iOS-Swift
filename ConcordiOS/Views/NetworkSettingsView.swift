@@ -192,7 +192,7 @@ struct NetworkSettingsView: View {
                     } label: {
                         UpstreamNavRowContent(icon: "list.bullet", title: "路由地址", value: routeAddresses.isEmpty ? "无" : "\(routeAddresses.count) 项")
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    .buttonStyle(RowOpenMorphButtonStyle())
                     UpstreamDivider(leading: 16)
                     NavigationLink {
                         NetworkRouteListPage(
@@ -209,7 +209,7 @@ struct NetworkSettingsView: View {
                     } label: {
                         UpstreamNavRowContent(icon: "list.bullet", title: "排除路由地址", value: settingsStore.routeExcludeAddress.isEmpty ? "无" : "\(settingsStore.routeExcludeAddress.count) 项")
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    .buttonStyle(RowOpenMorphButtonStyle())
                 }
                 UpstreamCardSection(header: "TUN 基础") {
                     UpstreamSettingRow(title: "启用 TUN") {
@@ -293,11 +293,11 @@ struct NetworkSettingsView: View {
                     }
                     UpstreamDivider(leading: 16)
                     NavigationLink {
-                        TunOverrideView()
+                        TunOverrideView().modifier(FullScreenDragBack())
                     } label: {
                         UpstreamNavRowContent(icon: "slider.horizontal.3", title: "TUN 覆盖（拥塞控制、路由、劫持…）")
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    .buttonStyle(RowOpenMorphButtonStyle())
                 }
                 UpstreamCardSection(header: "系统隧道网络") {
                     UpstreamSettingRow(title: "包含所有网络") {

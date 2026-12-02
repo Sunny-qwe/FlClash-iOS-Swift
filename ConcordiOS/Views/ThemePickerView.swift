@@ -219,7 +219,7 @@ struct ThemePickerView: View {
                             .frame(minHeight: 56)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(UpstreamInkButtonStyle())
+                        .buttonStyle(RowOpenMorphButtonStyle())
                     }
                     .background(
                         ConcordTheme.cardBackground,
@@ -266,7 +266,7 @@ struct ThemePickerView: View {
 
                 footerSection(header: "字体", footer: "系统默认字体，或已安装的任意字体。") {
                     NavigationLink {
-                        FontPickerView()
+                        FontPickerView().modifier(FullScreenDragBack())
                     } label: {
                         UpstreamNavRowContent(
                             icon: "textformat",
@@ -281,7 +281,7 @@ struct ThemePickerView: View {
                     // AdvancedConfigView — this is a ScrollView card,
                     // not a List row, so there is no system highlight
                     // for the Ink to stack with.
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    .buttonStyle(RowOpenMorphButtonStyle())
                 }
 
                 footerSection(header: "文本缩放", footer: nil) {

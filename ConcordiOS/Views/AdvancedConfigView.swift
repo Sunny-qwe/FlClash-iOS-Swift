@@ -76,25 +76,25 @@ struct AdvancedConfigView: View {
                     .frame(minHeight: 56)
                     UpstreamDivider()
                     NavigationLink {
-                        MitmModulesView().concordNavBarBackground()
+                        MitmModulesView().concordNavBarBackground().modifier(FullScreenDragBack())
                     } label: {
                         UpstreamNavRowContent(icon: "puzzlepiece", title: "模块", subtitle: moduleSubtitle)
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    .buttonStyle(RowOpenMorphButtonStyle())
                     UpstreamDivider()
                     NavigationLink {
-                        MitmHostnameEditorView().concordNavBarBackground()
+                        MitmHostnameEditorView().concordNavBarBackground().modifier(FullScreenDragBack())
                     } label: {
                         UpstreamNavRowContent(icon: "scope", title: "主机名", subtitle: hostnameSubtitle)
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    .buttonStyle(RowOpenMorphButtonStyle())
                     UpstreamDivider()
                     NavigationLink {
-                        MitmOptionsView().concordNavBarBackground()
+                        MitmOptionsView().concordNavBarBackground().modifier(FullScreenDragBack())
                     } label: {
                         UpstreamNavRowContent(icon: "slider.horizontal.3", title: "选项")
                     }
-                    .buttonStyle(UpstreamInkButtonStyle())
+                    .buttonStyle(RowOpenMorphButtonStyle())
                 }
             }
             .padding(.horizontal, 16)

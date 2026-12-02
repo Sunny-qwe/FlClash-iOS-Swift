@@ -236,7 +236,7 @@ private struct SniffProtocolRow: View {
 
     var body: some View {
         NavigationLink {
-            SniffProtocolDetailView(title: title, config: $config)
+            SniffProtocolDetailView(title: title, config: $config).modifier(FullScreenDragBack())
         } label: {
             HStack {
                 Text(title)
@@ -250,7 +250,7 @@ private struct SniffProtocolRow: View {
             }
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         }
-        .buttonStyle(UpstreamInkButtonStyle())
+        .buttonStyle(RowOpenMorphButtonStyle())
     }
 }
 

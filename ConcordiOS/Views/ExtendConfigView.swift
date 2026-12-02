@@ -102,7 +102,7 @@ struct ExtendConfigView: View {
             if settings.mode == .standard {
                 Section("标准模式") {
                     NavigationLink {
-                        GlobalRulesToggleView().concordNavBarBackground()
+                        GlobalRulesToggleView().concordNavBarBackground().modifier(FullScreenDragBack())
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -117,7 +117,7 @@ struct ExtendConfigView: View {
                         }
                     }
                     NavigationLink {
-                        AddedRulesView().concordNavBarBackground()
+                        AddedRulesView().concordNavBarBackground().modifier(FullScreenDragBack())
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -225,7 +225,7 @@ struct ExtendConfigView: View {
                         setDraft { $0.scriptEnabled = true; $0.scriptText = content; $0.scriptId = id }
                     }
                     NavigationLink {
-                        ScriptsView().concordNavBarBackground()
+                        ScriptsView().concordNavBarBackground().modifier(FullScreenDragBack())
                     } label: {
                         HStack {
                             Text("前往配置脚本")
@@ -476,7 +476,7 @@ private struct GlobalRulesToggleView: View {
                 // added_rules.dart:540-551): the empty state has
                 // a "前往配置附加规则" action button.
                 NavigationLink {
-                    AddedRulesView().concordNavBarBackground()
+                    AddedRulesView().concordNavBarBackground().modifier(FullScreenDragBack())
                 } label: {
                     Label("前往配置附加规则", systemImage: "list.bullet")
                 }
@@ -509,7 +509,7 @@ private struct GlobalRulesToggleView: View {
                 }
                 Section {
                     NavigationLink {
-                        AddedRulesView().concordNavBarBackground()
+                        AddedRulesView().concordNavBarBackground().modifier(FullScreenDragBack())
                     } label: {
                         Label("去配置附加规则", systemImage: "list.bullet")
                     }

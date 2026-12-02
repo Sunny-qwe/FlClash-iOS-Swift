@@ -3017,14 +3017,26 @@ private struct StatusCardView: View {
 
     var body: some View {
         ZStack {
-            StatusWaveShape()
-                .fill(waveColor)
-            // v0.2.223 (1:1 vs reference IMG_1319/IMG_1445): the
-            // cookie12 decoration is removed. It overlapped the
-            // wave and read as a double image (重影) — the reference
-            // shows a single soft wave, so only the wave remains.
-            // The three SkeletonBars (two chips + org) are untouched:
-            // their transparency stays exactly as before.
+            // v0.2.225 (option 1, match upstream 1:1): the wave is
+            // gone — upstream/MuYu have NO wave shape in this card,
+            // just the flat card background + the cookie12
+            // decoration. The wave + white cookie was the ghosting
+            // (white-on-grey double image); with only the cookie on
+            // the flat card there is nothing to double. The cookie
+            // colour is upstream's: stopped = tone (block /
+            // surfaceContainer = the page background), running =
+            // primary 10% blended over the card. Same geometry as
+            // v0.2.214 (240pt, end -60, top -66): rotates 30deg and
+            // grows 12% on the same 450ms morphProgress as the
+            // button. Below the content; the card's 34pt clip cuts
+            // the overflow. Card shape and height unchanged.
+            Cookie12Shape()
+                .fill(decorationColor)
+                .frame(width: 240, height: 240)
+                .rotationEffect(.degrees(30 * Double(morphProgress)))
+                .scaleEffect(1 + 0.12 * morphProgress)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .offset(x: 60, y: -66)
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
@@ -3155,18 +3167,16 @@ private struct StatusCardView: View {
         }
     }
 
-    /// Wave fill (_StatusWavePainter colours): v0.2.68 running is
-    /// the theme accent at low opacity (was blue-gray #E4EBFB);
-    /// not running #EFEDF0 in light mode; white 6% / #262F3E dark.
-    private var waveColor: Color {
-        if colorScheme == .dark {
-            return proxyStore.isRunning
-                ? Color(red: 0.149, green: 0.184, blue: 0.243)
-                : Color.white.opacity(0.06)
-        }
-        return proxyStore.isRunning
-            ? ConcordTheme.accent.opacity(0.14)
-            : Color(red: 0.937, green: 0.929, blue: 0.941)
+    /// Decoration tint (v0.2.225, FlClash current_outbound.dart):
+    /// upstream Color.lerp(colors.tone, alphaBlend(primary 10%,
+    /// card), progress). Stopped = tone (SurfaceLevel.block =
+    /// surfaceContainer = the page background, NOT the card white —
+    /// the old white cookie on the grey wave was the ghosting);
+    /// running = primary 10% blended over the card. Clamped 0...1
+    /// like upstream.
+    private var decorationColor: Color {
+        let end = ConcordTheme.cardBackground.mixed(with: ConcordTheme.accent, amount: 0.1)
+        return ConcordTheme.pageBackground.mixed(with: end, amount: min(max(morphProgress, 0), 1))
     }
 
     /// Quality pill with the reference's solid pastel colours (the

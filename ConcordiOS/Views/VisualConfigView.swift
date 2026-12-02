@@ -14,7 +14,7 @@ struct VisualConfigView: View {
         List {
             Section {
                 NavigationLink {
-                    NodeSourcesView()
+                    NodeSourcesView().modifier(FullScreenDragBack())
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "list.bullet")
@@ -56,7 +56,7 @@ struct VisualConfigView: View {
                 }
                 .buttonStyle(UpstreamInkButtonStyle())
                 NavigationLink {
-                    CustomProxiesView()
+                    CustomProxiesView().modifier(FullScreenDragBack())
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "server.rack")

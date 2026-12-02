@@ -517,6 +517,119 @@ enum MotionDuration {
     }
 }
 
+// MARK: - Upstream motion (v0.2.225, FlClash animation restore)
+/// Springs and durations for the upstream FlClash animations
+/// restored in v0.2.225, all read from the Dart source so a
+/// later audit can re-check them against prism_ui:
+/// - push spring: page_transition.dart CardPageRoute — a
+///   critically damped 300ms spring, launch speed 9. SwiftUI
+///   springs take no launch velocity, so response 0.3 /
+///   damping 1.0 is the closest match.
+/// - drag-back: drag_back.dart — the page trails the finger
+///   on a stiff 80ms follow spring (1:1 tracking here, the
+///   same feel), pops when distance + velocity * 0.35s reaches
+///   0.4665 of the width, and settles on the 300ms release
+///   spring (both bounce 0.15, i.e. damping ~0.85).
+/// - droplet / corners: popup.dart — the corners square off on
+///   a separate spring (stiffness 324, ratio 0.75, response
+///   0.349); the droplet spring itself (stiffness 165, ratio
+///   0.8) swells the platter, which our menu's scale already
+///   approximates, so only the corners spring is wired here.
+/// - sort lift: sortable.dart — handle slides in 650ms, out
+///   420ms.
+enum UpstreamMotion {
+    static var pushSpring: Animation? {
+        MotionDuration.spring(response: 0.3, dampingFraction: 1.0)
+    }
+    static var dragBackReleaseSpring: Animation? {
+        MotionDuration.spring(response: 0.3, dampingFraction: 0.85)
+    }
+    static var cornersSpring: Animation? {
+        MotionDuration.spring(response: 0.349, dampingFraction: 0.75)
+    }
+    static func sortLiftSeconds(entering: Bool) -> TimeInterval {
+        MotionDuration.seconds(entering ? 0.65 : 0.42)
+    }
+}
+
+/// The row-open morph (v0.2.225): upstream list_item.dart opens
+/// a row with OpenContainer (transition push = CardPageRoute,
+/// the 300ms critically damped push spring). SwiftUI's
+/// NavigationStack push transition is system-controlled on
+/// iOS 17, so the morph lives on the row itself: while the row
+/// is held it shrinks to 0.97 and fades to 0.7 on the push
+/// spring, then the system push slides the page in — the row
+/// reads as morphing into the page. The ink overlay is kept
+/// (same 10% label ink as UpstreamInkButtonStyle) so the press
+/// feedback is unchanged apart from the morph. At rest the row
+/// is identical: scale 1, opacity 1, no ink.
+struct RowOpenMorphButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 16
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .overlay {
+                Color(.label)
+                    .opacity(configuration.isPressed ? 0.1 : 0)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+            .animation(UpstreamMotion.pushSpring, value: configuration.isPressed)
+    }
+}
+
+/// Full-screen drag-back (v0.2.225): upstream drag_back.dart
+/// lets a press anywhere on a pushed page drag it toward the
+/// reading end to pop — the page trails the finger on the
+/// 80ms follow spring, pops when distance + velocity * 0.35s
+/// reaches 0.4665 of the width, and settles on the 300ms
+/// release spring. iOS only gives the edge swipe, so this
+/// modifier adds the same gesture to a pushed page: a
+/// predominantly horizontal rightward drag offsets the page
+/// with the finger, and on release it pops (dismiss) past the
+/// threshold or springs back. Vertical drags are ignored, so
+/// the page's own scrolling is untouched; at rest nothing
+/// changes (offset 0). Apply to a pushed destination view.
+struct FullScreenDragBack: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    @State private var dragOffset: CGFloat = 0
+    @State private var isDragging = false
+
+    func body(content: Content) -> some View {
+        GeometryReader { geo in
+            content
+                .offset(x: dragOffset)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { value in
+                            let t = value.translation
+                            if !isDragging {
+                                guard t.width > 0, abs(t.width) > abs(t.height) else { return }
+                                isDragging = true
+                            }
+                            dragOffset = MotionDuration.isReduced ? 0 : max(0, t.width)
+                        }
+                        .onEnded { value in
+                            guard isDragging else { return }
+                            isDragging = false
+                            let width = geo.size.width
+                            let reach = value.translation.width + value.velocity.width * 0.35
+                            if reach >= 0.4665 * width {
+                                dismiss()
+                            } else if let spring = UpstreamMotion.dragBackReleaseSpring {
+                                withAnimation(spring) { dragOffset = 0 }
+                            } else {
+                                dragOffset = 0
+                            }
+                        }
+                )
+                .onDisappear { dragOffset = 0; isDragging = false }
+        }
+    }
+}
+
 // MARK: - Top-bar geometry (v0.2.220)
 /// Upstream FlClash title-bar geometry, from lib/ui/scaffold
 /// (ScaffoldBar slot 72, visible toolbar 56) and dashboard.dart:

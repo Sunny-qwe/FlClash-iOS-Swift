@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Proxies (FlClash: ProxiesView, lib/views/proxies/)
 // FlClash proxies page, reproduced in SwiftUI:
@@ -223,6 +224,14 @@ struct ProxiesView: View {
     /// topTrailing, so it grows from the ⋯ button) and fades with
     /// it. Open spring k=400, damping 0.754; close ~500ms.
     @State private var menuProgress: CGFloat = 0
+    /// Droplet corner progress (v0.2.225, FlClash popup.dart):
+    /// upstream squares the menu's capsule corners off on a
+    /// separate spring (stiffness 324, ratio 0.75) while the
+    /// droplet spring (stiffness 165, ratio 0.8) swells the
+    /// platter. Here the card's corner radius starts at 28
+    /// (capsule-like) and springs to 16, overshooting slightly
+    /// past 16 before settling — the droplet pop. 0 = closed.
+    @State private var dropletProgress: CGFloat = 0
     /// True while a menu close animation is running; the overlay
     /// hides when menuProgress reaches ~0 (onChange below).
     @State private var menuClosing = false
@@ -944,7 +953,7 @@ struct ProxiesView: View {
                             canScrollToSelected: selectedGroup?.selectedNodeName != nil,
                             onReorderGroups: { showGroupOrderSheet = true }
                         )
-                        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
+                        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: dropletCornerRadius))
                         .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
                         .scaleEffect(0.85 + 0.15 * menuProgress, anchor: .topTrailing)
                         .opacity(menuProgress)
@@ -1341,11 +1350,16 @@ struct ProxiesView: View {
 
     /// Opens the ⋯ menu (FlClash PopupMenu): the card grows from
     /// the ⋯ button on the open spring (k=400, damping 0.754).
+    /// The corners square off on the upstream corners spring
+    /// (stiffness 324, ratio 0.75) — see dropletProgress.
     private func openMenu() {
         menuClosing = false
         showMoreMenu = true
         withAnimation(menuOpenSpring) {
             menuProgress = 1
+        }
+        withAnimation(UpstreamMotion.cornersSpring) {
+            dropletProgress = 1
         }
     }
 
@@ -1356,8 +1370,17 @@ struct ProxiesView: View {
         menuClosing = true
         withAnimation(menuCloseSpring) {
             menuProgress = 0
+            dropletProgress = 0
         }
     }
+
+    /// The ⋯ menu card's corner radius from dropletProgress:
+    /// 28 while closed (capsule-like), 16 at rest. The corners
+    /// spring is underdamped (ratio 0.75), so it overshoots
+    /// slightly past 16 before settling — the droplet swell.
+    /// RoundedRectangle's cornerRadius is animatable, so the
+    /// radius interpolates smoothly as dropletProgress moves.
+    private var dropletCornerRadius: CGFloat { 16 + 12 * (1 - dropletProgress) }
 
     /// FlClash's bar, 1:1 (lib/ui/scaffold/scaffold_actions.dart):
     /// the first two actions sit in ONE TonalButtonGroup pill, and
@@ -1619,12 +1642,33 @@ struct ProxiesView: View {
     /// from the page's ScrollView layout (which has no native
     /// onMove) so the drag gesture never fights the page's own
     /// tap/scroll handling.
+    /// Drop delegate for the group reorder sheet (v0.2.225):
+    /// clears the drag-lift state whenever a drag lands on the
+    /// list — including a no-op put-back, where .onMove does not
+    /// fire. Returns false so the List's own reorder handling
+    /// (.onMove) still claims the drop; this delegate only
+    /// observes it.
+    private struct ReorderDropDelegate: DropDelegate {
+        var onDrop: () -> Void
+        func performDrop(info: DropInfo) -> Bool {
+            onDrop()
+            return false
+        }
+    }
+
     private struct ProxyGroupOrderSheet: View {
         @EnvironmentObject private var proxyStore: ProxyStore
         @EnvironmentObject private var profileStore: ProfileStore
         @EnvironmentObject private var groupOrderStore: ProxyGroupOrderStore
         @Environment(\.dismiss) private var dismiss
         @State private var names: [String] = []
+        /// The group currently being dragged (v0.2.225, FlClash
+        /// sortable.dart SortHandle lift): the row scales up and
+        /// gains a shadow while dragged, restoring on release.
+        /// Set by .onDrag, cleared by .onMove (drop completes),
+        /// by the drop delegate (drop lands anywhere on the
+        /// list, including a no-op put-back), and on disappear.
+        @State private var draggingName: String? = nil
 
         private var profileId: UUID? { profileStore.activeProfile?.id }
 
@@ -1633,12 +1677,23 @@ struct ProxiesView: View {
                 List {
                     ForEach(names, id: \.self) { name in
                         Text(name)
+                            .scaleEffect(draggingName == name ? 1.04 : 1)
+                            .shadow(color: .black.opacity(draggingName == name ? 0.16 : 0), radius: 8, x: 0, y: 2)
+                            .zIndex(draggingName == name ? 1 : 0)
+                            .animation(.easeInOut(duration: UpstreamMotion.sortLiftSeconds(entering: draggingName == name)), value: draggingName)
+                            .onDrag {
+                                draggingName = name
+                                return NSItemProvider(object: name as NSString)
+                            }
                     }
                     .onMove { from, to in
                         names.move(fromOffsets: from, toOffset: to)
                         groupOrderStore.saveOrder(names, for: profileId)
+                        draggingName = nil
                     }
                 }
+                .onDrop(of: [.text], delegate: ReorderDropDelegate(onDrop: { draggingName = nil }))
+                .onDisappear { draggingName = nil }
                 .environment(\.editMode, .constant(.active))
                 .navigationTitle("proxies.options.reorderGroups".l10n)
                 .navigationBarTitleDisplayMode(.inline)

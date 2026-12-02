@@ -59,7 +59,7 @@ private struct NodeSourcesRootView: View {
             Section("选择一个订阅，管理它的节点来源") {
                 ForEach(profileStore.profiles) { profile in
                     NavigationLink {
-                        NodeSourcesView(profileId: profile.id)
+                        NodeSourcesView(profileId: profile.id).modifier(FullScreenDragBack())
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -74,7 +74,7 @@ private struct NodeSourcesRootView: View {
                 }
                 ForEach(customStore.subscriptions) { sub in
                     NavigationLink {
-                        NodeSourcesView(customSubscriptionID: sub.id)
+                        NodeSourcesView(customSubscriptionID: sub.id).modifier(FullScreenDragBack())
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -298,7 +298,7 @@ private struct NodeSourcesEditorView: View {
                 Section("手动节点") {
                     ForEach(customProxyStore.proxies) { node in
                         NavigationLink {
-                            CustomProxiesView()
+                            CustomProxiesView().modifier(FullScreenDragBack())
                         } label: {
                             HStack {
                                 Text(node.name).font(.headline)
@@ -314,7 +314,7 @@ private struct NodeSourcesEditorView: View {
                     }
                     .buttonStyle(UpstreamInkButtonStyle())
                     NavigationLink {
-                        CustomProxiesView()
+                        CustomProxiesView().modifier(FullScreenDragBack())
                     } label: {
                         Label("新建 / 管理手动节点", systemImage: "plus")
                     }
@@ -346,7 +346,7 @@ private struct NodeSourcesEditorView: View {
                 }
                 Section {
                     NavigationLink {
-                        CustomSubscriptionEditorView(subscriptionID: sub.id)
+                        CustomSubscriptionEditorView(subscriptionID: sub.id).modifier(FullScreenDragBack())
                     } label: {
                         Label("打开完整自定义订阅编辑器", systemImage: "doc.badge.gearshape")
                     }

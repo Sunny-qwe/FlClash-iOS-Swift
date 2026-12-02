@@ -206,11 +206,11 @@ struct SettingsView: View {
                 UpstreamToggleRow(title: "settings.autorun".l10n, isOn: $settingsStore.autoRun)
                 UpstreamDivider(leading: 16)
                 NavigationLink {
-                    OnDemandView()
+                    OnDemandView().modifier(FullScreenDragBack())
                 } label: {
                     UpstreamNavRowContent(icon: "wifi", title: "settings.ondemand".l10n)
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
+                .buttonStyle(RowOpenMorphButtonStyle())
             }
             Text("自动运行会在打开应用时启动代理。")
                 .font(.footnote)
@@ -229,7 +229,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             UpstreamCardSection(header: "请求") {
                 NavigationLink {
-                    UserAgentsView()
+                    UserAgentsView().modifier(FullScreenDragBack())
                 } label: {
                     UpstreamNavRowContent(
                         icon: "globe",
@@ -237,7 +237,7 @@ struct SettingsView: View {
                         subtitle: settingsStore.globalUa.isEmpty ? "common.default".l10n : settingsStore.globalUa
                     )
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
+                .buttonStyle(RowOpenMorphButtonStyle())
                 UpstreamDivider()
                 UpstreamToggleRow(title: "settings.checkCertificate".l10n, isOn: $settingsStore.checkCertificate)
             }
@@ -296,7 +296,7 @@ struct SettingsView: View {
                 }
                 UpstreamDivider(leading: 16)
                 NavigationLink {
-                    GeneralAuthView()
+                    GeneralAuthView().modifier(FullScreenDragBack())
                 } label: {
                     UpstreamNavRowContent(
                         icon: "key",
@@ -304,7 +304,7 @@ struct SettingsView: View {
                         value: settingsStore.externalControllerSecret.isEmpty ? "common.notset".l10n : settingsStore.externalControllerSecret
                     )
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
+                .buttonStyle(RowOpenMorphButtonStyle())
                 UpstreamDivider()
                 UpstreamToggleRow(title: "settings.auth".l10n, isOn: $settingsStore.authEnabled)
             }
@@ -418,11 +418,11 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             UpstreamCardSection(header: "settings.section.core".l10n) {
                 NavigationLink {
-                    HostsView()
+                    HostsView().modifier(FullScreenDragBack())
                 } label: {
                     UpstreamNavRowContent(icon: "list.bullet", title: "Hosts", subtitle: hostsSummary)
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
+                .buttonStyle(RowOpenMorphButtonStyle())
                 UpstreamDivider()
                 // FlClash general.dart:360 _coreItems:
                 // appendSystemDns — append the system DNS
@@ -433,11 +433,11 @@ struct SettingsView: View {
                 UpstreamToggleRow(title: "settings.appendSystemDns".l10n, isOn: $settingsStore.appendSystemDns)
                 UpstreamDivider(leading: 16)
                 NavigationLink {
-                    OverrideView()
+                    OverrideView().modifier(FullScreenDragBack())
                 } label: {
                     UpstreamNavRowContent(icon: "slider.horizontal.3", title: "settings.addOverride".l10n)
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
+                .buttonStyle(RowOpenMorphButtonStyle())
             }
             OverrideSectionEditorCard(section: .general, scope: .constant(nil))
                 .padding(.top, 16) // 8 (group spacing) + 16 = 24, the page's inter-card gap
@@ -484,18 +484,18 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             UpstreamCardSection(header: "settings.section.config".l10n) {
                 NavigationLink {
-                    NtpSettingsView()
+                    NtpSettingsView().modifier(FullScreenDragBack())
                 } label: {
                     UpstreamNavRowContent(icon: "clock", title: "NTP")
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
+                .buttonStyle(RowOpenMorphButtonStyle())
                 UpstreamDivider()
                 NavigationLink {
-                    SnifferSettingsView()
+                    SnifferSettingsView().modifier(FullScreenDragBack())
                 } label: {
                     UpstreamNavRowContent(icon: "waveform", title: "settings.sniff".l10n)
                 }
-                .buttonStyle(UpstreamInkButtonStyle())
+                .buttonStyle(RowOpenMorphButtonStyle())
             }
             Text("settings.sniff.hint".l10n)
                 .font(.footnote)
@@ -599,25 +599,25 @@ struct SettingsView: View {
     private var moreToolsSection: some View {
         UpstreamCardSection(header: "更多工具") {
             NavigationLink {
-                RulesView()
+                RulesView().modifier(FullScreenDragBack())
             } label: {
                 UpstreamNavRowContent(icon: "list.bullet.rectangle", title: "规则")
             }
-            .buttonStyle(UpstreamInkButtonStyle())
+            .buttonStyle(RowOpenMorphButtonStyle())
             UpstreamDivider()
             NavigationLink {
-                ShortcutsView()
+                ShortcutsView().modifier(FullScreenDragBack())
             } label: {
                 UpstreamNavRowContent(icon: "bolt", title: "快捷指令")
             }
-            .buttonStyle(UpstreamInkButtonStyle())
+            .buttonStyle(RowOpenMorphButtonStyle())
             UpstreamDivider()
             NavigationLink {
-                MitmCaptureListView()
+                MitmCaptureListView().modifier(FullScreenDragBack())
             } label: {
                 UpstreamNavRowContent(icon: "eye", title: "MITM 拦截记录")
             }
-            .buttonStyle(UpstreamInkButtonStyle())
+            .buttonStyle(RowOpenMorphButtonStyle())
         }
     }
 
