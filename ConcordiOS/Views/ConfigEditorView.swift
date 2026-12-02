@@ -143,16 +143,16 @@ struct ConfigEditorView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
-        // v0.2.228 (white-strip root fix): the bar background
-        // belongs in this view's own body, like every other page
-        // — the .concordNavBarBackground() that used to hang on
-        // the navigationDestination in EditProfileView never took
-        // effect here, and .toolbarBackground alone still leaves
-        // the bar translucent at rest, so the opaque appearance
-        // is applied on appear and on theme change as well — one
-        // modifier, not five calls (see ContentView: the long
-        // chain tripped the type-checker in the first 228 run).
-        .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
+        // v0.2.230: the .toolbarBackground(pageBackground) that
+        // 228 added here is REMOVED. It made the bar white again:
+        // SwiftUI applies a pushed view's toolbarBackground after
+        // onAppear (and re-applies it on re-render), overwriting
+        // the opaque UIKit appearance with a translucent one, so
+        // the bar rendered pure white over the white window
+        // (IMG_1575, y=142-274 = 255,255,255). The opaque
+        // appearance from .applyOpaqueNavBarBackground (on appear
+        // + on theme change) is the single source of truth for
+        // this bar's colour — no SwiftUI override.
         .applyOpaqueNavBarBackground()
         .toolbar {
             // v0.2.219 (upstream editor.dart:376-461 + scaffold.dart):

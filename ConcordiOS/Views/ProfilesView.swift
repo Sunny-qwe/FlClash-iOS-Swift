@@ -462,7 +462,13 @@ struct ProfilesView: View {
                 }
             }
         }
-        .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
+        // v0.2.230: the .toolbarBackground(pageBackground) that
+        // used to sit here is REMOVED — same reason as the editor
+        // (ConfigEditorView): SwiftUI re-applies a view's
+        // toolbarBackground after onAppear, overwriting the opaque
+        // UIKit appearance with a translucent one, so the bar
+        // rendered white (IMG_1575). The opaque appearance applied
+        // globally (ContentView) is the single source of truth.
         // v0.2.167 (B): report this stack's push depth so
         // ContentView can hide the tab bar on pushed pages. The
         // .onAppear re-reports after a remount (e.g. the language
