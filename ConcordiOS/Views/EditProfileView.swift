@@ -301,7 +301,7 @@ struct EditProfileView: View {
             }
         }
         .navigationDestination(isPresented: $showEditor) {
-            ConfigEditorView(targetProfile: profile).concordNavBarBackground()
+            ConfigEditorView(targetProfile: profile)
         }
         .alert("提示", isPresented: Binding(
             get: { uploadError != nil },

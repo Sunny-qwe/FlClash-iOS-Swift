@@ -149,11 +149,12 @@ private struct UnfoldTransition: ViewModifier {
 // page is a plain Scaffold + scroll view with no full-page
 // overlay, and this page now has no representable at all. The
 // same opaque UINavigationBarAppearance is applied by plain code
-// instead — ProxiesView.applyNavBarAppearance(), called from
-// .onAppear and on theme change — via the appearance proxy (bars
-// created later) plus a window walk (the live bar). No view, no
-// view controller, nothing that can sit above the page and
-// swallow a touch. iOS 13+ API throughout; the
+// instead — NavBarAppearance.applyOpaquePageBackground()
+// (DesignSystem), called from .onAppear and on theme change —
+// via the appearance proxy (bars created later) plus a window
+// walk (the live bar). No view, no view controller, nothing that
+// can sit above the page and swallow a touch. iOS 13+ API
+// throughout; the
 // toolbarBackgroundVisibility(.visible) alternative is iOS 18+
 // and the deployment target is iOS 17.
 
@@ -200,7 +201,8 @@ struct ProxiesView: View {
     /// Observed so the nav bar appearance follows the theme:
     /// pageBackground is theme-dependent (magenta keeps a pink
     /// tint, dark mode tints), so a theme change must re-run
-    /// applyNavBarAppearance below with the new colour.
+    /// NavBarAppearance.applyOpaquePageBackground below with the
+    /// new colour.
     @EnvironmentObject private var themeStore: ThemeStore
     @StateObject private var customStore = CustomProxyStore()
     @State private var searchText = ""
@@ -823,8 +825,8 @@ struct ProxiesView: View {
             // v0.2.215: the system nav bar is hidden — the header is
             // the custom headerBar above (the toolbar cannot host
             // the search morph). The page never pushes, so no pushed
-            // page loses its bar. applyNavBarAppearance stays (it
-            // also styles bars of sheets presented from here).
+            // page loses its bar. NavBarAppearance stays (it also
+            // styles bars of sheets presented from here).
             .toolbar(.hidden, for: .navigationBar)
             // The picker sheet's background follows the theme page
             // background (v0.2.68, video f_018: the sheet is the
@@ -872,16 +874,16 @@ struct ProxiesView: View {
                 // The bar's opaque appearance has no view behind
                 // it anymore (v0.2.123: the representable is
                 // gone), so it is applied here on every appear.
-                applyNavBarAppearance()
+                NavBarAppearance.applyOpaquePageBackground()
             }
             .onChange(of: themeStore.accent) { _, _ in
-                applyNavBarAppearance()
+                NavBarAppearance.applyOpaquePageBackground()
             }
             .onChange(of: themeStore.appearance) { _, _ in
-                applyNavBarAppearance()
+                NavBarAppearance.applyOpaquePageBackground()
             }
             .onChange(of: themeStore.pureBlack) { _, _ in
-                applyNavBarAppearance()
+                NavBarAppearance.applyOpaquePageBackground()
             }
             // v0.2.215: the ⋯ menu close animation runs on
             // menuProgress; the overlay hides once it settles near 0.
@@ -910,11 +912,11 @@ struct ProxiesView: View {
         // (CI archive error: 'toolbarBackgroundVisibility is only
         // available in iOS 18.0 or newer'). The opaque
         // UINavigationBarAppearance is therefore applied by plain
-        // code — applyNavBarAppearance(), from .onAppear and on
-        // theme change — NOT by a representable: v0.2.123 removed
-        // the ProxiesNavBarAppearance .background layer entirely
-        // (see the file-scope note at the top), so no UIKit view
-        // sits anywhere above this page's content.
+        // code — NavBarAppearance.applyOpaquePageBackground(), from
+        // .onAppear and on theme change — NOT by a representable:
+        // v0.2.123 removed the ProxiesNavBarAppearance .background
+        // layer entirely (see the file-scope note at the top), so
+        // no UIKit view sits anywhere above this page's content.
         // ⋯ menu overlay (v0.2.72): a custom overlay, NOT a system
         // .popover — the popover's content never received taps
         // on-device (IMG_1212). The overlay is part of the normal
@@ -979,45 +981,10 @@ struct ProxiesView: View {
         }
     }
 
-    /// The opaque nav-bar appearance, applied by plain code —
-    /// no view, no view controller (see the file-scope note at
-    /// the top: the v0.2.108–122 UIViewControllerRepresentable
-    /// is gone in v0.2.123). The appearance proxy covers bars
-    /// created later; the window walk restyles the live bar —
-    /// the Proxies bar already exists when this page appears
-    /// (all four tabs mount at launch), so the proxy alone would
-    /// not restyle it. Called from .onAppear and whenever the
-    /// theme changes (the .onChange observers below).
-    private func applyNavBarAppearance() {
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = UIColor(ConcordTheme.pageBackground)
-        appearance.shadowColor = .clear
-        UINavigationBar.appearance().standardAppearance = appearance
-        UINavigationBar.appearance().scrollEdgeAppearance = appearance
-        UINavigationBar.appearance().compactAppearance = appearance
-        for scene in UIApplication.shared.connectedScenes {
-            guard let windowScene = scene as? UIWindowScene else { continue }
-            for window in windowScene.windows {
-                Self.applyNavBarAppearance(appearance, to: window.rootViewController)
-            }
-        }
-    }
-
-    /// Recursively applies one appearance to every navigation
-    /// bar under a view controller (children + presented).
-    private static func applyNavBarAppearance(_ appearance: UINavigationBarAppearance, to viewController: UIViewController?) {
-        guard let viewController else { return }
-        if let nav = viewController as? UINavigationController {
-            nav.navigationBar.standardAppearance = appearance
-            nav.navigationBar.scrollEdgeAppearance = appearance
-            nav.navigationBar.compactAppearance = appearance
-        }
-        for child in viewController.children {
-            applyNavBarAppearance(appearance, to: child)
-        }
-        applyNavBarAppearance(appearance, to: viewController.presentedViewController)
-    }
+    // v0.2.228: the opaque nav-bar appearance now lives in
+    // DesignSystem (NavBarAppearance.applyOpaquePageBackground) —
+    // the .onAppear / .onChange call sites above call the shared
+    // one, so this page and the app root cannot drift apart.
 
     // MARK: - Top bar (custom header + morphing search, v0.2.215)
 

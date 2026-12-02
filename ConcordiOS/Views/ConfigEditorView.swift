@@ -33,6 +33,14 @@ struct ConfigEditorView: View {
     // the local YAML when the core is unreachable, so this works
     // with the tunnel off too.
     @EnvironmentObject private var proxyStore: ProxyStore
+    /// v0.2.228 (white-strip root fix): the system colour scheme —
+    /// re-apply the opaque nav-bar appearance when it flips (see
+    /// the .onChange chain in body); appearance .system follows it.
+    @Environment(\.colorScheme) private var colorScheme
+    /// v0.2.228: the theme store, for the nav-bar appearance
+    /// re-apply on theme change (same pattern as YamlEditorView
+    /// below, which observes the shared store directly).
+    @ObservedObject private var themeStore = ThemeStore.shared
 
     /// The profile being edited. nil = the active profile (the old
     /// behaviour). FlClash edit.dart:242-290 opens *any* profile's
@@ -143,6 +151,19 @@ struct ConfigEditorView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
+        // v0.2.228 (white-strip root fix): the bar background
+        // belongs in this view's own body, like every other page
+        // — the .concordNavBarBackground() that used to hang on
+        // the navigationDestination in EditProfileView never took
+        // effect here, and .toolbarBackground alone still leaves
+        // the bar translucent at rest, so the opaque appearance
+        // is applied on appear and on theme change as well.
+        .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
+        .onAppear { NavBarAppearance.applyOpaquePageBackground() }
+        .onChange(of: themeStore.accent) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
+        .onChange(of: themeStore.appearance) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
+        .onChange(of: themeStore.pureBlack) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
+        .onChange(of: colorScheme) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
         .toolbar {
             // v0.2.219 (upstream editor.dart:376-461 + scaffold.dart):
             // the bar is a 44pt back circle + the editable title on

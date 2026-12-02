@@ -423,6 +423,53 @@ extension View {
     }
 }
 
+/// Opaque nav-bar background in the page colour, applied by plain
+/// UIKit code (v0.2.228 white-strip root fix). `.toolbarBackground`
+/// alone leaves the bar translucent at rest, so it renders near-white
+/// over the white window (ProxiesView:904-908 documents the same
+/// effect); only an opaque UINavigationBarAppearance makes the bar
+/// the page colour at rest, as upstream FlClash's AppBar sits on
+/// the page surface with no separate bar background. Moved here
+/// from ProxiesView (v0.2.108) so the app root and the editor use
+/// the same one — call it on appear and whenever the theme changes
+/// (accent / appearance / pureBlack / system colour scheme).
+/// The appearance proxy covers bars created later; the window walk
+/// restyles the live bar — a tab's bar already exists when its page
+/// appears (all four tabs mount at launch), so the proxy alone
+/// would not restyle it.
+enum NavBarAppearance {
+    static func applyOpaquePageBackground() {
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        appearance.shadowColor = .clear
+        UINavigationBar.appearance().standardAppearance = appearance
+        UINavigationBar.appearance().scrollEdgeAppearance = appearance
+        UINavigationBar.appearance().compactAppearance = appearance
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                apply(appearance, to: window.rootViewController)
+            }
+        }
+    }
+
+    /// Recursively applies one appearance to every navigation
+    /// bar under a view controller (children + presented).
+    private static func apply(_ appearance: UINavigationBarAppearance, to viewController: UIViewController?) {
+        guard let viewController else { return }
+        if let nav = viewController as? UINavigationController {
+            nav.navigationBar.standardAppearance = appearance
+            nav.navigationBar.scrollEdgeAppearance = appearance
+            nav.navigationBar.compactAppearance = appearance
+        }
+        for child in viewController.children {
+            apply(appearance, to: child)
+        }
+        apply(appearance, to: viewController.presentedViewController)
+    }
+}
+
 /// Circular icon-only back button (upstream AppBarActionButton):
 /// 44pt circle on the card surface, no shadow (IMG_1406 shows none),
 /// custom-drawn chevron matching upstream's back glyph: 8pt wide,
