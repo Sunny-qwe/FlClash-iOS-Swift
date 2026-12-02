@@ -412,6 +412,15 @@ extension View {
         toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
     }
 
+    /// Opaque nav-bar background + theme re-apply in a single
+    /// modifier (v0.2.228): ContentView's body chain is long
+    /// enough that five separate onAppear/onChange calls tripped
+    /// the type-checker (ContentView:551); one modifier keeps
+    /// the call site to a single link.
+    func applyOpaqueNavBarBackground() -> some View {
+        modifier(OpaqueNavBarBackgroundModifier())
+    }
+
     /// Upstream FlClash nav bar for a pushed Tools page (v0.2.159):
     /// hides the system "< 返回" text button and puts a circular
     /// icon-only back button + a 17pt semibold left-aligned title in
@@ -467,6 +476,27 @@ enum NavBarAppearance {
             apply(appearance, to: child)
         }
         apply(appearance, to: viewController.presentedViewController)
+    }
+}
+
+/// Applies NavBarAppearance.applyOpaquePageBackground() on appear
+/// and whenever the theme changes (v0.2.228). The onChanges fire
+/// after the new value lands — unlike objectWillChange, which fires
+/// before, and the helper reads the current theme, so it must run
+/// after. accent / appearance / pureBlack are the ThemeStore inputs
+/// of pageBackground; the system colour scheme covers appearance
+/// == .system following iOS light/dark.
+struct OpaqueNavBarBackgroundModifier: ViewModifier {
+    @ObservedObject private var themeStore = ThemeStore.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { NavBarAppearance.applyOpaquePageBackground() }
+            .onChange(of: themeStore.accent) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
+            .onChange(of: themeStore.appearance) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
+            .onChange(of: themeStore.pureBlack) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
+            .onChange(of: colorScheme) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
     }
 }
 

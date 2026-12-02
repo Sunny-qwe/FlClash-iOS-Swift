@@ -172,11 +172,6 @@ struct ContentView: View {
     @EnvironmentObject private var clashProviderStore: ClashProviderStore
     @EnvironmentObject private var client: ConcordClient
     @EnvironmentObject private var themeStore: ThemeStore
-    /// v0.2.228 (white-strip root fix): the system colour scheme —
-    /// when appearance is .system a light/dark switch changes the
-    /// page background without any ThemeStore publish, so the
-    /// nav-bar appearance is re-applied on this too (see below).
-    @Environment(\.colorScheme) private var colorScheme
     // T-D1 (v0.2.138): the picked app language. The root Group
     // below is re-identified on every language change, so the
     // whole tab container (pages + floating tab bar) remounts
@@ -416,12 +411,11 @@ struct ContentView: View {
         // scheme). Per-page .toolbarBackground alone leaves the
         // bar translucent at rest, which renders white over the
         // white window; only Proxies had the opaque treatment
-        // before, and only while its page was mounted.
-        .onAppear { NavBarAppearance.applyOpaquePageBackground() }
-        .onChange(of: themeStore.accent) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
-        .onChange(of: themeStore.appearance) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
-        .onChange(of: themeStore.pureBlack) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
-        .onChange(of: colorScheme) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
+        // before, and only while its page was mounted. One
+        // modifier, not five calls: the body chain is long enough
+        // that five separate onAppear/onChange calls tripped the
+        // type-checker (ContentView:551, first 228 CI run).
+        .applyOpaqueNavBarBackground()
         .environment(\.dynamicTypeSize, themeStore.dynamicTypeSize ?? .large)
         // v0.2.193 (J7): the tick / tab-gate / auto-run lifecycle
         // lives in this zero-size leaf, which observes
