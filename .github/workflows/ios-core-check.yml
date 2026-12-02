@@ -100,6 +100,14 @@ jobs:
           rustc --version
           cargo --version
 
+      - name: Setup Go 1.27.3 (Tailscale library toolchain)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+
+      - name: Build Tailscale Go archive for iOS
+        run: bash tools/build-tsnet-ios.sh
+
       - name: Build Concord dylib (full workspace, no trimming)
         working-directory: upstream
         run: |
