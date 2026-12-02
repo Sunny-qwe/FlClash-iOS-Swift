@@ -2,10 +2,10 @@
  *
  * Declares the Swift-friendly `concord_ios_*` wrappers from
  * rust/concord-ios-ffi (src/lib.rs), which forward to the real Concord C
- * ABI in libconcord_ios.a (upstream bins/ios + crates/ffi, patched tree;
- * see patches/README.md). The PacketTunnel target links BOTH
- * libconcord_ios.a and libconcord_ios_ffi.a (see project.pbxproj:
- * LIBRARY_SEARCH_PATHS / OTHER_LDFLAGS on the PacketTunnel target).
+ * ABI in ConcordCore.framework (upstream bins/ios + crates/ffi, patched tree;
+ * see patches/README.md). The PacketTunnel target links the
+ * ConcordCore.framework and libconcord_ios_ffi.a (see project.pbxproj:
+ * FRAMEWORK_SEARCH_PATHS / OTHER_LDFLAGS on the PacketTunnel target).
  * The app target does NOT link either library and never includes this
  * header — it talks to the extension via NEProviderManager /
  * sendProviderMessage, never to the core directly.

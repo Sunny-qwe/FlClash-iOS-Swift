@@ -55,7 +55,7 @@ index 00000000..aeec34c8
 +
 +[lib]
 +name = "concord_ios"
-+crate-type = ["staticlib", "rlib"]
++crate-type = ["cdylib", "rlib"]
 +doctest = false
 +
 +[dependencies]
@@ -97,7 +97,7 @@ index 00000000..af20f837
 +
 +| File | What it is |
 +|---|---|
-+| `Cargo.toml` | `crate-type = ["staticlib", "rlib"]`, lib name `concord_ios`, same core deps as `bins/android` + `libc` (for the socketpair bridge). |
++| `Cargo.toml` | `crate-type = ["cdylib", "rlib"]`, lib name `concord_ios`, same core deps as `bins/android` + `libc` (for the socketpair bridge). |
 +| `src/lib.rs` | Crate docs + re-exports. |
 +| `src/abi.rs` | `concord_start() -> i32` — builds the core once per process (no thread hook; there is no JVM on iOS). |
 +| `src/core.rs` | `Core`: multi-thread tokio runtime, `EngineConfig { android: false, … }`, capabilities `["tun.inherited", "tun.channel"]` (NOT `tun.device`), `ControlOptions { privileged: false, profile_controller: false }`. |

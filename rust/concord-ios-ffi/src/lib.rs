@@ -7,12 +7,12 @@
 // `u64` session ids and raw callback types. It contains NO core logic and
 // NO stubs: the symbols are defined elsewhere and resolved at final link.
 //
-// The real symbols live in `libconcord_ios.a`, built from upstream
+// The real symbols live in `ConcordCore.framework`, built from upstream
 // `chen08209/concord` at the pinned commit with `patches/01-bins-ios.patch`
 // applied (the `bins/ios` crate — local inspection copy at `upstream/`,
 // see `patches/README.md`) plus the Option B patch set (see `patches/`).
 // The Xcode PacketTunnel target must link BOTH
-// `libconcord_ios_ffi.a` (this crate) AND `libconcord_ios.a`; the
+// `libconcord_ios_ffi.a` (this crate) AND `ConcordCore.framework`; the
 // `concord_*` symbols below are undefined in this crate and resolve from
 // the latter. Linking only this crate produces undefined-symbol errors for
 // `concord_start`, `concord_open_callback`, etc. — that is expected, not a
@@ -39,10 +39,10 @@
 //
 // `concord_ios_packet_channel_*` only exist in a patched tree (Option B);
 // until the patch is applied they are unresolved symbols — use the Option A
-// bridge (`concord_ios_bridge_open`, also in `libconcord_ios.a`) instead.
+// bridge (`concord_ios_bridge_open`, also in `ConcordCore.framework`) instead.
 //
 // This crate builds on Linux for syntax checking, but its symbols only
-// resolve when linked with the real staticlib on macOS/iOS.
+// resolve when linked with the real framework on macOS/iOS.
 
 use std::ffi::{c_int, c_void};
 
@@ -55,7 +55,7 @@ pub type ConcordDeliver =
 /// the open fails because the core is not up). May be null.
 pub type ConcordRelease = unsafe extern "C" fn(context: *mut c_void);
 
-// The real Concord C ABI, defined in `libconcord_ios.a` (bins/ios in the
+// The real Concord C ABI, defined in `ConcordCore.framework` (bins/ios in the
 // patched upstream tree + crates/ffi). Declared here so Swift calls one
 // wrapper layer; see the module docs for where each symbol comes from.
 extern "C" {

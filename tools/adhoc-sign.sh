@@ -61,6 +61,10 @@ expand_entitlements "$REPO_DIR/PacketTunnel/PacketTunnel.entitlements" "$TUNNEL_
 
 # 1. Generic deep ad-hoc sign (no entitlements), like FlClash.
 codesign --force --deep --sign - --timestamp=none "$APP"
+# 1b. Explicitly ad-hoc sign the embedded core framework (deep already
+# covers it; explicit is belt-and-braces so a missing framework signature
+# can never slip through silently).
+codesign --force --sign - --timestamp=none "$APP/Frameworks/ConcordCore.framework"
 # 2. Per-bundle ad-hoc sign with entitlements: extension first, then the app.
 codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$TUNNEL_ENT" "$APP/PlugIns/PacketTunnel.appex"
 codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$APP_ENT" "$APP"
@@ -70,3 +74,5 @@ echo "--- PacketTunnel embedded entitlements ---"
 codesign -d --entitlements - "$APP/PlugIns/PacketTunnel.appex/PacketTunnel"
 echo "--- App embedded entitlements ---"
 codesign -d --entitlements - "$APP/ConcordiOS"
+# Verify the framework signature (no entitlements on a framework).
+codesign -dv "$APP/Frameworks/ConcordCore.framework" 2>&1 | head -5

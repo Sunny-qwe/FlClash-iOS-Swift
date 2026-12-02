@@ -2,8 +2,8 @@
  *
  * The same `concord_ios_*` wrappers as PacketTunnel/ConcordFFI.h
  * (rust/concord-ios-ffi/src/lib.rs), which forward to the real Concord
- * C ABI in libconcord_ios.a. The app target links BOTH libconcord_ios.a
- * and libconcord_ios_ffi.a (see project.pbxproj: LIBRARY_SEARCH_PATHS /
+ * C ABI in ConcordCore.framework. The app target links the
+ * ConcordCore.framework and libconcord_ios_ffi.a (see project.pbxproj: FRAMEWORK_SEARCH_PATHS /
  * OTHER_LDFLAGS on the ConcordiOS target) so it can run the core
  * in-process — but ONLY for delay tests with the VPN off
  * (Models/AppCore.swift). The app target never calls tun.start and
