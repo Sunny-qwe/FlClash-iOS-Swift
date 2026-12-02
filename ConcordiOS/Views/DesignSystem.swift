@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Design system (reference screenshots IMG_1082 / IMG_103)
 // One visual language for the whole app, matching the reference
@@ -516,6 +517,37 @@ enum MotionDuration {
     }
 }
 
+// MARK: - Top-bar geometry (v0.2.220)
+/// Upstream FlClash title-bar geometry, from lib/ui/scaffold
+/// (ScaffoldBar slot 72, visible toolbar 56) and dashboard.dart:
+/// the title sits centred in a 56pt toolbar below the status bar
+/// (centre = statusBar + 28), the first card lands at
+/// statusBar + 84 (contentTopPadding = appBarInset 72 + gap 12),
+/// the Proxies body starts at statusBar + 72 (appBarInset).
+///
+/// The status-bar height MUST come from UIKit
+/// (UIWindowScene.statusBarManager), NOT from a GeometryReader's
+/// safeAreaInsets.top: in this app the nested readers
+/// (ContentView root -> slidingTabView -> page) report ~93pt on
+/// iPhone 14 Pro instead of the real 59pt, so both tab pages sat
+/// ~34pt too low (title centre 121pt vs MuYu 94pt / upstream 87pt;
+/// v0.2.220 audit). The GeometryReader value is only the fallback
+/// for contexts without a window scene (previews).
+@MainActor
+enum ConcordTopBar {
+    /// Real status-bar height in points (59 on iPhone 14 Pro).
+    /// Falls back to the GeometryReader value when no window
+    /// scene is available.
+    static func statusBarHeight(fallback safeAreaTop: CGFloat) -> CGFloat {
+        if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+           let manager = scene.statusBarManager,
+           manager.statusBarFrame.height > 0 {
+            return manager.statusBarFrame.height
+        }
+        return safeAreaTop
+    }
+}
+
 // MARK: - Upstream press effects (v0.2.201; calibrated v0.2.216)
 /// Upstream FlClash press feedback, from prism_ui PressSurface
 /// (FlClash-iOS plugins/prism_ui/lib/press_surface.dart) and
@@ -609,6 +641,46 @@ struct UpstreamSwellButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            // v0.2.218 P2-8: the spring is nil (instant) under
+            // Reduce Motion.
+            .animation(MotionDuration.spring(response: 0.356, dampingFraction: 0.593), value: configuration.isPressed)
+    }
+}
+
+/// The _StartToggle button style (v0.2.220): upstream's ElasticPress
+/// (swell) AND the M3 state layer together. Upstream
+/// current_outbound.dart _StartToggleState paints
+/// `Color.alphaBlend(ink.withValues(alpha: overlay), fill)` inside
+/// the morph shape, overlay 0.08 hover / 0.1 focus over 150ms
+/// (_stateDuration); on iOS there is no hover, so the press is the
+/// state that shows — white 10% while held, 150ms easeInOut.
+/// The overlay is the same morph shape (circle -> cookie9) with the
+/// same 40deg rotation as the fill, so it tracks the morph exactly;
+/// the glyph is white, so the white overlay over it is invisible
+/// and only the accent fill is visibly lightened, as upstream.
+/// Swell scale = 1 + min(0.25, 16 / longestSide) (88pt -> ~1.18),
+/// spring response 0.356 / damping 0.593 (v0.2.216 C0).
+/// Reduce Motion collapses both to instant (MotionDuration).
+struct StartToggleButtonStyle: ButtonStyle {
+    var morphProgress: CGFloat
+    var longestSide: CGFloat = 88
+
+    private var pressedScale: CGFloat { 1 + min(0.25, 16 / max(longestSide, 1)) }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay {
+                StartToggleMorphShape(progress: morphProgress)
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.1 : 0))
+                    .rotationEffect(.degrees(Double(morphProgress) * 40))
+                    .allowsHitTesting(false)
+                    // The state layer fades over upstream's 150ms
+                    // _stateDuration (v0.2.218 P2-8: 0 under
+                    // Reduce Motion). Attached to the overlay only,
+                    // so the swell spring below keeps its own curve.
+                    .animation(.easeInOut(duration: MotionDuration.seconds(0.15)), value: configuration.isPressed)
+            }
             .scaleEffect(configuration.isPressed ? pressedScale : 1)
             // v0.2.218 P2-8: the spring is nil (instant) under
             // Reduce Motion.

@@ -52,7 +52,11 @@ struct ScriptNotificationBannerHost: View {
                let notice = eventStore.pendingScriptNotification {
                 bannerCard(notice)
                     .padding(.horizontal, 16)
-                    .padding(.top, geo.safeAreaInsets.top + 8)
+                    // v0.2.220: the top is the REAL status-bar height
+                    // (ConcordTopBar, UIKit statusBarManager), not
+                    // geo.safeAreaInsets.top, which the nested
+                    // readers over-report (~93pt vs the real 59pt).
+                    .padding(.top, ConcordTopBar.statusBarHeight(fallback: geo.safeAreaInsets.top) + 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .task(id: notice.id) {

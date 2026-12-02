@@ -3134,8 +3134,10 @@ final class ProfileStore: ObservableObject {
         let store = CustomProxyStore()
         result = CustomProxyStore.bakeFilterOverrides(store.filterOverrides, into: result)
         let customStore = CustomSubscriptionStore()
+        var bakedSub: CustomSubscription?
         if let subID = CustomSubscriptionStore.bakedSubscriptionID(for: profile.id) {
             if let sub = customStore.subscriptions.first(where: { $0.id == subID }) {
+                bakedSub = sub
                 result = CustomSubscriptionStore.bake(sub, into: result)
             } else {
                 // The mapped custom subscription was deleted: drop
@@ -3169,6 +3171,23 @@ final class ProfileStore: ObservableObject {
         if let oldText = oldProfileText(for: profile) {
             result = CustomSubscriptionStore.preserveHandAddedRuleProviders(from: oldText, into: result)
         }
+        // v0.2.220 (P0): repair AFTER the preserve steps above
+        // (they can re-introduce a stale confined-file entry
+        // from the old file) and BEFORE the merge: rewrite
+        // stale confined-file rule providers to http from the
+        // model, and append providers for RULE-SET rules that
+        // have none (a hand-added rule naming a provider that
+        // lives only in a custom subscription). bake() already
+        // repaired its own output above, so this is a no-op
+        // second pass on the bake path and the real repair on
+        // the reapplyBakedBlocks path (no bake map). The baked
+        // subscription goes first so its copy wins a name.
+        var repairSubs = customStore.subscriptions
+        if let bakedSub = bakedSub {
+            repairSubs.removeAll { $0.id == bakedSub.id }
+            repairSubs.insert(bakedSub, at: 0)
+        }
+        result = CustomSubscriptionStore.repairRuleProviders(in: result, using: repairSubs)
         // v0.2.212: drop duplicate provider keys. A stale profile
         // file (baked before the v0.2.200 dedupe) or the
         // reapplyBakedBlocks path can leave the same name twice
@@ -3298,12 +3317,55 @@ final class ProfileStore: ObservableObject {
         guard let data = text.data(using: .utf8) else {
             return "配置不是有效的 UTF-8 文本"
         }
+        // v0.2.220 (P0): the editor save used to write the raw
+        // text verbatim to the profile file AND the shared
+        // config.yaml — no bake, no gate. A hand-added
+        // `- RULE-SET,YouTube,流媒体` rule saved that way went
+        // straight to the core with the stale pre-212
+        // confined-file provider behind it, and the core
+        // rejected the WHOLE config ("rule set [YouTube] not
+        // found", 2026-12-02 — VPN unusable, 146 nodes
+        // untestable). Repair + merge first (this deliberately
+        // does NOT run the full bake or the preserve steps: the
+        // editor text stays authoritative — a group the user
+        // just deleted must stay deleted, and a hand tweak
+        // inside a managed block must not be reverted here;
+        // the managed blocks are re-derived on the next
+        // apply), then run the baked-text gate on the bytes
+        // the core will actually read.
+        let store = CustomSubscriptionStore()
+        var repairSubs = store.subscriptions
+        if let subID = CustomSubscriptionStore.bakedSubscriptionID(for: profile.id),
+           let sub = repairSubs.first(where: { $0.id == subID }) {
+            repairSubs.removeAll { $0.id == subID }
+            repairSubs.insert(sub, at: 0)
+        }
+        var baked = CustomSubscriptionStore.repairRuleProviders(in: text, using: repairSubs)
+        baked = CustomSubscriptionStore.consolidateProviderSections(baked)
+        let gateIssues = CustomSubscriptionStore.bakedTextIssues(baked)
+        if !gateIssues.isEmpty {
+            // Keep the user's edit in the profile file (no work
+            // lost), but do NOT overwrite the shared config.yaml
+            // and do NOT live-apply: the last working config
+            // stays live, and the message names exactly what is
+            // missing instead of the core rejecting everything
+            // with one opaque error.
+            do {
+                try saveProfileFile(profile: profile, data: data)
+            } catch {
+                return "保存失败：\(error.localizedDescription)"
+            }
+            return "已保存到订阅文件，但未应用：\(gateIssues.joined(separator: "；"))"
+        }
+        guard let bakedData = baked.data(using: .utf8) else {
+            return "配置不是有效的 UTF-8 文本"
+        }
         do {
-            try saveProfileFile(profile: profile, data: data)
+            try saveProfileFile(profile: profile, data: bakedData)
             if let shared = ConfigStore.sharedFileURL(name: ConfigStore.configFileName) {
                 try FileManager.default.createDirectory(
                     at: shared.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: shared, options: .atomic)
+                try bakedData.write(to: shared, options: .atomic)
             }
         } catch {
             return "保存失败：\(error.localizedDescription)"

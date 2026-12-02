@@ -714,9 +714,16 @@ struct DashboardView: View {
                 // at its bottom edge instead of fading under it
                 // (upstream's floating bar) — rest positions match,
                 // the scroll fade is a known minor difference.
+                // v0.2.220: the top inset is the REAL status-bar
+                // height (ConcordTopBar, UIKit statusBarManager),
+                // NOT geometry.safeAreaInsets.top — the nested
+                // readers report ~93pt here instead of the real
+                // 59pt, so the title sat at 121pt instead of 87pt
+                // (v0.2.220 audit). The 56pt bar and the 28pt
+                // content top below are unchanged.
                 titleRow
                     .frame(height: 56)
-                    .padding(.top, geometry.safeAreaInsets.top)
+                    .padding(.top, ConcordTopBar.statusBarHeight(fallback: geometry.safeAreaInsets.top))
                     .padding(.horizontal, 16)
                 dashboardScrollContent
             }
@@ -3208,12 +3215,11 @@ private struct StatusCardView: View {
                     }
                     .frame(width: playButtonSize, height: playButtonSize)
                 }
-                // v0.2.214: ElasticPress (UpstreamSwellButtonStyle)
-                // instead of the tint fade — the press grows the
-                // button 1/8 with a spring, like upstream.
-                // v0.2.216 (C0): the button is 88pt, so the size
-                // formula gives ~1.18 (was the 44pt default 1.25).
-                .buttonStyle(UpstreamSwellButtonStyle(longestSide: 88))
+                // v0.2.220: _StartToggle style — ElasticPress (swell,
+                // 88pt -> ~1.18, v0.2.216 C0) AND the M3 state layer
+                // (white 10% inside the morph shape while held, 150ms;
+                // upstream _overlay hover 0.08 / focus 0.1 + alphaBlend).
+                .buttonStyle(StartToggleButtonStyle(morphProgress: morphProgress, longestSide: 88))
                 // v0.2.146 (D-9): the start is gated on having a
                 // profile (MuYu _StartToggle enabled: hasProfile)
                 // — proxyStore.toggle() does NOT no-op without one,

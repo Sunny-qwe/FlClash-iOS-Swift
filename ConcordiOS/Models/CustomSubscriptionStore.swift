@@ -1257,6 +1257,25 @@ final class CustomSubscriptionStore: ObservableObject {
             result, key: "tun:", begin: tunBegin, end: tunEnd,
             lines: sub.tun.map { tunYAML($0) } ?? []
         )
+        // v0.2.220 (P0): repair rule providers from the model
+        // BEFORE the merge below. bakeSection only replaces
+        // entries for names THIS subscription defines, so a
+        // stale confined-file entry for another name (a block
+        // baked pre-212, when file was first — the 2026-12-02
+        // YouTube failure) and a RULE-SET rule whose provider
+        // lives in a different subscription would both survive
+        // into the merged text untouched. repairRuleProviders
+        // rewrites confined-file entries to http when the model
+        // has the provider as http, and appends providers for
+        // RULE-SET rules that have none. The subscription
+        // itself goes first (freshest copy — the caller may
+        // pass unsaved edits); the rest of the store follows.
+        // (Disk load: the store is a small JSON file; callers
+        // already load it right before baking.)
+        var repairSubs = CustomSubscriptionStore().subscriptions
+        repairSubs.removeAll { $0.id == sub.id }
+        repairSubs.insert(sub, at: 0)
+        result = Self.repairRuleProviders(in: result, using: repairSubs)
         // v0.2.219 (P0): single-map merge. bakeSection removes a
         // host entry only when the section it sees is the one
         // bakeSection found first — a stale file with two
@@ -1272,6 +1291,170 @@ final class CustomSubscriptionStore: ObservableObject {
         result = Self.consolidateProviderSections(result)
         result = bakeProfileStoreSelected(result)
         return result
+    }
+
+    /// Repair rule-provider entries against the stored models
+    /// (v0.2.220, P0 — the YouTube failure). Two repairs, both
+    /// idempotent (a second run finds nothing to do):
+    ///   1. REWRITE: a `type: file` entry whose `path:` is a
+    ///      confined path this app wrote (`providers/<sub-id>/
+    ///      rules/<fileToken>`, pre-212 file-first bake) is
+    ///      rewritten to the provider's http form when ANY
+    ///      known subscription holds the same-named provider
+    ///      as http with a URL. The confined file behind such
+    ///      an entry may be gone (record deleted, subscription
+    ///      re-imported under a new id with the old files
+    ///      cleaned) while the stale block lives on in the
+    ///      profile file — and the core rejects the WHOLE
+    ///      config for one unresolvable file ("rule set [X]
+    ///      not found"), while a failed http fetch only empties
+    ///      that provider. Hand-written file entries (any other
+    ///      path) are left alone — the gate flags them when
+    ///      unusable instead of rewriting the user's choice.
+    ///   2. APPEND: every `RULE-SET,<name>,…` rule (host rules
+    ///      included — a rule the user typed by hand may name a
+    ///      provider that lives only in a custom subscription)
+    ///      whose name has NO entry in `rule-providers:` gets
+    ///      one appended from the first subscription holding
+    ///      it as http (YouTube in the split-file sub;
+    ///      category-ads in the DIY sub). Only http providers
+    ///      are appended — a file entry is the failure mode
+    ///      being removed, so a model provider that can only
+    ///      bake as file is left missing and the gate names it.
+    /// Lookup is exact (case-sensitive, like the core):
+    /// DIY's lowercase `youtube` does NOT satisfy `YouTube`.
+    /// The first subscription in `subscriptions` wins a name;
+    /// callers put the baked subscription first. Appended
+    /// entries go inside the custom marker block when one
+    /// exists (the next bake re-derives the block and this
+    /// repair re-appends them), otherwise after the last host
+    /// entry, otherwise into a new plain section at EOF.
+    static func repairRuleProviders(in text: String, using subscriptions: [CustomSubscription]) -> String {
+        guard !subscriptions.isEmpty else { return text }
+        // Name -> http provider (first subscription wins).
+        var httpProviders: [String: (provider: CustomProvider, sub: CustomSubscription)] = [:]
+        for sub in subscriptions {
+            for provider in sub.ruleProviders {
+                guard httpProviders[provider.name] == nil,
+                      provider.kind == "http",
+                      !provider.url.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                httpProviders[provider.name] = (provider, sub)
+            }
+        }
+        guard !httpProviders.isEmpty else { return text }
+        // One entry of a `rule-providers:` section: the header
+        // line index, the exclusive end index (next header /
+        // marker / section end), and whether it is a confined
+        // file entry. Comment lines before a header belong to
+        // no entry; blank lines trailing an entry are trimmed
+        // from its range so a rewrite never eats one.
+        typealias RuleProviderEntry = (name: String, start: Int, end: Int, isFile: Bool, confinedPath: String?)
+        func entries(in lines: [String], range: Range<Int>) -> [RuleProviderEntry] {
+            let indent = sectionContentIndent(in: lines, after: range.lowerBound)
+            var out: [RuleProviderEntry] = []
+            var currentName: String?
+            var currentStart = 0
+            func close(end: Int) {
+                guard let name = currentName else { return }
+                var closeEnd = end
+                while closeEnd > currentStart + 1, lines[closeEnd - 1].isEmpty { closeEnd -= 1 }
+                let fieldLines = Array(lines[(currentStart + 1)..<closeEnd])
+                let isFile = fieldLines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("type: file") }
+                var confined: String?
+                if let path = fieldValue(fieldLines, key: "path"),
+                   path.hasPrefix("providers/"), path.contains("/rules/") {
+                    confined = path
+                }
+                out.append((name: name, start: currentStart, end: closeEnd, isFile: isFile, confinedPath: confined))
+                currentName = nil
+            }
+            for idx in (range.lowerBound + 1)..<range.upperBound {
+                let line = lines[idx]
+                if line.hasPrefix("# concord-ios") {
+                    // Any bake marker closes the current entry
+                    // and is never part of a provider block.
+                    close(end: idx)
+                    continue
+                }
+                if let name = mappingKeyName(of: line, indent: indent) {
+                    close(end: idx)
+                    currentName = name
+                    currentStart = idx
+                }
+            }
+            close(end: range.upperBound)
+            return out
+        }
+        var lines = text.components(separatedBy: "\n")
+        // --- Rewrite stale confined-file entries (bottom-up so
+        // earlier indices stay valid). ---
+        var rewrites: [(start: Int, end: Int, replacement: [String])] = []
+        for range in topLevelSectionRanges(in: lines, key: "rule-providers:") {
+            guard lines[range.lowerBound] == "rule-providers:" else { continue }
+            let indent = sectionContentIndent(in: lines, after: range.lowerBound)
+            for entry in entries(in: lines, range: range) {
+                guard entry.isFile, entry.confinedPath != nil,
+                      let found = httpProviders[entry.name] else { continue }
+                let fresh = providerYAML(found.provider, in: found.sub, isRuleProvider: true)
+                rewrites.append((start: entry.start, end: entry.end,
+                                 replacement: shiftLines(fresh, by: indent - 2)))
+            }
+        }
+        for rewrite in rewrites.sorted(by: { $0.start > $1.start }) {
+            lines.replaceSubrange(rewrite.start..<rewrite.end, with: rewrite.replacement)
+        }
+        // --- Append providers for referenced-but-undefined sets. ---
+        var defined = Set<String>()
+        for range in topLevelSectionRanges(in: lines, key: "rule-providers:") {
+            guard lines[range.lowerBound] == "rule-providers:" else { continue }
+            for entry in entries(in: lines, range: range) { defined.insert(entry.name) }
+        }
+        var missing: [String] = []
+        for line in lines {
+            guard let parsed = parseRuleLine(line), parsed.type == "RULE-SET",
+                  !parsed.name.isEmpty, !defined.contains(parsed.name),
+                  httpProviders[parsed.name] != nil, !missing.contains(parsed.name) else { continue }
+            missing.append(parsed.name)
+        }
+        guard !missing.isEmpty else { return lines.joined(separator: "\n") }
+        var generated: [String] = []
+        // The indent of the section the entries go into (2 when
+        // a new section is created at EOF).
+        var targetIndent = 2
+        if let range = topLevelSectionRanges(in: lines, key: "rule-providers:").last,
+           lines[range.lowerBound] == "rule-providers:" {
+            targetIndent = sectionContentIndent(in: lines, after: range.lowerBound)
+        }
+        for name in missing {
+            guard let found = httpProviders[name] else { continue }
+            generated.append(contentsOf: shiftLines(
+                providerYAML(found.provider, in: found.sub, isRuleProvider: true),
+                by: targetIndent - 2))
+        }
+        guard !generated.isEmpty else { return lines.joined(separator: "\n") }
+        // Prefer the custom marker block of the last section.
+        if let range = topLevelSectionRanges(in: lines, key: "rule-providers:").last,
+           lines[range.lowerBound] == "rule-providers:",
+           let endIndex = lines[range].lastIndex(of: ruleProvidersEnd),
+           let beginIndex = lines[range].lastIndex(of: ruleProvidersBegin),
+           beginIndex < endIndex {
+            lines.insert(contentsOf: generated, at: endIndex)
+            return lines.joined(separator: "\n")
+        }
+        if let range = topLevelSectionRanges(in: lines, key: "rule-providers:").last,
+           lines[range.lowerBound] == "rule-providers:" {
+            // After the last entry of the section (trailing
+            // blank lines stay trailing).
+            let sectionEntries = entries(in: lines, range: range)
+            let insertAt = sectionEntries.last?.end ?? range.upperBound
+            lines.insert(contentsOf: generated, at: insertAt)
+            return lines.joined(separator: "\n")
+        }
+        // No section at all: append a plain one at EOF.
+        if let last = lines.last, !last.isEmpty { lines.append("") }
+        lines.append("rule-providers:")
+        lines.append(contentsOf: generated)
+        return lines.joined(separator: "\n")
     }
 
     /// Writes `profile: {store-selected: false}` into a
@@ -1627,17 +1810,30 @@ final class CustomSubscriptionStore: ObservableObject {
     // duplicated map again, whatever path produced the text.
     //
     // Merge rule (one entry per name, per section):
-    //   1. A VERIFIED file entry wins: `type: file` whose
-    //      `path:` exists on disk under the App Group (or an
-    //      absolute path) and is non-empty. The file is content
-    //      already downloaded by the app (URLSession, system
-    //      trust store) — on networks where the core's own TLS
-    //      client cannot fetch, it is the only copy that works.
-    //   2. Otherwise an http entry wins over an unverified file
-    //      / bare-type entry: the core fetches http itself and
-    //      a failed fetch only empties that provider, while an
-    //      unresolvable file entry rejects the whole config
-    //      (the YouTube case — v0.2.212's http-first bake).
+    //   1. RULE-PROVIDERS (v0.2.220): an http entry ALWAYS wins
+    //      over a file entry. A failed http fetch only empties
+    //      that provider, while an unresolvable file entry
+    //      rejects the whole config — and the app-side
+    //      "verified" check (the file exists under the App
+    //      Group) cannot prove the core resolves it: the
+    //      2026-12-02 YouTube failure was a confined file entry
+    //      the core reported as "rule set [YouTube] not found"
+    //      (the file behind the stale pre-212 baked block is
+    //      gone; the in-app core's home is seeded from the App
+    //      Group, so an existing file would have resolved).
+    //      v0.2.219's rank-2-for-verified-file directly
+    //      contradicted v0.2.212's http-first bake and
+    //      re-introduced the catastrophic mode whenever the
+    //      check was wrong. A verified file entry still wins
+    //      over an unverified file / bare-type entry.
+    //   2. PROXY-PROVIDERS (unchanged): a VERIFIED file entry
+    //      wins: `type: file` whose `path:` exists on disk
+    //      under the App Group (or an absolute path) and is
+    //      non-empty. Confined proxy files are copied from a
+    //      live profile file at bake time, and no whole-config
+    //      rejection for a proxy provider has been observed —
+    //      so the v0.2.219 order stands here. Otherwise an http
+    //      entry wins over an unverified file / bare-type entry.
     //   3. Otherwise the first occurrence wins; a tie between
     //      a marker-block (custom-subscription) entry and a host
     //      entry goes to the custom entry (bakeSection's
@@ -1764,9 +1960,15 @@ final class CustomSubscriptionStore: ObservableObject {
     }
 
     /// Precedence rank of one provider entry's lines (see the
-    /// merge rule above): 2 = verified file, 1 = http,
-    /// 0 = unverified file / bare type / anything else.
-    private static func providerEntryRank(_ lines: [String]) -> Int {
+    /// merge rule above). Rule providers (`preferHttp`): 2 = http,
+    /// 1 = verified file, 0 = unverified file / bare type /
+    /// anything else — v0.2.220: http must outrank file, because
+    /// a failed fetch only empties the provider while an
+    /// unresolvable file rejects the whole config, and the
+    /// app-side existence check cannot prove the core resolves
+    /// the path. Proxy providers keep the v0.2.219 order:
+    /// 2 = verified file, 1 = http, 0 = the rest.
+    private static func providerEntryRank(_ lines: [String], preferHttp: Bool) -> Int {
         var isFile = false
         var isHttp = false
         for line in lines {
@@ -1774,11 +1976,16 @@ final class CustomSubscriptionStore: ObservableObject {
             if trimmed.hasPrefix("type: file") { isFile = true }
             if trimmed.hasPrefix("type: http") { isHttp = true }
         }
-        if isFile,
-           let path = fieldValue(lines, key: "path"),
-           providerFileIsUsable(path: path) {
-            return 2
+        var fileVerified = false
+        if isFile, let path = fieldValue(lines, key: "path") {
+            fileVerified = providerFileIsUsable(path: path)
         }
+        if preferHttp {
+            if isHttp { return 2 }
+            if fileVerified { return 1 }
+            return 0
+        }
+        if fileVerified { return 2 }
         if isHttp { return 1 }
         return 0
     }
@@ -1805,9 +2012,11 @@ final class CustomSubscriptionStore: ObservableObject {
                 guard var entry = current else { return }
                 // Rank now: the entry's lines are complete at
                 // flush time, so the comparison below sees the
-                // real ranks (a verified file must beat an http
-                // entry even when the http entry came first).
-                entry.rank = providerEntryRank(entry.lines)
+                // real ranks (for rule providers http outranks
+                // file even when the file entry came first —
+                // v0.2.220; for proxy providers a verified file
+                // still outranks http — v0.2.219).
+                entry.rank = providerEntryRank(entry.lines, preferHttp: key == "rule-providers:")
                 total += 1
                 if let existing = best[entry.name] {
                     if entry.rank > existing.rank ||
@@ -2263,6 +2472,15 @@ final class CustomSubscriptionStore: ObservableObject {
         let clashStore = ClashProviderStore()
         for provider in sub.ruleProviders {
             guard let ref = sub.ruleProviderMap[provider.name] else { continue }
+            // v0.2.220: bake emits http (not file) for an http
+            // provider with a URL, and never consults the map
+            // for an inline provider — neither needs a confined
+            // file, so a missing download record for one must
+            // not abort the switch (the bake works fine without
+            // it). Only providers bake can emit as `type: file`
+            // need their content downloaded + confined here.
+            if provider.kind == "inline" { continue }
+            if provider.kind == "http", !provider.url.trimmingCharacters(in: .whitespaces).isEmpty { continue }
             guard let record = clashStore.provider(id: ref.clashProviderId) else {
                 throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
                     NSLocalizedDescriptionKey: "规则提供方「\(provider.name)」的下载记录已丢失，请重新导入该提供方后再切换"])

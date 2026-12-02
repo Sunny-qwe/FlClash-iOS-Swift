@@ -769,7 +769,13 @@ struct ProxiesView: View {
                     // searchProgress. Same 56pt below the safe area
                     // the nav bar used to occupy, so the ⋯ menu
                     // overlay's position is unchanged.
-                    headerBar(width: geometry.size.width, topInset: geometry.safeAreaInsets.top)
+                    // v0.2.220: the top inset is the REAL status-bar
+                    // height (ConcordTopBar, UIKit statusBarManager),
+                    // NOT geometry.safeAreaInsets.top — the nested
+                    // readers report ~93pt here instead of the real
+                    // 59pt, so the title sat at 121pt instead of 87pt
+                    // (v0.2.220 audit).
+                    headerBar(width: geometry.size.width, topInset: ConcordTopBar.statusBarHeight(fallback: geometry.safeAreaInsets.top))
                     // Direct user-action feedback (v0.2.146 P-D12):
                     // the only notice left on this page. rs.1 has
                     // no delay-test / repair banners (those are
@@ -955,7 +961,12 @@ struct ProxiesView: View {
                         .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
                         .scaleEffect(0.85 + 0.15 * menuProgress, anchor: .topTrailing)
                         .opacity(menuProgress)
-                        .padding(.top, geo.safeAreaInsets.top + 44 + 6)
+                        // v0.2.220: the top is the REAL status-bar
+                        // height (ConcordTopBar), not
+                        // geo.safeAreaInsets.top (~93pt here, so the
+                        // menu started 34pt too low, inside the
+                        // header's bottom edge).
+                        .padding(.top, ConcordTopBar.statusBarHeight(fallback: geo.safeAreaInsets.top) + 44 + 6)
                         .padding(.trailing, 12)
                     }
                     .ignoresSafeArea()
