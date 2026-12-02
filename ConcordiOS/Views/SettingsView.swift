@@ -2055,7 +2055,8 @@ struct ResourcesView: View {
                 UpstreamInputDialog(
                     title: kind.title,
                     fieldLabel: SettingsStore.resolvedGeoURLs()[kind.rawValue.lowercased()],
-                    keyboardType: .url,
+                    keyboardType: .URL,
+                    resetTitle: "恢复默认",
                     text: $urlEditText,
                     validate: { value in
                         let trimmed = value.trimmingCharacters(in: .whitespaces)
@@ -2065,7 +2066,6 @@ struct ResourcesView: View {
                               parsed.host != nil else { return "值必须为URL" }
                         return nil
                     },
-                    resetTitle: "恢复默认",
                     onReset: {
                         urlEditText = SettingsStore.resolvedGeoURLs()[kind.rawValue.lowercased()] ?? ""
                     },
