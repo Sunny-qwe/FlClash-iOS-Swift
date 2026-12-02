@@ -1,20 +1,20 @@
-From 8e07f6d321bb29804068587859e1e19ab8cfaf30 Mon Sep 17 00:00:00 2001
+From 44b9219e1371f99b6d96fa0cf74c19b5e8657ce2 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Fri, 27 Nov 2026 02:07:37 +0000
-Subject: [PATCH 06/10] ios: gate TunDevice::create off iOS with Unsupported stub
+Date: Wed, 2 Dec 2026 08:08:45 +0000
+Subject: [PATCH] ios: gate TunDevice::create off iOS with Unsupported stub
 
 ---
  crates/tun/src/device/mod.rs | 21 +++++++++++++++++++--
  1 file changed, 19 insertions(+), 2 deletions(-)
 
 diff --git a/crates/tun/src/device/mod.rs b/crates/tun/src/device/mod.rs
-index 777ce05..81c6b50 100644
+index 1d9484ab..8975e2a1 100644
 --- a/crates/tun/src/device/mod.rs
 +++ b/crates/tun/src/device/mod.rs
-@@ -227,7 +227,13 @@ impl TunDevice {
- 
-     /// Creates the interface with the first address of each family; further addresses are
-     /// not configured.
+@@ -234,7 +234,13 @@ impl TunDevice {
+     /// `:112`). On Linux an address already there is skipped (`tun_linux.go:185`, `:194`). A
+     /// failure drops the device, and the interface with the addresses already added
+     /// goes with it.
 -    #[cfg(not(target_os = "android"))]
 +    ///
 +    /// Not available on Android or iOS: the host owns the interface there
@@ -26,7 +26,7 @@ index 777ce05..81c6b50 100644
      pub fn create(options: &TunOptions) -> io::Result<Self> {
          #[cfg(target_os = "linux")]
          match Self::build(options, true) {
-@@ -239,7 +245,7 @@ impl TunDevice {
+@@ -246,7 +252,7 @@ impl TunDevice {
          Self::build(options, false)
      }
  
@@ -35,7 +35,7 @@ index 777ce05..81c6b50 100644
      #[cfg_attr(
          not(target_os = "linux"),
          allow(unused_variables, reason = "offload is Linux-only")
-@@ -314,6 +320,17 @@ impl TunDevice {
+@@ -338,6 +344,17 @@ impl TunDevice {
          ))
      }
  

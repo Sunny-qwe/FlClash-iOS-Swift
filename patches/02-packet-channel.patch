@@ -1,7 +1,7 @@
-From 4cefb90c82e4c0204ad5a73acc33d1ed44b62963 Mon Sep 17 00:00:00 2001
+From 2ca4f7105eea3272821f80f71b8e8bbc04e34ea2 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Fri, 27 Nov 2026 02:06:54 +0000
-Subject: [PATCH 02/10] ios: promote FakeDevice to a production packet-channel
+Date: Wed, 2 Dec 2026 08:08:15 +0000
+Subject: [PATCH] ios: add packet channel device (TunSource::Channel)
 
 ---
  crates/api/Cargo.toml           |   1 +
@@ -23,7 +23,7 @@ Subject: [PATCH 02/10] ios: promote FakeDevice to a production packet-channel
  create mode 100644 crates/tun/src/channel.rs
 
 diff --git a/crates/api/Cargo.toml b/crates/api/Cargo.toml
-index 4a191e9..2854999 100644
+index 4a191e9d..28549991 100644
 --- a/crates/api/Cargo.toml
 +++ b/crates/api/Cargo.toml
 @@ -19,6 +19,7 @@ debug = []
@@ -36,7 +36,7 @@ index 4a191e9..2854999 100644
  futures-util = { workspace = true }
 diff --git a/crates/api/src/channels.rs b/crates/api/src/channels.rs
 new file mode 100644
-index 0000000..185103c
+index 00000000..185103c4
 --- /dev/null
 +++ b/crates/api/src/channels.rs
 @@ -0,0 +1,68 @@
@@ -109,7 +109,7 @@ index 0000000..185103c
 +    }
 +}
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index 6bf951b..04d7dca 100644
+index fe3461fe..a0fffec2 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -16,6 +16,7 @@ use crate::stream::Subscription;
@@ -136,7 +136,7 @@ index 6bf951b..04d7dca 100644
          })
      }
  
-@@ -144,6 +147,11 @@ impl Control {
+@@ -153,6 +156,11 @@ impl Control {
          &self.fds
      }
  
@@ -149,7 +149,7 @@ index 6bf951b..04d7dca 100644
          self.engine.shutdown().await;
          self.configured.store(false, Ordering::SeqCst);
 diff --git a/crates/api/src/control/tun.rs b/crates/api/src/control/tun.rs
-index a5b93f5..6067601 100644
+index a5b93f5f..60676011 100644
 --- a/crates/api/src/control/tun.rs
 +++ b/crates/api/src/control/tun.rs
 @@ -60,6 +60,35 @@ impl Control {
@@ -189,7 +189,7 @@ index a5b93f5..6067601 100644
          self.refresh();
          Ok(Empty {})
 diff --git a/crates/api/src/lib.rs b/crates/api/src/lib.rs
-index 5b41ec5..69f4e78 100644
+index 5b41ec57..69f4e786 100644
 --- a/crates/api/src/lib.rs
 +++ b/crates/api/src/lib.rs
 @@ -2,6 +2,7 @@
@@ -209,7 +209,7 @@ index 5b41ec5..69f4e78 100644
  pub use concord_engine::{ControllerCors, RuleView};
  pub use control::{Control, ControlOptions, ControllerSettings, Reload, valid_status_ranges};
 diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
-index f9f31cd..f05dd2a 100644
+index f9f31cd1..f05dd2a3 100644
 --- a/crates/engine/src/engine/tun.rs
 +++ b/crates/engine/src/engine/tun.rs
 @@ -4,7 +4,7 @@ use std::sync::Arc;
@@ -264,10 +264,10 @@ index f9f31cd..f05dd2a 100644
          {
              let mut slot = self.tun.lock().await;
 diff --git a/crates/ffi/src/abi.rs b/crates/ffi/src/abi.rs
-index 6ac9835..cb2ddeb 100644
+index bfd42143..2f862b40 100644
 --- a/crates/ffi/src/abi.rs
 +++ b/crates/ffi/src/abi.rs
-@@ -88,3 +88,59 @@ pub extern "C" fn concord_adopt_fd(fd: i32) -> u64 {
+@@ -90,3 +90,59 @@ pub extern "C" fn concord_adopt_fd(fd: i32) -> u64 {
      let fd = unsafe { OwnedFd::from_raw_fd(fd) };
      guarded(move || hub().map_or(0, |hub| hub.adopt_fd(fd)))
  }
@@ -328,10 +328,10 @@ index 6ac9835..cb2ddeb 100644
 +    });
 +}
 diff --git a/crates/ffi/src/hub.rs b/crates/ffi/src/hub.rs
-index 1add971..b43c611 100644
+index 4cd93fad..65a9d402 100644
 --- a/crates/ffi/src/hub.rs
 +++ b/crates/ffi/src/hub.rs
-@@ -126,6 +126,36 @@ impl Hub {
+@@ -136,6 +136,36 @@ impl Hub {
      pub fn adopt_fd(&self, fd: OwnedFd) -> u64 {
          self.server.service().adopted_fds().adopt(fd)
      }
@@ -369,7 +369,7 @@ index 1add971..b43c611 100644
  
  static HUB: OnceLock<Arc<Hub>> = OnceLock::new();
 diff --git a/crates/ffi/src/lib.rs b/crates/ffi/src/lib.rs
-index fdaabde..4c87a42 100644
+index fdaabde4..4c87a42b 100644
 --- a/crates/ffi/src/lib.rs
 +++ b/crates/ffi/src/lib.rs
 @@ -16,7 +16,9 @@ mod hub;
@@ -384,7 +384,7 @@ index fdaabde..4c87a42 100644
  pub use callback::{Deliver, Release};
  pub use hub::{Hub, Receiver, hub, install, set_notice};
 diff --git a/crates/proto/src/types/live.rs b/crates/proto/src/types/live.rs
-index 34c02c5..412d588 100644
+index 8cd62e6a..a779df48 100644
 --- a/crates/proto/src/types/live.rs
 +++ b/crates/proto/src/types/live.rs
 @@ -418,8 +418,8 @@ pub enum EngineState {
@@ -415,7 +415,7 @@ index 34c02c5..412d588 100644
  #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 diff --git a/crates/tun/src/channel.rs b/crates/tun/src/channel.rs
 new file mode 100644
-index 0000000..838b396
+index 00000000..838b396a
 --- /dev/null
 +++ b/crates/tun/src/channel.rs
 @@ -0,0 +1,187 @@
@@ -607,7 +607,7 @@ index 0000000..838b396
 +    }
 +}
 diff --git a/crates/tun/src/lib.rs b/crates/tun/src/lib.rs
-index a1b444c..216b1d2 100644
+index 84efeaf5..57949caf 100644
 --- a/crates/tun/src/lib.rs
 +++ b/crates/tun/src/lib.rs
 @@ -1,5 +1,6 @@
@@ -626,7 +626,7 @@ index a1b444c..216b1d2 100644
  pub use dns::{DnsHijack, DnsMatcher, DnsRuleError};
  pub use options::{IdRange, Prefix, TunOptions};
 diff --git a/crates/tun/src/runner.rs b/crates/tun/src/runner.rs
-index 4a701e1..0874cda 100644
+index ccd02934..1809e222 100644
 --- a/crates/tun/src/runner.rs
 +++ b/crates/tun/src/runner.rs
 @@ -7,6 +7,7 @@ use concord_common::Tasks;
@@ -649,15 +649,15 @@ index 4a701e1..0874cda 100644
  }
  
  pub struct TunDeps {
-@@ -143,21 +149,40 @@ impl TunRunner {
+@@ -157,21 +163,40 @@ impl TunRunner {
          deps: TunDeps,
      ) -> Result<Self, StartError> {
          let dns = dns_config(options, &deps)?;
 -        let device = match source {
--            DeviceSource::Create => TunDevice::create(options),
+-            DeviceSource::Create => create_device(options).await,
 +        match source {
 +            DeviceSource::Create => {
-+                let device = TunDevice::create(options).map_err(device_error)?;
++                let device = create_device(options).await.map_err(device_error)?;
 +                let iface = iface_of(&device);
 +                Self::start_with_device(options, device, iface, deps, dns).await
 +            }
@@ -703,7 +703,7 @@ index 4a701e1..0874cda 100644
          let backend = platform_backend(&deps.tasks).map_err(|err| StartError {
              step: StartStep::Routes,
              kind: err.kind(),
-@@ -325,6 +350,22 @@ impl Drop for TunRunner {
+@@ -338,6 +363,22 @@ impl Drop for TunRunner {
      }
  }
  
@@ -727,10 +727,10 @@ index 4a701e1..0874cda 100644
      let Some(handler) = deps.dns.clone() else {
          return Ok(None);
 diff --git a/schema/api.json b/schema/api.json
-index 8d89815..8489c50 100644
+index ce71b79b..24c89680 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -4596,9 +4596,28 @@
+@@ -4653,9 +4653,28 @@
              "kind",
              "handle"
            ]

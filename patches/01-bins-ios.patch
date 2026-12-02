@@ -1,7 +1,7 @@
-From 6f2941c930dc2616b64a5b3a4f5fef98b1d8b360 Mon Sep 17 00:00:00 2001
+From 48478f3efe5bbefc9c7995fb38eb760b23b1fd02 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Fri, 27 Nov 2026 02:06:54 +0000
-Subject: [PATCH 01/10] ios: add bins/ios staticlib crate
+Date: Wed, 2 Dec 2026 08:07:49 +0000
+Subject: [PATCH] ios: add bins/ios staticlib crate
 
 ---
  Cargo.toml               |   1 +
@@ -26,10 +26,10 @@ Subject: [PATCH 01/10] ios: add bins/ios staticlib crate
  create mode 100644 bins/ios/src/platform.rs
 
 diff --git a/Cargo.toml b/Cargo.toml
-index 7b08007..36f83e4 100644
+index 6db8193b..8f7d5483 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -27,6 +27,7 @@ members = [
+@@ -29,6 +29,7 @@ members = [
      "crates/test-support",
      "bins/desktop",
      "bins/android",
@@ -39,7 +39,7 @@ index 7b08007..36f83e4 100644
      "xtask",
 diff --git a/bins/ios/Cargo.toml b/bins/ios/Cargo.toml
 new file mode 100644
-index 0000000..aeec34c
+index 00000000..aeec34c8
 --- /dev/null
 +++ b/bins/ios/Cargo.toml
 @@ -0,0 +1,38 @@
@@ -83,7 +83,7 @@ index 0000000..aeec34c
 +workspace = true
 diff --git a/bins/ios/README.md b/bins/ios/README.md
 new file mode 100644
-index 0000000..af20f83
+index 00000000..af20f837
 --- /dev/null
 +++ b/bins/ios/README.md
 @@ -0,0 +1,50 @@
@@ -139,7 +139,7 @@ index 0000000..af20f83
 +scaffold repo).
 diff --git a/bins/ios/concord_ios.h b/bins/ios/concord_ios.h
 new file mode 100644
-index 0000000..c16ea87
+index 00000000..c16ea878
 --- /dev/null
 +++ b/bins/ios/concord_ios.h
 @@ -0,0 +1,116 @@
@@ -261,7 +261,7 @@ index 0000000..c16ea87
 +#endif /* CONCORD_IOS_H */
 diff --git a/bins/ios/src/abi.rs b/bins/ios/src/abi.rs
 new file mode 100644
-index 0000000..2c10f06
+index 00000000..2c10f064
 --- /dev/null
 +++ b/bins/ios/src/abi.rs
 @@ -0,0 +1,46 @@
@@ -313,7 +313,7 @@ index 0000000..2c10f06
 +}
 diff --git a/bins/ios/src/bridge.rs b/bins/ios/src/bridge.rs
 new file mode 100644
-index 0000000..594ba1e
+index 00000000..594ba1e6
 --- /dev/null
 +++ b/bins/ios/src/bridge.rs
 @@ -0,0 +1,144 @@
@@ -463,7 +463,7 @@ index 0000000..594ba1e
 +fn _unused(_: *mut c_void) {}
 diff --git a/bins/ios/src/core.rs b/bins/ios/src/core.rs
 new file mode 100644
-index 0000000..b7444df
+index 00000000..b7444df2
 --- /dev/null
 +++ b/bins/ios/src/core.rs
 @@ -0,0 +1,87 @@
@@ -556,7 +556,7 @@ index 0000000..b7444df
 +}
 diff --git a/bins/ios/src/lib.rs b/bins/ios/src/lib.rs
 new file mode 100644
-index 0000000..e779743
+index 00000000..e7797432
 --- /dev/null
 +++ b/bins/ios/src/lib.rs
 @@ -0,0 +1,38 @@
@@ -600,7 +600,7 @@ index 0000000..e779743
 +pub use bridge::{concord_ios_bridge_close, concord_ios_bridge_open};
 diff --git a/bins/ios/src/log.rs b/bins/ios/src/log.rs
 new file mode 100644
-index 0000000..18d653a
+index 00000000..18d653a4
 --- /dev/null
 +++ b/bins/ios/src/log.rs
 @@ -0,0 +1,12 @@
@@ -618,7 +618,7 @@ index 0000000..18d653a
 +}
 diff --git a/bins/ios/src/platform.rs b/bins/ios/src/platform.rs
 new file mode 100644
-index 0000000..b2f9e3f
+index 00000000..b2f9e3f9
 --- /dev/null
 +++ b/bins/ios/src/platform.rs
 @@ -0,0 +1,68 @@

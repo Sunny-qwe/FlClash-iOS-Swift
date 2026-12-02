@@ -1,15 +1,14 @@
-From 0c746fe7a22b40d22ccffe1e6a1e780dff93dbb6 Mon Sep 17 00:00:00 2001
+From a3cfe430d51abea7890036b0a9f88aa434714f71 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Fri, 27 Nov 2026 02:08:05 +0000
-Subject: [PATCH 10/10] controller: add GET /services backed by the core prober
- 382aeab)
+Date: Wed, 2 Dec 2026 08:09:00 +0000
+Subject: [PATCH] ios: controller services route
 
 ---
  crates/controller/src/routes.rs | 43 +++++++++++++++++++++++++++++++--
  1 file changed, 41 insertions(+), 2 deletions(-)
 
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index 96b4be1..fb58a6b 100644
+index 9568ede9..d7270db2 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
 @@ -8,7 +8,7 @@ use concord_proto::types::{
@@ -21,7 +20,7 @@ index 96b4be1..fb58a6b 100644
  };
  use concord_proto::{ApiError, ErrorData, MAX_MESSAGE};
  use futures_util::StreamExt;
-@@ -50,6 +50,7 @@ impl Routes {
+@@ -52,6 +52,7 @@ impl Routes {
                  stream::respond(request, values, &self.sessions)
              }
              (&Method::GET, ["logs"]) => self.logs(request).await,
@@ -29,7 +28,7 @@ index 96b4be1..fb58a6b 100644
              (_, ["configs", ..]) => self.configs(request, &method, &path[1..]).await,
              (_, ["proxies", rest @ ..]) => self.proxies(request, &method, rest).await,
              (&Method::GET, ["group", rest @ ..]) => self.groups(request, rest).await,
-@@ -75,7 +76,7 @@ impl Routes {
+@@ -77,7 +78,7 @@ impl Routes {
              (
                  _,
                  []
@@ -38,7 +37,7 @@ index 96b4be1..fb58a6b 100644
                  | ["group", _]
                  | ["group", _, "delay"]
                  | ["rules", "disable"]
-@@ -96,6 +97,44 @@ impl Routes {
+@@ -98,6 +99,44 @@ impl Routes {
          stream::respond(request, values, &self.sessions)
      }
  

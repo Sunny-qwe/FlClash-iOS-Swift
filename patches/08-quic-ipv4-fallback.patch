@@ -1,7 +1,7 @@
-From f29c1e3218ed65377b7d91c3107dbaecc0373571 Mon Sep 17 00:00:00 2001
+From 2fea906233d157c37a29ab47d51de5b4bdc1f308 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Mon, 30 Nov 2026 10:14:19 +0000
-Subject: [PATCH 08/10] dns: try every resolved address for a QUIC upstream
+Date: Wed, 2 Dec 2026 08:08:52 +0000
+Subject: [PATCH] ios: quic ipv4 fallback
 
 ---
  crates/dns/src/dialer.rs | 16 ++++++++--------
@@ -9,9 +9,8 @@ Subject: [PATCH 08/10] dns: try every resolved address for a QUIC upstream
  crates/dns/src/doq.rs    | 22 ++++++++++++++++++----
  3 files changed, 44 insertions(+), 16 deletions(-)
 
-
 diff --git a/crates/dns/src/dialer.rs b/crates/dns/src/dialer.rs
-index 3e8d710..219ca95 100644
+index 438c4ec8..d2918d73 100644
 --- a/crates/dns/src/dialer.rs
 +++ b/crates/dns/src/dialer.rs
 @@ -286,17 +286,17 @@ impl Connector {
@@ -41,7 +40,7 @@ index 3e8d710..219ca95 100644
              let session = passing(&name, dialer.bind_udp(&name, &Address::Socket(peer))).await?;
              let socket: Arc<dyn AsyncUdpSocket> =
 diff --git a/crates/dns/src/doh3.rs b/crates/dns/src/doh3.rs
-index 6faafff..f32a32b 100644
+index 6faafff8..f32a32b8 100644
 --- a/crates/dns/src/doh3.rs
 +++ b/crates/dns/src/doh3.rs
 @@ -1,4 +1,5 @@
@@ -80,7 +79,7 @@ index 6faafff..f32a32b 100644
              quinn::EndpointConfig::default(),
              None,
 diff --git a/crates/dns/src/doq.rs b/crates/dns/src/doq.rs
-index 3ba5cbc..dac06ec 100644
+index 3ba5cbc2..dac06ec6 100644
 --- a/crates/dns/src/doq.rs
 +++ b/crates/dns/src/doq.rs
 @@ -1,4 +1,5 @@
@@ -120,3 +119,4 @@ index 3ba5cbc..dac06ec 100644
              None,
 -- 
 2.43.0
+
