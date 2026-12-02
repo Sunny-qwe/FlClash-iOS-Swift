@@ -7,24 +7,24 @@
 #      are diffs against exactly this commit),
 #   3. apply patches/ in order (01 bins/ios, 02 packet channel,
 #      03 tun wrap fix),
-#   4. build the FULL Concord staticlib for aarch64-apple-ios — no
+#   4. build the FULL Concord dylib for aarch64-apple-ios — no
 #      feature trimming: bins/ios depends on the same workspace crates as
 #      bins/android with default features on (engine default `mitm`,
 #      mitm default `script`). If BoringSSL / aws-lc-sys / rquickjs
 #      cannot build for the iphoneos SDK, this job FAILS LOUDLY; that is
 #      the intended first gate, not something to work around by trimming.
-#   5. verify the .a exists and is arm64,
-#   6. archive the Xcode app (unsigned) with the staticlib linked.
+#   5. verify the dylib + framework exist and the dylib is arm64,
+#   6. archive the Xcode app (unsigned) with the framework linked.
 #
-# ASSUMPTION (app-link step): the staticlib is exposed at
-#   upstream/target/aarch64-apple-ios/release/libconcord_ios.a
-# and the Xcode project links it via the LIBRARY_SEARCH_PATHS /
-# OTHER_LDFLAGS build settings passed on the xcodebuild command line
-# below. The Swift-side pbxproj wiring must ALSO link both
-# libconcord_ios.a and the wrapper libconcord_ios_ffi.a into the
-# PacketTunnel target (OTHER_LDFLAGS -lconcord_ios -lconcord_ios_ffi);
+# ASSUMPTION (app-link step): the dylib is exposed at
+#   upstream/target/aarch64-apple-ios/release/libconcord_ios.dylib
+# and is packaged as build/Frameworks/ConcordCore.framework and
+# linked via FRAMEWORK_SEARCH_PATHS / -framework ConcordCore.
+# The Swift-side pbxproj wiring must ALSO link both
+# ConcordCore.framework and the wrapper libconcord_ios_ffi.a into the
+# PacketTunnel target (OTHER_LDFLAGS -framework ConcordCore -lconcord_ios_ffi);
 # until that wiring lands, the archive step below is the part most
-# likely to fail — the staticlib-build steps above it are the gate that
+# likely to fail — the dylib-build steps above it are the gate that
 # matters first. The wrapper .a is built in the "Build Rust FFI wrapper"
 # step so both search paths exist at archive time.
 #
@@ -56,8 +56,8 @@ env:
   UPSTREAM_REF: 742e309e4e3a2ad92cd75324485b74a4eeddd0d2
   XCODE_PROJECT: ConcordiOS.xcodeproj
   APP_SCHEME: ConcordiOS
-  STATICLIB_DIR: upstream/target/aarch64-apple-ios/release
-  STATICLIB: upstream/target/aarch64-apple-ios/release/libconcord_ios.a
+  DYLIB: upstream/target/aarch64-apple-ios/release/libconcord_ios.dylib
+  FRAMEWORK_DIR: build/Frameworks
   FFI_LIB_DIR: rust/concord-ios-ffi/target/aarch64-apple-ios/release
 
 jobs:
@@ -100,7 +100,7 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Build Concord staticlib (full workspace, no trimming)
+      - name: Build Concord dylib (full workspace, no trimming)
         working-directory: upstream
         run: |
           # Upstream pins its toolchain (rust-toolchain.toml, channel
@@ -113,36 +113,40 @@ jobs:
           # build for the iphoneos SDK — that failure is the gate.
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path) --target=arm64-apple-ios"
           cargo build --release --target aarch64-apple-ios -p concord-ios
+      - name: Package ConcordCore.framework
+        run: bash tools/package-framework.sh
 
-      - name: Verify staticlib is arm64
+      - name: Verify dylib and framework
         run: |
-          test -f "$STATICLIB" || { echo "missing $STATICLIB"; exit 1; }
-          ls -lh "$STATICLIB"
-          lipo -info "$STATICLIB"
-          lipo -info "$STATICLIB" | grep -q "arm64" || {
-            echo "libconcord_ios.a does not contain arm64"
+          test -f "$DYLIB" || { echo "missing $DYLIB"; exit 1; }
+          ls -lh "$DYLIB"
+          lipo -info "$DYLIB"
+          lipo -info "$DYLIB" | grep -q "arm64" || {
+            echo "libconcord_ios.dylib does not contain arm64"
             exit 1
           }
 
-      - name: Upload staticlib
+                test -d build/Frameworks/ConcordCore.framework || { echo "missing ConcordCore.framework"; exit 1; }
+          ls -lh build/Frameworks/ConcordCore.framework
+      - name: Upload ConcordCore framework
         uses: actions/upload-artifact@v4
         with:
-          name: libconcord_ios
-          path: ${{ env.STATICLIB }}
+          name: ConcordCore-framework
+          path: build/Frameworks/ConcordCore.framework
           retention-days: 7
 
       - name: Build Rust FFI wrapper
         working-directory: rust/concord-ios-ffi
         run: cargo build --release --target aarch64-apple-ios
 
-      - name: Archive (unsigned) with staticlib linked
+      - name: Archive (unsigned) with framework linked
         run: |
-          # See the header comment: the staticlib is linked via the
-          # command-line search path / -l flags below. The pbxproj must
-          # also link libconcord_ios.a + libconcord_ios_ffi.a into the
+          # See the header comment: the framework is linked via the
+          # command-line search path / -framework flag below. The pbxproj must
+          # also link ConcordCore.framework + libconcord_ios_ffi.a into the
           # PacketTunnel target; if the archive fails with undefined
           # symbols for concord_start / concord_ios_*, that wiring is
-          # what is missing — not the staticlib build above.
+          # what is missing — not the dylib build above.
           # NOTE on quoting: `\$(inherited)` must reach xcodebuild
           # literally (it expands the setting itself); an unescaped
           # `$(inherited)` would make bash run `inherited` as a command.
@@ -154,8 +158,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="" \
-            "LIBRARY_SEARCH_PATHS=\$(inherited) $PWD/$STATICLIB_DIR $PWD/$FFI_LIB_DIR" \
-            "OTHER_LDFLAGS=\$(inherited) -lconcord_ios -lconcord_ios_ffi" \
+            "LIBRARY_SEARCH_PATHS=\$(inherited) $PWD/$FFI_LIB_DIR" \
+          "FRAMEWORK_SEARCH_PATHS=\$(inherited) $PWD/$FRAMEWORK_DIR" \
+            "OTHER_LDFLAGS=\$(inherited) -framework ConcordCore -lconcord_ios_ffi" \
             archive
 
       - name: Export unsigned IPA
