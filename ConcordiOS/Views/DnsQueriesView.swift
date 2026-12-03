@@ -840,7 +840,14 @@ struct DnsQueriesView: View {
                             .onTapGesture { showDnsStatusMenu = false }
                         dnsStatusDropdown
                             .padding(.leading, 16)
-                            .padding(.top, 8)
+                            // v0.2.239 (M4): the card's top edge
+                            // sits ~18-26pt below the segment bar
+                            // and COVERS the filter pill (video
+                            // frames 37-39) — the old +8 put it a
+                            // whole filter row lower, pill visible.
+                            // -25 is measured from the video
+                            // (verify on-device).
+                            .padding(.top, -25)
                     }
                 }
             }
@@ -961,8 +968,10 @@ struct DnsQueriesView: View {
     }
 
     /// The status dropdown (video frames 36-39): a white card,
-    /// radius ~24, rows ~56pt — 全部 N ✓ / 失败 N / 缓存 N, the
+    /// radius ~24, rows ~48pt — 全部 N ✓ / 失败 N / 缓存 N, the
     /// checkmark at the trailing end of the selected row.
+    /// v0.2.239 (M4): width 190→167, row height 56→48
+    /// (video-measured).
     private var dnsStatusDropdown: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(DnsRecordFilter.allCases, id: \.self) { filter in
@@ -986,14 +995,14 @@ struct DnsQueriesView: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .frame(height: 56)
+                    .frame(height: 48)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 12))
             }
         }
-        .frame(width: 190)
+        .frame(width: 167)
         .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24))
         .shadow(color: Color.black.opacity(0.15), radius: 16, x: 0, y: 6)
     }
@@ -1156,7 +1165,10 @@ struct DnsQueriesView: View {
     private func dnsQueryRowButton(_ entry: ConcordDnsEntry) -> some View {
         Button { selectedEntry = entry } label: {
             dnsQueryRow(entry)
-                .padding(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                // v0.2.239 (M5): upstream record.dart:60 is
+                // 16 / 10 / 16 / 12 — the old bottom 10
+                // contradicted the comment above it.
+                .padding(EdgeInsets(top: 10, leading: 16, bottom: 12, trailing: 16))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }

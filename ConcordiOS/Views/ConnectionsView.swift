@@ -250,10 +250,15 @@ struct ConnectionsView: View {
                         // v0.2.234: the ⋯ opens the floating white
                         // pill (showMorePill, overlaid on
                         // contentStack), not a native Menu.
+                        // v0.2.239 (M2): `ellipsis.vertical`
+                        // does not render on iOS 17.6.1 (empty
+                        // circle) — a rotated `ellipsis` is the
+                        // same vertical ⋮ and renders everywhere.
                         Button {
                             showMorePill.toggle()
                         } label: {
-                            Image(systemName: "ellipsis.vertical")
+                            Image(systemName: "ellipsis")
+                                .rotationEffect(.degrees(90))
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(Color(.label))
                                 .frame(width: 36, height: 36)
@@ -1091,10 +1096,15 @@ struct ConnectionsView: View {
             // upstream style) does not match the target.
             // v0.2.234: the ⋯ opens the floating white pill
             // (showMorePill), not a native Menu.
+            // v0.2.239 (M2): `ellipsis.vertical` does not render
+            // on iOS 17.6.1 (empty white circle, IMG_1622) — a
+            // rotated `ellipsis` is the same vertical ⋮ and
+            // renders everywhere.
             Button {
                 showMorePill.toggle()
             } label: {
-                Image(systemName: "ellipsis.vertical")
+                Image(systemName: "ellipsis")
+                    .rotationEffect(.degrees(90))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Color(.label))
                     .frame(width: 44, height: 44)
@@ -1318,7 +1328,10 @@ struct ConnectionsView: View {
     private func connectionRowButton(_ connection: LiveConnection, isLive: Bool) -> some View {
         Button { openDetail(connection, isLive: isLive) } label: {
             connectionRow(connection, isLive: isLive)
-                .padding(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                // v0.2.239 (M5): upstream record.dart:60 is
+                // 16 / 10 / 16 / 12 — the old bottom 10
+                // contradicted the comment above it.
+                .padding(EdgeInsets(top: 10, leading: 16, bottom: 12, trailing: 16))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
@@ -1435,35 +1448,54 @@ struct ConnectionsView: View {
     }
 
     /// The subtitle label line (upstream tracker_info_item.dart
-    /// + tracker_texts.dart trackerLabels, v0.2.219): node +
-    /// lifetime chips, then the failure / `×N` / MITM labels. A
-    /// failed dial shows only the labels (no node, no lifetime).
-    /// The lifetime ticks because the 1 s poll re-publishes the
-    /// store and this row re-renders.
-    /// v0.2.234: the node and MITM chips are tappable — upstream
-    /// RecordLabel onPressed adds a filter condition (the node
-    /// chip adds an 出口 equals condition for the picked node,
-    /// the MITM chip turns on the MITM facet). The failure and
-    /// `×N` chips have no condition field, so they stay plain.
+    /// + tracker_texts.dart trackerLabels, v0.2.219): the node
+    /// chain + lifetime as ONE plain Text, then the failure /
+    /// `×N` / MITM labels. A failed dial shows only the labels
+    /// (no node, no lifetime). The lifetime ticks because the
+    /// 1 s poll re-publishes the store and this row re-renders.
+    /// v0.2.239 (RQ0): the subtitle is plain text (aboutStyle,
+    /// caption1, onSurfaceVariant, maxLines 1, ellipsis) — the
+    /// old chain chip + lifetime chip wrapped it in grey
+    /// tonalFill pills (IMG_1624), which upstream does not
+    /// have. Only failure / `×N` / MITM are chips (rowLabels).
+    /// The chain stays tappable — it adds an 出口 equals
+    /// condition for the picked (last) node, like upstream's
+    /// tappable RecordLabel — with Ink press feedback but no
+    /// resting background. All chain segments are kept,
+    /// joined by → (the video's chains are single-segment, so
+    /// it cannot distinguish; upstream shows only the last
+    /// node — see the v0.2.239 report).
+    /// v0.2.234: the MITM chip is tappable — it turns on the
+    /// MITM facet. The failure and `×N` chips have no
+    /// condition field, so they stay plain.
     private func rowLabelLine(_ connection: LiveConnection, isLive: Bool) -> some View {
         HStack(spacing: 4) {
             if connection.failureKind == nil {
-                // v0.2.232: the chain chip shows every segment
-                // joined by → (MuYu TonalChip + RecordArrow), not
-                // just the last node.
                 let segments = connection.chains.isEmpty ? [connection.proxy].compactMap { $0 } : connection.chains
                 if !segments.isEmpty {
-                    rowChainChip(segments)
+                    Button {
+                        guard let node = segments.last, !node.isEmpty else { return }
+                        let draft = ConnectionCondition(field: .exit, value: node, op: .equals)
+                        if !connectionStore.conditions.contains(draft) {
+                            connectionStore.conditions.append(draft)
+                        }
+                    } label: {
+                        Text(segments.joined(separator: " → ") + " · " + rowLifetimeText(connection, isLive: isLive))
+                            .font(.caption)
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 8, revealDelay: .milliseconds(150)))
                 }
-                rowLabelChip(rowLifetimeText(connection, isLive: isLive), tone: .secondary)
             }
             rowLabels(connection)
         }
     }
 
-    /// The lifetime chip text (upstream trackerLifetimeText /
+    /// The lifetime text (upstream trackerLifetimeText /
     /// trackerDurationText): live `M:SS` ticking, closed `0 s`
-    /// / `1.5 min` / `1.2 h`.
+    /// / `1.5 min` / `1.2 h`. v0.2.239: part of the plain-text
+    /// subtitle now, not a separate chip.
     private func rowLifetimeText(_ connection: LiveConnection, isLive: Bool) -> String {
         if isLive {
             return timelineLiveLifetime(start: connection.start, now: Date())
@@ -1496,33 +1528,12 @@ struct ConnectionsView: View {
         }
     }
 
-    /// The chain chip (MuYu TonalChip): caption1, gray
-    /// raised-surface chip, radius 8, segments joined by →.
-    /// v0.2.234: tappable — adds an 出口 equals condition for
-    /// the picked (last) node, like upstream's tappable
-    /// RecordLabel. Deduped: tapping again adds nothing.
-    private func rowChainChip(_ chains: [String]) -> some View {
-        Button {
-            guard let node = chains.last, !node.isEmpty else { return }
-            let draft = ConnectionCondition(field: .exit, value: node, op: .equals)
-            if !connectionStore.conditions.contains(draft) {
-                connectionStore.conditions.append(draft)
-            }
-        } label: {
-            Text(chains.joined(separator: " → "))
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(ConcordTheme.tonalFill, in: RoundedRectangle(cornerRadius: 8))
-                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-        }
-        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 8, revealDelay: .milliseconds(150)))
-    }
-
     /// The small label chips (MuYu MetaChip): caption2, gray
     /// raised-surface chip, radius 8, gray text — not the old
     /// coloured-tint full capsule. A failure chip keeps red text
-    /// (tone .red) on the same gray chip.
+    /// (tone .red) on the same gray chip. v0.2.239 (RQ0): only
+    /// the failure / `×N` / MITM labels use this now — the
+    /// chain + lifetime subtitle is plain text (rowLabelLine).
     private func rowLabelChip(_ text: String, tone: Color) -> some View {
         Text(text)
             .font(.caption2.weight(.semibold))
@@ -1749,7 +1760,11 @@ struct RecordConditionDialog: View {
                             .padding(.horizontal, 12)
                             .frame(height: 44)
                             .background(
-                                RoundedRectangle(cornerRadius: 14)
+                                // v0.2.239 (M6): video frame_15/19/28
+                                // — the input is near-full-round
+                                // (~20pt+, close to half the 44pt
+                                // height), not 14.
+                                RoundedRectangle(cornerRadius: 20)
                                     .stroke(
                                         valueFocused ? ConcordTheme.accent : Color.secondary.opacity(0.35),
                                         lineWidth: valueFocused ? 2 : 1

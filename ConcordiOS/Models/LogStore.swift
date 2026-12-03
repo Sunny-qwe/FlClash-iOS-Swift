@@ -246,13 +246,16 @@ final class LogStore: ObservableObject {
         return Self.redactForExport(sections.joined(separator: "\n\n"))
     }
 
-    /// Writes fullExportText to a timestamped .txt file in tmp and
-    /// returns its URL for the share sheet.
+    /// Writes fullExportText to a timestamped .log file in tmp
+    /// and returns its URL for the share sheet.
+    /// v0.2.239 (L6): the name is upstream's logFileName —
+    /// `FlClash_YYYY-MM-DD.log` (.log, date only), not our
+    /// `concord-logs-YYYYMMDD-HHmmss.txt`.
     func exportLogFile() throws -> URL {
         let stamp = DateFormatter()
-        stamp.dateFormat = "yyyyMMdd-HHmmss"
+        stamp.dateFormat = "yyyy-MM-dd"
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("concord-logs-\(stamp.string(from: Date())).txt")
+            .appendingPathComponent("FlClash_\(stamp.string(from: Date())).log")
         try fullExportText.write(to: url, atomically: true, encoding: .utf8)
         return url
     }

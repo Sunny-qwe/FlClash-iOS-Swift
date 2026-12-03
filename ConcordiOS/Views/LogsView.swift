@@ -254,9 +254,14 @@ struct LogsView: View {
                 ZStack(alignment: .topTrailing) {
                     Color.black.opacity(0.001)
                         .onTapGesture { showFilterPopup = false }
+                    // v0.2.239 (L7): the popup's right edge
+                    // aligns with the FILTER button's right edge
+                    // (video reaudit-v2 frame_10, ~81% of screen
+                    // width), not the screen edge — the old
+                    // trailing 12 put it ~60pt too far right.
                     LogFilterPopup(levels: presentLevels, levelFilter: $logStore.levelFilter)
                         .padding(.top, 8)
-                        .padding(.trailing, 12)
+                        .padding(.trailing, 72)
                 }
             }
         }
@@ -285,7 +290,10 @@ struct LogsView: View {
                 // "筛选" header, with no "全部" — clearing is via
                 // the active-filter chip's × or re-tapping the
                 // selected level (v0.2.234 toggle).
-                if !logStore.entries.isEmpty {
+                // v0.2.239 (L1): show when filter options exist
+                // (presentLevels), not when raw entries are
+                // non-empty — upstream logs.dart:148-152.
+                if !presentLevels.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         // v0.2.234: a plain bar button toggling the
                         // custom popup (overlay above) — the native
@@ -303,8 +311,12 @@ struct LogsView: View {
                 // (share icon) and the 日志等级 submenu (sliders
                 // icon, current level as subtitle). The extra
                 // "复制日志文本" is deleted.
+                // v0.2.239 (L1): `ellipsis.vertical` does not
+                // render on iOS 17.6.1 (empty white circle,
+                // IMG_1620) — a rotated `ellipsis` is the same
+                // vertical ⋮ and renders everywhere.
                 ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamBarButtonMenu(systemName: "ellipsis.vertical", label: "更多", whiteCircle: true) {
+                    UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多", whiteCircle: true, glyphRotation: 90) {
                         Button { UpstreamHaptics.tap(); exportLogFile() } label: {
                             Label("导出日志", systemImage: "square.and.arrow.up")
                         }
@@ -432,7 +444,20 @@ struct LogsView: View {
             // and no-ops when neither core runs (Issue 2).
             .task {
                 loadPersistedReports()
-                if logStore.entries.isEmpty { await logStore.refresh() }
+                // v0.2.239 (L2): the initial refresh must NOT gate
+                // the 1 s poll loop. If the first call hangs (e.g.
+                // on a lock-stuck core, up to the 60 s watch
+                // timeout), the loop never started and the page
+                // looked dead — no rows, no spinner — until the
+                // timeout. The refresh runs as a child task; the
+                // loop starts immediately. The refreshInFlight
+                // guard keeps the two from overlapping. (No
+                // definite main-thread block was found in code —
+                // this removes the gating, it does not claim a
+                // root cause.)
+                if logStore.entries.isEmpty {
+                    Task { await logStore.refresh() }
+                }
                 // v0.2.205: scroll-aware tick — the poll used to
                 // sleep on Task.sleep, which is not run-loop aware:
                 // it fired mid-scroll and published (log refresh)
@@ -650,6 +675,11 @@ struct LogsView: View {
             .padding(.top, 10)
             .padding(.trailing, 16)
             .padding(.bottom, 12)
+            // v0.2.239 (L3): force full width — the LazyVStack
+            // is .leading-aligned and the row sized to its
+            // content, so short messages got narrow cards
+            // (IMG_1620). Upstream cards are all full width.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .contentShape(Rectangle())
             .overlay {
@@ -715,44 +745,11 @@ struct LogsView: View {
         private func logBody(_ entry: ConcordLogEntry) -> some View {
             let payload = LogPayload.parse(entry.text)
             if let route = payload.route {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(route.destination)
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                    if !route.error.isEmpty {
-                        // v0.2.233 correction: the error line follows
-                        // the log level (warning → orange, error →
-                        // red), not a hardcoded red.
-                        Text(route.error)
-                            .font(.subheadline)
-                            .foregroundStyle(levelColor(entry.level))
-                            .lineLimit(2)
-                    }
-                    HStack(spacing: 0) {
-                        if !route.rule.isEmpty {
-                            Text(route.rule)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            Text(" → ")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(route.proxy)
-                            .font(.footnote)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(ConcordTheme.accent)
-                    }
-                    .lineLimit(1)
-                    let sourceText = [payload.tag, route.source, route.sourceDetail]
-                        .filter { !$0.isEmpty }.joined(separator: "  ·  ")
-                    if !sourceText.isEmpty {
-                        Text(sourceText)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
+                // v0.2.239 (L12): upstream _LogBody is ONE
+                // TextSpan — destination / error / rule → proxy /
+                // source in a single text, natural line height, no
+                // per-line truncation. See routeText below.
+                routeText(payload: payload, route: route, level: entry.level)
             } else {
                 // v0.2.233 correction: the message is one TextSpan
                 // with line breaks — no added spacing between lines
@@ -768,6 +765,46 @@ struct LogsView: View {
                     }
                 }
             }
+        }
+
+        /// The route body as ONE Text (v0.2.239, L12): upstream
+        /// _LogBody is a single TextSpan — each segment keeps its
+        /// own font/colour, lines break on "\n", nothing
+        /// truncates. SwiftUI Text concatenation is the same
+        /// single text view (the old VStack of 4 Texts added
+        /// 2pt gaps and cut long lines off at 1–2 lines).
+        private func routeText(payload: LogPayload, route: LogPayload.Route, level: String) -> Text {
+            var text = Text(route.destination)
+                .font(.subheadline)
+                .fontWeight(.semibold)
+            if !route.error.isEmpty {
+                // The error line follows the log level (warning →
+                // orange, error → red), not a hardcoded red.
+                text = text + Text("\n\(route.error)")
+                    .font(.subheadline)
+                    .foregroundStyle(levelColor(level))
+            }
+            let rulePart: Text = route.rule.isEmpty
+                ? Text("")
+                : Text(route.rule)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    + Text(" → ")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            text = text + Text("\n") + rulePart
+                + Text(route.proxy)
+                .font(.footnote)
+                .fontWeight(.semibold)
+                .foregroundStyle(ConcordTheme.accent)
+            let sourceText = [payload.tag, route.source, route.sourceDetail]
+                .filter { !$0.isEmpty }.joined(separator: "  ·  ")
+            if !sourceText.isEmpty {
+                text = text + Text("\n\(sourceText)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            return text
         }
 
         /// Lowercase display level ("warn" → "warning", like the
@@ -1041,10 +1078,12 @@ private struct LogFilterRowPressStyle: ButtonStyle {
 /// shared DockedSearchBar (magnifier, TextField, 48pt capsule,
 /// card shadow), but the in-use affordance is a × glyph
 /// (upstream scaffold.dart), not the shared bar's "取消" text
-/// button. Local because DesignSystem.swift is owned by the
-/// parallel agent in this batch — do not edit it. If the shared
-/// bar ever gains the × glyph, this copy should be deleted and
-/// LogsView should use DockedSearchBar again.
+/// button. v0.2.239 (L10): the × is an independent circular
+/// button OUTSIDE the capsule (upstream _buildDockedSearch),
+/// not a glyph inside it. Local because DesignSystem.swift is
+/// owned by the parallel agent in this batch — do not edit it.
+/// If the shared bar ever gains the × glyph, this copy should
+/// be deleted and LogsView should use DockedSearchBar again.
 private struct LogsDockedSearchBar: View {
     @Binding var text: String
     var prompt: String = "搜索"
@@ -1052,14 +1091,27 @@ private struct LogsDockedSearchBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 20))
-                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-            TextField(prompt, text: $text)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .focused($isFocused)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 20))
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                TextField(prompt, text: $text)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($isFocused)
+            }
+            .font(.body)
+            .padding(.horizontal, 14)
+            .frame(height: 48)
+            .background(ConcordTheme.cardBackground, in: Capsule())
+            .shadow(color: ConcordTheme.cardShadow, radius: 8, x: 0, y: 2)
             if isFocused || !text.isEmpty {
+                // v0.2.239 (L10): upstream _buildDockedSearch —
+                // the × is an independent circular button OUTSIDE
+                // the capsule (the capsule shortens to make
+                // room), not a glyph inside it. 36pt, like the
+                // page's other round buttons (size inferred —
+                // the video never shows the ×).
                 Button {
                     text = ""
                     isFocused = false
@@ -1067,16 +1119,16 @@ private struct LogsDockedSearchBar: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 16))
                         .foregroundStyle(.secondary)
+                        .frame(width: 36, height: 36)
+                        .background(ConcordTheme.cardBackground, in: Circle())
+                        .shadow(color: ConcordTheme.cardShadow, radius: 8, x: 0, y: 2)
                 }
                 .buttonStyle(UpstreamTintButtonStyle())
                 .accessibilityLabel("取消搜索")
+                .transition(.scale.combined(with: .opacity))
             }
         }
-        .font(.body)
-        .padding(.horizontal, 14)
-        .frame(height: 48)
-        .background(ConcordTheme.cardBackground, in: Capsule())
-        .shadow(color: ConcordTheme.cardShadow, radius: 8, x: 0, y: 2)
+        .animation(.easeOut(duration: 0.25), value: isFocused || !text.isEmpty)
     }
 }
 
@@ -1170,7 +1222,12 @@ private struct LogPayload {
     let message: String
     let route: Route?
 
-    private static let endpoint = #"((?:\[[^\]]+\]|[^\s\[\]()]+):\d+|mihomo)(?:\((.*)\))?"#
+    // v0.2.239 (L5): upstream log_payload.dart uses `concord`
+    // here, not `mihomo` — the core emits `concord` as the
+    // source, so dial/route lines never matched and fell back
+    // to plain text (reaudit-v2 frame_33: 4-line coloured
+    // structure lost).
+    private static let endpoint = #"((?:\[[^\]]+\]|[^\s\[\]()]+):\d+|concord)(?:\((.*)\))?"#
 
     private static func regex(_ pattern: String, dotAll: Bool = false) -> NSRegularExpression? {
         try? NSRegularExpression(

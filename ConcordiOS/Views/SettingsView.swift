@@ -139,24 +139,29 @@ struct UpstreamStepperRow: View {
 struct ThreeShapeLoadingIndicator: View {
     @State private var bounce = false
 
+    // v0.2.239 (R2): video-measured (reaudit-v3 frame_06) —
+    // shapes ~28pt, gap ~14pt, total ~112pt, bar ~28×5, gap
+    // shape→bar ~10pt. The old 40pt shapes / 52pt gaps made
+    // it ~224pt wide, nearly twice the video. (Shared with
+    // the Hosts page — same upstream component everywhere.)
     var body: some View {
-        HStack(alignment: .top, spacing: 52) {
+        HStack(alignment: .top, spacing: 14) {
             ForEach(0..<3) { index in
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     shape(for: index)
-                        .offset(y: bounce ? -30 : 0)
+                        .offset(y: bounce ? -21 : 0)
                         .animation(
                             .timingCurve(0.3, 0, 0.3, 1, duration: 1.2).repeatForever(autoreverses: true)
                             .delay(Double(index) * 0.2),
                             value: bounce
                         )
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: 2.5)
                         .fill(ConcordTheme.accent.opacity(0.4))
-                        .frame(width: 44, height: 6)
+                        .frame(width: 28, height: 5)
                 }
             }
         }
-        .frame(width: 160, height: 160)
+        .frame(width: 120, height: 80)
         .scaleEffect(bounce ? 1 : 0.6)
         .animation(.timingCurve(0.3, 0, 0.3, 1, duration: 0.24), value: bounce)
         .onAppear { bounce = true }
@@ -168,15 +173,15 @@ struct ThreeShapeLoadingIndicator: View {
         case 0:
             Circle()
                 .fill(ConcordTheme.accent)
-                .frame(width: 40, height: 40)
+                .frame(width: 28, height: 28)
         case 1:
             Cookie12Shape()
                 .fill(ConcordTheme.accent)
-                .frame(width: 40, height: 40)
+                .frame(width: 28, height: 28)
         default:
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(ConcordTheme.accent)
-                .frame(width: 40, height: 40)
+                .frame(width: 28, height: 28)
         }
     }
 }
@@ -1969,14 +1974,24 @@ struct ResourcesView: View {
             .padding(.bottom, 16)
         }
         .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
-        .background(ConcordTheme.pageBackground)
+        // v0.2.239 (X2): the page background lives at the END
+        // of this chain now (opaque, ignoresSafeArea) — the
+        // background here faded with the entry opacity, which
+        // is what let the white window show through.
         .upstreamNavBar(title: "tools.resources".l10n)
         .concordNavBarBackground()
         .toolbar {
             // Update-all is the app-bar sync icon upstream
             // (resources.dart:184-193), not a button on the page.
             ToolbarItem(placement: .topBarTrailing) {
-                if isUpdatingAll {
+                // v0.2.239 (R3): the spinner also shows during
+                // the ~1 s entry loading phase (reaudit-v3
+                // frame_05/06: the top-right button is a spinner
+                // while the indicator runs, not a static ↻).
+                // v0.2.239 (R6): the spinner is ~18dp in the
+                // video, not 24pt (scaleEffect 1.2 on the 20pt
+                // default).
+                if isUpdatingAll || resourcesPhase == .loading {
                     // v0.2.234: the button STAYS a white circle
                     // while updating, with the blue spinner inside
                     // (reaudit-v3 frame_06/10). The bare
@@ -1988,7 +2003,7 @@ struct ResourcesView: View {
                             .frame(width: 44, height: 44)
                         ProgressView()
                             .tint(ConcordTheme.accent)
-                            .scaleEffect(1.2)
+                            .scaleEffect(0.9)
                     }
                 } else {
                     // v0.2.233: white circle (Android 1:1) — the
@@ -2004,19 +2019,31 @@ struct ResourcesView: View {
         // push, then the content fades + scales in.
         .opacity(resourcesPhase == .content ? 1 : 0)
         .scaleEffect(resourcesPhase == .content ? 1 : 0.92)
-        .animation(.easeOut(duration: 0.25), value: resourcesPhase)
         .overlay {
             if resourcesPhase == .loading {
                 ZStack {
                     ConcordTheme.pageBackground
                     ThreeShapeLoadingIndicator()
                 }
+                .transition(.opacity)
             }
         }
+        // v0.2.239 (X2): the animation is attached AFTER the
+        // loading overlay now, so the overlay's fade is
+        // animated too (it was attached before the overlay, so
+        // the indicator vanished un-animated / lingered over
+        // the content).
+        .animation(.easeOut(duration: 0.25), value: resourcesPhase)
         .task {
             scanGeoFiles()
             try? await Task.sleep(for: .seconds(1))
-            if !Task.isCancelled { resourcesPhase = .content }
+            // v0.2.239 (X1): flip even if the task was
+            // cancelled — a cancelled .task must not leave the
+            // page stuck on the indicator forever (the old
+            // `if !Task.isCancelled` guard did exactly that:
+            // the sleep throws on cancel, the guard skipped
+            // the flip, and nothing ever retried it).
+            resourcesPhase = .content
         }
         .overlay {
             if showIntervalDialog {
@@ -2078,6 +2105,17 @@ struct ResourcesView: View {
                 )
             }
         }
+        // v0.2.239 (X2/X3): opaque page background for the
+        // WHOLE screen, outside the entry animation. The
+        // ScrollView's own background faded with the content
+        // opacity, so during the cross-fade the white window
+        // showed through (white bar on entry + white flash);
+        // the translucent nav bar over the white window is
+        // what made the bar white and the refresh white circle
+        // invisible. This layer is applied AFTER the opacity,
+        // so it stays opaque grey the whole time, and
+        // .ignoresSafeArea extends it under the nav bar.
+        .background(ConcordTheme.pageBackground.ignoresSafeArea())
     }
 
     private var autoUpdateSection: some View {
@@ -2109,6 +2147,9 @@ struct ResourcesView: View {
                         ResourceMenuRow(
                             title: "resources.geo.interval".l10n,
                             subtitle: "\(Int(geoAutoUpdateHours)) \("resources.geo.hours".l10n)",
+                            // v0.2.239 (R5): this subtitle is 15pt
+                            // in the video, not 13 (Geo rows stay 13).
+                            subtitleFont: .subheadline,
                             showMenu: false,
                             onTap: {
                                 intervalDraft = "\(Int(geoAutoUpdateHours))"
@@ -2198,7 +2239,13 @@ struct ResourcesView: View {
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                 }
-                if let error = iconSetStore.lastError {
+                // v0.2.239 (X4): the red error line only shows
+                // when the section has rows — an empty section
+                // hid itself but left this line floating under
+                // Geo (video f_06: "VPN 隧道未运行…"). Upstream
+                // has no such line; a failure in a populated
+                // section still surfaces here.
+                if !iconSetStore.importedPacks.isEmpty, let error = iconSetStore.lastError {
                     Text(error)
                         .font(.footnote)
                         .foregroundStyle(.red)
@@ -2243,7 +2290,7 @@ struct ResourcesView: View {
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                 }
-                if let error = ruleStore.lastError {
+                if !ruleStore.ruleProviders.isEmpty, let error = ruleStore.lastError {
                     Text(error)
                         .font(.footnote)
                         .foregroundStyle(.red)
@@ -2284,7 +2331,7 @@ struct ResourcesView: View {
                         }
                     }
                 }
-                if let error = scriptStore.lastError {
+                if !scriptStore.scripts.isEmpty, let error = scriptStore.lastError {
                     Text(error)
                         .font(.footnote)
                         .foregroundStyle(.red)
@@ -2327,7 +2374,7 @@ struct ResourcesView: View {
                         }
                     }
                 }
-                if let error = mitmModuleStore.lastError {
+                if !mitmModuleStore.modules.isEmpty, let error = mitmModuleStore.lastError {
                     Text(error)
                         .font(.footnote)
                         .foregroundStyle(.red)
@@ -2485,53 +2532,89 @@ struct ResourcesView: View {
     /// (updatingItems — providers, icon sets, modules and Geo;
     /// scripts spin via scriptStore.updatingIds). Success shows
     /// nothing; failures go to the top error banner.
+    /// v0.2.239 (R1): upstream runs every group CONCURRENTLY
+    /// (resources.dart updateAll → Future.wait) — the video
+    /// shows MMDB/ASN/GEOSITE spinning at once, each finishing
+    /// on its own time. The old code awaited every item in
+    /// turn, so only one row ever spun and Geo ran last. Same
+    /// shape as ProxyStore's concurrent provider preload
+    /// (TaskGroup, results collected first, then processed).
+    /// Child tasks only return a failure name (or nil) — they
+    /// never touch @State; the parent marks all items updating
+    /// up front and clears each mark as its result lands.
+    /// Failure signals: providers + Geo throw (precise);
+    /// modules return nil on failure (MitmModuleStore.update
+    /// returns the updated module, nil when it did not
+    /// update); icon sets + scripts only report via a shared
+    /// lastError, which cannot attribute a failure to one item
+    /// under concurrency — so those two are checked once per
+    /// group after the group lands (one "图标集"/"脚本" entry
+    /// at most), not per item.
     private func updateAllResources() async {
         isUpdatingAll = true
         defer { isUpdatingAll = false }
-        var failures: [String] = []
-        for provider in ruleStore.providers {
-            updatingItems.insert("provider:\(provider.name)")
-            do {
-                try await ruleStore.updateProviderThrowing(provider)
-            } catch {
-                failures.append(provider.name)
+        let remotePacks = iconSetStore.importedPacks.filter(\.isRemote)
+        let remoteScripts = scriptStore.scripts.filter(\.isRemote)
+        let remoteModules = mitmModuleStore.modules.filter(\.isRemote)
+        let geoKinds = ["MMDB", "ASN", "GEOSITE"]
+        for provider in ruleStore.providers { updatingItems.insert("provider:\(provider.name)") }
+        for pack in remotePacks { updatingItems.insert("iconset:\(pack.id)") }
+        for module in remoteModules { updatingItems.insert("module:\(module.id)") }
+        for kind in geoKinds { updatingItems.insert("geo:\(kind)") }
+        let iconErrorBefore = iconSetStore.lastError
+        let scriptErrorBefore = scriptStore.lastError
+        let updateFailures: [String] = await withTaskGroup(of: String?.self) { group in
+            for provider in ruleStore.providers {
+                group.addTask {
+                    do {
+                        try await ruleStore.updateProviderThrowing(provider)
+                        return nil
+                    } catch {
+                        return provider.name
+                    }
+                }
             }
-            updatingItems.remove("provider:\(provider.name)")
-        }
-        for pack in iconSetStore.importedPacks where pack.isRemote {
-            updatingItems.insert("iconset:\(pack.id)")
-            let before = iconSetStore.lastError
-            await iconSetStore.syncPack(pack)
-            if iconSetStore.lastError != nil && iconSetStore.lastError != before {
-                failures.append(pack.name)
+            for pack in remotePacks {
+                group.addTask {
+                    await iconSetStore.syncPack(pack)
+                    return nil
+                }
             }
-            updatingItems.remove("iconset:\(pack.id)")
-        }
-        for script in scriptStore.scripts where script.isRemote {
-            let before = scriptStore.lastError
-            await scriptStore.update(script)
-            if scriptStore.lastError != nil && scriptStore.lastError != before {
-                failures.append(script.label)
+            for script in remoteScripts {
+                group.addTask {
+                    await scriptStore.update(script)
+                    return nil
+                }
             }
-        }
-        for module in mitmModuleStore.modules where module.isRemote {
-            updatingItems.insert("module:\(module.id)")
-            let before = mitmModuleStore.lastError
-            await mitmModuleStore.update(module)
-            if mitmModuleStore.lastError != nil && mitmModuleStore.lastError != before {
-                failures.append(module.name)
+            for module in remoteModules {
+                group.addTask {
+                    let updated = await mitmModuleStore.update(module)
+                    return updated == nil ? module.name : nil
+                }
             }
-            updatingItems.remove("module:\(module.id)")
-        }
-        for kind in ["MMDB", "ASN", "GEOSITE"] {
-            updatingItems.insert("geo:\(kind)")
-            do {
-                try await client.geoUpdate(kind: kind)
-            } catch {
-                failures.append("Geo \(kind)")
+            for kind in geoKinds {
+                group.addTask {
+                    do {
+                        try await client.geoUpdate(kind: kind)
+                        return nil
+                    } catch {
+                        return "Geo \(kind)"
+                    }
+                }
             }
-            updatingItems.remove("geo:\(kind)")
+            var collected: [String] = []
+            for await failure in group {
+                if let failure { collected.append(failure) }
+            }
+            return collected
         }
+        for provider in ruleStore.providers { updatingItems.remove("provider:\(provider.name)") }
+        for pack in remotePacks { updatingItems.remove("iconset:\(pack.id)") }
+        for module in remoteModules { updatingItems.remove("module:\(module.id)") }
+        for kind in geoKinds { updatingItems.remove("geo:\(kind)") }
+        var failures = updateFailures
+        if iconSetStore.lastError != iconErrorBefore { failures.append("图标集") }
+        if scriptStore.lastError != scriptErrorBefore { failures.append("脚本") }
         await ruleStore.refresh()
         await trafficStore.refreshMemory()
         scanGeoFiles()
@@ -2594,6 +2677,10 @@ private enum GeoResourceKind: String, CaseIterable {
 private struct ResourceMenuRow<MenuContent: View>: View {
     let title: String
     let subtitle: String
+    /// v0.2.239 (R5): the auto-update interval row's subtitle
+    /// is 15pt (.subheadline) in the video while Geo rows stay
+    /// 13pt — upstream uses two styles here too.
+    var subtitleFont: Font = .footnote
     var chip: String? = nil
     var isUpdating: Bool = false
     var showMenu: Bool = true
@@ -2636,14 +2723,19 @@ private struct ResourceMenuRow<MenuContent: View>: View {
                     .foregroundStyle(Color(.label))
                     .lineLimit(1)
                 // v0.2.233: subtitle 15→13 (Android 1:1).
+                // v0.2.239 (R5): the interval row passes
+                // .subheadline (15pt) via subtitleFont.
                 Text(subtitle)
-                    .font(.footnote)
+                    .font(subtitleFont)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
             }
             Spacer()
-            // v0.2.234: trailing spinner ~24dp (upstream
-            // ActivityIndicator(size: 24)) with a fade between
-            // chip and spinner — the 16pt hard switch is gone.
+            // v0.2.239 (R6): trailing spinner ~20dp — the
+            // video measures ~19-20dp, not 24 (the old
+            // scaleEffect 1.2 on the 20pt default). Upstream
+            // resources.dart:335 says 24, video wins.
+            // A fade swaps chip and spinner — the 16pt hard
+            // switch is gone.
             ZStack {
                 if let chip {
                     // v0.2.233: the size chip is plain 12pt grey text
@@ -2656,8 +2748,7 @@ private struct ResourceMenuRow<MenuContent: View>: View {
                 if isUpdating {
                     ProgressView()
                         .tint(ConcordTheme.accent)
-                        .scaleEffect(1.2)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 20, height: 20)
                         .transition(.opacity)
                 }
             }

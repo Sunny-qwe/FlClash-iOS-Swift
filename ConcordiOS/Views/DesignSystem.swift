@@ -1188,13 +1188,19 @@ struct UpstreamBarButtonMenu<Content: View>: View {
     /// v0.2.233: white cardBackground circle instead of the bare
     /// icon / tonal pill — see UpstreamBarButton.whiteCircle.
     let whiteCircle: Bool
+    /// v0.2.239: glyph rotation in degrees — the ⋮ menus use a
+    /// rotated `ellipsis` (90°) because `ellipsis.vertical`
+    /// does not render on iOS 17.6.1 (IMG_1620/1622: empty white
+    /// circles). Default 0 = no rotation.
+    let glyphRotation: Double
     @ViewBuilder let content: () -> Content
 
-    init(systemName: String, label: String, tonal: Bool = false, whiteCircle: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+    init(systemName: String, label: String, tonal: Bool = false, whiteCircle: Bool = false, glyphRotation: Double = 0, @ViewBuilder content: @escaping () -> Content) {
         self.systemName = systemName
         self.label = label
         self.tonal = tonal
         self.whiteCircle = whiteCircle
+        self.glyphRotation = glyphRotation
         self.content = content
     }
 
@@ -1208,6 +1214,7 @@ struct UpstreamBarButtonMenu<Content: View>: View {
             // receives the tap).
             UpstreamPressEffect {
                 Image(systemName: systemName)
+                    .rotationEffect(.degrees(glyphRotation))
                     .font(.system(size: 16))
                     .foregroundStyle(Color(.label))
                     .frame(width: 44, height: 44)
