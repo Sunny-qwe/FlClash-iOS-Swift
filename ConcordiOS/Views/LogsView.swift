@@ -33,10 +33,10 @@ struct LogsView: View {
     @State private var bootReport: String?
     @State private var delayReport: String?
     /// v0.2.139 (L-D6): the one-time scroll that opens the page at
-    /// the newest row. The list itself stays pinned to the top
-    /// through `.defaultScrollAnchor(.top)` (see below, v0.2.234
-    /// flip); this flag only covers the first population, when the
-    /// anchor has no content change to maintain yet.
+    /// the newest row. v0.2.239 (L2-scroll) removed the
+    /// `.defaultScrollAnchor(.top)` that used to pin the list —
+    /// it fought the user's scroll (see below); this flag only
+    /// covers the first population.
     @State private var didInitialScroll = false
     /// v0.2.234: the filter popup is custom (see LogFilterPopup
     /// below) — the native Menu closes on pick and cannot toggle
@@ -113,21 +113,12 @@ struct LogsView: View {
                     .padding(.vertical, 4)
                 }
 
-                if !logStore.warnings.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("核心警告（core.lastWarnings）")
-                            .font(.headline)
-                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        ForEach(logStore.warnings, id: \.message) { warning in
-                            Text(warning.message).font(.footnote).foregroundStyle(.orange)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .padding(.horizontal)
-                    .padding(.vertical, 4)
-                }
+                // v0.2.239 (L4): the core.lastWarnings card is
+                // deleted — upstream logs.dart has no such UI and
+                // the video shows none (user video f_006/f_008,
+                // "全部帮我修复"). The same warning text stays
+                // visible as log rows, and `warnings` is still
+                // fetched for the export file (LogStore).
 
                 if logStore.filtered.isEmpty && logStore.vpnDiagnosticEntries.isEmpty {
                     // The user asked for this order explicitly
@@ -188,25 +179,32 @@ struct LogsView: View {
                             .scrollIndicators(.hidden)
                             // v0.2.234: upstream's `reverse: true`
                             // (RecordFeedList) — the newest log is
-                            // FIRST and the list is anchored at the
-                            // TOP, so new rows pin it there while
-                            // the user is at the top end, without a
-                            // scrollTo on every update (SwiftUI's
-                            // native equivalent of
-                            // FollowEndScrollPhysics, mirrored to
-                            // the top). v0.2.139 had this backwards
+                            // FIRST. v0.2.139 had this backwards
                             // (.bottom, newest last). The one-time
                             // scroll below covers the first
-                            // population, when the anchor has no
-                            // content change to maintain yet.
-                            // NOTE: there is no scroll-offset API on
-                            // iOS 17 (.onScrollGeometryChange is
-                            // iOS 18+), so — as before — the anchor
-                            // is the only follow mechanism; the
-                            // one-time scroll fires only once, so a
-                            // user reading older rows is never
-                            // yanked back to the top by a refresh.
-                            .defaultScrollAnchor(.top)
+                            // population.
+                            // v0.2.239 (L2-scroll): `.defaultScrollAnchor(.top)`
+                            // is REMOVED. It was meant to pin new
+                            // rows at the top (SwiftUI's equivalent
+                            // of FollowEndScrollPhysics), but with
+                            // the 1 s poll prepending rows it
+                            // fights the user's scroll: a refresh
+                            // landing mid-deceleration adjusts the
+                            // offset and kills the flick, so the
+                            // list feels frozen and "往下滑不了"
+                            // (user video, 238). Without the anchor
+                            // the list scrolls freely — a prepend
+                            // only shifts the visible rows by one
+                            // row height, never yanks to the top —
+                            // and the one-time scroll still opens
+                            // the page at the newest row. (No
+                            // main-thread block, scroll lock, or
+                            // blocking RPC was found in code:
+                            // logEntries is async on both paths,
+                            // refresh is async + change-only, the
+                            // merge runs detached, and
+                            // didInitialScroll is @State-guarded.)
+
                             .onAppear { scrollToNewestOnce(proxy) }
                             .onChange(of: logStore.filtered.count) { _, _ in
                                 scrollToNewestOnce(proxy)
@@ -263,8 +261,16 @@ struct LogsView: View {
                         .padding(.top, 8)
                         .padding(.trailing, 72)
                 }
+                // v0.2.239 (L8): reveal animation — upstream
+                // opens the filter popup with a circular reveal
+                // from the filter button; SwiftUI has no circular
+                // reveal, so this scales + fades from the
+                // top-trailing anchor (the button's corner), the
+                // closest native equivalent.
+                .transition(.scale(scale: 0.85, anchor: .topTrailing).combined(with: .opacity))
             }
         }
+        .animation(.easeOut(duration: 0.18), value: showFilterPopup)
         .onDisappear { showFilterPopup = false }
         // v0.2.63: the keyboard must not shift this page. The gap
         // in IMG_1195 is ~244pt tall — about a keyboard tall — and

@@ -510,16 +510,22 @@ struct OpaqueNavBarBackgroundModifier: ViewModifier {
 }
 
 /// Circular icon-only back button (upstream AppBarActionButton):
-/// 44pt circle on the card surface, no shadow (IMG_1406 shows none),
-/// custom-drawn chevron matching upstream's back glyph: 8pt wide,
-/// 15pt tall, 2.2pt stroke, near-black. Dismiss pops the
-/// NavigationStack path / sheet.
+/// 44pt circle on the card surface, no shadow (IMG_1406 shows none).
+/// v0.2.239 (M3/R4): the glyph is a LEFT ARROW with a shaft
+/// (`arrow.left`, ~17pt semibold), not the custom-drawn chevron
+/// (8pt wide, 15pt tall, 2.2pt stroke) — the video (reaudit-v1
+/// frame_06/10, reaudit-v2 frame_05, reaudit-v3 frame_07 enlarged)
+/// shows a barred ← inside the white circle, and the re-audit
+/// confirms "除 R4 字形外一致" (everything else already matches).
+/// This keeps the white circle (the 2026-11-28 "circular" order
+/// stands); only the glyph changes to the video's arrow.
+/// Dismiss pops the NavigationStack path / sheet.
 struct UpstreamBackButton: View {
     @Environment(\.dismiss) private var dismiss
     /// Optional custom tap action (v0.2.165 C): nil = dismiss, as
     /// before. EditProfileView passes its dirty-check (discard
     /// confirm when there are unsaved changes) so the circular
-    /// chevron keeps the page's behaviour.
+    /// arrow keeps the page's behaviour.
     let action: (() -> Void)?
 
     init(action: (() -> Void)? = nil) {
@@ -528,15 +534,11 @@ struct UpstreamBackButton: View {
 
     var body: some View {
         Button(action: { action?() ?? dismiss() }) {
-            Path { path in
-                path.move(to: CGPoint(x: 8, y: 0))
-                path.addLine(to: CGPoint(x: 0, y: 7.5))
-                path.addLine(to: CGPoint(x: 8, y: 15))
-            }
-            .stroke(Color(.label), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-            .frame(width: 8, height: 15)
-            .frame(width: 44, height: 44)
-            .background(ConcordTheme.cardBackground, in: Circle())
+            Image(systemName: "arrow.left")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color(.label))
+                .frame(width: 44, height: 44)
+                .background(ConcordTheme.cardBackground, in: Circle())
         }
         // v0.2.216 C3: upstream's back button is an AppBarActionButton
         // (IconButton state layer + ElasticPress), so swell + tint.

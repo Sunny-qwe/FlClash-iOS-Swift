@@ -2239,18 +2239,13 @@ struct ResourcesView: View {
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                 }
-                // v0.2.239 (X4): the red error line only shows
-                // when the section has rows — an empty section
-                // hid itself but left this line floating under
-                // Geo (video f_06: "VPN 隧道未运行…"). Upstream
-                // has no such line; a failure in a populated
-                // section still surfaces here.
-                if !iconSetStore.importedPacks.isEmpty, let error = iconSetStore.lastError {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 16)
-                }
+                // v0.2.239 (X4): the red lastError line is DELETED
+                // (all four sections) — upstream resources.dart has
+                // no such line and the video shows none (user video
+                // f_003/f_004: "VPN 隧道未运行…" under a loaded Geo
+                // section; "全部帮我修复"). A sync failure still
+                // surfaces via the grey actionMessage above and the
+                // update-all banner, so nothing is lost silently.
             }
     }
 
@@ -2290,12 +2285,8 @@ struct ResourcesView: View {
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                 }
-                if !ruleStore.ruleProviders.isEmpty, let error = ruleStore.lastError {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 16)
-                }
+                // v0.2.239 (X4): red lastError line deleted (see
+                // iconSetsSection) — no such line upstream / in video.
             }
     }
 
@@ -2331,12 +2322,8 @@ struct ResourcesView: View {
                         }
                     }
                 }
-                if !scriptStore.scripts.isEmpty, let error = scriptStore.lastError {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 16)
-                }
+                // v0.2.239 (X4): red lastError line deleted (see
+                // iconSetsSection).
             }
     }
 
@@ -2374,12 +2361,8 @@ struct ResourcesView: View {
                         }
                     }
                 }
-                if !mitmModuleStore.modules.isEmpty, let error = mitmModuleStore.lastError {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 16)
-                }
+                // v0.2.239 (X4): red lastError line deleted (see
+                // iconSetsSection).
             }
     }
 
