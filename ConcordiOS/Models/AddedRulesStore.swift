@@ -122,10 +122,49 @@ final class AddedRulesStore: ObservableObject {
     /// the actual matching — the app only recognizes, validates and
     /// offers them. Their payloads may be quoted (the core's
     /// QUOTED_PAYLOAD), because a regex or glob may contain commas.
-    /// (v0.2.188, G6/G21): the set is CustomRule.types — all 40
+    /// All 40 rule types the pin core accepts (rule.rs build_cond
+    /// + parse.rs T0/T1), plus FINAL (a legacy editor alias).
+    /// Moved here in v0.2.247 from the deleted CustomRule
+    /// (CustomSubscriptionStore.swift) — the 附加规则 feature owns
+    /// this list now; the custom-profile editor has its own picker
+    /// list (CustomRulesView). Before v0.2.188 only 20 were listed,
+    /// so the other 21 could not be imported or picked in the
+    /// editor (G6).
+    static let ruleTypes = [
+        "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX",
+        "DOMAIN-WILDCARD", "GEOSITE", "GEOIP", "SRC-GEOIP",
+        "IP-CIDR", "IP-CIDR6", "IP-ASN", "SRC-IP-ASN",
+        "IP-SUFFIX", "SRC-IP-SUFFIX", "SRC-IP-CIDR",
+        "SRC-PORT", "DST-PORT", "IN-PORT", "DSCP",
+        "PROCESS-NAME", "PROCESS-PATH",
+        "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX",
+        "PROCESS-NAME-WILDCARD", "PROCESS-PATH-WILDCARD",
+        "NETWORK", "UID", "IN-TYPE", "IN-USER", "IN-NAME",
+        "AND", "OR", "NOT", "SUB-RULE", "RULE-SET",
+        "MATCH", "FINAL", "REMATCH-NAME", "SCRIPT",
+        // Pin 0a3bd24 rule.rs build_cond: URL-REGEX (regex over
+        // the request URL) and USER-AGENT (*? glob,
+        // case-sensitive, over the User-Agent header). Both are
+        // undecided before the request is read; inside a
+        // decrypted session each request is routed on URL + UA
+        // after rewrites.
+        "URL-REGEX", "USER-AGENT",
+    ]
+
+    /// Types whose payload is everything between the type and
+    /// the final target (core split_rule: the payload itself
+    /// holds commas). Plain types split on the first two commas
+    /// only (content = middle, target = next, flags = rest).
+    /// Moved here in v0.2.247 from the deleted CustomRule.
+    static let commaPayloadTypes: Set<String> = [
+        "AND", "OR", "NOT", "SUB-RULE",
+        "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX",
+    ]
+
+    /// (v0.2.188, G6/G21): the set is ruleTypes above — all 40
     /// core types plus FINAL — so validation and the structured
     /// form accept exactly what the core accepts.
-    static let knownTypes: Set<String> = Set(CustomRule.types)
+    static let knownTypes: Set<String> = Set(ruleTypes)
 
     /// Flags a rule line may carry after its target (core
     /// split_rule params): no-resolve / src, plus
@@ -169,7 +208,7 @@ final class AddedRulesStore: ObservableObject {
             }
             return nil
         }
-        if CustomRule.commaPayloadTypes.contains(type) {
+        if commaPayloadTypes.contains(type) {
             // AND / OR / NOT / SUB-RULE / DOMAIN-REGEX /
             // PROCESS-NAME-REGEX / PROCESS-PATH-REGEX (v0.2.188,
             // G21): the payload is everything between the type

@@ -2943,9 +2943,12 @@ final class ProfileStore: ObservableObject {
             lastError = "切换失败：\(error.localizedDescription)"
             return
         }
-        guard let data = yaml.data(using: .utf8),
-              Self.localSanityCheck(data) == nil else {
-            lastError = "切换失败：\(Self.localSanityCheck(data) ?? "配置为空")"
+        guard let data = yaml.data(using: .utf8) else {
+            lastError = "切换失败：配置为空"
+            return
+        }
+        if let problem = Self.localSanityCheck(data) {
+            lastError = "切换失败：\(problem)"
             return
         }
         // v0.2.147 (re-keyed): the profile's chosen library script
@@ -3493,7 +3496,7 @@ final class ProfileStore: ObservableObject {
                 defer { try? FileManager.default.removeItem(at: tempURL) }
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try applied.write(to: tempURL, options: .atomic)
-                let issues: [ConcordValidationIssue]
+                let issues: [ConcordIssue]
                 if TunnelManager.shared.isRunning {
                     issues = try await client.configValidate(profilePath: tempURL.path)
                 } else {

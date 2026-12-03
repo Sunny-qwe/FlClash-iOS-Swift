@@ -749,13 +749,14 @@ enum CustomProfileYAMLImporter {
 }
 
 // MARK: - JSONValue accessors (shared by the editor files)
+//
+// v0.2.247 CI fix: stringValue / arrayValue / objectValue used to be
+// defined here too, but ConcordClient.swift already defines all three
+// on JSONValue with identical bodies — the duplicate definitions broke
+// the CI build ("invalid redeclaration"). They live there now; this
+// extension keeps only the accessors ConcordClient does NOT have.
 
 extension JSONValue {
-    var stringValue: String? {
-        if case .string(let value) = self { return value }
-        return nil
-    }
-
     var intValue: Int? {
         switch self {
         case .int(let value): return Int(value)
@@ -774,16 +775,6 @@ extension JSONValue {
             return nil
         default: return nil
         }
-    }
-
-    var arrayValue: [JSONValue]? {
-        if case .array(let value) = self { return value }
-        return nil
-    }
-
-    var objectValue: [String: JSONValue]? {
-        if case .object(let value) = self { return value }
-        return nil
     }
 
     /// A string list, or a single string treated as one item.

@@ -374,7 +374,7 @@ struct RuleFormDraft: Identifiable {
         // ("AND,((NETWORK,UDP),(DST-PORT,443)),REJECT-DROP"), so
         // the content is everything between the type and the final
         // target, not just parts[1] (core split_rule).
-        if CustomRule.commaPayloadTypes.contains(draft.type) {
+        if AddedRulesStore.commaPayloadTypes.contains(draft.type) {
             var tail = parts
             // A trailing flag on a logic/regex rule is not valid
             // in the core (the last item is the target) — strip
@@ -432,7 +432,7 @@ struct RuleFormSheet: View {
             Form {
                 Section(header: Text("规则").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
                     Picker("类型", selection: $draft.type) {
-                        ForEach(CustomRule.types, id: \.self) { type in
+                        ForEach(AddedRulesStore.ruleTypes, id: \.self) { type in
                             Text(type).tag(type)
                         }
                     }
