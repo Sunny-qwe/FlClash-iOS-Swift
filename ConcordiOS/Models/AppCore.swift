@@ -245,6 +245,20 @@ final class AppCore {
     /// True while the app-side core session is open.
     var isRunning: Bool { session != 0 }
 
+    /// In-flight JSON-RPC requests on this core (v0.2.243):
+    /// every call funnels through sendRawJSONRPC, so the count
+    /// is exact. The idle-shutdown poller reads it to never stop
+    /// the core mid-operation — the follow-up the TunnelManager
+    /// comment (v0.2.101) asks for. Its own lock: the counter
+    /// moves off the MainActor, in sendRawJSONRPC.
+    private let inFlightLock = NSLock()
+    private var _inFlightRequests = 0
+    var inFlightRequestCount: Int {
+        inFlightLock.lock()
+        defer { inFlightLock.unlock() }
+        return _inFlightRequests
+    }
+
     /// The file name the last boot report is persisted under, in
     /// this core's app-private home dir.
     private static let bootReportFileName = "last-boot-report.txt"
@@ -409,6 +423,44 @@ final class AppCore {
             for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         let url = base.appendingPathComponent("ConcordAppCore", isDirectory: true)
             .appendingPathComponent(repairAttemptsFileName)
+        guard let text = try? String(contentsOf: url, encoding: .utf8),
+              !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// The file name the idle-shutdown memory notes are appended
+    /// under, in this core's app-private home dir. One line per
+    /// shutdown (RSS before / after / +30 s); read by the Logs
+    /// export, so the release the idle shutdown actually achieved
+    /// is visible in the file the user sends.
+    private static let idleShutdownMemoryFileName = "idle-shutdown-memory.txt"
+    /// Idle-shutdown memory notes are bounded to the newest 40 lines.
+    private static let maxIdleShutdownMemoryLines = 40
+
+    /// Appends one idle-shutdown memory note (already timestamped
+    /// by the caller) as a line in `idle-shutdown-memory.txt`,
+    /// keeping the last 40 lines. Same append pattern as
+    /// recordRepairAttempt; best-effort and synchronous.
+    static func recordIdleShutdownMemoryNote(_ text: String) {
+        guard let home = try? appHomeDirectory() else { return }
+        let url = home.appendingPathComponent(idleShutdownMemoryFileName)
+        var lines = (try? String(contentsOf: url, encoding: .utf8))?
+            .components(separatedBy: "\n").filter { !$0.isEmpty } ?? []
+        lines.append(contentsOf: text.components(separatedBy: "\n").filter { !$0.isEmpty })
+        if lines.count > maxIdleShutdownMemoryLines {
+            lines.removeFirst(lines.count - maxIdleShutdownMemoryLines)
+        }
+        try? (lines.joined(separator: "\n") + "\n").write(
+            to: url, atomically: true, encoding: .utf8)
+    }
+
+    /// The recorded idle-shutdown memory notes, if any were ever
+    /// written. Nil when the file is missing or empty.
+    static func lastIdleShutdownMemoryText() -> String? {
+        guard let base = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let url = base.appendingPathComponent("ConcordAppCore", isDirectory: true)
+            .appendingPathComponent(idleShutdownMemoryFileName)
         guard let text = try? String(contentsOf: url, encoding: .utf8),
               !text.isEmpty else { return nil }
         return text
@@ -909,12 +961,21 @@ final class AppCore {
             let geoDefaults = UserDefaults.standard
             let geoAutoUpdate = geoDefaults.object(forKey: "ConcordiOS.geoAutoUpdate") as? Bool ?? true
             let geoUpdateHours = geoDefaults.object(forKey: "ConcordiOS.geoAutoUpdateHours") as? Double ?? 24.0
+            var dnsOverlay: [String: Any] = ["listen": Self.appDNSListen]
+            // v0.2.243: the user's cache cap governs the in-app core
+            // too — without it the in-app core always ran the 4096
+            // default while the extension core (dns.json) ran the
+            // setting. Absent settings (a non-app caller) leaves
+            // the key out, so the profile / core default applies.
+            if let cacheMaxSize = Self.settingsStore?.dnsCacheMaxSize {
+                dnsOverlay["cache-max-size"] = cacheMaxSize
+            }
             let overlay: [String: Any] = [
                 "mixed-port": Self.appMixedPort,
                 "socks-port": Self.appSocksPort,
                 "port": Self.appHTTPPort,
                 "external-controller": Self.appController,
-                "dns": ["listen": Self.appDNSListen],
+                "dns": dnsOverlay,
                 "geo-auto-update": geoAutoUpdate,
                 "geo-update-interval": Int(geoUpdateHours),
             ]
@@ -1022,6 +1083,64 @@ final class AppCore {
         // the passRetained in ensureStarted.
         try? await Task.sleep(nanoseconds: 200_000_000)
         tearDown()
+    }
+
+    /// Shuts the app-side core down for real (v0.2.243):
+    /// engine.shutdown drops the applied config, the DNS cache,
+    /// the geo mappings and the connection table, then the session
+    /// closes. stop() above only stops the listeners — the
+    /// applied state stays resident, which is why the VPN toggle
+    /// used to drop the app by only ~1 MB. Used where the in-app
+    /// core is no longer needed at all: the tunnel coming up and
+    /// the idle shutdown. The next use re-boots through
+    /// ensureStarted (core.init + config.apply + engine.start),
+    /// so a shutdown only ever costs one re-boot, never a
+    /// failure. Best-effort: a failed or timed-out shutdown still
+    /// closes the session below, and the memory note records the
+    /// outcome. Never call while a delay test or probe is in
+    /// flight — the caller checks inFlightRequestCount first.
+    @MainActor
+    func shutdown() async {
+        guard session != 0 else { return }
+        let before = Self.appResidentBytes()
+        let stamp = Self.bootReportTimestamp(Date())
+        var outcome = "成功"
+        do {
+            _ = try await sendRequest(method: "engine.shutdown", params: [:], resultType: EmptyResult.self, timeoutSeconds: 10)
+        } catch {
+            outcome = "engine.shutdown 失败（\(error.localizedDescription)），会话仍关闭"
+        }
+        tearDown()
+        let after = Self.appResidentBytes()
+        Self.recordIdleShutdownMemoryNote("[\(stamp)] 闲置停核心：\(outcome)，应用 RSS 停前 \(Self.formatMB(before)) → 停后 \(Self.formatMB(after))，30 秒后补记")
+        // The +30 s reading: malloc arenas and mapped pages drain
+        // lazily after the drop, so the immediate post-stop number
+        // understates the release.
+        Task.detached {
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            let later = Self.appResidentBytes()
+            Self.recordIdleShutdownMemoryNote("[\(Self.bootReportTimestamp(Date()))] 闲置停核心：停后 30 秒应用 RSS \(Self.formatMB(later))")
+        }
+    }
+
+    /// The app process's resident size (task_info, same as the
+    /// Dashboard's readAppMemoryBytes twin). Nil when task_info
+    /// fails, so callers print "未知" instead of a stale value.
+    static func appResidentBytes() -> UInt64? {
+        var info = task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<task_basic_info>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_BASIC_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        return UInt64(info.resident_size)
+    }
+
+    private static func formatMB(_ bytes: UInt64?) -> String {
+        guard let bytes else { return "未知" }
+        return String(format: "%.1f MB", Double(bytes) / 1_048_576)
     }
 
     /// Closes the session and clears the pending requests. The
@@ -2058,6 +2177,18 @@ final class AppCore {
     }
 
     private func sendRawJSONRPC(_ request: [String: Any], timeoutSeconds: TimeInterval = 15) async throws -> Data {
+        // v0.2.243: every RPC funnels through here — count it so
+        // the idle-shutdown poller never stops the core while a
+        // call is in flight. The defer spans the whole await
+        // below (reply or timeout), not just the send.
+        inFlightLock.lock()
+        _inFlightRequests += 1
+        inFlightLock.unlock()
+        defer {
+            inFlightLock.lock()
+            _inFlightRequests -= 1
+            inFlightLock.unlock()
+        }
         let id = nextRequestID
         nextRequestID += 1
         var object = request

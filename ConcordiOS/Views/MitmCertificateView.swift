@@ -1538,7 +1538,7 @@ struct MitmOptionsView: View {
             UpstreamDivider(leading: 16)
             Button(action: {}) {
                 UpstreamPickerRow(title: "保留条数", selection: $settingsStore.mitmCaptureEntries) {
-                    ForEach([500, 1000, 2000, 5000, 10000, 20000], id: \.self) { value in
+                    ForEach([128, 500, 1000, 2000, 5000, 10000, 20000], id: \.self) { value in
                         Text("\(value) 条").tag(value)
                     }
                 }

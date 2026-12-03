@@ -187,7 +187,7 @@ final class OverrideStore: ObservableObject {
                 OverrideKeySpec(key: "respect-rules", label: "遵循规则", kind: .toggle, defaultValue: .bool(false)),
                 OverrideKeySpec(key: "prefer-h3", label: "优先 HTTP/3", kind: .toggle, defaultValue: .bool(false)),
                 OverrideKeySpec(key: "cache-algorithm", label: "缓存算法", kind: .options, defaultValue: .string("lru"), options: ["lru", "arc"]),
-                OverrideKeySpec(key: "cache-max-size", label: "缓存上限", kind: .number, defaultValue: .int(4096), min: 0),
+                OverrideKeySpec(key: "cache-max-size", label: "缓存上限", kind: .number, defaultValue: .int(1024), min: 0),
                 OverrideKeySpec(key: "enhanced-mode", label: "增强模式", kind: .options, defaultValue: .string("redir-host"),
                                 options: ["normal", "fake-ip", "redir-host", "hosts"],
                                 optionLabels: ["normal": "普通", "fake-ip": "Fake-IP", "redir-host": "redir-host", "hosts": "hosts"]),

@@ -247,6 +247,12 @@ final class LogStore: ObservableObject {
         // already tried, so the user (and the next diagnosis)
         // does not repeat them blindly.
         sections.append("== 修复记录 ==\n" + (AppCore.lastRepairAttemptsText() ?? "暂无记录（尚未尝试修复）"))
+        // Idle-shutdown memory notes (v0.2.243): RSS before /
+        // after / +30 s of each in-app core shutdown, so the
+        // release the idle shutdown actually achieved is visible
+        // in the export instead of living only in a transient
+        // Dashboard number.
+        sections.append("== 闲置停核心内存记录 ==\n" + (AppCore.lastIdleShutdownMemoryText() ?? "暂无记录（尚未闲置停过核心）"))
         // Connection diagnostics (v0.2.60, upstream 0c9788f): failed
         // dials with the core's error text, and recently ended
         // connections with their end reason and final totals —

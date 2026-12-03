@@ -1,0 +1,68 @@
+diff --git a/crates/api/src/control/lifecycle.rs b/crates/api/src/control/lifecycle.rs
+index 306c0676..b8ebc566 100644
+--- a/crates/api/src/control/lifecycle.rs
++++ b/crates/api/src/control/lifecycle.rs
+@@ -145,4 +145,15 @@ impl Control {
+         self.refresh();
+         Ok(Empty {})
+     }
++
++    /// Drops the applied config, the DNS cache, the geo mappings and
++    /// the connection table, so a host that no longer needs this
++    /// engine gets its memory back. Unlike engine.stop (listeners
++    /// only), the applied state is released; the next use re-boots
++    /// through core.init + config.apply + engine.start.
++    pub(super) async fn engine_shutdown(&self, _params: Empty) -> Result<Empty, ApiError> {
++        self.require_initialized()?;
++        self.shutdown().await;
++        Ok(Empty {})
++    }
+ }
+diff --git a/crates/engine/src/oom/host.rs b/crates/engine/src/oom/host.rs
+index 87505b53..d98fbc7f 100644
+--- a/crates/engine/src/oom/host.rs
++++ b/crates/engine/src/oom/host.rs
+@@ -216,6 +216,9 @@ impl Drop for Engine {
+ impl Engine {
+     pub fn release_memory(&self) {
+         self.reset_outbound_sessions();
++        // Cached DNS answers rebuild on demand; leaving them behind
++        // made core.releaseMemory keep the whole resolver cache.
++        self.clear_dns_cache();
+         concord_platform::release_free_memory();
+     }
+ 
+diff --git a/crates/proto/src/registry.rs b/crates/proto/src/registry.rs
+index 3fd4db3f..76229619 100644
+--- a/crates/proto/src/registry.rs
++++ b/crates/proto/src/registry.rs
+@@ -181,6 +181,7 @@ macro_rules! with_methods {
+ 
+             { kind: unary, fun: engine_start, name: "engine.start", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: engine_stop, name: "engine.stop", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
++            { kind: unary, fun: engine_shutdown, name: "engine.shutdown", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: tun_start, name: "tun.start", exec: Serial, params: $crate::types::TunStartParams, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: tun_stop, name: "tun.stop", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
+ 
+diff --git a/schema/api.json b/schema/api.json
+index 69ac886c..81ddd79c 100644
+--- a/schema/api.json
++++ b/schema/api.json
+@@ -667,6 +667,17 @@
+         "$ref": "#/$defs/Empty"
+       }
+     },
++    {
++      "name": "engine.shutdown",
++      "kind": "unary",
++      "exec": "serial",
++      "params": {
++        "$ref": "#/$defs/Empty"
++      },
++      "result": {
++        "$ref": "#/$defs/Empty"
++      }
++    },
+     {
+       "name": "tun.start",
+       "kind": "unary",

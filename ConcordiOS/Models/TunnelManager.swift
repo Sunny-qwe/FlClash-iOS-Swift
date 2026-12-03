@@ -300,9 +300,11 @@ final class TunnelManager: ObservableObject {
             // startTunnel() already stops it, but an On-Demand
             // / system reconnect never passes through
             // startTunnel, so stop it on every connect. A
-            // no-op when it is not running (AppCore.stop()
-            // returns early then).
-            await AppCore.shared.stop()
+            // no-op when it is not running (AppCore.shutdown()
+            // returns early then). v0.2.243: a full shutdown,
+            // not just stop() — the listeners-only stop left
+            // the applied state resident in the app process.
+            await AppCore.shared.shutdown()
             // v0.2.101 (Issue 1): re-run the zombie probe on
             // every connect, not only after startTunnel() — an
             // On-Demand reconnect boots a fresh extension core
@@ -569,7 +571,11 @@ final class TunnelManager: ObservableObject {
         reachedConnectedThisStart = false
         // The app-side core (delay tests) must be down before the
         // system VPN starts; two cores must never run at once.
-        await AppCore.shared.stop()
+        // v0.2.243: a full shutdown, not just stop() — the
+        // listeners-only stop left the applied state resident in
+        // the app process, so the app kept carrying the dead
+        // in-app engine's memory while the tunnel ran.
+        await AppCore.shared.shutdown()
         if manager.connection.status == .disconnecting {
             try await waitForStableStatus(manager: manager)
         }
@@ -1699,18 +1705,19 @@ final class TunnelManager: ObservableObject {
     /// A stopped core is re-booted on demand by the next use
     /// (every caller goes through AppCore.ensureStarted), so a
     /// shutdown only ever costs one re-boot, never a failure.
-    /// Residual gap (TunnelManager-only): DNS queries and service
-    /// probes leave no file or flag this file can read, so one in
-    /// flight at the stop moment cannot be detected here — it
-    /// fails once with "核心会话已关闭" and the next call reboots
-    /// the core. Closing the gap needs an in-use counter in
-    /// AppCore (follow-up, not this file).
+    /// v0.2.243: the stop is a full engine.shutdown (not the
+    /// listeners-only stop), so the applied state is actually
+    /// released; and the v0.2.101 residual gap is closed — the
+    /// in-flight counter in AppCore (inFlightRequestCount) now
+    /// tells this poller when a DNS query, service probe or
+    /// config validate is running, so none of them is ever cut
+    /// off mid-call with "核心会话已关闭".
     private func checkAppCoreIdleShutdown() async {
         guard !isRunning else {
             appCoreRunningSince = nil
             appCoreIdleCandidateSince = nil
             if AppCore.shared.isRunning {
-                await AppCore.shared.stop()
+                await AppCore.shared.shutdown()
             }
             return
         }
@@ -1748,6 +1755,15 @@ final class TunnelManager: ObservableObject {
             appCoreIdleCandidateSince = nil
             return
         }
+        // v0.2.243: never stop mid-operation — a DNS query, a
+        // service probe or a config validate in flight at the stop
+        // moment used to fail once with "核心会话已关闭" (the
+        // v0.2.101 residual gap); the in-flight counter in AppCore
+        // closes it. A busy poll just waits for the next one.
+        if AppCore.shared.inFlightRequestCount != 0 {
+            appCoreIdleCandidateSince = nil
+            return
+        }
         // Quiet grace: the idle condition must hold for one more
         // 30 s poll before stopping, so a short one-shot call that
         // started just before the threshold (single delay test,
@@ -1755,7 +1771,7 @@ final class TunnelManager: ObservableObject {
         // its report, which moves lastUse and aborts the shutdown.
         if let candidateSince = appCoreIdleCandidateSince {
             if now.timeIntervalSince(candidateSince) >= 30 {
-                await AppCore.shared.stop()
+                await AppCore.shared.shutdown()
                 appCoreRunningSince = nil
                 appCoreIdleCandidateSince = nil
             }

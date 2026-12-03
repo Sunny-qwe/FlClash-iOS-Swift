@@ -202,7 +202,10 @@ final class SettingsStore: ObservableObject {
     @Published var dnsRespectRules: Bool = false
     @Published var dnsIpv6Timeout: Int = 100
     @Published var dnsCacheAlgorithm: String = "lru"
-    @Published var dnsCacheMaxSize: Int = 4096
+    /// DNS cache cap (v0.2.243: 4096 → 1024 — the extension core
+    /// lives under a ~50 MB cap and the cache is the one entry
+    /// that only ever grows; 1024 still holds a working set).
+    @Published var dnsCacheMaxSize: Int = 1024
     @Published var dnsEnhancedMode: String = "fake-ip"
     @Published var dnsFakeIpRange6: String = ""
     @Published var dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"]
@@ -280,9 +283,12 @@ final class SettingsStore: ObservableObject {
     /// the switch is written to mitm.json's `capture` key for the
     /// extension to pass through (see the coordinator note).
     @Published var mitmCapture: Bool = false
-    /// How many exchanges to keep (FlClash iOS options 16/32/64;
-    /// the iOS core limit is 64 entries / 1 MB).
-    @Published var mitmCaptureEntries: Int = 2000
+    /// How many exchanges to keep (v0.2.243: default 2000 → 128,
+    /// matching the iOS core profile's IOS_CAPTURE_ENTRIES in
+    /// patch 12; the app's value overrides the core default, so
+    /// the old 2000 let the capture list grow past the budget).
+    /// Only written to mitm.json when capture is on.
+    @Published var mitmCaptureEntries: Int = 128
     @Published var mitmCaFingerprint: String = ""
     @Published var mitmCertificate: ConcordCertificateInfo?
     @Published var mitmStatusMessage: String?
@@ -501,7 +507,7 @@ final class SettingsStore: ObservableObject {
 
         // The MITM fields are new: decode them leniently so settings
         // saved before they existed still load.
-        init(mode: String, logLevel: String, mixedPort: Int, socksPort: Int, allowLan: Bool, ipv6: Bool, tcpConcurrent: Bool, unifiedDelay: Bool, sniffing: Bool, globalUa: String, delayTestTimeout: Int, tunEnabled: Bool, tunStack: String, tunMtu: Int, dnsEnabled: Bool, dnsNameserver: String, dnsFakeIpEnabled: Bool, dnsFakeIpRange: String, autoUpdateProfiles: Bool, developerMode: Bool, mitmEnabled: Bool, mitmHostnames: String, mitmCaFingerprint: String, autoRun: Bool = false, autoCloseConnections: Bool = true, checkCertificate: Bool = true, autoCheckUpdate: Bool = false, updateChannel: String = "stable", openLogs: Bool = false, routeExcludeAddress: [String] = [], bypassPrivateRoute: Bool = true, dnsHijack: Bool = true, dnsListen: String = "", dnsPreferH3: Bool = false, dnsUseHosts: Bool = true, dnsUseSystemHosts: Bool = true, dnsRespectRules: Bool = false, dnsIpv6Timeout: Int = 100, dnsCacheAlgorithm: String = "lru", dnsCacheMaxSize: Int = 4096, dnsEnhancedMode: String = "fake-ip", dnsFakeIpRange6: String = "", dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"], dnsFakeIpFilterMode: String = "blacklist", dnsFakeIpTtl: Int = 1, dnsDefaultNameserver: [String] = ["114.114.114.114", "223.5.5.5", "8.8.8.8", "1.0.0.1"], dnsNameserverPolicy: [String: String] = [:], dnsExtraNameservers: [String] = [], dnsFallback: [String] = [], dnsFallbackLazyQuery: Bool = false, dnsProxyServerNameserver: [String] = [], dnsProxyServerNameserverPolicy: [String: String] = [:], dnsDirectNameserver: [String] = [], dnsDirectNameserverFollowPolicy: Bool = false, dnsFallbackFilterGeoip: Bool = true, dnsFallbackFilterGeoipCode: String = "", dnsFallbackFilterGeosite: [String] = [], dnsFallbackFilterIpcidr: [String] = [], dnsFallbackFilterDomain: [String] = [], interfaceName: String = "", interfaceNameMode: String = "clear", userAgents: [String] = [], authEnabled: Bool = false, authUsername: String = "", authPassword: String = "", externalControllerSecret: String = "", externalControllerEnabled: Bool = false, mitmSkipServerCertVerify: Bool = false, mitmAutoQuicBlock: Bool = true, mitmTrustedFingerprint: String = "", mitmCapture: Bool = false, mitmCaptureEntries: Int = 2000, hideIp: Bool = false, dnsIpv6: Bool = false, findProcessModeSetting: String = "strict", keepAliveIdle: Int = 15, keepAliveInterval: Int = 30, disableKeepAlive: Bool = false, includeAllNetworks: Bool = false, excludeLocalNetworks: Bool = true, excludeAPNs: Bool = true, excludeCellularServices: Bool = true, enforceRoutes: Bool = false, excludeDeviceCommunication: Bool = true, onlyStatisticsProxy: Bool = false, appendSystemDns: Bool = false, unifiedDelayMigrated: Bool = false, externalControllerCors: Bool = true) {
+        init(mode: String, logLevel: String, mixedPort: Int, socksPort: Int, allowLan: Bool, ipv6: Bool, tcpConcurrent: Bool, unifiedDelay: Bool, sniffing: Bool, globalUa: String, delayTestTimeout: Int, tunEnabled: Bool, tunStack: String, tunMtu: Int, dnsEnabled: Bool, dnsNameserver: String, dnsFakeIpEnabled: Bool, dnsFakeIpRange: String, autoUpdateProfiles: Bool, developerMode: Bool, mitmEnabled: Bool, mitmHostnames: String, mitmCaFingerprint: String, autoRun: Bool = false, autoCloseConnections: Bool = true, checkCertificate: Bool = true, autoCheckUpdate: Bool = false, updateChannel: String = "stable", openLogs: Bool = false, routeExcludeAddress: [String] = [], bypassPrivateRoute: Bool = true, dnsHijack: Bool = true, dnsListen: String = "", dnsPreferH3: Bool = false, dnsUseHosts: Bool = true, dnsUseSystemHosts: Bool = true, dnsRespectRules: Bool = false, dnsIpv6Timeout: Int = 100, dnsCacheAlgorithm: String = "lru", dnsCacheMaxSize: Int = 1024, dnsEnhancedMode: String = "fake-ip", dnsFakeIpRange6: String = "", dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"], dnsFakeIpFilterMode: String = "blacklist", dnsFakeIpTtl: Int = 1, dnsDefaultNameserver: [String] = ["114.114.114.114", "223.5.5.5", "8.8.8.8", "1.0.0.1"], dnsNameserverPolicy: [String: String] = [:], dnsExtraNameservers: [String] = [], dnsFallback: [String] = [], dnsFallbackLazyQuery: Bool = false, dnsProxyServerNameserver: [String] = [], dnsProxyServerNameserverPolicy: [String: String] = [:], dnsDirectNameserver: [String] = [], dnsDirectNameserverFollowPolicy: Bool = false, dnsFallbackFilterGeoip: Bool = true, dnsFallbackFilterGeoipCode: String = "", dnsFallbackFilterGeosite: [String] = [], dnsFallbackFilterIpcidr: [String] = [], dnsFallbackFilterDomain: [String] = [], interfaceName: String = "", interfaceNameMode: String = "clear", userAgents: [String] = [], authEnabled: Bool = false, authUsername: String = "", authPassword: String = "", externalControllerSecret: String = "", externalControllerEnabled: Bool = false, mitmSkipServerCertVerify: Bool = false, mitmAutoQuicBlock: Bool = true, mitmTrustedFingerprint: String = "", mitmCapture: Bool = false, mitmCaptureEntries: Int = 128, hideIp: Bool = false, dnsIpv6: Bool = false, findProcessModeSetting: String = "strict", keepAliveIdle: Int = 15, keepAliveInterval: Int = 30, disableKeepAlive: Bool = false, includeAllNetworks: Bool = false, excludeLocalNetworks: Bool = true, excludeAPNs: Bool = true, excludeCellularServices: Bool = true, enforceRoutes: Bool = false, excludeDeviceCommunication: Bool = true, onlyStatisticsProxy: Bool = false, appendSystemDns: Bool = false, unifiedDelayMigrated: Bool = false, externalControllerCors: Bool = true) {
             self.mode = mode
             self.logLevel = logLevel
             self.mixedPort = mixedPort
@@ -626,10 +632,13 @@ final class SettingsStore: ObservableObject {
             // (upstream desktop [500..20000], default 2000).
             // Pre-137 blobs hold 16/32/64 (the old fixed values,
             // never offered by the picker) — map those to the
-            // upstream default instead of showing a picker with
-            // nothing selected.
-            let storedCaptureEntries = try c.decodeIfPresent(Int.self, forKey: .mitmCaptureEntries) ?? 2000
-            mitmCaptureEntries = [500, 1000, 2000, 5000, 10000, 20000].contains(storedCaptureEntries) ? storedCaptureEntries : 2000
+            // default instead of showing a picker with
+            // nothing selected. v0.2.243: the default is 128
+            // (was 2000) and 128 joins the allowed list, so a
+            // stored 128 survives the next load instead of
+            // falling back.
+            let storedCaptureEntries = try c.decodeIfPresent(Int.self, forKey: .mitmCaptureEntries) ?? 128
+            mitmCaptureEntries = [128, 500, 1000, 2000, 5000, 10000, 20000].contains(storedCaptureEntries) ? storedCaptureEntries : 128
             autoRun = try c.decodeIfPresent(Bool.self, forKey: .autoRun) ?? false
             autoCloseConnections = try c.decodeIfPresent(Bool.self, forKey: .autoCloseConnections) ?? true
             checkCertificate = try c.decodeIfPresent(Bool.self, forKey: .checkCertificate) ?? true
@@ -1336,6 +1345,29 @@ final class SettingsStore: ObservableObject {
             unifiedDelay = true
             unifiedDelayMigrated = true
             save()
+        }
+        // One-time migration (v0.2.243): the DNS cache and MITM
+        // capture defaults dropped (4096 → 1024, 2000 → 128). A
+        // stored value that still equals the OLD default was never
+        // chosen by the user — it is only the old default — so it
+        // follows the new one; a value the user picked stays
+        // exactly as picked. The flag lives in UserDefaults (not
+        // in Saved) so a later user change is never re-migrated.
+        // Placed at the end of load() like the unifiedDelay
+        // migration above, so the save() writes the fully loaded
+        // state instead of defaults for the fields below it.
+        if !UserDefaults.standard.bool(forKey: "ConcordiOS.memoryDefaultsMigrated.v243") {
+            var changed = false
+            if dnsCacheMaxSize == 4096 {
+                dnsCacheMaxSize = 1024
+                changed = true
+            }
+            if mitmCaptureEntries == 2000 {
+                mitmCaptureEntries = 128
+                changed = true
+            }
+            UserDefaults.standard.set(true, forKey: "ConcordiOS.memoryDefaultsMigrated.v243")
+            if changed { save() }
         }
     }
 
