@@ -15,6 +15,21 @@ import UIKit
 // (ScriptNotificationBanner) and Dashboard refreshes; only the tab
 // UI and its store API are gone.
 
+/// Scroll offset of the Logs list's content (v0.2.241): the
+/// LazyVStack's top edge in the ScrollView's own coordinate space.
+/// At rest it is 0; scrolling down toward older logs drives it
+/// negative. The page follows the newest (live feed) while the
+/// offset stays within 8pt of the top, and pauses the feed once
+/// the user scrolls further — upstream ScrollToEndBox +
+/// autoScrollToEnd (logs.dart), which never prepends rows into a
+/// list the user is scrolling.
+private struct LogsScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 struct LogsView: View {
     @EnvironmentObject private var logStore: LogStore
     @EnvironmentObject private var client: ConcordClient
@@ -38,6 +53,11 @@ struct LogsView: View {
     /// it fought the user's scroll (see below); this flag only
     /// covers the first population.
     @State private var didInitialScroll = false
+    /// v0.2.241: whether the list follows the newest (live feed).
+    /// Set from the scroll-offset reader below; synced to the
+    /// store via setFollowing — while false, refresh() holds new
+    /// rows instead of prepending them into the scrolled list.
+    @State private var isFollowing = true
     /// v0.2.234: the filter popup is custom (see LogFilterPopup
     /// below) — the native Menu closes on pick and cannot toggle
     /// a level off.
@@ -175,8 +195,30 @@ struct LogsView: View {
                                 // v0.2.66: tab-bar clearance for pushed pages.
                                 // v0.2.165 (B): 64 for the docked search pill (16 + 48).
                                 .padding(.bottom, ConcordTheme.dockedSearchContentInset)
+                                // v0.2.241: scroll-offset reader — the
+                                // stack's top edge in the ScrollView's
+                                // coordinate space (0 at rest, negative
+                                // once scrolled down). See
+                                // LogsScrollOffsetKey.
+                                .background {
+                                    GeometryReader { geo in
+                                        Color.clear
+                                            .preference(key: LogsScrollOffsetKey.self, value: geo.frame(in: .named("logsScroll")).minY)
+                                    }
+                                }
                             }
+                            .coordinateSpace(name: "logsScroll")
                             .scrollIndicators(.hidden)
+                            // v0.2.241: follow the newest only while
+                            // the list sits at the top (offset within
+                            // 8pt); scrolling further pauses the live
+                            // feed (see LogStore.setFollowing).
+                            .onPreferenceChange(LogsScrollOffsetKey.self) { minY in
+                                isFollowing = minY >= -8
+                            }
+                            .onChange(of: isFollowing) { _, following in
+                                logStore.setFollowing(following)
+                            }
                             // v0.2.234: upstream's `reverse: true`
                             // (RecordFeedList) — the newest log is
                             // FIRST. v0.2.139 had this backwards
@@ -257,7 +299,7 @@ struct LogsView: View {
                     // (video reaudit-v2 frame_10, ~81% of screen
                     // width), not the screen edge — the old
                     // trailing 12 put it ~60pt too far right.
-                    LogFilterPopup(levels: presentLevels, levelFilter: $logStore.levelFilter)
+                    LogFilterPopup(levels: filterLevels, levelFilter: $logStore.levelFilter)
                         .padding(.top, 8)
                         .padding(.trailing, 72)
                 }
@@ -291,15 +333,16 @@ struct LogsView: View {
                 // while logs exist (upstream logs.dart:148-152 —
                 // shown when filter options exist, not only when
                 // one is active). White circle, bare filter glyph
-                // (no .circle). The popup offers only the levels
-                // present in the loaded logs, lowercase, under a
-                // "筛选" header, with no "全部" — clearing is via
-                // the active-filter chip's × or re-tapping the
-                // selected level (v0.2.234 toggle).
-                // v0.2.239 (L1): show when filter options exist
-                // (presentLevels), not when raw entries are
-                // non-empty — upstream logs.dart:148-152.
-                if !presentLevels.isEmpty {
+                // (no .circle). The popup offers all levels,
+                // lowercase, under a "筛选" header, with no "全部" —
+                // clearing is via the active-filter chip's × or
+                // re-tapping the selected level (v0.2.234 toggle).
+                // v0.2.241: the gate is back to raw entries
+                // non-empty — the popup now lists ALL levels, so
+                // "options exist" is always true and no longer
+                // gates anything (v0.2.239's presentLevels gate
+                // is deleted with presentLevels).
+                if !logStore.entries.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         // v0.2.234: a plain bar button toggling the
                         // custom popup (overlay above) — the native
@@ -593,16 +636,19 @@ struct LogsView: View {
         }
     }
 
-    /// Levels actually present in the loaded logs (v0.2.233):
-    /// the filter menu offers only these — upstream's filter
-    /// facets only list values the list contains. "全部" is not
-    /// offered; clearing is via the active-filter chip's ×.
-    /// "WARN" and "WARNING" are the same level (see LogRowView).
-    private var presentLevels: [LogLevelFilter] {
-        let present = Set(logStore.entries.map {
-            $0.level.uppercased() == "WARN" ? "WARNING" : $0.level.uppercased()
-        })
-        return LogLevelFilter.allCases.filter { $0 != .all && present.contains($0.rawValue) }
+    /// Levels offered by the filter popup (v0.2.241): every
+    /// filterable level — debug/info/warning/error — not just the
+    /// ones present in the loaded logs. Upstream record_filter.dart
+    /// offer() only provides values the loaded logs take, so debug
+    /// never appeared while the core's default level is error; the
+    /// user asked for debug to be listed, so the full list wins over
+    /// upstream here. Picking a level with no rows shows the empty
+    /// state. "全部" is not offered; clearing is via the
+    /// active-filter chip's × or re-tapping the selected level.
+    /// LogLevelFilter has no silent (the ⋮ submenu's core level
+    /// does — that one is untouched).
+    private var filterLevels: [LogLevelFilter] {
+        LogLevelFilter.allCases.filter { $0 != .all }
     }
 
     /// One log row (shared by the core list and the VPN diagnostic
@@ -1039,10 +1085,12 @@ private struct LogFilterPopup: View {
         // ≈170pt, right edge at the filter button). The old
         // minWidth let the rows' Spacer stretch the popup to
         // ~85% of the screen (IMG_1631: a huge left-hugging
-        // white board). The level list is unchanged —
-        // presentLevels only (video + upstream
-        // record_filter.dart offer(): only values the loaded
-        // logs actually take).
+        // white board). v0.2.241: the level list is ALL levels
+        // (debug/info/warning/error) — a deliberate deviation
+        // from video frame_10 + upstream record_filter.dart
+        // offer() (only values the loaded logs take): the core's
+        // default level is error, so debug never appeared, and
+        // the user asked for it to be listed.
         .frame(width: 170)
         .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .shadow(color: Color.black.opacity(0.15), radius: 12, x: 0, y: 4)

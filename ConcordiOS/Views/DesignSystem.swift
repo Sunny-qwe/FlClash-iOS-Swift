@@ -1061,14 +1061,83 @@ struct MergedPressEffect<Content: View>: View {
     }
 }
 
+/// UIKit-level press tracker (v0.2.241): reports touch-down/up for
+/// a view the SwiftUI gesture system cannot reliably see — a Menu
+/// label in a system toolbar. A zero-duration
+/// UILongPressGestureRecognizer on a transparent overlay UIView
+/// fires .began on touch-down and .ended/.cancelled/.failed on
+/// lift-off or on a move past 10pt (allowableMovement), which is
+/// the scroll-cancel. It never blocks the underlying control:
+/// cancelsTouchesInView is false, both touch delays are off, and
+/// simultaneous recognition is allowed, so the Menu still opens
+/// on the same tap. The view is clear and sized by its overlay
+/// frame; it paints nothing.
+private struct PressTrackerView: UIViewRepresentable {
+    @Binding var pressed: Bool
+
+    func makeUIView(context: Context) -> PressTrackerUIView {
+        let view = PressTrackerUIView()
+        let binding = $pressed
+        view.onPressedChange = { binding.wrappedValue = $0 }
+        return view
+    }
+
+    func updateUIView(_ uiView: PressTrackerUIView, context: Context) {}
+
+    final class PressTrackerUIView: UIView, UIGestureRecognizerDelegate {
+        var onPressedChange: ((Bool) -> Void)?
+
+        private lazy var recognizer: UILongPressGestureRecognizer = {
+            let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(handlePress(_:)))
+            recognizer.minimumPressDuration = 0
+            recognizer.allowableMovement = 10
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesBegan = false
+            recognizer.delaysTouchesEnded = false
+            recognizer.delegate = self
+            return recognizer
+        }()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            addGestureRecognizer(recognizer)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        @objc private func handlePress(_ recognizer: UILongPressGestureRecognizer) {
+            switch recognizer.state {
+            case .began:
+                onPressedChange?(true)
+            case .ended, .cancelled, .failed:
+                onPressedChange?(false)
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+    }
+}
+
 /// Press feedback for views that are not Buttons (v0.2.216 C4),
-/// e.g. Menu labels, which get no ButtonStyle. The press is tracked
-/// with a simultaneous zero-distance drag so the underlying control
-/// (the Menu) still receives the tap, and the merged swell+tint
-/// effect is applied. For a Menu inside a TonalButtonGroup, use the
+/// e.g. Menu labels, which get no ButtonStyle. The merged swell+tint
+/// effect is applied; for a Menu inside a TonalButtonGroup, use the
 /// group's shared press instead (C3). The haptic (v0.2.234 G0-1)
 /// fires inside MergedPressEffect on press-down — do not call
 /// UpstreamHaptics.tap() as well.
+/// v0.2.241: the press is tracked at the UIKit level
+/// (PressTrackerView) — a simultaneous zero-distance DragGesture
+/// does not reliably fire on a Menu label in a system toolbar: the
+/// Menu is hosted as a UIKit bar-button item and its own control
+/// consumes the touch before the SwiftUI gesture system sees it, so
+/// every ⋮ button had zero swell (user: "弹跳动画好像没加"). The
+/// tracker only observes; the Menu still opens on the same tap.
 struct UpstreamPressEffect<Content: View>: View {
     /// Longest side of the pressed item; same size formula as Swell.
     var longestSide: CGFloat = 44
@@ -1079,14 +1148,9 @@ struct UpstreamPressEffect<Content: View>: View {
         MergedPressEffect(isPressed: pressed, longestSide: longestSide) {
             content()
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    guard !pressed else { return }
-                    pressed = true
-                }
-                .onEnded { _ in pressed = false }
-        )
+        .overlay {
+            PressTrackerView(pressed: $pressed)
+        }
         .onDisappear { pressed = false }
     }
 }

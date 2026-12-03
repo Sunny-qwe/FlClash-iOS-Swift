@@ -36,6 +36,23 @@ final class LogStore: ObservableObject {
     /// Same shape as ConnectionStore.refreshInFlight.
     private var refreshInFlight = false
 
+    /// Whether the list follows the newest (v0.2.241, upstream
+    /// LogListController.autoScrollToEnd + ScrollToEndBox): the
+    /// Logs page sets this from the list's scroll offset — true
+    /// while the newest row is at the top, false once the user
+    /// scrolls away. While false, refresh() HOLDS the merged list
+    /// instead of publishing it, so rows never move under the
+    /// user's finger (upstream setLogs + retainTrimmedHead: a
+    /// paused list keeps its old head). The 1 s poll keeps running
+    /// — only the publish is held — and setFollowing(true) flushes
+    /// the held list immediately.
+    private(set) var following = true
+    /// The merged list held while following is false (nil = nothing
+    /// held — either following, or no refresh ran while paused).
+    private var heldEntries: [ConcordLogEntry]?
+    /// The VPN diagnostic rows held alongside heldEntries.
+    private var heldVpnRows: [ConcordLogEntry]?
+
     init(client: ConcordClient = ConcordClient()) {
         self.client = client
     }
@@ -45,6 +62,25 @@ final class LogStore: ObservableObject {
             let levelOK = levelFilter == .all || entry.level.uppercased() == levelFilter.rawValue
             let textOK = searchText.isEmpty || entry.text.localizedCaseInsensitiveContains(searchText)
             return levelOK && textOK
+        }
+    }
+
+    /// Sets whether the list follows the newest (v0.2.241, upstream
+    /// ScrollToEndBox onCancelToEnd/onResumeToEnd). Called by the
+    /// Logs page when the user scrolls away from / back to the top.
+    /// Resuming flushes the held list at once instead of waiting
+    /// for the next 1 s tick.
+    @MainActor
+    func setFollowing(_ following: Bool) {
+        guard following != self.following else { return }
+        self.following = following
+        if following {
+            if let held = heldEntries, held != entries { entries = held }
+            heldEntries = nil
+            if let heldVpn = heldVpnRows, heldVpn != vpnDiagnosticEntries {
+                vpnDiagnosticEntries = heldVpn
+            }
+            heldVpnRows = nil
         }
     }
 
@@ -492,19 +528,38 @@ final class LogStore: ObservableObject {
             // v0.2.193 (J4): change-only publish — the unconditional
             // assign re-rendered the Logs list every second while
             // scrolling. ConcordLogEntry is Equatable.
-            if vpnDiagnosticEntries != computed.vpnRows { vpnDiagnosticEntries = computed.vpnRows }
-            // The stream replays the buffered entries; keep the newest
-            // copy of each (id = time + text) and sort oldest first.
-            // v0.2.175 (S7): cap at the newest 500 (the extension
-            // side caps the same way) — the merge never removed
-            // entries, so the list grew without bound over a
-            // session and every refresh re-sorted + republished
-            // the whole thing. The Logs page itself is untouched
-            // (the user's bug-report channel); only unseen old
-            // rows past the cap are dropped. ConcordLogEntry is
-            // Equatable, so the publish is skipped when nothing
-            // moved (the Logs page polls this every second).
-            if entries != computed.capped { entries = computed.capped }
+            // v0.2.241: while the user has scrolled away from the
+            // newest (following == false) the merged list is HELD,
+            // not published — publishing it would prepend rows above
+            // the viewport every second and push the visible rows
+            // down under the finger, which is why the page felt
+            // frozen ("往下滑不了") even after v0.2.239 removed the
+            // scroll anchor. Upstream LogListController.setLogs +
+            // retainTrimmedHead does the same: a paused list keeps
+            // its old head until the user scrolls back to the end.
+            // Exception: when the filtered list is empty there is
+            // nothing on screen to disturb, so publish normally —
+            // otherwise a level picked while paused (e.g. debug,
+            // 0 rows) would stay empty forever even as matching
+            // rows arrive, with no list to scroll back on.
+            if following || filtered.isEmpty {
+                if vpnDiagnosticEntries != computed.vpnRows { vpnDiagnosticEntries = computed.vpnRows }
+                // The stream replays the buffered entries; keep the newest
+                // copy of each (id = time + text) and sort oldest first.
+                // v0.2.175 (S7): cap at the newest 500 (the extension
+                // side caps the same way) — the merge never removed
+                // entries, so the list grew without bound over a
+                // session and every refresh re-sorted + republished
+                // the whole thing. The Logs page itself is untouched
+                // (the user's bug-report channel); only unseen old
+                // rows past the cap are dropped. ConcordLogEntry is
+                // Equatable, so the publish is skipped when nothing
+                // moved (the Logs page polls this every second).
+                if entries != computed.capped { entries = computed.capped }
+            } else {
+                heldVpnRows = computed.vpnRows
+                heldEntries = computed.capped
+            }
             if lastError != nil { lastError = nil }
         } catch {
             let message = error.localizedDescription
