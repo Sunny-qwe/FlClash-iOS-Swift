@@ -426,13 +426,11 @@ struct CustomProfileView: View {
         }
         .contextMenu {
             Button("复制") {
-                if let profile { _ = store.duplicateGroup(group, in: profile) }
+                _ = store.duplicateGroup(group, in: profile)
             }
             Button("删除", role: .destructive) {
-                if let profile {
-                    groupDeleteUsers = store.groupUsers(group, in: profile)
-                    groupDeleteTarget = group
-                }
+                groupDeleteUsers = store.groupUsers(group, in: profile)
+                groupDeleteTarget = group
             }
         }
     }

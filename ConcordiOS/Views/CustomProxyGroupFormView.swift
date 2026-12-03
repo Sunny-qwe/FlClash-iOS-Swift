@@ -1149,8 +1149,8 @@ private struct CustomGroupQuickEditSheet: View {
             }
             draft = out
             dismiss()
-        } catch {
-            error = error.localizedDescription
+        } catch let caught {
+            error = caught.localizedDescription
         }
     }
 }

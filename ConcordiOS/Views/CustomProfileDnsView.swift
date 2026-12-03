@@ -718,8 +718,8 @@ private struct CustomOverrideQuickEditSheet: View {
             }
             keys = newKeys
             dismiss()
-        } catch {
-            error = error.localizedDescription
+        } catch let caught {
+            error = caught.localizedDescription
         }
     }
 }
