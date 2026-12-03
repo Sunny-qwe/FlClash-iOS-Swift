@@ -76,6 +76,17 @@ fileprivate let dnsCapsuleFill = Color(red: 184/255, green: 184/255, blue: 184/2
 
 // MARK: - DNS queries (FlClash: DnsQueriesView, lib/views/dns_queries.dart)
 
+/// Scroll offset of the DNS list's content (v0.2.244): the
+/// LazyVStack's top edge in the ScrollView's own coordinate space.
+/// 0 at rest, negative once scrolled down — the Logs page's
+/// LogsScrollOffsetKey (v0.2.241), same 8pt follow threshold.
+private struct DnsScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 /// Record-list filter (upstream dns_queries.dart DnsStatus):
 /// all / failed only / cache hits. No "live" option — upstream
 /// has no such status (a non-cached record is simply a record).
@@ -179,6 +190,14 @@ struct DnsQueriesView: View {
     /// Record-type facet (FlClash dns_queries.dart: the type facet
     /// of dnsQueryFacets): the types present in the current list.
     @State private var selectedType: String?
+    /// v0.2.244: whether the DNS list follows the newest
+    /// (upstream RecordFeed.following). Set from the scroll-offset
+    /// readers in pageList / sheetList — the Logs page's pattern
+    /// (v0.2.241): the list follows while its top edge stays
+    /// within 8pt of the ScrollView's top; scrolling further
+    /// pauses the feed (DnsStore.setFollowing holds new records
+    /// instead of prepending them into the scrolled list).
+    @State private var isFollowing = true
     /// Initiator + rcode facets (FlClash dnsQueryFacets,
     /// common.dart:368-383): the initiators / response codes present
     /// in the current list. Upstream offers type / initiator /
@@ -283,11 +302,22 @@ struct DnsQueriesView: View {
         return condition.excludes ? total - held : held
     }
 
+    /// One minute's DNS records (v0.2.244): the old tuple return
+    /// carried no stable identity — the groups were keyed by
+    /// their index, so a new minute at the top re-identified
+    /// every group. A struct lets the ForEach key on the minute
+    /// itself (upstream MinuteRows.keyOf), mirroring
+    /// ConnectionMinuteGroup.
+    private struct DnsMinuteGroup {
+        let minute: Date
+        var rows: [ConcordDnsEntry]
+    }
+
     /// Groups entries into consecutive runs sharing a `time`
     /// minute (upstream recordMinuteGroups / RecordMinuteList).
     /// Follows the list's existing order — never re-sorts.
-    private func dnsMinuteGroups(_ entries: [ConcordDnsEntry]) -> [(minute: Date, rows: [ConcordDnsEntry])] {
-        var groups: [(minute: Date, rows: [ConcordDnsEntry])] = []
+    private func dnsMinuteGroups(_ entries: [ConcordDnsEntry]) -> [DnsMinuteGroup] {
+        var groups: [DnsMinuteGroup] = []
         for entry in entries {
             let minute = ConnectionStore.minuteStart(
                 of: Date(timeIntervalSince1970: TimeInterval(entry.time) / 1000)
@@ -295,7 +325,7 @@ struct DnsQueriesView: View {
             if groups.last?.minute == minute {
                 groups[groups.count - 1].rows.append(entry)
             } else {
-                groups.append((minute: minute, rows: [entry]))
+                groups.append(DnsMinuteGroup(minute: minute, rows: [entry]))
             }
         }
         return groups
@@ -566,6 +596,26 @@ struct DnsQueriesView: View {
             .padding(.horizontal, 16)
             .padding(.top, 0)
             .padding(.bottom, 76)
+            // v0.2.244: scroll-offset reader — the stack's top
+            // edge in the ScrollView's coordinate space (0 at
+            // rest, negative once scrolled down). See
+            // DnsScrollOffsetKey.
+            .background {
+                GeometryReader { geo in
+                    Color.clear
+                        .preference(key: DnsScrollOffsetKey.self, value: geo.frame(in: .named("dnsSheetScroll")).minY)
+                }
+            }
+        }
+        .coordinateSpace(name: "dnsSheetScroll")
+        // v0.2.244: follow the newest only while the list sits at
+        // the top (offset within 8pt); scrolling further pauses
+        // the live feed (see DnsStore.setFollowing).
+        .onPreferenceChange(DnsScrollOffsetKey.self) { minY in
+            isFollowing = minY >= -8
+        }
+        .onChange(of: isFollowing) { _, following in
+            dnsStore.setFollowing(following)
         }
     }
 
@@ -758,7 +808,11 @@ struct DnsQueriesView: View {
                             // (nil -> first id) — the list is already at the top;
                             // only follow when a genuinely newer record arrives
                             // while viewing (old id non-nil -> new id).
-                            if old != nil {
+                            // v0.2.244: only while following — an
+                            // ungated scrollTo here yanked the list
+                            // back to the top on every new record,
+                            // mid-scroll.
+                            if old != nil && isFollowing {
                                 scrollToNewest(proxy)
                             }
                         }
@@ -863,7 +917,9 @@ struct DnsQueriesView: View {
                 }
             }
             .onChange(of: visibleEntries.first?.seq) { old, _ in
-                if old != nil {
+                // v0.2.244: only while following — see the page
+                // mode handler above.
+                if old != nil && isFollowing {
                     scrollToNewest(proxy)
                 }
             }
@@ -1111,11 +1167,17 @@ struct DnsQueriesView: View {
                         )
                         .padding(.vertical, 48)
                     } else {
-                        ForEach(Array(dnsMinuteGroups(visibleEntries).enumerated()), id: \.offset) { item in
+                        // v0.2.244: groups key on their minute, not
+                        // their index — keyed by `.offset`, a new
+                        // minute at the top re-identified every
+                        // group and the whole LazyVStack rebuilt,
+                        // jumping the scroll position (upstream
+                        // MinuteRows.keyOf keys by id / minute).
+                        ForEach(dnsMinuteGroups(visibleEntries), id: \.minute) { group in
                             VStack(alignment: .leading, spacing: 0) {
-                                dnsMinuteSeparatorRow(item.element)
+                                dnsMinuteSeparatorRow(group)
                                 VStack(spacing: 0) {
-                                    ForEach(Array(item.element.rows.enumerated()), id: \.element.seq) { rowIndex, entry in
+                                    ForEach(Array(group.rows.enumerated()), id: \.element.seq) { rowIndex, entry in
                                         if rowIndex > 0 {
                                             // Divider starts where the row
                                             // title starts: 16 card padding
@@ -1138,6 +1200,26 @@ struct DnsQueriesView: View {
                 // carries the same pill, so the extra inset also
                 // applies there.
                 .padding(.bottom, ConcordTheme.dockedSearchContentInset)
+                // v0.2.244: scroll-offset reader — the stack's top
+                // edge in the ScrollView's coordinate space (0 at
+                // rest, negative once scrolled down). See
+                // DnsScrollOffsetKey.
+                .background {
+                    GeometryReader { geo in
+                        Color.clear
+                            .preference(key: DnsScrollOffsetKey.self, value: geo.frame(in: .named("dnsScroll")).minY)
+                    }
+                }
+            }
+            .coordinateSpace(name: "dnsScroll")
+            // v0.2.244: follow the newest only while the list sits
+            // at the top (offset within 8pt); scrolling further
+            // pauses the live feed (see DnsStore.setFollowing).
+            .onPreferenceChange(DnsScrollOffsetKey.self) { minY in
+                isFollowing = minY >= -8
+            }
+            .onChange(of: isFollowing) { _, following in
+                dnsStore.setFollowing(following)
             }
         }
     }
@@ -1146,7 +1228,7 @@ struct DnsQueriesView: View {
     /// record_minute_list.dart): the minute label, emphasized
     /// tabular, two spaces, then the count — the same shape as
     /// the connections list's separator.
-    private func dnsMinuteSeparatorRow(_ group: (minute: Date, rows: [ConcordDnsEntry])) -> some View {
+    private func dnsMinuteSeparatorRow(_ group: DnsMinuteGroup) -> some View {
         (Text(ConnectionStore.minuteLabel(group.minute))
             .font(.footnote.weight(.semibold))
             + Text("  \(group.rows.count)")

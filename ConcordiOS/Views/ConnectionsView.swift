@@ -1,6 +1,27 @@
 import SwiftUI
 import Combine // v0.2.205: Timer.publish / .values for the scroll-aware ticks
 
+/// Scroll offset of the connections list's content (v0.2.244):
+/// the LazyVStack's top edge in the ScrollView's own coordinate
+/// space. 0 at rest, negative once scrolled down — the Logs
+/// page's LogsScrollOffsetKey (v0.2.241), same 8pt follow
+/// threshold.
+private struct ConnectionsScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// Scroll offset of the HTTP segment's list (v0.2.244): same
+/// shape as ConnectionsScrollOffsetKey.
+private struct HttpScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 // MARK: - Connections (FlClash: RequestsView, lib/views/connection/)
 // FlClash's "Requests" page is one page with three segments —
 // 连接 / HTTP / DNS — sharing one search box (requests.dart).
@@ -87,6 +108,20 @@ struct ConnectionsView: View {
     /// 全部 / 失败 / 已改写. Local only: the core query is
     /// unfiltered, the filter applies to the loaded page.
     @State private var httpStatusFilter: HttpRequestStatus = .all
+    /// v0.2.244: whether the connections list follows the newest
+    /// (upstream RecordFeed.following). Set from the scroll-offset
+    /// reader in connectionList — the Logs page's pattern
+    /// (v0.2.241): the list follows while its top edge stays
+    /// within 8pt of the ScrollView's top; scrolling further
+    /// pauses the feed (ConnectionStore.setFollowing holds new
+    /// rows instead of prepending them into the scrolled list).
+    @State private var isFollowing = true
+    /// v0.2.244: the HTTP segment's own follow state — its list
+    /// is a separate ScrollView, so it tracks its own offset.
+    /// While false the 1 s tick skips the HTTP re-query (the only
+    /// periodic writer of queryResults), so the list stays frozen
+    /// under the finger.
+    @State private var httpFollowing = true
 
     /// v0.2.119 (FIX 3): sheet list-drag coordination (MuYu
     /// parity) — same mechanism as DnsQueriesView. v0.2.118
@@ -527,10 +562,16 @@ struct ConnectionsView: View {
                     await dnsStore.refresh()
                 }
                 if segment == .http && capturing && !mitmStore.isQuerying
-                    && mitmStore.queryNext == nil {
+                    && mitmStore.queryNext == nil && httpFollowing {
                     // Upstream polls the HTTP feed every second
                     // too; skip while the user paged deeper, so a
                     // poll never wipes the appended pages.
+                    // v0.2.244: also skip while the HTTP list is
+                    // scrolled away from the top — the query
+                    // replaces the whole page, which would prepend
+                    // rows above the viewport and push the visible
+                    // rows down under the finger. The next tick
+                    // after the user scrolls back re-queries.
                     mitmStore.queryText = connectionStore.searchText
                     await mitmStore.runQuery()
                 }
@@ -918,27 +959,74 @@ struct ConnectionsView: View {
                             .padding(.horizontal)
                             .padding(.vertical, 4)
                     }
-                    List {
-                        ForEach(filteredHttpExchanges) { exchange in
-                            Button { httpDetail = exchange } label: {
-                                httpExchangeRow(exchange)
+                    // v0.2.244: ScrollView + LazyVStack replaces
+                    // the UITableView List — the List had no scroll
+                    // observation, and its wholesale replacement
+                    // every poll prepended rows above the viewport.
+                    // One card with dividers, like the connections
+                    // list's minute cards (v0.2.219); the "加载更多"
+                    // row appends at the bottom, so it never moves
+                    // the visible rows.
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            VStack(spacing: 0) {
+                                ForEach(Array(filteredHttpExchanges.enumerated()), id: \.element.id) { rowIndex, exchange in
+                                    if rowIndex > 0 {
+                                        // Divider starts where the
+                                        // row title starts: 16 card
+                                        // padding + 40 well + 12
+                                        // spacing = 68.
+                                        UpstreamDivider(leading: 68, trailing: 14)
+                                    }
+                                    Button { httpDetail = exchange } label: {
+                                        httpExchangeRow(exchange)
+                                            // Upstream record.dart:60
+                                            // is 16 / 10 / 16 / 12,
+                                            // like the connection
+                                            // rows (v0.2.239 M5).
+                                            .padding(EdgeInsets(top: 10, leading: 16, bottom: 12, trailing: 16))
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .contentShape(Rectangle())
+                                    }
+                                    // v0.2.234: a list row — upstream
+                                    // list rows are ink, not swell.
+                                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+                                }
+                                if mitmStore.queryNext != nil {
+                                    UpstreamDivider(leading: 16, trailing: 14)
+                                    Button("加载更多") {
+                                        Task { await mitmStore.runQuery(loadMore: true) }
+                                    }
+                                    .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
+                                    .disabled(mitmStore.isQuerying)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                                }
                             }
-                            .buttonStyle(UpstreamInkButtonStyle())
-                            .listRowBackground(ConcordTheme.cardBackground)
+                            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24))
                         }
-                        if mitmStore.queryNext != nil {
-                            Button("加载更多") {
-                                Task { await mitmStore.runQuery(loadMore: true) }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, sheetChrome ? 76 : (applyTabBarClearance ? ConcordTheme.dockedSearchContentInset : 0))
+                        // v0.2.244: scroll-offset reader — the
+                        // stack's top edge in this ScrollView's
+                        // coordinate space (0 at rest, negative
+                        // once scrolled down). See
+                        // HttpScrollOffsetKey.
+                        .background {
+                            GeometryReader { geo in
+                                Color.clear
+                                    .preference(key: HttpScrollOffsetKey.self, value: geo.frame(in: .named("httpScroll")).minY)
                             }
-                            // v0.2.234: a List row — upstream list
-                            // rows are ink, not swell.
-                            .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
-                            .disabled(mitmStore.isQuerying)
                         }
                     }
-                    .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
-                    .contentMargins(.bottom, sheetChrome ? 76 : (applyTabBarClearance ? ConcordTheme.dockedSearchContentInset : 0))
+                    .coordinateSpace(name: "httpScroll")
+                    // v0.2.244: follow the newest only while the
+                    // list sits at the top (offset within 8pt);
+                    // scrolling further pauses the 1 s HTTP
+                    // re-query (see the tick's httpFollowing gate).
+                    .onPreferenceChange(HttpScrollOffsetKey.self) { minY in
+                        httpFollowing = minY >= -8
+                    }
                 }
             }
         }
@@ -1302,11 +1390,16 @@ struct ConnectionsView: View {
                 // rows (reference 1000086798). The old code put
                 // the header after its rows (below them on screen)
                 // and gave every row its own card.
-                ForEach(Array(connectionStore.minuteGroups(list).enumerated()), id: \.offset) { item in
+                // v0.2.244: groups key on their minute, not their
+                // index — keyed by `.offset`, a new minute at the
+                // top re-identified every group and the whole
+                // LazyVStack rebuilt, jumping the scroll position
+                // (upstream MinuteRows.keyOf keys by id / minute).
+                ForEach(connectionStore.minuteGroups(list), id: \.minute) { group in
                     VStack(alignment: .leading, spacing: 0) {
-                        minuteSeparatorRow(item.element)
+                        minuteSeparatorRow(group)
                         VStack(spacing: 0) {
-                            ForEach(Array(item.element.rows.enumerated()), id: \.element.id) { rowIndex, connection in
+                            ForEach(Array(group.rows.enumerated()), id: \.element.id) { rowIndex, connection in
                                 if rowIndex > 0 {
                                     // Divider starts where the row
                                     // title starts: 16 card padding
@@ -1323,6 +1416,26 @@ struct ConnectionsView: View {
             .padding(.horizontal, 16)
             // v0.2.66: tab-bar clearance for pushed pages.
             .padding(.bottom, sheetChrome ? 76 : (applyTabBarClearance ? ConcordTheme.dockedSearchContentInset : 0))
+            // v0.2.244: scroll-offset reader — the stack's top
+            // edge in the ScrollView's coordinate space (0 at
+            // rest, negative once scrolled down). See
+            // ConnectionsScrollOffsetKey.
+            .background {
+                GeometryReader { geo in
+                    Color.clear
+                        .preference(key: ConnectionsScrollOffsetKey.self, value: geo.frame(in: .named("connectionsScroll")).minY)
+                }
+            }
+        }
+        .coordinateSpace(name: "connectionsScroll")
+        // v0.2.244: follow the newest only while the list sits at
+        // the top (offset within 8pt); scrolling further pauses
+        // the live feed (see ConnectionStore.setFollowing).
+        .onPreferenceChange(ConnectionsScrollOffsetKey.self) { minY in
+            isFollowing = minY >= -8
+        }
+        .onChange(of: isFollowing) { _, following in
+            connectionStore.setFollowing(following)
         }
     }
 

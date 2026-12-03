@@ -86,6 +86,29 @@ final class DnsStore: ObservableObject {
         }
     }
 
+    /// v0.2.244: whether the DNS list follows the newest (same
+    /// shape as ConnectionStore.setFollowing / LogStore).
+    /// While false, refresh() holds the merged list instead of
+    /// publishing it — publishing would prepend rows above the
+    /// viewport every second and push the visible rows down
+    /// under the finger. setFollowing(true) flushes.
+    private(set) var following = true
+    /// The merged list held while following is false (nil =
+    /// nothing held).
+    private var heldEntries: [ConcordDnsEntry]?
+
+    /// Sets the follow state (v0.2.244, mirror of
+    /// LogStore.setFollowing): resuming flushes the held list.
+    @MainActor
+    func setFollowing(_ following: Bool) {
+        guard following != self.following else { return }
+        self.following = following
+        if following {
+            if let held = heldEntries, held != entries { entries = held }
+            heldEntries = nil
+        }
+    }
+
     /// Clear the displayed record list (the broom in the DNS sheet
     /// header, MuYu cleaning_services). Entries at or before now
     /// are dropped and filtered out of later refreshes; new queries
@@ -98,6 +121,9 @@ final class DnsStore: ObservableObject {
         // v0.2.111: a deferred result must not resurrect the
         // cleared records when the sheet closes.
         pendingEntries = nil
+        // v0.2.244: a held result must not resurrect them on
+        // flush either.
+        heldEntries = nil
         lastActionMessage = "记录已清除"
         lastError = nil
     }
@@ -166,6 +192,12 @@ final class DnsStore: ObservableObject {
             let sorted = cutoffNow > 0 ? computed.sorted.filter { $0.time > cutoffNow } : computed.sorted
             if publishSuspended && !force {
                 pendingEntries = sorted
+            } else if !following && !force {
+                // v0.2.244 (see setFollowing): hold the merged
+                // list instead of publishing it into the scrolled
+                // list. A force refresh is user-initiated and
+                // always publishes.
+                heldEntries = sorted
             } else {
                 pendingEntries = nil
                 // v0.2.175 (S1): publish only when the list moved —

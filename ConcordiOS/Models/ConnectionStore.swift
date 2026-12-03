@@ -288,6 +288,39 @@ final class ConnectionStore: ObservableObject {
     /// but per connection id instead of per chain name).
     private var previousBytes: [UInt64: (upload: Int64, download: Int64, at: Date)] = [:]
 
+    /// v0.2.244: whether the connections list follows the newest
+    /// (upstream ConnectionRows.following + RecordFeed.holdsNew,
+    /// via the Logs page's setFollowing pattern, v0.2.241).
+    /// While false, refresh() holds the merged live + recent lists
+    /// instead of publishing them — publishing would prepend rows
+    /// above the viewport every second and push the visible rows
+    /// down under the finger. setFollowing(true) flushes.
+    private(set) var following = true
+    /// The merged lists held while following is false (nil =
+    /// nothing held — either following, or no refresh ran while
+    /// paused).
+    private var heldConnections: [LiveConnection]?
+    private var heldRecent: [LiveConnection]?
+
+    /// Sets the follow state (v0.2.244, mirror of
+    /// LogStore.setFollowing): resuming flushes the held lists.
+    @MainActor
+    func setFollowing(_ following: Bool) {
+        guard following != self.following else { return }
+        self.following = following
+        if following {
+            if let held = heldConnections, connectionsHaveChanged(held) {
+                connections = held
+                lastUpdated = Date()
+            }
+            heldConnections = nil
+            if let held = heldRecent, recentConnectionsHaveChanged(held) {
+                recentConnections = held
+            }
+            heldRecent = nil
+        }
+    }
+
     /// System DNS servers (FlClash task.dart:314 appends the system
     /// DNS to dns.nameserver at config build). Read from
     /// /etc/resolv.conf: `nameserver` lines, returned as "ip:53"
@@ -684,8 +717,14 @@ final class ConnectionStore: ObservableObject {
             // await above stays: it only suspends.
             let now = Date()
             let prevBytes = previousBytes
-            let prevRecent = recentConnections
-            let current = connections
+            // v0.2.244: the merge diffs against the HELD lists while
+            // following is false, so the finished-diff stays
+            // continuous through a hold — a connection that opens
+            // and closes inside the hold still reaches the recent
+            // feed on flush instead of being lost between the stale
+            // published base and the snapshot.
+            let prevRecent = heldRecent ?? recentConnections
+            let current = heldConnections ?? connections
             let merged = await Task.detached(priority: .userInitiated) {
                 Self.mergeConnections(
                     snapshot: snapshot, now: now,
@@ -694,22 +733,29 @@ final class ConnectionStore: ObservableObject {
                     currentConnections: current)
             }.value
             previousBytes = merged.previousBytes
-            if recentConnectionsHaveChanged(merged.recent) {
-                recentConnections = merged.recent
-            }
-            // v0.2.175 (S1): publish the table only when its
-            // content actually moved. Same ids in the same order
-            // with the same byte counts AND the same live speeds
-            // means the same visible rows — and the speeds must be
-            // part of the comparison: when a connection stops,
-            // its bytes freeze but its speed falls to 0, which
-            // IS a visible change (without it, a stopped row
-            // would keep showing its last speed forever).
-            // lastUpdated rides the same guard — a timestamp that
-            // moves every second for identical data is a publish.
-            if connectionsHaveChanged(merged.next) {
-                connections = merged.next
-                lastUpdated = Date()
+            if following {
+                if recentConnectionsHaveChanged(merged.recent) {
+                    recentConnections = merged.recent
+                }
+                // v0.2.175 (S1): publish the table only when its
+                // content actually moved. Same ids in the same order
+                // with the same byte counts AND the same live speeds
+                // means the same visible rows — and the speeds must be
+                // part of the comparison: when a connection stops,
+                // its bytes freeze but its speed falls to 0, which
+                // IS a visible change (without it, a stopped row
+                // would keep showing its last speed forever).
+                // lastUpdated rides the same guard — a timestamp that
+                // moves every second for identical data is a publish.
+                if connectionsHaveChanged(merged.next) {
+                    connections = merged.next
+                    lastUpdated = Date()
+                }
+            } else {
+                // v0.2.244 (see setFollowing): hold the merged lists
+                // instead of publishing them into the scrolled list.
+                heldRecent = merged.recent
+                heldConnections = merged.next
             }
             if lastError != nil { lastError = nil }
         } catch {
@@ -889,6 +935,23 @@ final class ConnectionStore: ObservableObject {
         do {
             try await client.connectionClose(id: connection.id)
             connections.removeAll { $0.id == connection.id }
+            // v0.2.244: the same removal from the held live list,
+            // moving the row to the held recent list — otherwise a
+            // flush would resurrect it in the live list, and the
+            // merge's finished-diff (which runs against the held
+            // base while paused) would never see it finish, so the
+            // hand-closed row would also miss the recent feed.
+            if var held = heldConnections, let index = held.firstIndex(where: { $0.id == connection.id }) {
+                let finished = held[index]
+                held.remove(at: index)
+                heldConnections = held
+                var recent = heldRecent ?? recentConnections
+                if !recent.contains(where: { $0.id == finished.id }) {
+                    recent = ([finished] + recent).sorted { $0.start > $1.start }
+                    if recent.count > 200 { recent = Array(recent.prefix(200)) }
+                    heldRecent = recent
+                }
+            }
         } catch {
             lastError = error.localizedDescription
         }
@@ -899,6 +962,18 @@ final class ConnectionStore: ObservableObject {
         do {
             try await client.connectionCloseAll()
             connections.removeAll()
+            // v0.2.244: same as close(_:) for the whole held live
+            // list — a flush must not resurrect the closed rows,
+            // and they belong in the recent feed.
+            if let held = heldConnections, !held.isEmpty {
+                var recent = heldRecent ?? recentConnections
+                let known = Set(recent.map(\.id))
+                recent = (held.filter { !known.contains($0.id) } + recent)
+                    .sorted { $0.start > $1.start }
+                if recent.count > 200 { recent = Array(recent.prefix(200)) }
+                heldRecent = recent
+                heldConnections = []
+            }
         } catch {
             lastError = error.localizedDescription
         }
