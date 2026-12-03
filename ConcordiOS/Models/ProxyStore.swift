@@ -540,7 +540,7 @@ final class ProxyStore: ObservableObject {
         return true
     }
 
-    // MARK: - Custom-subscription selectedMap (v0.2.147, upstream
+    // MARK: - Custom-profile selectedMap (v0.2.147, upstream
     // Profile.selectedMap, lib/models/profile.dart:77)
     //
     // The map is the persisted copy of the per-group picks; the
@@ -548,17 +548,22 @@ final class ProxyStore: ObservableObject {
     // mergeSelectedMap refills missing pendings from the map at
     // refresh() (a fresh config load resets the core's picks);
     // setSelectedMapEntry writes a tap back into the map so the
-    // next re-bake keeps it. Both directions only touch groups
-    // the baked subscription itself defines — a host-profile group
-    // has no entry in the map.
+    // next apply keeps it. Both directions only touch groups
+    // the custom profile itself defines — a url/file profile
+    // group has no entry in any map. v0.2.247: the map used to
+    // live on the baked custom subscription (deleted with it);
+    // it now lives on CustomProfile.selectedMap, keyed by the
+    // custom profile's id — which is also the id of the
+    // synthetic active Profile (ProfileStore.activeProfile)
+    // when a custom profile is active, so the profileID the
+    // callers pass already matches.
 
-    /// The custom subscription baked into `profileID`, if any.
-    private func bakedSubscription(for profileID: UUID) -> CustomSubscription? {
-        guard let subID = CustomSubscriptionStore.bakedSubscriptionID(for: profileID) else { return nil }
-        return CustomSubscriptionStore().subscriptions.first(where: { $0.id == subID })
+    /// The custom profile active under `profileID`, if any.
+    private func customProfile(for profileID: UUID) -> CustomProfile? {
+        CustomProfileStore.shared.profile(id: profileID)
     }
 
-    /// Fill pending selections from the baked subscription's
+    /// Fill pending selections from the custom profile's
     /// selectedMap, for groups that have no pending yet. Skipped
     // entries: a group the subscription does not define, a proxy
     /// that is not one of the group's members (stale map data
@@ -568,13 +573,13 @@ final class ProxyStore: ObservableObject {
     /// allPendingsApplied's exit in applyPendingSelectionsOnConnect).
     @MainActor
     private func mergeSelectedMap(profileID: UUID) {
-        guard let sub = bakedSubscription(for: profileID), !sub.selectedMap.isEmpty else { return }
+        guard let custom = customProfile(for: profileID), !custom.selectedMap.isEmpty else { return }
         var all = loadPendingSelections()
         var profilePendings = all[profileID.uuidString] ?? [:]
         var changed = false
-        for (groupName, proxy) in sub.selectedMap {
+        for (groupName, proxy) in custom.selectedMap {
             guard profilePendings[groupName] == nil else { continue }
-            guard let customGroup = sub.groups.first(where: { $0.name == groupName }) else { continue }
+            guard let customGroup = custom.groups.first(where: { $0.name == groupName }) else { continue }
             // An empty value means "no pick" (no pin on a
             // url-test group) — it is not a pick, and merging it
             // would send an empty proxy.select to the core. Only
@@ -610,29 +615,28 @@ final class ProxyStore: ObservableObject {
         }
     }
 
-    /// Write one pick into the baked subscription's selectedMap
-    /// (nil removes the entry). No-op when the profile has no
-    /// baked subscription, or the group is not one the
-    /// subscription defines. Deliberately NOT @MainActor: the
+    /// Write one pick into the custom profile's selectedMap
+    /// (nil removes the entry). No-op when the profile is not a
+    /// custom profile, or the group is not one the custom
+    /// profile defines. Deliberately NOT @MainActor: the
     /// rollback path (rollbackFailedSelection) is nonisolated,
-    /// and this touches only the subscription store on disk —
-    /// no @Published state — so it is safe from any context.
+    /// and this touches only the custom-profile store on disk —
+    /// no @Published state of this store — so it is safe from
+    /// any context.
     private func setSelectedMapEntry(profileID: UUID, group: String, proxy: String?) {
         // An empty proxy is "no pick", never a pick (same rule as
         // mergeSelectedMap's read side and the rollback's "" →
         // removal): a tap that clears a pin stores no entry.
         let proxy = (proxy?.isEmpty == true) ? nil : proxy
-        guard let subID = CustomSubscriptionStore.bakedSubscriptionID(for: profileID) else { return }
-        let store = CustomSubscriptionStore()
-        guard var sub = store.subscriptions.first(where: { $0.id == subID }),
-              sub.groups.contains(where: { $0.name == group }) else { return }
+        guard var custom = CustomProfileStore.shared.profile(id: profileID),
+              custom.groups.contains(where: { $0.name == group }) else { return }
         if let proxy {
-            guard sub.selectedMap[group] != proxy else { return }
-            sub.selectedMap[group] = proxy
+            guard custom.selectedMap[group] != proxy else { return }
+            custom.selectedMap[group] = proxy
         } else {
-            guard sub.selectedMap.removeValue(forKey: group) != nil else { return }
+            guard custom.selectedMap.removeValue(forKey: group) != nil else { return }
         }
-        store.update(sub)
+        CustomProfileStore.shared.updateProfile(custom)
     }
 
     /// The proxy.select argument that produced a stored
@@ -779,8 +783,8 @@ final class ProxyStore: ObservableObject {
             // A selection made while the VPN was off is remembered in
             // UserDefaults; now that the core is reachable, apply it.
             if let profileID = activeProfile?.id {
-                // v0.2.147 (upstream Profile.selectedMap): the baked
-                // custom subscription's stored picks refill any
+                // v0.2.147 (upstream Profile.selectedMap): the custom
+                // profile's stored picks refill any
                 // pending the core has not confirmed yet — a fresh
                 // config load resets the core's picks, and without
                 // this the stored map would be read-only.
@@ -1148,8 +1152,8 @@ final class ProxyStore: ObservableObject {
     /// applyPendingSelections.
     @MainActor
     private func rollbackFailedSelection(profileID: UUID, group: String, error: Error) {
-        // v0.2.147: the rejected pick is already in the baked
-        // subscription's selectedMap (applySelect wrote it there).
+        // v0.2.147: the rejected pick is already in the custom
+        // profile's selectedMap (applySelect wrote it there).
         // Restore the map to the pre-pick value too, or the next
         // refresh would re-merge the rejected pick and fail again.
         // Capture before restorePreviousPick drops the snapshot;
@@ -1332,8 +1336,8 @@ final class ProxyStore: ObservableObject {
         // skips the RPC once the core already shows the pick.
         if let profileID {
             savePendingSelection(profileID: profileID, group: group.name, proxy: proxy)
-            // v0.2.147: write the tap back into the baked custom
-            // subscription's selectedMap, so the next re-bake
+            // v0.2.147: write the tap back into the custom
+            // profile's selectedMap, so the next apply
             // keeps it (see mergeSelectedMap).
             setSelectedMapEntry(profileID: profileID, group: group.name, proxy: proxy)
             // v0.2.97 gap 4: remember what the group showed before

@@ -66,11 +66,11 @@ struct CustomProxiesView: View {
     @EnvironmentObject private var profileStore: ProfileStore
     @EnvironmentObject private var client: ConcordClient
     @StateObject private var store = CustomProxyStore()
-    @StateObject private var customStore = CustomSubscriptionStore()
+    @ObservedObject private var customStore = CustomProfileStore.shared
     @State private var editing: CustomProxy?
     @State private var editingRawItem: RawProxyEditItem?
     @State private var message: String?
-    @State private var createdSubscriptionID: UUID?
+    @State private var createdProfileID: UUID?
     @State private var showCreatedEditor = false
     /// OpenVPN import (v0.2.155): link-import sheet, .ovpn
     /// file importer, and the parse warnings shown in the form
@@ -127,11 +127,11 @@ struct CustomProxiesView: View {
                 // (FontPickerView, EditProfileView); the default
                 // style was the only feedback here.
                 Button {
-                    let created = customStore.create(name: "未命名自定义订阅")
-                    createdSubscriptionID = created.id
+                    let created = customStore.addProfile(name: "profiles.new.defaultName".l10n)
+                    createdProfileID = created.id
                     showCreatedEditor = true
                 } label: {
-                    Label("完整自定义订阅编辑器（分组 / 拨号器 / 提供方 / 规则）", systemImage: "doc.badge.gearshape")
+                    Label("完整自定义配置编辑器（分组 / 拨号器 / 提供方 / 规则）", systemImage: "doc.badge.gearshape")
                         .font(.footnote)
                 }
                 .buttonStyle(UpstreamInkButtonStyle())
@@ -416,8 +416,8 @@ struct CustomProxiesView: View {
             }
         }
         .navigationDestination(isPresented: $showCreatedEditor) {
-            if let createdSubscriptionID {
-                CustomSubscriptionEditorView(subscriptionID: createdSubscriptionID).concordNavBarBackground()
+            if let createdProfileID {
+                CustomProfileView(profileID: createdProfileID, isNew: true).concordNavBarBackground()
             }
         }
         DockedSearchBar(text: $searchText, prompt: "搜索节点名称")

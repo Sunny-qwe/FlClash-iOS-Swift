@@ -583,10 +583,24 @@ final class AppCore {
 
     // MARK: C callbacks (non-capturing; the core is passed as context)
 
+    // v0.2.247 crash fix (2026-12-03 17:09, background→foreground, VPN off):
+    // deliverCallback used to dereference the raw context pointer the Rust
+    // core hands back (Unmanaged<AppCore>.fromOpaque(context)). On the
+    // background→foreground restart race (243's idle shutdown closes the
+    // old session asynchronously while ensureStarted() opens a new one), a
+    // late message from the old session can arrive when the context pointer
+    // is stale — the object there has a NULL coreQueue slot — so
+    // dispatch_async faults at NULL+0x54 (EXC_BAD_ACCESS / KERN_INVALID_
+    // ADDRESS at 0x54, proven by disassembling the 246 binary; full analysis
+    // ~/workspace/scratch/v0.2.246/crash-170948-analysis.md). Route through
+    // the immortal singleton instead — identical in the healthy case, since
+    // the context IS AppCore.shared. The `guard let context` is dropped
+    // (context is no longer used); releaseCallback below is UNCHANGED — it
+    // still uses the context to balance passRetained.
     private static let deliverCallback: ConcordIOSDeliver = { context, data, len in
-        guard let context, let data, len > 0 else { return false }
-        let core = Unmanaged<AppCore>.fromOpaque(context).takeUnretainedValue()
+        guard let data, len > 0 else { return false }
         let message = Data(bytes: data, count: len)
+        let core = AppCore.shared
         core.coreQueue.async { core.handleCoreMessage(message) }
         return true
     }
@@ -1780,6 +1794,29 @@ final class AppCore {
         ], resultType: ConcordConfigValidateResult.self, timeoutSeconds: 15).issues
     }
 
+    /// Decrypts an encrypted profile with its key (config.decrypt,
+    /// v0.2.247, §4-A) — the VPN-off counterpart of
+    /// ConcordClient.configDecrypt. sendRequest takes a
+    /// [String: Any] params dict, so the Encodable params are
+    /// round-tripped through JSONSerialization (same pattern as
+    /// convertEncodeLinks). The key is passed for this one call
+    /// and never stored. Returns the plaintext (inline output).
+    /// The caller opens the app-side validation session first
+    /// when the tunnel is stopped.
+    func configDecrypt(profilePath: String, key: String) async throws -> String {
+        struct ConfigDecryptParams: Encodable {
+            let profile: ConcordProfileRef
+            let key: String
+            let output: ConcordOutputInline
+        }
+        let paramsData = try JSONEncoder().encode(ConfigDecryptParams(
+            profile: ConcordProfileRef(path: profilePath), key: key, output: ConcordOutputInline(inline: true)))
+        guard let params = try? JSONSerialization.jsonObject(with: paramsData) as? [String: Any] else {
+            throw AppCoreError.rpcFailed("解密参数编码失败（config.decrypt）")
+        }
+        return try await sendRequest(method: "config.decrypt", params: params, resultType: ConcordTextResult.self).text ?? ""
+    }
+
     /// Opens a bare app-core session (hello + init, NO
     /// config.apply / engine.start) for config.validate calls
     /// (v0.2.49 repair-all loop): when the active config is
@@ -1915,6 +1952,23 @@ final class AppCore {
             throw AppCoreError.rpcFailed("分享链接参数编码失败（convert.encodeLinks）")
         }
         return try await sendRequest(method: "convert.encodeLinks", params: params, resultType: ConcordLinkList.self).links
+    }
+
+    /// Decodes pasted share links into proxy definitions
+    /// (convert.decodeLinks, v0.2.247, §4-A) — the VPN-off
+    /// counterpart of ConcordClient.convertDecodeLinks. Same
+    /// Encodable-params round-trip as convertEncodeLinks. One
+    /// result entry per input line, empty when the line is not a
+    /// link. Lets decodeLinks (and the subscription-import core
+    /// fallback) run without the VPN: the caller opens the
+    /// app-side validation session first.
+    func convertDecodeLinks(lines: [String]) async throws -> [[JSONValue]] {
+        struct DecodeLinksParams: Encodable { let lines: [String] }
+        let paramsData = try JSONEncoder().encode(DecodeLinksParams(lines: lines))
+        guard let params = try? JSONSerialization.jsonObject(with: paramsData) as? [String: Any] else {
+            throw AppCoreError.rpcFailed("分享链接参数编码失败（convert.decodeLinks）")
+        }
+        return try await sendRequest(method: "convert.decodeLinks", params: params, resultType: ConcordDecodedLinks.self).results
     }
 
     /// Runs one health-check probe round for a proxy provider

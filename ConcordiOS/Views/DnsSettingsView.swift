@@ -1,271 +1,100 @@
 import SwiftUI
 
 // MARK: - DNS settings (FlClash: Tools -> 进阶配置 -> DNS)
-// The DNS fields of the shared dns.json, merged into
-// config.apply's overlay by the extension. Same fields as the
-// 常规 page's DNS section; this page is the Advanced hub's entry.
 //
-// v0.2.159: upstream nav bar + 17pt body rows (the 13pt container
-// font is gone) + 17pt semibold grey section headers, and the
-// option order now follows upstream dns.dart (listen first,
-// enhanced-mode last; Nameserver in default-nameserver /
-// nameserver / fallback / proxy-server-nameserver /
-// direct-nameserver order). All ours-only fields are KEPT
-// (restyled only) — each drives real core behaviour with no other
-// UI: 启用 DNS, Fake-IP toggle, 监听路由标记， IPv6 超时， 缓存上限，
-// Fake-IP 段/TTL, 解析策略， 备用懒查询， 代理节点解析策略，
-// 直连跟随解析策略， the whole Fallback过滤 section, 按订阅覆盖.
-// B-23: no save button — settings apply live (see applyDns). The page stays a List: InlineProfileOverrideSection
-// (OverrideView.swift, another agent's file) emits SwiftUI
-// Sections, which only render inside a List/Form — so the 24pt
-// UpstreamCardSection conversion is blocked here; the List uses
-// insetGrouped cards on the page background instead.
+// v0.2.247 (Package E): this page is now upstream's GLOBAL DnsView
+// (concord-flutter lib/views/config/dns.dart:128-155) — the patch
+// override list ONLY. The old full DNS editor (options / Fake-IP /
+// Nameserver / Fallback过滤 sections, every setting as an
+// always-visible row) is deleted: upstream has no global full DNS
+// editor, and the audit's #1 delete-extras item was this page.
+//
+// COMPONENT DECISION (evidenced correction to the brief): the page
+// does NOT use InlineProfileOverrideSection (OverrideView.swift
+// :1025). That component is the PER-PROFILE picker: it renders
+// Section("按订阅覆盖") + a subscription Picker, and with no
+// subscription picked it shows only a prompt — no DNS settings at
+// all. Upstream's global DnsView has NO picker: it is the patch
+// list (PatchOverrideTarget, override.dart:57-101; the per-profile
+// DnsView.profile is the separate ProfileOverrideTarget,
+// override.dart:103-165). So this page embeds OverrideSectionEditor
+// with scope nil (the global patch state) directly. The
+// InlineProfileOverrideSection component itself is NOT deleted —
+// Package C relocates it to the custom profile's DNS row for §7
+// (per-profile, full 31 keys).
+//
+// KEYS: the global add sheet offers only the 15 upstream
+// normalProfileKeys (lib/enum/enum.dart:287-303,
+// OverrideStore.dnsGlobalKeys) — see OverrideSectionEditor
+// .remainingSpecs. The other 16 keys are per-profile only (§7).
+//
+// NO QUICK EDIT on this page (deliberate, upstream): the global
+// _DnsOverrideSpec does NOT mix in OverrideQuickEdit, only the
+// per-profile _ProfileDnsOverrideSpec does (dns.dart:145-160 vs
+// :247-262); override.dart:546 shows the ✎ button only when
+// `spec is OverrideQuickEdit`. The task brief's
+// showToolbarQuickEdit: true is therefore NOT followed here —
+// upstream is the authority, and a ✎ on the global page would be
+// a feature upstream's global page doesn't have. Quick edit stays
+// available from the generic Override hub (whole-scope ✎) and
+// from the per-profile DNS page (Package C). Add (+) is in the
+// top bar only (showInlineAddRow: false) — upstream's independent
+// OverrideView pages add from the top bar (override.dart:545).
+//
+// BASE vs PATCH (item 5 verdict, traced, no migration needed):
+// the user's EXISTING global DNS settings keep applying as an
+// uneditable base. SettingsStore.save() -> saveSharedFiles()
+// (SettingsStore.swift:719, :921) rewrites dns.json from the
+// frozen dns* values on every settings save (autosave,
+// :415-417), and the extension merges dns.json as the overlay's
+// "dns" base (PacketTunnelProvider.buildApplyOverlay :2818,
+// effectiveDnsWithModules :3019-3040). The global patch merges
+// OVER that base key-by-key (deepMerge), and the active profile's
+// overrides win over global (effectiveOverrides :3175-3190).
+// Nothing is silently dropped: deleting the editor UI removes
+// only the editing surface, not the values, the dns.json writer,
+// or the merge. The 15 patch keys are now the only global
+// editing surface — exactly upstream's shape. (One consequence
+// to know: `enable` is NOT among the 15, so a user whose frozen
+// base has DNS disabled cannot re-enable it from this page;
+// per-profile DNS (§7, full 31 keys incl. enable) can. The
+// listen-routing-mark @AppStorage value, if previously set, also
+// keeps flowing into dns.json via SettingsStore.saveSharedFiles
+// but is no longer editable here.)
+//
+// The page stays a List: OverrideSectionEditor emits SwiftUI
+// Sections, which only render inside a List/Form.
 
 struct DnsSettingsView: View {
-    @EnvironmentObject private var settingsStore: SettingsStore
-    // FlClash dns.dart:191-193: listen-routing-mark number field.
-    // Stored here until the SettingsStore owner wires it into
-    // dns.json ("listen-routing-mark").
-    @AppStorage("ConcordiOS.dnsListenRoutingMark") private var listenRoutingMark = 0
+    @ObservedObject private var overrideStore = OverrideStore.shared
 
-    // v0.2.141 fix: restored — C7-d1 deleted the inline validators,
-    // but CustomSubscriptionEditorView.swift:123 still calls this
-    // static helper (scoped DNS listen validation). Verbatim from
-    // the pre-141 implementation.
-    /// "IP" or "IP:port" (FlClash validateListenAddress).
-    static func isValidListenAddress(_ value: String) -> Bool {
-        let host: String
-        if value.hasPrefix("[") {
-            // [IPv6]:port
-            guard let close = value.firstIndex(of: "]") else { return false }
-            host = String(value[value.index(after: value.startIndex)..<close])
-            let rest = value[value.index(after: close)...]
-            if !rest.isEmpty {
-                guard rest.hasPrefix(":"), let port = Int(rest.dropFirst()), (1...65535).contains(port) else { return false }
-            }
-            return !host.isEmpty
-        }
-        let parts = value.split(separator: ":")
-        if parts.count == 2 {
-            guard let port = Int(parts[1]), (1...65535).contains(port) else { return false }
-            host = String(parts[0])
-        } else if parts.count == 1 {
-            host = value
-        } else {
-            return false
-        }
-        return isValidIP(host)
+    /// Upstream ListFooter (override.dart:618-625): the patch
+    /// target's description, shown under the list once at least
+    /// one key is set. When nothing is set the empty state
+    /// already carries the same text, so the footer is hidden
+    /// then (upstream shows NullStatus instead of the list).
+    private var hasGlobalDnsOverrides: Bool {
+        !overrideStore.state(scope: nil, section: .dns).isEmpty
     }
 
-    private static func isValidIP(_ host: String) -> Bool {
-        if host.contains(":") { return !host.isEmpty }
-        let octets = host.split(separator: ".")
-        guard octets.count == 4 else { return false }
-        return octets.allSatisfy { octet in
-            !octet.isEmpty && octet.count <= 3 && octet.allSatisfy(\.isNumber)
-                && (Int(octet).map { (0...255).contains($0) } ?? false)
+    @ViewBuilder
+    private var descriptionFooterSection: some View {
+        Section {
+            Text("添加的项覆写 URL 和文件配置的 DNS。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 
-    /// Upstream section header: 17pt semibold, onSurfaceVariant grey.
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.headline)
-            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-    }
-
-    /// P2 (B-23): discrete controls apply live through
-    /// applyDnsSettings (save + configApply, idempotent); text
-    /// fields apply on submit / when the page disappears.
-    private func applyDns() {
-        Task { await settingsStore.applyDnsSettings() }
-    }
-
-    // v0.2.192: body split into section subviews — the single List
-    // expression was too large for the type checker (unable to
-    // type-check in reasonable time). Content moved verbatim.
-    @ViewBuilder
-    private var optionsSection: some View {
-        // B-24: upstream dns.dart has no intro text at the top
-        // of the page.
-        // FlClash dns.dart grouping: options first, then the
-        // Fake-IP block, then the nameserver block. Option
-        // order follows upstream (dns.dart:59-91): listen
-        // first, enhanced-mode last; ours-only fields sit
-        // next to the key they belong to.
-        Section(header: sectionHeader("选项")) {
-            Toggle("启用 DNS", isOn: $settingsStore.dnsEnabled)
-                .toggleStyle(UpstreamToggleStyle())
-                .onChange(of: settingsStore.dnsEnabled) { _, _ in applyDns() }
-            TextField("监听地址，如 127.0.0.1:1053（留空为默认）", text: $settingsStore.dnsListen)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-                .onSubmit { applyDns() }
-            Stepper("监听路由标记：\(listenRoutingMark == 0 ? "默认" : "\(listenRoutingMark)")", value: $listenRoutingMark, in: 0...65535)
-                .onChange(of: listenRoutingMark) { _, _ in settingsStore.save() }
-            Text("监听路由标记（listen-routing-mark）：DNS 监听套接字用的路由标记，0 为默认。改动随 DNS 设置保存，下次启动 VPN 或重载配置后生效。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Toggle("使用 Hosts", isOn: $settingsStore.dnsUseHosts)
-                .toggleStyle(UpstreamToggleStyle())
-                .onChange(of: settingsStore.dnsUseHosts) { _, _ in applyDns() }
-            Toggle("使用系统 Hosts", isOn: $settingsStore.dnsUseSystemHosts)
-                .toggleStyle(UpstreamToggleStyle())
-                .onChange(of: settingsStore.dnsUseSystemHosts) { _, _ in applyDns() }
-            Toggle("DNS 用 IPv6", isOn: $settingsStore.dnsIpv6)
-                .toggleStyle(UpstreamToggleStyle())
-                .onChange(of: settingsStore.dnsIpv6) { _, _ in applyDns() }
-            Text("只控制 DNS 解析是否用 IPv6（核心 dns.ipv6，默认关），不影响通用里的 IPv6 开关。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Stepper("IPv6 超时：\(settingsStore.dnsIpv6Timeout) ms", value: $settingsStore.dnsIpv6Timeout, in: 0...10000, step: 10)
-                .onChange(of: settingsStore.dnsIpv6Timeout) { _, _ in applyDns() }
-            Toggle("遵循规则", isOn: $settingsStore.dnsRespectRules)
-                .toggleStyle(UpstreamToggleStyle())
-                .onChange(of: settingsStore.dnsRespectRules) { _, _ in applyDns() }
-            Toggle("优先 HTTP/3", isOn: $settingsStore.dnsPreferH3)
-                .toggleStyle(UpstreamToggleStyle())
-                .onChange(of: settingsStore.dnsPreferH3) { _, _ in applyDns() }
-            Picker("缓存算法", selection: $settingsStore.dnsCacheAlgorithm) {
-                Text("LRU").tag("lru")
-                Text("ARC").tag("arc")
-            }
-            .onChange(of: settingsStore.dnsCacheAlgorithm) { _, _ in applyDns() }
-            Stepper("缓存上限：\(settingsStore.dnsCacheMaxSize) 条", value: $settingsStore.dnsCacheMaxSize, in: 0...65536, step: 256)
-                .onChange(of: settingsStore.dnsCacheMaxSize) { _, _ in applyDns() }
-            Picker("增强模式", selection: $settingsStore.dnsEnhancedMode) {
-                Text("普通").tag("normal")
-                Text("Fake-IP").tag("fake-ip")
-                Text("redir-host").tag("redir-host")
-                // No "hosts": the core rejects it as an
-                // enhanced-mode (FlClash dns.dart:95).
-            }
-            .onChange(of: settingsStore.dnsEnhancedMode) { _, mode in
-                settingsStore.dnsFakeIpEnabled = (mode == "fake-ip")
-                applyDns()
-            }
-            Toggle("Fake-IP", isOn: $settingsStore.dnsFakeIpEnabled)
-                .toggleStyle(UpstreamToggleStyle())
-                .onChange(of: settingsStore.dnsFakeIpEnabled) { _, value in
-                    settingsStore.dnsEnhancedMode = value ? "fake-ip" : "normal"
-                    applyDns()
-                }
-        }
-    }
-    @ViewBuilder
-    private var fakeIpSection: some View {
-        // Upstream Fake-IP block (dns.dart:59-91): the filter
-        // list first, then the filter mode; ours-only range /
-        // TTL fields follow.
-        Section(header: sectionHeader("Fake-IP")) {
-            StringListEditor(items: $settingsStore.dnsFakeIpFilter, placeholder: "域名，如 example.com")
-                .onChange(of: settingsStore.dnsFakeIpFilter) { _, _ in applyDns() }
-            Picker("Fake-IP 过滤模式", selection: $settingsStore.dnsFakeIpFilterMode) {
-                Text("黑名单").tag("blacklist")
-                Text("白名单").tag("whitelist")
-                Text("规则").tag("rule")
-            }
-            .onChange(of: settingsStore.dnsFakeIpFilterMode) { _, _ in applyDns() }
-            TextField("Fake-IP 段，如 198.18.0.1/16", text: $settingsStore.dnsFakeIpRange)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-                .onSubmit { applyDns() }
-            TextField("Fake-IP 段（IPv6），如 2001:db8::/32", text: $settingsStore.dnsFakeIpRange6)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-                .onSubmit { applyDns() }
-            Stepper("Fake-IP TTL：\(settingsStore.dnsFakeIpTtl)", value: $settingsStore.dnsFakeIpTtl, in: 0...86400)
-                .onChange(of: settingsStore.dnsFakeIpTtl) { _, _ in applyDns() }
-        }
-    }
-    @ViewBuilder
-    private var nameserverSection: some View {
-        // FlClash dns.dart: the Nameserver section is one
-        // bucket (default-nameserver + nameserver-policy +
-        // nameserver + fallback + fallback-lazy-query +
-        // proxy-server-nameserver + direct-nameserver + the
-        // follow-policy toggle); upstream shows it untranslated
-        // as "Nameserver". Order follows upstream's key order.
-        Section(header: sectionHeader("Nameserver")) {
-            StringListEditor(items: $settingsStore.dnsDefaultNameserver, placeholder: "默认解析服务器 IP")
-                .onChange(of: settingsStore.dnsDefaultNameserver) { _, _ in applyDns() }
-            Text("默认解析服务器：解析 Fake-IP 过滤域名和 nameserver 自身域名时用。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            TextField("上游 DoH 地址", text: $settingsStore.dnsNameserver)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-                .keyboardType(.URL)
-                .onSubmit { applyDns() }
-            StringListEditor(items: $settingsStore.dnsExtraNameservers, placeholder: "其它解析服务器，如 tls://1.1.1.1:853")
-                .onChange(of: settingsStore.dnsExtraNameservers) { _, _ in applyDns() }
-            Text("主上游在上面；这里的会追加到 nameserver 列表里。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            KeyValueListEditor(items: $settingsStore.dnsNameserverPolicy, keyPlaceholder: "域名 / 规则集", valuePlaceholder: "服务器")
-                .onChange(of: settingsStore.dnsNameserverPolicy) { _, _ in applyDns() }
-            Text("解析策略：键是域名或规则集（如 geosite:cn），值是解析服务器。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            StringListEditor(items: $settingsStore.dnsFallback, placeholder: "备用解析服务器")
-                .onChange(of: settingsStore.dnsFallback) { _, _ in applyDns() }
-            Toggle("备用懒查询", isOn: $settingsStore.dnsFallbackLazyQuery)
-                .toggleStyle(UpstreamToggleStyle())
-                .onChange(of: settingsStore.dnsFallbackLazyQuery) { _, _ in applyDns() }
-            StringListEditor(items: $settingsStore.dnsProxyServerNameserver, placeholder: "代理节点解析服务器")
-                .onChange(of: settingsStore.dnsProxyServerNameserver) { _, _ in applyDns() }
-            KeyValueListEditor(items: $settingsStore.dnsProxyServerNameserverPolicy, keyPlaceholder: "域名 / 规则集", valuePlaceholder: "服务器")
-                .onChange(of: settingsStore.dnsProxyServerNameserverPolicy) { _, _ in applyDns() }
-            StringListEditor(items: $settingsStore.dnsDirectNameserver, placeholder: "直连解析服务器")
-                .onChange(of: settingsStore.dnsDirectNameserver) { _, _ in applyDns() }
-            Toggle("直连跟随解析策略", isOn: $settingsStore.dnsDirectNameserverFollowPolicy)
-                .toggleStyle(UpstreamToggleStyle())
-                .onChange(of: settingsStore.dnsDirectNameserverFollowPolicy) { _, _ in applyDns() }
-        }
-    }
-    @ViewBuilder
-    private var fallbackFilterSection: some View {
-        // Upstream l.fallbackFilter = "Fallback过滤".
-        Section(header: sectionHeader("Fallback过滤")) {
-            Toggle("GeoIP 过滤", isOn: $settingsStore.dnsFallbackFilterGeoip)
-                .toggleStyle(UpstreamToggleStyle())
-                .onChange(of: settingsStore.dnsFallbackFilterGeoip) { _, _ in applyDns() }
-            TextField("GeoIP 国家码，如 CN", text: $settingsStore.dnsFallbackFilterGeoipCode)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-                .onSubmit { applyDns() }
-                // v0.2.196: the divider below this row was missing —
-                // the GeoSite StringListEditor's addRow hides its
-                // own listRowSeparator (which hides the separator
-                // ABOVE it, i.e. this row's bottom edge) and only
-                // draws a manual Divider at ITS OWN bottom, so
-                // nothing ever drew this boundary. Restore it with
-                // the same manual hairline StringListEditor uses
-                // (Divider offset 10pt, landing on the boundary),
-                // so it matches the GeoSite→IP段→域名 dividers.
-                .overlay(alignment: .bottom) {
-                    Divider().offset(y: 10)
-                }
-            StringListEditor(items: $settingsStore.dnsFallbackFilterGeosite, placeholder: "GeoSite，如 gfw")
-                .onChange(of: settingsStore.dnsFallbackFilterGeosite) { _, _ in applyDns() }
-            StringListEditor(items: $settingsStore.dnsFallbackFilterIpcidr, placeholder: "IP 段，如 1.2.3.0/24")
-                .onChange(of: settingsStore.dnsFallbackFilterIpcidr) { _, _ in applyDns() }
-            StringListEditor(items: $settingsStore.dnsFallbackFilterDomain, placeholder: "域名")
-                .onChange(of: settingsStore.dnsFallbackFilterDomain) { _, _ in applyDns() }
-        }
-    }
-    @ViewBuilder
-    private var overrideSection: some View {
-        // v0.2.141 (C7-c1): per-profile DNS overrides live on
-        // this page now (FlClash DnsView.profile), not behind a
-        // link to the generic OverrideView.
-        InlineProfileOverrideSection(section: .dns)
-    }
     @ViewBuilder
     private var applyMessageSection: some View {
         // B-23: no save button upstream (real-time apply); the
         // apply message line is kept so failures stay visible.
-        if let message = settingsStore.dnsApplyMessage {
+        // Sourced from the override store now: edits persist live
+        // via setValue→save, and leaving the page applies them
+        // (OverrideStore.applyOverrides — B-135 pattern, same as
+        // the generic OverrideView hub).
+        if let message = overrideStore.applyMessage {
             Section {
                 Text(message)
                     .font(.footnote)
@@ -273,13 +102,18 @@ struct DnsSettingsView: View {
             }
         }
     }
+
     var body: some View {
         List {
-            optionsSection
-            fakeIpSection
-            nameserverSection
-            fallbackFilterSection
-            overrideSection
+            // The global patch editor: scope nil = global patch
+            // state (PatchOverrideTarget). No quick edit — see
+            // the header comment (upstream global DnsView has
+            // none); no inline add row — upstream's independent
+            // OverrideView pages add from the top bar ⊕ only.
+            OverrideSectionEditor(section: .dns, scope: .constant(nil), showToolbarAdd: true, showToolbarQuickEdit: false, showInlineAddRow: false)
+            if hasGlobalDnsOverrides {
+                descriptionFooterSection
+            }
             applyMessageSection
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
@@ -289,12 +123,8 @@ struct DnsSettingsView: View {
         .scrollContentBackground(.hidden)
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "DNS")
-        // B-23: every discrete control (toggles, steppers, pickers,
-        // list editors) applies live. Text fields apply on submit
-        // (above) and once when leaving the page. The listen-routing
-        // mark stepper is excluded: it is @AppStorage-local and not
-        // yet wired into dns.json (see its comment), so applying
-        // would be a no-op for it.
-        .onDisappear { applyDns() }
+        .onDisappear {
+            Task { await overrideStore.applyOverrides() }
+        }
     }
 }

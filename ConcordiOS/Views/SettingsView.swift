@@ -1154,18 +1154,21 @@ struct ProvidersView: View {
     /// scheduled auto-update runs on this instance (ContentView
     /// timer) and its lastAutoUpdateError is shown below.
     @EnvironmentObject private var clashProviderStore: ClashProviderStore
-    /// Custom subscriptions, loaded once — the delete swipe
-    /// action maps a confined-path row back to its owning
-    /// definition (v0.2.152).
-    @StateObject private var customStore = CustomSubscriptionStore()
-    /// A confined rule provider awaiting delete confirm.
+    /// Custom profiles (upstream-shaped, CustomProfileStore) —
+    /// the delete confirm checks them for references to a
+    /// record, the way upstream's profilesUsing does
+    /// (providers.dart:248-262). The old CustomSubscriptionStore
+    /// is gone with the bake system.
+    @ObservedObject private var customProfileStore = CustomProfileStore.shared
+    /// A ClashProvider record awaiting delete confirm.
     @State private var pendingRuleProviderDelete: PendingRuleProviderDelete?
     @State private var showRuleProviderDeleteAlert = false
 
-    /// A confined rule provider awaiting delete confirm (v0.2.152).
+    /// A ClashProvider record awaiting delete confirm (v0.2.247:
+    /// ownership moved from the deleted confined-file system to
+    /// the record itself — see providerMenu below).
     private struct PendingRuleProviderDelete {
-        var sub: CustomSubscription
-        var provider: CustomProvider
+        var record: ClashProvider
     }
     @State private var sideLoadName = ""
     @State private var sideLoadText = ""
@@ -1370,16 +1373,17 @@ struct ProvidersView: View {
             }
         }
         .refreshable { await ruleStore.refresh() }
-        // v0.2.152: referenced-provider delete confirm (see
+        // v0.2.247: referenced-provider delete confirm (see
         // requestDeleteRuleProvider) — the message names the
-        // RULE-SET rules stripped along with the provider.
+        // profiles using the record (upstream providerInUse,
+        // l10n_zh:2783).
         .alert("删除提供方？", isPresented: $showRuleProviderDeleteAlert) {
             Button("common.delete".l10n, role: .destructive) {
                 // v0.2.234 (Part 3): haptics in alert-button
                 // actions, where no ButtonStyle can provide them.
                 UpstreamHaptics.tap()
                 if let pending = pendingRuleProviderDelete {
-                    deleteRuleProvider(sub: pending.sub, provider: pending.provider)
+                    deleteRuleProvider(record: pending.record)
                 }
                 pendingRuleProviderDelete = nil
             }
@@ -1389,8 +1393,8 @@ struct ProvidersView: View {
             }
         } message: {
             if let pending = pendingRuleProviderDelete {
-                let users = ruleProviderDeleteUsers(sub: pending.sub, name: pending.provider.name)
-                Text(users.isEmpty ? "删除后，提供方将从配置中移除。" : users.map { "「\(pending.provider.name)」正被\($0)使用" }.joined(separator: "\n") + "\n删除后，这些引用会一并移除。")
+                let users = ruleProviderUsers(record: pending.record)
+                Text(users.isEmpty ? "删除后，提供方将从配置中移除。" : "「\(pending.record.label)」仍被\(users.joined(separator: "、"))使用，删除后这些配置会异常。确定删除吗？")
             } else {
                 Text("")
             }
@@ -1496,14 +1500,20 @@ struct ProvidersView: View {
         } label: {
             Label("选项", systemImage: "gearshape")
         }
-        // v0.2.152 (C20-b3): delete, only for rows this app owns —
-        // a rule provider baked from a custom subscription via a
-        // confined file (path <home>/providers/<subID>/rules/
-        // <token>). All other rows are profile-defined / http-cache
-        // providers with no delete here.
-        if let owned = CustomSubscriptionStore.ownerOfConfinedRuleProvider(path: provider.path, in: customStore.subscriptions) {
+        // v0.2.247: delete, only for rows this app owns — a row
+        // backed by a ClashProvider record (record.label == row
+        // name). That replaces the deleted confined-file
+        // ownership check (ownerOfConfinedRuleProvider): the
+        // records survive the custom-subscription deletion, the
+        // confined files do not. All other rows are
+        // profile-defined / http-cache providers with no delete
+        // here: removing one would mean editing the profile file
+        // that defines it, which upstream never does (upstream's
+        // ClashProvidersView lists records only, and delProvider
+        // just deletes the record + its cached files).
+        if let record = clashProviderStore.providers.first(where: { $0.label == provider.name }) {
             Button(role: .destructive) {
-                requestDeleteRuleProvider(sub: owned.sub, provider: owned.provider)
+                requestDeleteRuleProvider(record: record)
             } label: {
                 Label("common.delete".l10n, systemImage: "trash")
             }
@@ -1592,67 +1602,123 @@ struct ProvidersView: View {
         }
     }
 
-    // MARK: - Confined rule-provider delete (v0.2.152, C20-b3)
+    // MARK: - ClashProvider record delete (v0.2.247)
+    //
+    // Upstream shape (providers.dart:248-262 + clash_providers
+    // .dart delProvider/profilesUsing): the confirm lists the
+    // profiles using the record, and the delete removes the
+    // record + its cached files ONLY — it does not strip
+    // references out of any profile. A referencing profile then
+    // reports the provider missing (CustomProvidersView's
+    // "提供方不存在" invalid state) and its next activation fails
+    // loudly naming it — the same no-strip rule D applied when
+    // a URL profile linked by a custom profile is deleted
+    // (APPLY-LOG.md §2). The old behaviour (strip the RULE-SET
+    // rules + the scoped DNS/sniffer `rule-set:` references out
+    // of the owning custom subscription) died with that
+    // ownership: the record is shared now, and stripping every
+    // referrer's rules would silently delete user data across
+    // profiles. There is also no `rule-set:` reference left to
+    // strip in the new model: CustomProfileOverrides is
+    // dns/ntp/sniffer/tun only (upstream's overrides.ruleSets
+    // has no Swift equivalent), and a RULE-SET rule carries its
+    // provider in ruleProvider.
 
-    /// RULE-SET rules naming a rule provider inside its owning
-    /// subscription (groups never use rule providers).
-    private func ruleProviderDeleteUsers(sub: CustomSubscription, name: String) -> [String] {
-        var users = sub.rules.filter { $0.type == "RULE-SET" && $0.content == name }.map { "规则「\($0.text)」" }
-        // v0.2.157: the delete also strips the scoped DNS /
-        // sniffer `rule-set:` references (see deleteRuleProvider),
-        // so they count in the confirm too.
-        users.append(contentsOf: CustomSubscriptionStore.ruleSetPolicyReferenceLabels(in: sub, name: name))
+    /// Profiles using a rule-provider record, by name (upstream
+    /// ClashProvidersAction.profilesUsing, clash_providers.dart:
+    /// RULE-SET rules naming the label + custom profiles whose
+    /// overrides reference it). Custom-profile half: a RULE-SET
+    /// rule whose ruleProvider is the label, or a ruleProviders
+    /// ref with that name / linked to this record. Url/file
+    /// half: the profile YAML's `rule-providers:` section
+    /// contains the label — the same name check
+    /// ProfileStore.reapplyActiveForRuleProviderRecord uses.
+    /// Names are for the confirm only (see above).
+    private func ruleProviderUsers(record: ClashProvider) -> [String] {
+        let label = record.label
+        var users: [String] = []
+        for custom in customProfileStore.profiles {
+            let usesRules = custom.rules.contains { $0.action == .ruleSet && $0.ruleProvider == label }
+            let usesRef = custom.ruleProviders.contains { $0.name == label || $0.linkedClashProviderId == record.id }
+            if usesRules || usesRef { users.append(custom.name) }
+        }
+        for profile in profileStore.profiles {
+            guard let path = profileStore.absolutePathForPreflight(profile),
+                  let text = try? String(contentsOfFile: path, encoding: .utf8),
+                  let doc = try? YamlParser.parse(text),
+                  case .object(let top) = doc,
+                  case .object(let providers) = top["rule-providers"],
+                  providers[label] != nil else { continue }
+            users.append(profile.name)
+        }
         return users
     }
 
-    /// Delete swipe action: an unreferenced provider goes
-    /// straight away; a referenced one asks first, because the
-    /// delete also strips the RULE-SET rules naming it.
-    private func requestDeleteRuleProvider(sub: CustomSubscription, provider: CustomProvider) {
-        if ruleProviderDeleteUsers(sub: sub, name: provider.name).isEmpty {
-            deleteRuleProvider(sub: sub, provider: provider)
+    /// Delete: an unreferenced record goes straight away; a
+    /// referenced one asks first (upstream _handleDelete).
+    private func requestDeleteRuleProvider(record: ClashProvider) {
+        if ruleProviderUsers(record: record).isEmpty {
+            deleteRuleProvider(record: record)
         } else {
-            pendingRuleProviderDelete = PendingRuleProviderDelete(sub: sub, provider: provider)
+            pendingRuleProviderDelete = PendingRuleProviderDelete(record: record)
             showRuleProviderDeleteAlert = true
         }
     }
 
-    /// Removes the definition + its RULE-SET rules, persists,
-    /// then cleans up the map entry / confined file /
-    /// ClashProvider record and re-applies the active profile
-    /// when it bakes this subscription — the same path as the
-    /// editor's saveDraft. The row is refreshed afterwards; a
-    /// re-apply failure surfaces in ruleStore.lastError (only
-    /// read when a re-apply actually ran — see
-    /// reapplyActiveForSubscription) so the provider does not
-    /// silently survive.
-    private func deleteRuleProvider(sub: CustomSubscription, provider: CustomProvider) {
-        var copy = sub
-        copy.ruleProviders.removeAll { $0.name == provider.name }
-        copy.rules.removeAll { $0.type == "RULE-SET" && $0.content == provider.name }
-        // v0.2.157: strip the scoped DNS / sniffer `rule-set:`
-        // references (the 152 gap). No same-named survivor can
-        // exist here — removeAll above took every provider of
-        // this name — so no twin guard is needed.
-        CustomSubscriptionStore.stripRuleSetPolicyReferences(in: &copy, deletedName: provider.name)
-        let store = CustomSubscriptionStore()
-        store.update(copy)
-        _ = CustomSubscriptionStore.cleanupDeletedProviders(old: sub, new: copy)
-        customStore.load()
+    /// Whether the ACTIVE config references this record — the
+    /// re-apply below only runs then, so only then can it fail
+    /// (mirrors reapplyActiveForRuleProviderRecord's own
+    /// reference check, plus the RULE-SET-rule half it does not
+    /// test).
+    private func activeReferencesRuleProviderRecord(_ record: ClashProvider) -> Bool {
+        if let custom = profileStore.activeCustomProfile,
+           custom.ruleProviders.contains(where: { $0.linkedClashProviderId == record.id })
+           || custom.rules.contains(where: { $0.action == .ruleSet && $0.ruleProvider == record.label }) {
+            return true
+        }
+        guard let active = profileStore.activeProfile, active.kind != .custom,
+              let path = profileStore.absolutePathForPreflight(active),
+              let text = try? String(contentsOfFile: path, encoding: .utf8),
+              let doc = try? YamlParser.parse(text),
+              case .object(let top) = doc,
+              case .object(let providers) = top["rule-providers"],
+              providers[record.label] != nil else { return false }
+        return true
+    }
+
+    /// Deletes the record (+ its content file, via
+    /// ClashProviderStore.delete), then re-applies the active
+    /// profile when it references the record — the same path as
+    /// the editor's update-all (ProfileStore
+    /// .reapplyActiveForRuleProviderRecord, the v0.2.247
+    /// replacement for the deleted reapplyActiveForSubscription).
+    /// The row is refreshed afterwards; a re-apply failure
+    /// surfaces in ruleStore.lastError (only read when a
+    /// re-apply actually ran — see activeReferencesRuleProvider
+    /// Record) so the provider does not silently survive.
+    private func deleteRuleProvider(record: ClashProvider) {
+        let referencedByActive = activeReferencesRuleProviderRecord(record)
+        let priorError = profileStore.lastError
+        clashProviderStore.delete(record)
         Task {
-            let reapplied = await profileStore.reapplyActiveForSubscription(id: sub.id)
+            await profileStore.reapplyActiveForRuleProviderRecord(id: record.id, label: record.label)
             // Capture the re-apply failure BEFORE refresh():
             // refresh() clears lastError on success, which would
-            // wipe the failure message (audit g). Restore it
-            // afterwards, combined with a refresh failure when
-            // both happened.
-            let reapplyError = reapplied ? profileStore.lastError : nil
+            // wipe the failure message (audit g). A stale
+            // lastError from before the delete is not a re-apply
+            // failure — only a changed value counts.
+            let reapplyError: String?
+            if referencedByActive, let error = profileStore.lastError, error != priorError {
+                reapplyError = error
+            } else {
+                reapplyError = nil
+            }
             await ruleStore.refresh()
             if let error = reapplyError {
                 if let refreshError = ruleStore.lastError {
-                    ruleStore.lastError = "删除「\(provider.name)」后重新应用配置失败：\(error)；刷新列表失败：\(refreshError)"
+                    ruleStore.lastError = "删除「\(record.label)」后重新应用配置失败：\(error)；刷新列表失败：\(refreshError)"
                 } else {
-                    ruleStore.lastError = "删除「\(provider.name)」后重新应用配置失败：\(error)"
+                    ruleStore.lastError = "删除「\(record.label)」后重新应用配置失败：\(error)"
                 }
             }
         }

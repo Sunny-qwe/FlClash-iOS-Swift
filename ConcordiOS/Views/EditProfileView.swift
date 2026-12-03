@@ -9,8 +9,9 @@ import SwiftUI
 // ProfileStore.updateProfileMeta; when the URL changed it also
 // re-downloads via update (FlClash behavior). Renaming a URL
 // profile (v0.2.156, upstream Profiles.put → renameUse) rewrites
-// the mapped proxy provider in every custom subscription and
-// re-applies the active profile when it bakes one of them.
+// the mapped proxy provider in every custom profile that links
+// it and re-applies the active custom profile when it is one of
+// them.
 //
 // Wiring (v0.2.219 audit, all verified in code):
 // - Auto-update: updateProfileMeta persists the per-profile switch
@@ -437,15 +438,16 @@ struct EditProfileView: View {
         let interval = Int(intervalText)
         let effectiveAutoUpdate = turnOffAutoUpdate ? false : autoUpdate
         // v0.2.156: a renamed URL profile rewrites the mapped
-        // proxy provider in every custom subscription (upstream
-        // Profiles.put → renameUse + renamedProxyProviders).
+        // proxy provider in every custom profile linking it
+        // (upstream Profiles.put → renameUse +
+        // renamedProxyProviders).
         // Validate BEFORE anything is persisted, so a blocked
         // rename leaves no half-saved state behind. Only URL
         // profiles can be provider profiles (file profiles are
         // never mapped), so only they rewrite.
         let profileRenamed = isURLProfile && trimmedName != profile.name
         if profileRenamed,
-           let issue = CustomSubscriptionStore.renameProviderProfileIssue(
+           let issue = renameProviderProfileIssue(
                profileId: profile.id, oldName: profile.name, newName: trimmedName,
                otherProfileNames: profileStore.profiles.filter { $0.id != profile.id }.map { $0.name }) {
             validationError = issue
@@ -477,24 +479,25 @@ struct EditProfileView: View {
             autoUpdateIntervalMinutes: effectiveAutoUpdate ? interval : profile.autoUpdateIntervalMinutes
         )
         // v0.2.156: after the new name is saved, rewrite the
-        // mapped providers, then re-apply the active profile when
-        // it bakes an affected subscription (the running engine
-        // only sees the new provider name at the next apply).
+        // mapped providers, then re-apply the active custom
+        // profile when it is one of the affected ones (the
+        // running engine only sees the new provider name at the
+        // next apply).
         // Runs before the pending-file early return below so the
         // file-upload branch benefits too.
         // Logic-audit B4: a re-apply failure is surfaced, not
         // swallowed — the rename is already saved, only the live
         // engine still runs the old names, so the save stops here
         // with the error instead of dismissing with a false
-        // success. (reapplyActiveForSubscription returns false
-        // when the active profile bakes no affected sub — then
-        // lastError is stale and must not be read, per its doc.)
+        // success.
         if profileRenamed {
-            let affected = CustomSubscriptionStore.renameProviderProfileReferences(profileId: profile.id, oldName: profile.name, newName: trimmedName)
+            let affected = renameProviderProfileReferences(profileId: profile.id, oldName: profile.name, newName: trimmedName)
             var reapplyError: String?
-            for subId in affected {
-                if await profileStore.reapplyActiveForSubscription(id: subId),
-                   let error = profileStore.lastError {
+            for customId in affected {
+                guard profileStore.activeCustomProfileID == customId,
+                      let custom = CustomProfileStore.shared.profile(id: customId) else { continue }
+                await profileStore.activateCustomProfile(custom)
+                if let error = profileStore.lastError {
                     reapplyError = error
                     break
                 }
@@ -551,5 +554,85 @@ struct EditProfileView: View {
         let result = await profileStore.reapplyActive()
         guard let result, result.hasPrefix("重新应用失败") else { return nil }
         return result
+    }
+
+    // MARK: - URL-profile rename references (v0.2.247)
+    //
+    // v0.2.247 rewire of the deleted
+    // CustomSubscriptionStore.renameProviderProfileIssue /
+    // renameProviderProfileReferences (upstream Profiles.put →
+    // renameUse + renamedProxyProviders). Custom profiles link
+    // a URL profile by id (CustomProfileProviderRef
+    // .linkedProfileId), so a rename only has to move the refs
+    // still named the old profile name — a ref renamed locally
+    // in the editor keeps its name, exactly like the old
+    // map-key behaviour. Groups reference providers by name
+    // (useProviders), so those follow the rename; members are
+    // node/group names, not provider names, and are untouched.
+    // NOTE: the same two helpers exist in ConfigEditorView
+    // (the other rename path) — kept in sync by hand; do not
+    // let them drift. A shared home needs a new file +
+    // pbxproj entry, which is out of this package's scope.
+
+    /// Why a URL Profile rename from `oldName` to `newName`
+    /// cannot run. Nil = the rename is safe. Checks: empty;
+    /// the new name collides with another Profile's name
+    /// (exact match — upstream auto-dedups labels with
+    /// optimizeLabel, the app blocks instead, the 155
+    /// pattern); the new name collides with a proxy-provider
+    /// name in an affected custom profile (other than the
+    /// renamed one(s)).
+    private func renameProviderProfileIssue(profileId: UUID, oldName: String, newName: String, otherProfileNames: [String]) -> String? {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "请填写名称" }
+        guard trimmed != oldName else { return nil }
+        if otherProfileNames.contains(trimmed) {
+            return "已有同名配置「\(trimmed)」"
+        }
+        for custom in CustomProfileStore.shared.profiles {
+            let mapped = custom.proxyProviders.filter { $0.linkedProfileId == profileId && $0.name == oldName }
+            guard !mapped.isEmpty else { continue }
+            // Two definitions sharing oldName would leave the
+            // rewrite ambiguous — block it; the user renames
+            // one twin in the editor first.
+            if custom.proxyProviders.filter({ $0.name == oldName }).count > 1 {
+                return "自定义配置「\(custom.name)」里代理提供方「\(oldName)」重名，请先在自定义配置内重命名其中一个再改名"
+            }
+            if custom.proxyProviders.contains(where: { $0.name == trimmed && $0.name != oldName }) {
+                return "自定义配置「\(custom.name)」里已有代理提供方「\(trimmed)」"
+            }
+        }
+        return nil
+    }
+
+    /// Rewrites proxy-provider references after a URL Profile
+    /// is renamed. Only custom profiles linking the profile
+    /// (by linkedProfileId) whose provider ref is still named
+    /// the old profile name are touched: the ref takes the new
+    /// name and groups using it follow. Returns the ids of the
+    /// custom profiles that changed, so the caller can
+    /// re-apply the active one.
+    @discardableResult
+    private func renameProviderProfileReferences(profileId: UUID, oldName: String, newName: String) -> [UUID] {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != oldName else { return [] }
+        var affected: [UUID] = []
+        for var custom in CustomProfileStore.shared.profiles {
+            guard custom.proxyProviders.contains(where: { $0.linkedProfileId == profileId && $0.name == oldName }) else { continue }
+            // Defensive (the validator blocks duplicate oldName
+            // definitions and newName collisions): skip rather
+            // than half-rename.
+            guard custom.proxyProviders.filter({ $0.name == oldName }).count <= 1,
+                  !custom.proxyProviders.contains(where: { $0.name == trimmed }) else { continue }
+            for index in custom.proxyProviders.indices where custom.proxyProviders[index].name == oldName && custom.proxyProviders[index].linkedProfileId == profileId {
+                custom.proxyProviders[index].name = trimmed
+            }
+            for index in custom.groups.indices {
+                custom.groups[index].useProviders = custom.groups[index].useProviders.map { $0 == oldName ? trimmed : $0 }
+            }
+            CustomProfileStore.shared.updateProfile(custom)
+            affected.append(custom.id)
+        }
+        return affected
     }
 }

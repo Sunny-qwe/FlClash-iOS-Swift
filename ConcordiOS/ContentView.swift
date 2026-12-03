@@ -476,7 +476,9 @@ struct ContentView: View {
                         // on the geo switch, like updateDueProfiles
                         // self-gates on the profile switch.
                         let changed = await clashProviderStore.updateDueProviders()
-                        for id in changed { await profileStore.reapplyActiveForClashProvider(id: id) }
+                        for id in changed {
+                            await profileStore.reapplyActiveForRuleProviderRecord(id: id, label: clashProviderStore.provider(id: id)?.label ?? "")
+                        }
                     }
                 }
             // Geo auto-update (ResourcesView setting): refresh the
@@ -508,7 +510,7 @@ struct ContentView: View {
             // 20-minute timer as profiles, gated on the geo
             // auto-update switch + interval inside
             // updateDueProviders). Changed records re-apply the
-            // active profile when it bakes them (a no-op
+            // active profile when it references them (a no-op
             // otherwise); failures surface in
             // clashProviderStore.lastAutoUpdateError, shown on the
             // Providers page. It runs AFTER the auto-run toggle
@@ -521,7 +523,9 @@ struct ContentView: View {
             // pre-existing S8 behaviour, not changed here.)
             if geoAutoUpdate {
                 let changed = await clashProviderStore.updateDueProviders()
-                for id in changed { await profileStore.reapplyActiveForClashProvider(id: id) }
+                for id in changed {
+                    await profileStore.reapplyActiveForRuleProviderRecord(id: id, label: clashProviderStore.provider(id: id)?.label ?? "")
+                }
             }
             // Auto-check for updates on launch (v0.2.85):
             // upstream update_status.dart installs directly

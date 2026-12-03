@@ -115,6 +115,27 @@ struct ConcordiOSApp: App {
         // Same pattern for the font store: the root applies its
         // default font to the whole app (see .font below).
         _fontStore = StateObject(wrappedValue: FontStore.shared)
+        // v0.2.247 (Package D): one-time migration of the old
+        // custom subscriptions into the upstream-shaped
+        // custom-profile model (CustomProfileStore). Runs here —
+        // App init, once per process launch, before any view
+        // appears — not in a view's .onAppear, which would re-run
+        // on every navigation. migrateAll is self-guarding:
+        // alreadyRan == true once the flag
+        // (ConcordiOS.customProfileMigration.v1) is set, and a
+        // phone with no custom-subscriptions.json returns
+        // sourceMissing == true WITHOUT setting hasRun (a file
+        // restored later can still be migrated). The old file is
+        // NEVER deleted (safety net). The bake map is dead with
+        // the bake layer: clear it once so no stale mapping can
+        // ever point a profile at the deleted model. The outcome
+        // is written to the launch heartbeat log (on-device,
+        // visible in the diagnostics export) as one line:
+        // total/clean/warned/failed + sourceMissing/alreadyRan +
+        // topLevelError when set.
+        let migrationReport = CustomProfileMigration.migrateAll()
+        UserDefaults.standard.removeObject(forKey: "ConcordiOS.customBakeMap.v1")
+        LaunchHeartbeat.mark("custom-migration total=\(migrationReport.total) clean=\(migrationReport.clean) warned=\(migrationReport.warned) failed=\(migrationReport.failed) sourceMissing=\(migrationReport.sourceMissing) alreadyRan=\(migrationReport.alreadyRan)" + (migrationReport.topLevelError.map { " error=\($0)" } ?? ""))
     }
 
     var body: some Scene {

@@ -20,24 +20,22 @@ import CoreImage
 // the underlying ProfileStore/ConcordClient methods remain.
 //
 // Differences vs FlClash, all honest:
-// - No .custom ProfileKind exists in this app (only url/file), so
-//   every profile takes the non-custom menu path; there is no rename
-//   action on the card menu (renaming happens via the Edit page's
-//   name field — v0.2.156: renaming a URL profile there rewrites
-//   the mapped proxy provider in every custom subscription).
-//   Custom subscriptions are a separate model
-//   (CustomSubscriptionStore) and render as their own cards in the
-//   same grid below the profiles (FlClash _ProfilesGridView by
-//   type); the groups-count chip lives only on those custom cards,
-//   never on url/file cards (FlClash profiles.dart:532-533).
+// - Custom profiles ARE a ProfileKind now (.custom, v0.2.247) and
+//   live in CustomProfileStore (upstream-shaped model, no bake);
+//   they render as their own cards in the same grid below the
+//   url/file profiles (FlClash _ProfilesGridView by type) via
+//   customProfileCard. There is no rename action on the card menu
+//   (renaming happens via the editor's title menu — upstream
+//   custom.dart title menu). The groups-count chip upstream shows
+//   only on custom cards (FlClash profiles.dart:532-533,
+//   _GroupsCountChip) is OMITTED in v0.2.247 per the 247 card spec
+//   (name + updated time + selected check) — known upstream delta,
+//   restorable in one row.
 // - subscriptionInfo (used/total traffic, expiry) is stored on
 //   Profile from the download's subscription-userinfo header, so
 //   the card subtitle is the FlClash usage line when present and
 //   the 远程 (URL) / 本地 (file) fallback otherwise; expiry shows
 //   as "剩余 N 天" (≤ 7 天红色警告）.
-// - No provider-in-use lookup exists (providers are per-config YAML,
-//   not profile-linked), so delete always uses the plain
-//   "确定删除当前{label}吗？" text, never the provider-in-use variant.
 // - "从手机发送" is TV-only in FlClash and has no iOS equivalent;
 //   it is skipped.
 // - 运行时配置 opens the merged-config preview (FlClash
@@ -47,15 +45,12 @@ import CoreImage
 enum ProfileNavDestination: Hashable {
     case nodeSources
     case visualConfig
-    case customSubscription(UUID)
-    /// v0.2.192 (PF4): the custom card's 运行时配置 preview
-    /// (upstream profiles.dart:473-484). The editor's preview
-    /// page itself is private to CustomSubscriptionEditorView,
-    /// so this destination renders the file-local
-    /// CustomSubscriptionRuntimePreviewView below, which reuses
-    /// the same bake (CustomSubscriptionStore.bake, background
-    /// Task.detached) and the same UITextView surface.
-    case customSubscriptionPreview(UUID)
+    /// v0.2.247: an upstream-shaped custom profile
+    /// (CustomProfileStore). Bool = isNew — only true when the
+    /// profile was just created from the + 自定义 menu item
+    /// (drives the editor's discard-if-untouched +
+    /// rename-before-leaving PopGuard).
+    case customProfile(UUID, Bool)
     case extend(UUID)
     case edit(UUID)
     case preview(UUID)
@@ -104,7 +99,9 @@ struct ProfilesView: View {
     init(picker: Bool = false) { self.picker = picker }
 
     @EnvironmentObject private var profileStore: ProfileStore
-    @StateObject private var customStore = CustomSubscriptionStore()
+    /// v0.2.247: upstream-shaped custom profiles
+    /// (CustomProfileStore.shared — the view does not own it).
+    @ObservedObject private var customStore = CustomProfileStore.shared
     @State private var navPath: [ProfileNavDestination] = []
     /// v0.2.167 (B): the shared push depth (NavDepthStore) — the
     /// tab bar hides while this stack has a pushed page.
@@ -115,12 +112,9 @@ struct ProfilesView: View {
     /// scan page) and whether to auto-import it. No separate Bool
     /// + scanned-text state.
     @State private var unifiedImportDraft: UnifiedImportDraft?
-    @State private var showCustomSubscriptionImport = false
     @State private var showReorder = false
     @State private var reorderDraft: [Profile] = []
     @State private var qrProfile: Profile?
-    @State private var renameTarget: CustomSubscription?
-    @State private var renameText = ""
     /// Export (upstream _handleExportFile): the system save-file
     /// picker + a success banner — no share sheet. The document
     /// is the single source for the fileExporter.
@@ -128,21 +122,23 @@ struct ProfilesView: View {
     @State private var exportDocument: ProfileExportDocument?
     @State private var exportFileName = "config.yaml"
     @State private var deleteTarget: Profile?
+    /// v0.2.247: the custom profile awaiting delete confirm
+    /// (separate target — the shared alert below serves both).
+    @State private var deleteCustomTarget: CustomProfile?
     @State private var updatingIDs: Set<UUID> = []
     @State private var isUpdatingAll = false
     @State private var copyNotice: String?
     @State private var alertMessage: String?
-    /// The custom subscription whose tap-to-activate is in flight
-    /// (v0.2.191 P0): the card is disabled while its bake runs so
-    /// a double tap cannot validate + bake twice.
-    @State private var activatingSubscriptionID: UUID?
     /// The + menu's 文件 importer, kept alive so the age-key
     /// prompt (below) can retry the same file with the key.
     @State private var fileImporter: UnifiedImporter?
     @State private var showAgeKeyPrompt = false
     @State private var ageKeyInput = ""
 
-    private var hasProfiles: Bool { !profileStore.profiles.isEmpty }
+    /// v0.2.247: custom profiles count as profiles for the bar
+    /// actions (upstream profiles.dart shows them when profiles
+    /// exist — any type).
+    private var hasProfiles: Bool { !profileStore.profiles.isEmpty || !customStore.profiles.isEmpty }
 
     var body: some View {
         NavigationStack(path: $navPath) {
@@ -159,7 +155,7 @@ struct ProfilesView: View {
                                 .padding(.vertical, 10)
                                 .background(Color.green, in: RoundedRectangle(cornerRadius: 12))
                         }
-                        if profileStore.profiles.isEmpty && customStore.subscriptions.isEmpty {
+                        if profileStore.profiles.isEmpty && customStore.profiles.isEmpty {
                             emptyState
                         } else {
                             profileGrid
@@ -260,14 +256,8 @@ struct ProfilesView: View {
                     NodeSourcesView()
                 case .visualConfig:
                     VisualConfigView()
-                case .customSubscription(let id):
-                    CustomSubscriptionEditorView(subscriptionID: id)
-                case .customSubscriptionPreview(let id):
-                    if let sub = customStore.subscriptions.first(where: { $0.id == id }) {
-                        CustomSubscriptionRuntimePreviewView(subscription: sub)
-                    } else {
-                        ContentUnavailableView("profiles.deleted".l10n, systemImage: "trash")
-                    }
+                case .customProfile(let id, let isNew):
+                    CustomProfileView(profileID: id, isNew: isNew)
                 case .extend(let id):
                     if let profile = profileStore.profiles.first(where: { $0.id == id }) {
                         ExtendConfigView(profile: profile)
@@ -302,13 +292,6 @@ struct ProfilesView: View {
             .sheet(item: $unifiedImportDraft) { draft in
                 UnifiedImportView(profileStore: profileStore, initialText: draft.text, autoImport: draft.autoImport)
                     .formSheetChrome()
-            }
-            .sheet(isPresented: $showCustomSubscriptionImport) {
-                CustomSubscriptionImportView(store: customStore) { sub in
-                    navPath.append(.customSubscription(sub.id))
-                }
-                .environmentObject(profileStore)
-                .formSheetChrome()
             }
             .sheet(isPresented: $showReorder) {
                 reorderSheet
@@ -402,34 +385,13 @@ struct ProfilesView: View {
                 }
                 .formSheetChrome()
             }
-            .alert("profiles.rename.title".l10n, isPresented: Binding(
-                get: { renameTarget != nil },
-                set: { if !$0 { renameTarget = nil } }
-            )) {
-                TextField("profiles.rename.namePlaceholder".l10n, text: $renameText)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                Button("common.save".l10n) {
-                    if let target = renameTarget {
-                        let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !name.isEmpty {
-                            var copy = target
-                            copy.name = name
-                            customStore.update(copy)
-                        }
-                    }
-                    renameTarget = nil
-                }
-                Button("common.cancel".l10n, role: .cancel) { renameTarget = nil }
-            } message: {
-                Text("profiles.rename.hint".l10n)
-            }
             // One alert for the whole page (two .alert modifiers on
             // the same view fight each other): it shows either the
-            // delete confirmation or a plain message alert.
+            // delete confirmation (url/file profile or custom
+            // profile) or a plain message alert.
             .alert("profiles.notice.title".l10n, isPresented: Binding(
-                get: { alertMessage != nil || deleteTarget != nil },
-                set: { if !$0 { alertMessage = nil; deleteTarget = nil } }
+                get: { alertMessage != nil || deleteTarget != nil || deleteCustomTarget != nil },
+                set: { if !$0 { alertMessage = nil; deleteTarget = nil; deleteCustomTarget = nil } }
             )) {
                 if deleteTarget != nil {
                     Button("common.delete".l10n, role: .destructive) {
@@ -451,12 +413,33 @@ struct ProfilesView: View {
                         }
                     }
                     Button("common.cancel".l10n, role: .cancel) { deleteTarget = nil }
+                } else if deleteCustomTarget != nil {
+                    Button("common.delete".l10n, role: .destructive) {
+                        if let custom = deleteCustomTarget {
+                            deleteCustomTarget = nil
+                            // Same rule as url/file profiles: deleting
+                            // the active custom profile switches to
+                            // the next one (or the minimal direct
+                            // config when none remain).
+                            Task {
+                                await profileStore.deleteCustomProfile(custom)
+                                if let error = profileStore.lastError {
+                                    alertMessage = error
+                                }
+                            }
+                        } else {
+                            deleteCustomTarget = nil
+                        }
+                    }
+                    Button("common.cancel".l10n, role: .cancel) { deleteCustomTarget = nil }
                 } else {
                     Button("common.ok".l10n, role: .cancel) {}
                 }
             } message: {
                 if let profile = deleteTarget {
                     Text(deleteMessage(for: profile))
+                } else if let custom = deleteCustomTarget {
+                    Text(deleteCustomMessage(for: custom))
                 } else {
                     Text(alertMessage ?? "")
                 }
@@ -513,22 +496,14 @@ struct ProfilesView: View {
         }
         Section {
             // FlClash add.dart:137-149: create the custom profile
-            // at once and open its editor (isNew). The editor has
-            // no isNew flag of its own — it opens the fresh,
-            // still-unnamed subscription for editing, which is the
-            // same flow.
+            // at once and open its editor (isNew). v0.2.247: the
+            // profile is an upstream-shaped CustomProfile
+            // (CustomProfileStore), not a baked subscription.
             Button {
-                let sub = CustomSubscriptionStore().create(name: "profiles.new.defaultName".l10n)
-                navPath.append(.customSubscription(sub.id))
+                let profile = customStore.addProfile(name: "profiles.new.defaultName".l10n)
+                navPath.append(.customProfile(profile.id, true))
             } label: {
                 Label("profiles.new.defaultName".l10n, systemImage: "doc.badge.gearshape")
-                    .font(.subheadline)
-            }
-            // v0.2.55: import a Clash-style YAML file/URL as a custom
-            // subscription (groups/providers/rules only; nodes are
-            // rejected with an explanation — see CustomSubscriptionImport).
-            Button { showCustomSubscriptionImport = true } label: {
-                Label("profiles.addMenu.importCustom".l10n, systemImage: "arrow.down.doc")
                     .font(.subheadline)
             }
         }
@@ -572,78 +547,62 @@ struct ProfilesView: View {
 
     // MARK: - Grid of cards (FlClash _ProfilesGrid / ProfileItem)
     //
-    // FlClash renders custom subscriptions directly in this grid
-    // (_ProfilesGridView by type); the separate custom-subscription
-    // list page is gone, so the custom cards live here, with tap
-    // activating the subscription (v0.2.191 P0, upstream
-    // _ProfileItem) and the editor in the long-press menu.
+    // FlClash renders custom profiles directly in this grid
+    // (_ProfilesGridView by type): url/file profiles first, then
+    // the custom profiles (upstream _ProfilesGrid — custom profiles
+    // are profiles too). Tap activates (upstream _ProfileItem: tap
+    // = onChanged = select); the editor lives in the long-press
+    // menu only.
 
     private var profileGrid: some View {
         LazyVGrid(
             columns: [GridItem(.adaptive(minimum: 300), spacing: 12)],
             spacing: 12
         ) {
-            ForEach(profileStore.profiles) { profile in
+            ForEach(profileStore.profiles.filter { $0.kind != .custom }) { profile in
                 profileCard(profile)
                     .id(profile.id)
             }
-            ForEach(customStore.subscriptions) { sub in
-                customSubscriptionCard(sub)
-                    .id(sub.id)
+            ForEach(customStore.profiles) { custom in
+                customProfileCard(custom)
+                    .id(custom.id)
             }
         }
     }
 
-    /// A custom subscription as a grid card (FlClash custom
-    /// ProfileItem): name and the groups-count chip — the chip
-    /// FlClash shows ONLY on custom cards (profiles.dart:532-533,
-    /// _GroupsCountChip, profiles.dart:578-596: a tonal chip with
-    /// just the number, square corners). v0.2.192 (PF3): the
-    /// accent "N 个分组" capsule under the subtitle and the
-    /// "61 组 · 74 规则 · 49 提供方" counts line are gone; the
-    /// trailing chip carries the group count. v0.2.191 P0
-    /// (upstream _ProfileItem: tap = onChanged = select): tap
-    /// ACTIVATES the subscription (bakes it into the active
-    /// profile, see activateSubscription); the editor lives in the
-    /// long-press menu only. The "已叠加" tag follows
-    /// bakedSubscriptionID, like upstream's SelectionBadge.
-    private func customSubscriptionCard(_ sub: CustomSubscription) -> some View {
+    /// A custom profile as a grid card (FlClash custom
+    /// ProfileItem, profiles.dart:532-573): name + subtitle
+    /// "自定义" (upstream _subtitle for ProfileType.custom) +
+    /// updated time + the blue check on the selected one — the
+    /// same shape as a url/file card. Tap ACTIVATES the profile
+    /// (builds its YAML and applies it, see
+    /// ProfileStore.activateCustomProfile); the editor lives in
+    /// the long-press menu only. v0.2.247: no groups-count chip
+    /// (upstream _GroupsCountChip shows one on custom cards, but
+    /// the 247 card spec is name + updated time + selected check).
+    private func customProfileCard(_ custom: CustomProfile) -> some View {
         Button {
-            Task { await activateSubscription(sub) }
+            Task { await activateCustom(custom) }
         } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(sub.name)
+                    Text(custom.name)
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                    Text(ProfileKind.custom.rawValue)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
-                if sub.groups.count > 0 {
-                    Text("\(sub.groups.count)")
-                        .font(.footnote.weight(.semibold))
-                        .monospacedDigit()
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(ConcordTheme.tonalFill, in: RoundedRectangle(cornerRadius: 8))
-                        .foregroundStyle(Color(.label))
-                }
-                if activatingSubscriptionID == sub.id {
-                    ProgressView()
-                } else if let active = profileStore.activeProfile,
-                   CustomSubscriptionStore.bakedSubscriptionID(for: active.id) == sub.id {
-                    // v0.2.198: an active custom subscription shows a
-                    // "已叠加" tag (user choice) instead of the blue
-                    // checkmark — the checkmark is reserved for the
-                    // active host profile, so two checkmarks read as
-                    // two selected configs. Styled like the group-count
-                    // badge in this row (footnote semibold, tonal fill).
-                    Text("已叠加")
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(ConcordTheme.tonalFill, in: Capsule())
-                        .foregroundStyle(Color(.label))
+                Text(ConcordRelativeTime.string(since: custom.updatedAt))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if profileStore.activeCustomProfileID == custom.id {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(ConcordTheme.accent)
                 }
             }
             .padding(16)
@@ -653,30 +612,33 @@ struct ProfilesView: View {
         // v0.2.216 P1-9: the whole card is a Button with Ink —
         // the ink follows the card's 28pt corners.
         .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
-        .disabled(activatingSubscriptionID != nil)
         .contextMenu {
-            Button { navPath.append(.customSubscription(sub.id)) } label: {
+            Button { navPath.append(.customProfile(custom.id, false)) } label: {
                 Label("common.edit".l10n, systemImage: "square.and.pencil")
                     .font(.subheadline)
             }
-            // v0.2.192 (PF4): upstream profiles.dart:473-484 —
-            // the custom card's menu has a 运行时配置 (preview)
-            // item, like the profile card's more-menu entry.
-            Button { navPath.append(.customSubscriptionPreview(sub.id)) } label: {
-                Label("profiles.menu.runtimeConfig".l10n, systemImage: "eye")
-                    .font(.subheadline)
-            }
             Button {
-                renameTarget = sub
-                renameText = sub.name
+                if let duplicate = customStore.duplicateProfile(custom) {
+                    navPath.append(.customProfile(duplicate.id, false))
+                }
             } label: {
-                Label("profiles.rename.title".l10n, systemImage: "pencil")
+                Label("复制", systemImage: "plus.square.on.square")
                     .font(.subheadline)
             }
-            Button(role: .destructive) { customStore.delete(sub) } label: {
+            Button(role: .destructive) { deleteCustomTarget = custom } label: {
                 Label("common.delete".l10n, systemImage: "trash")
                     .font(.subheadline)
             }
+        }
+    }
+
+    /// Activates a custom profile (upstream _ProfileItem tap =
+    /// onChanged = select). A build/validation failure REFUSES the
+    /// switch and shows the reason in alertMessage (never silent).
+    private func activateCustom(_ custom: CustomProfile) async {
+        await profileStore.activateCustomProfile(custom)
+        if let error = profileStore.lastError {
+            alertMessage = error
         }
     }
 
@@ -715,9 +677,10 @@ struct ProfilesView: View {
                         .lineLimit(1)
                     // FlClash _GroupsCountChip (profiles.dart:585)
                     // shows ONLY on custom-type profile cards, and
-                    // this app has no custom ProfileKind — so no
-                    // chip on url/file cards. Custom subscriptions
-                    // get the chip on their own grid cards below.
+                    // url/file cards never carry it. Custom profiles
+                    // render as their own cards (customProfileCard
+                    // above), which omits the chip per the v0.2.247
+                    // card spec — known upstream delta.
                     // FlClash's Profile model has no note field, so
                     // there is no note row here either.
                 }
@@ -859,133 +822,6 @@ struct ProfilesView: View {
         }
     }
 
-    /// v0.2.191 P0 (upstream _ProfileItem: tap = onChanged =
-    /// select): activates a custom subscription by baking it into
-    /// a host profile and applying it — the sequence
-    /// NodeSourcesView.applyNow already runs (validate, then
-    /// script-id copy + bake + save + noteBaked + reapply), which
-    /// was unreachable since v0.2.146 removed that view, so a fresh
-    /// custom subscription could never become the active config.
-    /// Behaviour: tap an already-baked subscription = no-op; a
-    /// validation failure REFUSES the switch and shows the reason
-    /// in alertMessage (never silent); success moves the checkmark
-    /// (bakeMap is UserDefaults-backed and unobserved, so the view
-    /// is forced to re-render with objectWillChange, per the
-    /// OverrideStore precedent). No active profile? Fall back to
-    /// the first file profile, else create a minimal bake host
-    /// (DefaultConfig.wrap with no nodes — bake() replaces its
-    /// groups/rules wholesale) and activate that.
-    private func activateSubscription(_ sub: CustomSubscription) async {
-        if let active = profileStore.activeProfile,
-           CustomSubscriptionStore.bakedSubscriptionID(for: active.id) == sub.id {
-            return
-        }
-        guard activatingSubscriptionID == nil else { return }
-        activatingSubscriptionID = sub.id
-        defer { activatingSubscriptionID = nil }
-        // Host profile: the active one when there is one.
-        if profileStore.activeProfile == nil {
-            if let fileProfile = profileStore.profiles.first(where: { $0.kind == .file }) {
-                await profileStore.activate(fileProfile)
-                if let error = profileStore.lastError {
-                    alertMessage = error
-                    return
-                }
-            } else {
-                // No host at all: create a minimal one. The name
-                // marks it as the bake target for custom
-                // subscriptions; its own groups/rules are replaced
-                // by bake() on the first activation.
-                let hostName = "自定义订阅"
-                profileStore.addFromFile(
-                    name: hostName,
-                    data: Data(DefaultConfig.wrap(proxiesSection: "proxies:", names: []).utf8)
-                )
-                if let error = profileStore.lastError {
-                    alertMessage = error
-                    return
-                }
-                guard let host = profileStore.profiles.last, host.name == hostName else {
-                    alertMessage = "创建配置失败：未找到新建的宿主配置"
-                    return
-                }
-                await profileStore.activate(host)
-                if let error = profileStore.lastError {
-                    alertMessage = error
-                    return
-                }
-            }
-        }
-        guard let host = profileStore.activeProfile,
-              let text = profileStore.activeProfileYAML() else {
-            alertMessage = "没有已激活的订阅：先导入并切换一个订阅。"
-            return
-        }
-        // Validate the bake with the core BEFORE noteBaked +
-        // saveActiveProfileYAML: a baked section the core rejects
-        // must never be saved into the active profile. Refuse on
-        // issues, and also when the validation itself fails — a
-        // gate that fails open would silently save unvalidated
-        // content.
-        do {
-            let issues = try await profileStore.validateBakedSubscription(sub, for: host)
-            if !issues.isEmpty {
-                alertMessage = "校验未通过，未切换：" + issues.map { $0.message }.joined(separator: "；")
-                return
-            }
-        } catch {
-            alertMessage = "校验失败，未切换：\(error.localizedDescription)"
-            return
-        }
-        // v0.2.147: the subscription's chosen library script rides
-        // along to the host profile's extend settings (upstream
-        // Profile.scriptId lives on the profile itself; here the
-        // custom subscription is baked INTO a host profile, so its
-        // scriptId lands on the host). Only when the subscription
-        // names one — nil leaves the host's own script alone.
-        // The id alone is NOT enough: iOS keeps mode / enabled /
-        // content beside the id, and the script only runs when
-        // mode == .script — so copy the library's current content
-        // and switch the host to script mode too. When the library
-        // entry is gone, record the id only and leave the host's
-        // text/mode as they are (there is nothing to copy).
-        if let scriptId = sub.scriptId {
-            let extendStore = ExtendConfigStore()
-            var settings = extendStore.settings(for: host.id)
-            let scriptStore = MitmScriptStore()
-            if let script = scriptStore.scripts.first(where: { $0.id == scriptId }),
-               let content = scriptStore.content(of: script) {
-                if settings.scriptId != scriptId || settings.scriptText != content
-                    || settings.mode != .script || !settings.scriptEnabled {
-                    settings.scriptId = scriptId
-                    settings.mode = .script
-                    settings.scriptEnabled = true
-                    settings.scriptText = content
-                    extendStore.update(settings, for: host.id)
-                }
-            } else if settings.scriptId != scriptId {
-                settings.scriptId = scriptId
-                extendStore.update(settings, for: host.id)
-            }
-        }
-        let baked = CustomSubscriptionStore.bake(sub, into: text)
-        let message = await profileStore.saveActiveProfileYAML(baked)
-        if message.hasPrefix("保存失败") || message.hasPrefix("没有已激活的订阅") {
-            alertMessage = message
-            return
-        }
-        // Only record the bake AFTER the file is written: on a
-        // save failure the map must not claim this subscription
-        // is baked into the host (applyNow notes before saving;
-        // the success path is identical, the failure path is not).
-        CustomSubscriptionStore.noteBaked(subscriptionID: sub.id, into: host.id)
-        _ = await profileStore.reapplyActive()
-        // Success: no alert (like activate(_:)) — the "已叠加"
-        // tag moves to this card. bakeMap is UserDefaults-backed and
-        // unobserved, so force the re-render explicitly.
-        profileStore.objectWillChange.send()
-    }
-
     private func sync(_ profile: Profile) async {
         guard profile.kind == .url else { return }
         updatingIDs.insert(profile.id)
@@ -1016,14 +852,16 @@ struct ProfilesView: View {
         }
         // v0.2.148: rule-provider records (ClashProvider) have no
         // auto-update lifecycle of their own — re-download them
-        // here too, and re-apply the active profile when a baked
-        // custom subscription maps one. A failed download is
+        // here too, and re-apply the active config when it
+        // references one (v0.2.247: the active config may be a
+        // custom profile whose rule provider links the record, or
+        // a url/file profile naming it). A failed download is
         // listed with the profile failures (the old content stays
         // in place).
         let clashStore = ClashProviderStore()
         for record in clashStore.providers {
             if await clashStore.updateContent(for: record) {
-                await profileStore.reapplyActiveForClashProvider(id: record.id)
+                await profileStore.reapplyActiveForRuleProviderRecord(id: record.id, label: record.label)
             } else {
                 failures.append((record.label, "更新失败"))
             }
@@ -1034,45 +872,70 @@ struct ProfilesView: View {
         }
     }
 
-    /// Custom subscriptions that use this profile as a
-    /// provider (FlClash profilesAction.providerUsers): deleting
-    /// the profile breaks their provider reference, so the confirm
-    /// names them (profiles.dart:288-310 providerInUse).
+    /// Profiles that use this custom profile as a provider
+    /// (FlClash profilesAction.providerUsers, profiles.dart:288-310
+    /// providerInUse — the same delete confirm upstream shows for
+    /// every profile type, custom included): deleting the profile
+    /// breaks their provider reference, so the confirm names them.
     ///
     /// Upstream asks the core's reference graph (its database
     /// profileIdsUsing / profileIdsUsingRuleProvider); the core
     /// has no such query and no profile concept, so this is the
-    /// Swift-side equivalent over the stored custom
-    /// subscriptions: a subscription references the profile when
-    /// a group USES it (`use:` — upstream checks only proxy-kind
-    /// use, providers/actions/profiles.dart:82-92) or a RULE-SET
-    /// rule names it as its payload. DEFINING a provider of that
-    /// name is NOT use — the definition has its own URL and the
-    /// profile is never consulted for it — so the old
-    /// proxyProviders / ruleProviders name match was a false
-    /// positive (the dialog claimed the profile was in use when
-    /// nothing referenced it) and is dropped. Those two checks
-    /// are name-based, like the bake linkage — a provider is
-    /// referenced by name, never by id. The third check is
-    /// id-based (v0.2.148): a proxy provider MAPPED to this
-    /// profile through providerProfileMap — the map holds the
-    /// profile id, so a renamed provider profile is still named
-    /// here. Without it the confirm would miss the subscription
-    /// whose provider content comes from this profile.
-    private func providerUsers(of profile: Profile) -> [String] {
-        customStore.subscriptions
-            .filter { sub in
-                sub.groups.contains(where: { $0.useProviders.contains(profile.name) })
-                || sub.rules.contains(where: { $0.type == "RULE-SET" && $0.content == profile.name })
-                || sub.providerProfileMap.values.contains(where: { $0.profileId == profile.id })
+    /// Swift-side equivalent: a url/file profile references the
+    /// custom profile when its YAML defines a proxy-provider of
+    /// that name or a group USES it (`use:` — upstream checks only
+    /// proxy-kind use, providers/actions/profiles.dart:82-92), and
+    /// another custom profile references it when a group USES it
+    /// by name. DEFINING a provider of that name is NOT use — the
+    /// definition has its own URL and the profile is never
+    /// consulted for it. All checks are name-based — a provider is
+    /// referenced by name, never by id.
+    private func customProfileUsers(of custom: CustomProfile) -> [String] {
+        var users: [String] = []
+        for profile in profileStore.profiles {
+            guard let path = profileStore.absolutePathForPreflight(profile),
+                  let text = try? String(contentsOfFile: path, encoding: .utf8),
+                  let doc = try? YamlParser.parse(text),
+                  case .object(let top) = doc else { continue }
+            var referenced = false
+            if case .object(let providers) = top["proxy-providers"], providers[custom.name] != nil {
+                referenced = true
             }
-            .map { $0.name }
+            if !referenced, case .array(let groups) = top["proxy-groups"] {
+                for group in groups {
+                    guard case .object(let groupObject) = group,
+                          case .array(let use) = groupObject["use"] else { continue }
+                    if use.contains(where: { if case .string(let entry) = $0 { return entry == custom.name }; return false }) {
+                        referenced = true
+                        break
+                    }
+                }
+            }
+            if referenced { users.append(profile.name) }
+        }
+        users.append(contentsOf: customStore.profiles
+            .filter { $0.id != custom.id }
+            .filter { other in other.groups.contains { $0.useProviders.contains(custom.name) } }
+            .map { $0.name })
+        return users
     }
 
+    /// Delete confirm for a url/file profile (v0.2.247: the old
+    /// custom-subscription providerUsers branch is gone with the
+    /// bake system — url/file profiles have no in-use lookup left;
+    /// the in-use variant lives on the custom-profile confirm
+    /// below, mirroring upstream's providerInUse).
     private func deleteMessage(for profile: Profile) -> String {
-        let users = providerUsers(of: profile)
-        guard !users.isEmpty else { return "\("profiles.delete.confirmPrefix".l10n)\(profile.name)\("profiles.delete.confirmSuffix".l10n)" }
-        return "\("common.quote.open".l10n)\(profile.name)\("profiles.delete.usedByPrefix".l10n)\(users.joined(separator: "common.listSeparator".l10n))\("profiles.delete.usedByMiddle".l10n)\("profiles.delete.confirmPrefix".l10n)\(profile.name)\("profiles.delete.confirmSuffix".l10n)"
+        "\("profiles.delete.confirmPrefix".l10n)\(profile.name)\("profiles.delete.confirmSuffix".l10n)"
+    }
+
+    /// Delete confirm for a custom profile (upstream
+    /// _handleDeleteProfile → providerInUse when other profiles
+    /// use it as a provider).
+    private func deleteCustomMessage(for custom: CustomProfile) -> String {
+        let users = customProfileUsers(of: custom)
+        guard !users.isEmpty else { return "\("profiles.delete.confirmPrefix".l10n)\(custom.name)\("profiles.delete.confirmSuffix".l10n)" }
+        return "\("common.quote.open".l10n)\(custom.name)\("profiles.delete.usedByPrefix".l10n)\(users.joined(separator: "common.listSeparator".l10n))\("profiles.delete.usedByMiddle".l10n)\("profiles.delete.confirmPrefix".l10n)\(custom.name)\("profiles.delete.confirmSuffix".l10n)"
     }
 
     /// Card subtitle for one profile: bare "X / Y" (MuYu,
@@ -1655,89 +1518,6 @@ struct ProfilePreviewView: View {
                     }
                 }
             }
-        }
-    }
-}
-
-// MARK: - Custom subscription runtime-config preview (v0.2.192 PF4)
-
-/// The custom subscription baked into the active profile's YAML
-/// (or a minimal template when there is no active profile),
-/// read-only text with copy — the same preview surface the
-/// editor pushes (CustomSubscriptionEditorView's private
-/// CustomSubscriptionPreviewPage, custom.dart:215-221), reached
-/// here from the custom card's context menu (upstream
-/// profiles.dart:473-484: custom → 重命名 + 运行时配置).
-/// Baking runs off the main thread (v0.2.191 Bug A) and the text
-/// renders in a UITextView, so a large baked config neither
-/// freezes the push nor stalls layout.
-private struct CustomSubscriptionRuntimePreviewView: View {
-    let subscription: CustomSubscription
-    @EnvironmentObject private var profileStore: ProfileStore
-    @State private var copied = false
-    @State private var bakedText: String? = nil
-
-    var body: some View {
-        Group {
-            if let bakedText {
-                CustomSubscriptionPreviewTextView(text: bakedText)
-            } else {
-                ProgressView("正在生成运行时配置…")
-            }
-        }
-        .task {
-            let base = profileStore.activeProfileYAML()
-                ?? "mode: rule\nproxies: []\nproxy-groups: []\nproxy-providers: {}\nrule-providers: {}\nrules: []\n"
-            let subscription = subscription
-            let baked = await Task.detached(priority: .userInitiated) {
-                CustomSubscriptionStore.bake(subscription, into: base)
-            }.value
-            guard !Task.isCancelled else { return }
-            bakedText = baked
-        }
-        .background(ConcordTheme.pageBackground)
-        .navigationTitle("运行时配置")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(copied ? "common.copied".l10n : "common.copy".l10n) {
-                    if let bakedText {
-                        UIPasteboard.general.string = bakedText
-                        copied = true
-                    }
-                }
-                // v0.2.216 P1-8: top-bar text buttons swell + tint
-                // together.
-                .buttonStyle(UpstreamSwellTintButtonStyle())
-                .disabled(bakedText == nil)
-            }
-        }
-    }
-}
-
-/// Read-only monospaced text view for the baked runtime config
-/// (same UITextView surface as the editor's BakedYamlTextView:
-/// large documents lay out incrementally instead of blocking the
-/// main thread like one SwiftUI Text would).
-private struct CustomSubscriptionPreviewTextView: UIViewRepresentable {
-    let text: String
-
-    func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
-        view.isEditable = false
-        view.isSelectable = true
-        view.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        view.backgroundColor = .clear
-        view.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-        view.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: ConcordTheme.pushedPageClearance, right: 0)
-        view.scrollIndicatorInsets = view.contentInset
-        view.text = text
-        return view
-    }
-
-    func updateUIView(_ uiView: UITextView, context: Context) {
-        if uiView.text != text {
-            uiView.text = text
         }
     }
 }

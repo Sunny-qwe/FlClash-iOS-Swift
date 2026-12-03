@@ -131,6 +131,28 @@ final class OverrideStore: ObservableObject {
 
     // MARK: - Key specs (FlClash OverrideKey enums + model defaults)
 
+    /// v0.2.247 (Package E): upstream `DnsOverrideKey.normalProfileKeys`
+    /// (concord-flutter lib/enum/enum.dart:287-303, used by the global
+    /// `DnsView` in lib/views/config/dns.dart:128-155): the 15 DNS keys
+    /// the GLOBAL patch page may set. The other 16 specs (enable,
+    /// listen-routing-mark, ipv6-timeout, cache-max-size,
+    /// fake-ip-range, fake-ip-range6, fake-ip-ttl, nameserver-policy,
+    /// fallback-lazy-query, proxy-server-nameserver-policy,
+    /// direct-nameserver-follow-policy, fallback-filter.geoip,
+    /// .geoip-code, .geosite, .ipcidr, .domain) are PER-PROFILE ONLY
+    /// (Package C's §7 page, scope != nil, keeps all 31). The filter
+    /// lives in OverrideSectionEditor.remainingSpecs (both variants):
+    /// it closes only the add path — an already-enabled key stays
+    /// visible and removable. Same 15 keys as the shelved v0.2.238
+    /// tree's `dnsGlobalKeys` (name kept).
+    static let dnsGlobalKeys: Set<String> = [
+        "listen", "use-hosts", "use-system-hosts", "ipv6", "respect-rules",
+        "prefer-h3", "cache-algorithm", "enhanced-mode",
+        "fake-ip-filter", "fake-ip-filter-mode",
+        "default-nameserver", "nameserver", "fallback",
+        "proxy-server-nameserver", "direct-nameserver",
+    ]
+
     static func specs(for section: OverrideSection) -> [OverrideKeySpec] {
         switch section {
         case .general:

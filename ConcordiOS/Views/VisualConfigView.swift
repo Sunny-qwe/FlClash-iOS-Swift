@@ -2,12 +2,12 @@ import SwiftUI
 
 // MARK: - Visual config (FlClash: lib/views/profiles/visual.dart)
 // The same three rows as upstream: node sources, a new custom
-// subscription, and the local proxies. Upstream has no "当前配置"
+// profile, and the local proxies. Upstream has no "当前配置"
 // summary section, so this page has none either.
 
 struct VisualConfigView: View {
-    @StateObject private var customStore = CustomSubscriptionStore()
-    @State private var createdSubscriptionID: UUID?
+    @ObservedObject private var customStore = CustomProfileStore.shared
+    @State private var createdProfileID: UUID?
     @State private var showCreatedEditor = false
 
     var body: some View {
@@ -33,8 +33,8 @@ struct VisualConfigView: View {
                     }
                 }
                 Button {
-                    let created = customStore.create(name: "未命名自定义订阅")
-                    createdSubscriptionID = created.id
+                    let created = customStore.addProfile(name: "profiles.new.defaultName".l10n)
+                    createdProfileID = created.id
                     showCreatedEditor = true
                 } label: {
                     HStack(spacing: 12) {
@@ -77,7 +77,7 @@ struct VisualConfigView: View {
             } header: {
                 Text("可视化配置")
             } footer: {
-                Text("可视化编辑的是「自定义订阅」里的数据。")
+                Text("可视化编辑的是「自定义配置」里的数据。")
                     .font(.footnote)
             }
         }
@@ -91,8 +91,8 @@ struct VisualConfigView: View {
         // blue "< 返回" text button.
         .upstreamNavBar(title: "可视化配置")
         .navigationDestination(isPresented: $showCreatedEditor) {
-            if let createdSubscriptionID {
-                CustomSubscriptionEditorView(subscriptionID: createdSubscriptionID).concordNavBarBackground()
+            if let createdProfileID {
+                CustomProfileView(profileID: createdProfileID, isNew: true).concordNavBarBackground()
             }
         }
     }

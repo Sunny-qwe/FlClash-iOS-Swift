@@ -98,6 +98,11 @@ struct SubscriptionInfo: Codable, Equatable {
 enum ProfileKind: String, Codable, CaseIterable {
     case url = "订阅链接"
     case file = "本地文件"
+    /// v0.2.247: an upstream-shaped custom profile
+    /// (CustomProfileStore) — no file in `profiles/`, its YAML is
+    /// built on activation. The raw value matches
+    /// CustomProfileKind.rawValue.
+    case custom = "自定义"
 }
 
 struct Profile: Identifiable, Codable {
@@ -286,6 +291,30 @@ final class ProfileStore: ObservableObject {
     @Published var decodeMessage: String?
 
     let client: ConcordClient
+    /// v0.2.247: the active custom profile's id. Custom profiles
+    /// live in CustomProfileStore, not in `profiles`, so activation
+    /// is tracked separately (persisted in UserDefaults, like the
+    /// store's own selection). Nil when a url/file profile — or
+    /// nothing — is active. Exactly one config is active at a time:
+    /// activating a custom profile clears every isActive flag below
+    /// (markActive clears this one).
+    private static let activeCustomProfileKey = "ConcordiOS.activeCustomProfile.v1"
+    @Published var activeCustomProfileID: UUID? {
+        didSet {
+            if let id = activeCustomProfileID {
+                UserDefaults.standard.set(id.uuidString, forKey: Self.activeCustomProfileKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.activeCustomProfileKey)
+            }
+        }
+    }
+    /// The active custom profile, if one is active. Nil when the
+    /// id points at a deleted profile (then the id is stale and
+    /// the next activation clears it).
+    var activeCustomProfile: CustomProfile? {
+        guard let id = activeCustomProfileID else { return nil }
+        return CustomProfileStore.shared.profile(id: id)
+    }
     /// Called after applyProfile writes the new shared config.yaml
     /// (before the live apply). The app wires it to
     /// MitmModuleStore.refreshMergedFileOnly, so module-mitm.json
@@ -425,8 +454,14 @@ final class ProfileStore: ObservableObject {
         guard let key, !key.trimmingCharacters(in: .whitespaces).isEmpty else {
             return .failure(AgeDecryptError(message: "该订阅是 age 加密的，但没有填写 age 私钥：请在编辑页填写后再更新"))
         }
-        guard client.mode == .live, TunnelManager.shared.isRunning else {
-            return .failure(AgeDecryptError(message: "该订阅是 age 加密的，需先启动 VPN 才能解密（解密由扩展内的核心执行）"))
+        // v0.2.247 (§4-A, same root cause as decodeLinks): the
+        // "需先启动 VPN" precondition is GONE — when the tunnel
+        // is stopped the app-side validation session decrypts
+        // (AppCore.configDecrypt, mirroring
+        // ConcordClient.configDecrypt). Only sample mode still
+        // cannot decrypt: there is no real core at all there.
+        guard client.mode == .live else {
+            return .failure(AgeDecryptError(message: "该订阅是 age 加密的，当前为演示模式，无法解密"))
         }
         guard let dir = profilesDirectory else {
             return .failure(AgeDecryptError(message: "App Group 容器不可用，无法解密 age 订阅"))
@@ -436,7 +471,13 @@ final class ProfileStore: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try data.write(to: tempURL, options: .atomic)
-            let plain = try await client.configDecrypt(profilePath: tempURL.path, key: key)
+            let plain: String
+            if TunnelManager.shared.isRunning {
+                plain = try await client.configDecrypt(profilePath: tempURL.path, key: key)
+            } else {
+                try await AppCore.shared.ensureValidationSession()
+                plain = try await AppCore.shared.configDecrypt(profilePath: tempURL.path, key: key)
+            }
             guard !plain.isEmpty else {
                 return .failure(AgeDecryptError(message: "age 解密结果为空：请检查私钥是否正确"))
             }
@@ -473,13 +514,29 @@ final class ProfileStore: ObservableObject {
         return text.contains("age-encryption.org/v1")
     }
 
+    /// The active profile. When a custom profile is active there
+    /// is no row in `profiles`, so a synthetic Profile (kind
+    /// .custom, id = the CustomProfile.id) stands in: callers that
+    /// only need an id / name / kind (AppCore.ensureStarted's
+    /// no-profile check, DashboardSheets' script label, the
+    /// Profiles grid's reveal-selected scroll) work unchanged,
+    /// and callers that need a file (fileURL / absolutePath) get
+    /// nil, exactly as they do for a profile with no file. Never
+    /// persisted — it is rebuilt from activeCustomProfileID.
     var activeProfile: Profile? {
-        profiles.first { $0.isActive }
+        if let custom = activeCustomProfile {
+            return Profile(id: custom.id, name: custom.name, kind: .custom, isActive: true)
+        }
+        return profiles.first { $0.isActive }
     }
 
     init(client: ConcordClient = ConcordClient()) {
         self.client = client
         load()
+        if let raw = UserDefaults.standard.string(forKey: Self.activeCustomProfileKey),
+           let id = UUID(uuidString: raw) {
+            activeCustomProfileID = id
+        }
         // v0.2.105: reconstruct profiles orphaned by the Bundle ID
         // change (see migrateOrphanedAppGroupProfilesIfNeeded).
         migrateOrphanedAppGroupProfilesIfNeeded()
@@ -807,13 +864,22 @@ final class ProfileStore: ObservableObject {
         }
         // Candidate bodies: the raw text, plus a base64-decoded whole
         // body when it decodes to readable text (standard or URL-safe
-        // alphabet, with or without padding, line-wrapped or not).
-        var candidates: [String] = [text]
+        // alphabet, with or without padding, line-wrapped or not),
+        // plus a per-line base64-decoded body (§4-B: some providers
+        // base64-encode EACH node link on its own line — whole-body
+        // decoding then yields garbage and the raw lines contain no
+        // `://`, so the subscription failed as "订阅内容无法识别").
+        var candidates: [String] = []
         if let decoded = Self.looseBase64Decode(text),
            let decodedText = String(data: decoded, encoding: .utf8),
            decodedText != text {
-            candidates.insert(decodedText, at: 0)
+            candidates.append(decodedText)
         }
+        if let perLine = Self.perLineBase64Decoded(text),
+           !candidates.contains(perLine), perLine != text {
+            candidates.append(perLine)
+        }
+        candidates.append(text)
         for candidate in candidates {
             if Self.localSanityCheck(Data(candidate.utf8)) == nil {
                 return .success((Data(candidate.utf8), nil))
@@ -833,9 +899,12 @@ final class ProfileStore: ObservableObject {
                 }
             }
             // Core fallback for lines the local parser could not
-            // handle — only when the core is reachable (tunnel
-            // running, or sample mode).
-            if proxies.isEmpty, client.mode == .sample || TunnelManager.shared.isRunning {
+            // handle. v0.2.247 (§4-A): no reachability gate
+            // anymore — decodeLinks branches internally (tunnel
+            // running → extension client; stopped → app-side
+            // validation session; sample → mock), so the fallback
+            // runs whenever the local parser found nothing.
+            if proxies.isEmpty {
                 await decodeLinks(linkLines)
                 proxies = decodedProxies
                 failedCount = max(0, linkLines.count - proxies.count)
@@ -866,6 +935,32 @@ final class ProfileStore: ObservableObject {
             cleaned += String(repeating: "=", count: 4 - remainder)
         }
         return Data(base64Encoded: cleaned)
+    }
+
+    /// Per-line base64 (§4-B): decode each non-empty line separately
+    /// and re-join. A line only counts as decoded when it decodes to
+    /// a node link or a YAML fragment — a plain link (`://` breaks
+    /// base64) or a plain YAML line (`:` breaks base64) never decodes
+    /// to one, so keeping the original line otherwise is safe.
+    /// Returns nil unless at least one line decoded that way.
+    private static func perLineBase64Decoded(_ text: String) -> String? {
+        let lines = Self.nonEmptyLines(text)
+        guard !lines.isEmpty else { return nil }
+        var decodedAny = false
+        var out: [String] = []
+        for line in lines {
+            if let data = Self.looseBase64Decode(line),
+               let decoded = String(data: data, encoding: .utf8),
+               decoded != line,
+               decoded.contains("://") || decoded.contains("proxies:") || decoded.contains("proxy-groups:") || decoded.contains("rules:") {
+                out.append(decoded.trimmingCharacters(in: .whitespacesAndNewlines))
+                decodedAny = true
+            } else {
+                out.append(line)
+            }
+        }
+        guard decodedAny else { return nil }
+        return out.joined(separator: "\n")
     }
 
     private static func nonEmptyLines(_ text: String) -> [String] {
@@ -998,6 +1093,19 @@ final class ProfileStore: ObservableObject {
             let profile = try storeDownloadedURLProfile(
                 name: name, urlString: urlString, ageSecretKey: ageSecretKey,
                 data: normalized.data, fileName: downloaded.fileName, info: downloaded.info)
+            // §4-E: import success must mean a usable profile —
+            // validate the SAVED file with the core before reporting
+            // success (upstream fails the import itself via
+            // validateProfile). A core-rejected subscription is
+            // discarded again instead of being listed as imported
+            // and failing only later, at switch time. When no core
+            // is reachable the check is skipped and the existing
+            // activation-time validation still applies.
+            if let issue = await coreValidationIssue(for: profile) {
+                discardImportedProfile(profile)
+                lastError = "配置校验未通过：\(issue)"
+                return
+            }
             statusMessage = "已导入订阅 \(profile.name)" + (normalized.note.map { "（\($0)）" } ?? "")
         } catch {
             // Specific cause, no "导入失败：" prefix here — the
@@ -1007,6 +1115,40 @@ final class ProfileStore: ObservableObject {
             // system string behind it).
             lastError = Self.subscriptionFailureMessage(error)
         }
+    }
+
+    /// Validates a just-saved profile file with the core
+    /// (config.validate — parse only, at most one issue). VPN on:
+    /// the extension core; VPN off: the app-side core via
+    /// ensureValidationSession (the applyProfile pattern). Returns
+    /// the first issue's message, or nil when the file is clean or
+    /// when no core is reachable (validation unavailable must not
+    /// fail an import — activation still validates then). Sample
+    /// mode has no real core to ask, so it skips.
+    @MainActor
+    private func coreValidationIssue(for profile: Profile) async -> String? {
+        guard client.mode == .live, let url = fileURL(for: profile) else { return nil }
+        do {
+            if TunnelManager.shared.isRunning {
+                return try await client.configValidate(profilePath: url.path).first?.message
+            }
+            try await AppCore.shared.ensureValidationSession()
+            return try await AppCore.shared.configValidate(profilePath: url.path).first?.message
+        } catch {
+            return nil
+        }
+    }
+
+    /// Removes a just-imported profile again (row + file + saved
+    /// list) when §4-E core validation rejects it, so a broken
+    /// subscription is not left listed as an imported profile.
+    @MainActor
+    private func discardImportedProfile(_ profile: Profile) {
+        profiles.removeAll { $0.id == profile.id }
+        if let url = fileURL(for: profile) {
+            try? FileManager.default.removeItem(at: url)
+        }
+        save()
     }
 
     /// Creates + stores a URL profile from already-downloaded
@@ -1025,8 +1167,12 @@ final class ProfileStore: ObservableObject {
         // auto-updates, daily.
         profile.autoUpdate = true
         profile.autoUpdateIntervalMinutes = 1440
-        profiles.append(profile)
+        // §4-F: append ONLY after the file is saved — appending
+        // first left a phantom profile in the in-memory list when
+        // saveProfileFile threw (lastError was set, so the import
+        // reported failure, but the row stayed until relaunch).
         try saveProfileFile(profile: profile, data: data)
+        profiles.append(profile)
         save()
         lastError = nil
         return profile
@@ -1132,9 +1278,11 @@ final class ProfileStore: ObservableObject {
         if Self.looksAgeEncrypted(data), let key = ageSecretKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
             profile.ageSecretKey = key
         }
-        profiles.append(profile)
         do {
+            // §4-F: save the file BEFORE appending — on throw the
+            // profile must not linger in the in-memory list.
             try saveProfileFile(profile: profile, data: data)
+            profiles.append(profile)
             statusMessage = profile.ageSecretKey == nil
                 ? "已导入本地配置 \(name)"
                 : "已导入本地配置 \(name)（age 加密，已保存私钥，更新时解密）"
@@ -1212,11 +1360,12 @@ final class ProfileStore: ObservableObject {
                 return
             }
             // A fresh download would wipe the user's local additions
-            // (custom proxies, filter overrides, custom-subscription
-            // blocks) that live baked into the profile's YAML: re-
-            // apply them before saving. This runs for EVERY profile,
-            // not just the active one — a non-active profile's bake
-            // blocks must survive its own update too (B10).
+            // (custom proxies, filter overrides) that live baked
+            // into the profile's YAML: re-apply them before saving.
+            // This runs for EVERY profile, not just the active one.
+            // (v0.2.247: the custom-subscription bake blocks are
+            // gone — a download no longer restores them; migrated
+            // custom profiles live in CustomProfileStore instead.)
             let data = reapplyLocalOverrides(to: normalized, for: profile)
             try saveProfileFile(profile: profile, data: data)
             if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
@@ -1263,7 +1412,16 @@ final class ProfileStore: ObservableObject {
     /// shared config.yaml for the next start.
     @MainActor
     private func reloadReferencingActiveProfileIfNeeded(updatedProfile: Profile) async {
-        guard let active = activeProfile, active.id != updatedProfile.id,
+        // v0.2.247: the active config may be a custom profile whose
+        // built YAML references this profile through a linked proxy
+        // provider (linkedProfileId) — rebuild + re-apply it, so the
+        // new file content takes effect.
+        if let custom = activeCustomProfile,
+           custom.proxyProviders.contains(where: { $0.linkedProfileId == updatedProfile.id }) {
+            await activateCustomProfile(custom)
+            return
+        }
+        guard let active = activeProfile, active.kind != .custom, active.id != updatedProfile.id,
               let activePath = absolutePath(for: active),
               let text = try? String(contentsOfFile: activePath, encoding: .utf8),
               let doc = try? YamlParser.parse(text),
@@ -1283,64 +1441,35 @@ final class ProfileStore: ObservableObject {
                 }
             }
         }
-        // v0.2.148: a custom subscription baked into the active
-        // profile may map one of its proxy providers to this
-        // profile by id (providerProfileMap) — the raw file has no
-        // trace of it (the map lives in custom-subscriptions.json
-        // and the confined file path only exists in the baked
-        // text), so check the map directly. Without this, updating
-        // a provider profile would never re-apply a custom
-        // subscription that confines it.
-        if !referenced,
-           let subID = CustomSubscriptionStore.bakedSubscriptionID(for: active.id),
-           let sub = CustomSubscriptionStore().subscriptions.first(where: { $0.id == subID }),
-           sub.providerProfileMap.values.contains(where: { $0.profileId == updatedProfile.id }) {
-            referenced = true
-        }
         guard referenced,
               let data = try? Data(contentsOf: URL(fileURLWithPath: activePath)) else { return }
         await applyProfile(active, data: data)
     }
 
-    /// Re-applies the active profile when a custom subscription
-    /// baked into it maps a rule provider to this ClashProvider
-    /// record (v0.2.148; upstream ClashProvider.applyIfReferenced).
-    /// Called after the record's content is re-downloaded (the
-    /// editor's update button). No-ops when the active profile has
-    /// no such subscription, or the active file cannot be read.
+    /// Re-applies the active config when it references a
+    /// ClashProvider record (v0.2.247 replacement for the deleted
+    /// reapplyActiveForClashProvider): an active custom profile
+    /// references it via linkedClashProviderId; a url/file active
+    /// profile references it by label in its rule-providers. No-op
+    /// when nothing references the record, or the active file
+    /// cannot be read. Called after the record's content is
+    /// re-downloaded (the editor's update button / update-all).
     @MainActor
-    func reapplyActiveForClashProvider(id: UUID) async {
-        guard let active = activeProfile,
-              let subID = CustomSubscriptionStore.bakedSubscriptionID(for: active.id),
-              let sub = CustomSubscriptionStore().subscriptions.first(where: { $0.id == subID }),
-              sub.ruleProviderMap.values.contains(where: { $0.clashProviderId == id }),
+    func reapplyActiveForRuleProviderRecord(id: UUID, label: String) async {
+        if let custom = activeCustomProfile,
+           custom.ruleProviders.contains(where: { $0.linkedClashProviderId == id }) {
+            await activateCustomProfile(custom)
+            return
+        }
+        guard let active = activeProfile, active.kind != .custom,
               let activePath = absolutePath(for: active),
+              let text = try? String(contentsOfFile: activePath, encoding: .utf8),
+              let doc = try? YamlParser.parse(text),
+              case .object(let top) = doc,
+              case .object(let providers) = top["rule-providers"],
+              providers[label] != nil,
               let data = try? Data(contentsOf: URL(fileURLWithPath: activePath)) else { return }
         await applyProfile(active, data: data)
-    }
-
-    /// Re-applies the active profile when it bakes `id`
-    /// (v0.2.152: after a provider definition was deleted from
-    /// the custom subscription, the running engine only drops it
-    /// when the config is re-applied — apply rebuilds the
-    /// provider sets fresh). Returns false (no-op) when the
-    /// active profile bakes a different subscription or none —
-    /// callers only read lastError when it returns true, since
-    /// a no-op leaves a stale lastError untouched. Failure
-    /// surfaces in lastError via applyProfile — the caller never
-    /// silently assumes the provider is gone. When the tunnel is
-    /// stopped, applyProfile still re-bakes + rewrites the shared
-    /// config.yaml, so the deletion takes effect at the next VPN
-    /// start.
-    @discardableResult
-    func reapplyActiveForSubscription(id: UUID) async -> Bool {
-        guard let active = activeProfile,
-              let subID = CustomSubscriptionStore.bakedSubscriptionID(for: active.id),
-              subID == id,
-              let activePath = absolutePath(for: active),
-              let data = try? Data(contentsOf: URL(fileURLWithPath: activePath)) else { return false }
-        await applyProfile(active, data: data)
-        return true
     }
 
     /// Stat counts of the applied config, read from the shared
@@ -1385,20 +1514,6 @@ final class ProfileStore: ObservableObject {
         }
         profiles.removeAll { $0.id == profile.id }
         save()
-        // v0.2.148: custom subscriptions may map a proxy provider
-        // to this profile (providerProfileMap). Strip those entries
-        // so bake falls back to http instead of confining a deleted
-        // profile's file (which no longer exists).
-        // v0.2.152 (148 leftover #3): delete the confined files
-        // FIRST — the strip below discards the fileTokens, and
-        // the orphaned files would otherwise linger under
-        // providers/<subID>/proxies/ with nothing referencing them.
-        CustomSubscriptionStore.deleteConfinedProxyFiles(forProfileID: profile.id)
-        let store = CustomSubscriptionStore()
-        for var sub in store.subscriptions where sub.providerProfileMap.values.contains(where: { $0.profileId == profile.id }) {
-            sub.providerProfileMap = sub.providerProfileMap.filter { $0.value.profileId != profile.id }
-            store.update(sub)
-        }
     }
 
     /// Deletes a profile the FlClash way (profiles.dart
@@ -1419,28 +1534,8 @@ final class ProfileStore: ObservableObject {
     func deleteProfile(_ profile: Profile) async {
         let wasActive = profile.isActive
         let name = profile.name
-        // v0.2.148: when the deleted profile was a provider
-        // profile mapped into a custom subscription baked into the
-        // ACTIVE profile, the active profile must be re-applied
-        // after the strip — otherwise it keeps serving the deleted
-        // profile's content (the confined file is still on disk)
-        // until the next bake. Computed BEFORE delete() strips the
-        // map (afterwards the check cannot see the reference).
-        let activeReferencedDeleted: Bool = {
-            guard !wasActive,
-                  let active = activeProfile,
-                  let subID = CustomSubscriptionStore.bakedSubscriptionID(for: active.id),
-                  let sub = CustomSubscriptionStore().subscriptions.first(where: { $0.id == subID }) else { return false }
-            return sub.providerProfileMap.values.contains(where: { $0.profileId == profile.id })
-        }()
         delete(profile)
         guard wasActive else {
-            if activeReferencedDeleted,
-               let active = activeProfile,
-               let activePath = absolutePath(for: active),
-               let data = try? Data(contentsOf: URL(fileURLWithPath: activePath)) {
-                await applyProfile(active, data: data)
-            }
             statusMessage = "已删除 \(name)"
             return
         }
@@ -1457,14 +1552,63 @@ final class ProfileStore: ObservableObject {
             }
             return
         }
-        // No profiles remain: replace the shared config with the
-        // minimal general-only config and keep the VPN running in
-        // all-direct mode (FlClash no-profile mode) instead of
-        // stopping it. Writing the file alone is NOT enough: the
-        // extension only reads config.yaml at startTunnel, so the
-        // running core must also be told (config.apply, mirroring
-        // applyProfile step 3) or it keeps the deleted profile's
-        // config in memory.
+        // No profiles remain: switch to the minimal direct config.
+        await switchToMinimalConfigAfterDelete(name: name)
+    }
+
+    /// Deletes a custom profile the FlClash way (profiles.dart
+    /// deleteProfile): remove it, then — when it was active —
+    /// switch to the first remaining custom profile, else the first
+    /// url/file profile, else the minimal direct config — never
+    /// leave the tunnel running deleted config.
+    @MainActor
+    func deleteCustomProfile(_ custom: CustomProfile) async {
+        let wasActive = activeCustomProfileID == custom.id
+        let name = custom.name
+        CustomProfileStore.shared.deleteProfile(custom)
+        guard wasActive else {
+            statusMessage = "已删除 \(name)"
+            return
+        }
+        // The deleted profile was active: clear the activation
+        // first, so the fallback branches below never read a stale
+        // activeCustomProfile (and AppCore's no-profile check sees
+        // the truth if every fallback fails).
+        activeCustomProfileID = nil
+        if let next = CustomProfileStore.shared.profiles.first {
+            await activateCustomProfile(next)
+            if let error = lastError {
+                await TunnelManager.shared.stop()
+                lastError = "已删除 \(name)，但切换到 \(next.name) 失败，已停止 VPN：\(error)"
+            } else {
+                statusMessage = "已删除 \(name)，已切换到 \(next.name)"
+            }
+            return
+        }
+        if let next = profiles.first {
+            await activate(next)
+            if let error = lastError {
+                await TunnelManager.shared.stop()
+                lastError = "已删除 \(name)，但切换到 \(next.name) 失败，已停止 VPN：\(error)"
+            } else {
+                statusMessage = "已删除 \(name)，已切换到 \(next.name)"
+            }
+            return
+        }
+        await switchToMinimalConfigAfterDelete(name: name)
+    }
+
+    /// The no-profiles-remain tail of deleteProfile /
+    /// deleteCustomProfile: replace the shared config with the
+    /// minimal general-only config and keep the VPN running in
+    /// all-direct mode (FlClash no-profile mode) instead of
+    /// stopping it. Writing the file alone is NOT enough: the
+    /// extension only reads config.yaml at startTunnel, so the
+    /// running core must also be told (config.apply, mirroring
+    /// applyProfile step 3) or it keeps the deleted profile's
+    /// config in memory.
+    @MainActor
+    private func switchToMinimalConfigAfterDelete(name: String) async {
         inspect = nil
         var applyError: Error?
         do {
@@ -2233,81 +2377,12 @@ final class ProfileStore: ObservableObject {
         return try await AppCore.shared.configValidate(profilePath: tempURL.path)
     }
 
-    /// Validates one custom subscription's baked candidate for a
-    /// profile with the core (config.validate on a temp file in
-    /// the App Group) — the same path validateCandidateText uses
-    /// for the repair flow, but for an EXPLICIT subscription
-    /// instead of the bake-map entry: bake the subscription (plus
-    /// the other local overrides, in the same order as
-    /// reapplyLocalOverrides) into the profile's on-disk text,
-    /// then validate the baked bytes, because the core applies the
-    /// BAKED bytes, not the raw profile file. Returns the core's
-    /// issues (empty = clean). Throws when no core is reachable
-    /// at all. VPN on: the extension's core validates; VPN off:
-    /// the app-side core validates (ensureValidationSession
-    /// first — a broken config leaves no session behind).
-    /// Wiring point for the "应用到当前配置" flow: validate the
-    /// bake BEFORE noteBaked + saveActiveProfileYAML, and refuse
-    /// to save when issues come back. Currently uncalled —
-    /// NodeSourcesView.applyNow owns that call site.
-    @MainActor
-    func validateBakedSubscription(_ sub: CustomSubscription, for profile: Profile) async throws -> [ConcordIssue] {
-        guard let dir = profilesDirectory else {
-            throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "App Group 容器不可用"])
-        }
-        guard let url = fileURL(for: profile),
-              let text = try? String(contentsOf: url, encoding: .utf8) else {
-            throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "无法读取订阅「\(profile.name)」的文件"])
-        }
-        var result = CustomProxyStore.bakeCurrent(into: text)
-        let store = CustomProxyStore()
-        result = CustomProxyStore.bakeFilterOverrides(store.filterOverrides, into: result)
-        // v0.2.219 (P0): download-first + pre-apply gate, same as
-        // applyProfile — a subscription whose rule-provider file
-        // cannot be downloaded/confined must fail here with the
-        // provider's name, and a baked text with a missing
-        // RULE-SET / duplicate key must come back as issues
-        // (config.validate below only parses YAML and cannot see
-        // either). Returns early so a broken bake is never saved.
-        try await CustomSubscriptionStore.ensureRuleProviderFiles(for: sub)
-        result = CustomSubscriptionStore.bake(sub, into: result)
-        let textIssues = CustomSubscriptionStore.bakedTextIssues(result)
-        if !textIssues.isEmpty {
-            return textIssues.map { ConcordIssue(message: $0) }
-        }
-        let tempURL = dir.appendingPathComponent(".scoped-validate.yaml")
-        defer { try? FileManager.default.removeItem(at: tempURL) }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try result.write(to: tempURL, atomically: true, encoding: .utf8)
-        let issues: [ConcordIssue]
-        if TunnelManager.shared.isRunning {
-            issues = try await client.configValidate(profilePath: tempURL.path)
-        } else {
-            try await AppCore.shared.ensureValidationSession()
-            issues = try await AppCore.shared.configValidate(profilePath: tempURL.path)
-        }
-        // v0.2.194: keep the exact failing bytes for the next
-        // diagnosis — the temp file was deleted on every return,
-        // so a "line N" error could never be inspected afterwards
-        // (the line-87 failure left no artifact at all). One file,
-        // overwritten per failure, same directory; the gate itself
-        // is unchanged (issues still refuse the switch).
-        if !issues.isEmpty {
-            let keptURL = dir.appendingPathComponent(".scoped-validate-last-failed.yaml")
-            try? FileManager.default.removeItem(at: keptURL)
-            try? FileManager.default.copyItem(at: tempURL, to: keptURL)
-        }
-        return issues
-    }
-
     /// Collects EVERY rule set missing for one profile, by TEXT
     /// (v0.2.58): the rule-set names referenced in `rules:` minus
     /// the names defined in `rule-providers:`, computed on the
-    /// BAKED bytes (reapplyLocalOverrides — what the core actually
-    /// applies, so a rule re-inserted by a baked custom
-    /// subscription counts). The old loop used config.validate as
+    /// APPLIED bytes (reapplyLocalOverrides — what the core
+    /// actually applies: the file plus the local-node / filter
+    /// overrides). The old loop used config.validate as
     /// the oracle, but validate only parses YAML and never checks
     /// cross-references — `rule set [X] not found` is raised at
     /// compile time (load_raw), which validate never calls — so
@@ -2317,7 +2392,7 @@ final class ProfileStore: ObservableObject {
     /// rule-set verdict) and becomes the blockingIssue, while the
     /// text-computed missing list is still returned. Returns the
     /// missing names in first-reference order, the final candidate
-    /// (the baked text with every referencing line deleted), the
+    /// (the applied text with every referencing line deleted), the
     /// rule lines deleted per name (for the all-delete fallback
     /// preview), and a blocking issue when the sanity check
     /// failed.
@@ -2327,11 +2402,9 @@ final class ProfileStore: ObservableObject {
               let text = try? String(contentsOf: url, encoding: .utf8) else {
             return ([], "", [:], "无法读取当前订阅「\(profile.name)」的文件")
         }
-        // Discover on the baked bytes, not the raw file: a rule
-        // re-inserted by a baked custom subscription is missing
-        // in the baked text even when the file's own rules are
-        // clean, and a provider defined only in a baked block
-        // counts as defined.
+        // Discover on the applied bytes, not the raw file: the
+        // core reads the local-overrides-applied text, so a
+        // provider defined only there counts as defined.
         let bakedText = String(data: reapplyLocalOverrides(to: Data(text.utf8), for: profile), encoding: .utf8) ?? text
         let missing = Self.missingRuleSetNames(in: bakedText)
         let bakedLines = bakedText.components(separatedBy: "\n")
@@ -2361,56 +2434,6 @@ final class ProfileStore: ObservableObject {
         return (missing, finalCandidate, deletedLines, nil)
     }
 
-    /// Which of `missing` originate in the custom subscription
-    /// baked into this profile (bake map → CustomSubscriptionStore):
-    /// the referencing RULE-SET rule lives in that subscription's
-    /// `rules`, so the file alone cannot fix it — the next bake
-    /// (switch / update / re-apply) re-inserts it. Read-only; the
-    /// confirmed repair removes these via removeBakedRuleSetRules.
-    /// Empty when nothing is baked into this profile, or when the
-    /// baked subscription holds no such rule. A rule whose line is
-    /// also in the profile file (the baked marker block) is still
-    /// listed here: the file delete alone would be resurrected.
-    @MainActor
-    func bakeSourceInfo(for profile: Profile, missing: [String]) -> [(name: String, subscriptionName: String, ruleCount: Int)] {
-        guard !missing.isEmpty,
-              let subID = CustomSubscriptionStore.bakedSubscriptionID(for: profile.id) else { return [] }
-        let store = CustomSubscriptionStore()
-        guard let sub = store.subscriptions.first(where: { $0.id == subID }) else { return [] }
-        var out: [(name: String, subscriptionName: String, ruleCount: Int)] = []
-        for name in missing {
-            let count = sub.rules.filter { $0.type.uppercased() == "RULE-SET" && $0.content == name }.count
-            if count > 0 { out.append((name: name, subscriptionName: sub.name, ruleCount: count)) }
-        }
-        return out
-    }
-
-    /// Removes the RULE-SET rules for `names` from the custom
-    /// subscription baked into this profile, persisted via
-    /// CustomSubscriptionStore.update (the store's JSON file).
-    /// Only call for names the confirmed plan DELETES — a
-    /// completed name's rule must stay, its provider is now
-    /// defined. Returns what was removed, per name, for the sheet
-    /// outcome + the repair log. Empty when nothing is baked, or
-    /// when the baked subscription holds no such rule.
-    @MainActor
-    func removeBakedRuleSetRules(_ names: [String], for profile: Profile) -> [(name: String, subscriptionName: String, removedCount: Int)] {
-        guard !names.isEmpty else { return [] }
-        let store = CustomSubscriptionStore()
-        guard let subID = CustomSubscriptionStore.bakedSubscriptionID(for: profile.id),
-              var sub = store.subscriptions.first(where: { $0.id == subID }) else { return [] }
-        var removed: [(name: String, subscriptionName: String, removedCount: Int)] = []
-        for name in names {
-            let count = sub.rules.filter { $0.type.uppercased() == "RULE-SET" && $0.content == name }.count
-            guard count > 0 else { continue }
-            sub.rules.removeAll { $0.type.uppercased() == "RULE-SET" && $0.content == name }
-            removed.append((name: name, subscriptionName: sub.name, removedCount: count))
-        }
-        guard !removed.isEmpty else { return [] }
-        store.update(sub)
-        return removed
-    }
-
     /// Builds the repair-ALL plan for a profile (v0.2.49,
     /// detector rewritten v0.2.58, core-invisible fix v0.2.59):
     /// collect every missing set by TEXT (collectMissingRuleSets),
@@ -2429,13 +2452,10 @@ final class ProfileStore: ObservableObject {
     /// invisible set is deleted with an explanation instead of
     /// completed (completion would only add a duplicate key); the
     /// rest are completed from sibling templates when inferable,
-    /// else deleted. A name whose rule lives only in the baked
-    /// custom subscription (no line in the file) is offered as a
-    /// delete of the subscription's rule — the repair is the store
-    /// removal at confirm, not a file edit. The combined text
+    /// else deleted. The combined text
     /// (all edits applied) is re-checked TEXTUALLY on the
-    /// simulated post-confirm bytes (baked, minus the bake-source
-    /// lines confirm will delete from the subscription); when
+    /// simulated post-confirm bytes (the local-overrides-applied
+    /// text); when
     /// anything is still missing, the plan falls back to the
     /// all-deleted candidate. Nil when the file cannot be read
     /// or nothing is missing (and the core named nothing the
@@ -2445,9 +2465,9 @@ final class ProfileStore: ObservableObject {
         guard let url = fileURL(for: profile),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let collected = await collectMissingRuleSets(for: profile)
-        // Names the BAKED text defines (textual scan on what the
-        // core applies — a provider defined only in a baked block
-        // counts) and references: the core-reported set is
+        // Names the APPLIED text defines (textual scan on what
+        // the core applies — the file plus local overrides) and
+        // references: the core-reported set is
         // core-invisible exactly when it is referenced AND defined
         // here — the core says "not found" anyway (dead URL,
         // invalid/empty fetched content, fetch failure, or a
@@ -2470,8 +2490,9 @@ final class ProfileStore: ObservableObject {
         // Deleted lines / all-deleted candidate for EVERY name in
         // the plan, not just the textually-missing ones: the
         // collected maps only cover collected.missing, so an
-        // invisible name's lines are computed here from the baked
-        // bytes (the fallback writes the baked candidate).
+        // invisible name's lines are computed here from the
+        // applied bytes (the fallback writes the applied
+        // candidate).
         var deletedLines = collected.deletedLines
         var finalCandidate = collected.finalCandidate
         if !invisibleNames.isEmpty {
@@ -2496,35 +2517,15 @@ final class ProfileStore: ObservableObject {
             items.append(RuleSetRepairItem(missingName: name, kind: plan.kind, previewLines: plan.previewLines))
             if let newText = plan.newText { combinedText = newText }
         }
-        // Bake-source names (v0.2.58): their rule lives in the
-        // custom subscription baked into this profile. Confirm
-        // removes those rules from the subscription
-        // (removeBakedRuleSetRules), so they must not count as
-        // "still missing" in the re-check below — and a name with
-        // no line in the file at all (rule only in the
-        // subscription) is unrepairable as a file edit, but
-        // repairable as a store removal: offer it as a delete of
-        // the subscription's rule lines.
-        let bakeSources = bakeSourceInfo(for: profile, missing: allMissing)
-        let bakeSourceNames = Set(bakeSources.map { $0.name })
-        for (index, item) in items.enumerated() where bakeSourceNames.contains(item.missingName) {
-            if case .unrepairable = item.kind,
-               bakeSources.contains(where: { $0.name == item.missingName }) {
-                items[index] = RuleSetRepairItem(
-                    missingName: item.missingName,
-                    kind: .delete(ruleCount: deletedLines[item.missingName]?.count ?? 0),
-                    previewLines: deletedLines[item.missingName] ?? [])
-            }
-        }
         // Re-check the combined text: completions add new provider
         // definitions, so the result must be checked again before
         // it is offered for writing. The verdict is TEXTUAL —
         // config.validate only parses YAML and cannot see a
         // missing rule-set — on the simulated post-confirm bytes
-        // (baked, minus the bake-source lines confirm deletes
-        // from the subscription). A parse check runs alongside it
-        // (a completion that broke the YAML must still be caught).
-        // Any failure falls back to the all-deleted candidate.
+        // (v0.2.247: no bake-source lines to subtract anymore).
+        // A parse check runs alongside it (a completion that broke
+        // the YAML must still be caught). Any failure falls back to
+        // the all-deleted candidate.
         var fellBackToDeleteAll = false
         var finalText: String? = combinedText
         var blockingIssue = collected.blockingIssue
@@ -2546,14 +2547,7 @@ final class ProfileStore: ObservableObject {
                 applyDeleteAllFallback(reason: "补全的定义未通过校验（\(first.message)），已改为删除全部引用规则")
             } else {
                 let bakedCombined = String(data: reapplyLocalOverrides(to: Data(combinedText.utf8), for: profile), encoding: .utf8) ?? combinedText
-                var simulatedLines = bakedCombined.components(separatedBy: "\n")
-                if let rulesSection = Self.topLevelSection(named: "rules", in: simulatedLines), !rulesSection.isFlowStyle {
-                    var drop = Set<Int>()
-                    for name in bakeSourceNames {
-                        drop.formUnion(Self.ruleSetRuleLineIndices(in: simulatedLines, section: rulesSection, missingName: name))
-                    }
-                    for index in drop.sorted().reversed() { simulatedLines.remove(at: index) }
-                }
+                let simulatedLines = bakedCombined.components(separatedBy: "\n")
                 let remaining = Self.missingRuleSetNames(in: simulatedLines.joined(separator: "\n"))
                 if !remaining.isEmpty {
                     let remainingNames = remaining.map { "「\($0)」" }.joined(separator: "、")
@@ -2579,10 +2573,6 @@ final class ProfileStore: ObservableObject {
             summary = "核心拒绝配置，因为规则引用了未定义的规则集\(names)。下面是按规则文本收集到的全部缺失项，一次修复全部。"
         } else {
             summary = "核心拒绝配置，因为规则引用了 \(allMissing.count) 个未定义的规则集（\(names)）。核心一次只报第一个，下面的列表是按规则文本收集到的全部缺失项，一次修复全部。"
-        }
-        if !bakeSources.isEmpty {
-            let bits = bakeSources.map { "「\($0.name)」来自自定义订阅「\($0.subscriptionName)」" }.joined(separator: "、")
-            summary += "其中\(bits)：确认后将同时从该订阅里删除这条规则，否则下次切换或更新订阅时会把它重新补回来。"
         }
         return RuleSetRepairAllPlan(
             profileName: profile.name,
@@ -2852,10 +2842,8 @@ final class ProfileStore: ObservableObject {
 
     /// Rule-set names referenced by `rules:` but never defined in
     /// `rule-providers:` — the missing sets, by pure text
-    /// (v0.2.58). `text` must be the BAKED bytes (what the core
-    /// applies): a reference re-inserted by a baked custom
-    /// subscription counts, and a provider defined only in a
-    /// baked block counts as defined.
+    /// (v0.2.58). `text` must be the APPLIED bytes (what the core
+    /// applies — the file plus local overrides).
     private static func missingRuleSetNames(in text: String) -> [String] {
         let defined = definedRuleProviderNames(in: text)
         return referencedRuleSetNames(in: text).filter { !defined.contains($0) }
@@ -2886,6 +2874,13 @@ final class ProfileStore: ObservableObject {
 
     @MainActor
     func activate(_ profile: Profile) async {
+        // v0.2.247: a synthetic .custom Profile (from activeProfile)
+        // has no file — route it to the custom activation path.
+        if profile.kind == .custom,
+           let custom = CustomProfileStore.shared.profile(id: profile.id) {
+            await activateCustomProfile(custom)
+            return
+        }
         // The override framework keys per-profile overrides off the
         // active profile: record the switch before anything applies,
         // so the extension's config.apply merge already sees it.
@@ -2911,11 +2906,202 @@ final class ProfileStore: ObservableObject {
         await applyProfile(profile, data: data)
     }
 
+    /// Activates an upstream-shaped custom profile (v0.2.247 —
+    /// the replacement for the old bake-into-a-host activation).
+    /// Same path as url/file profiles, with the YAML built instead
+    /// of read from a file: build (CustomProfileStore) → core
+    /// configValidate on the built bytes → copy to the shared
+    /// config.yaml → live configApply when the tunnel runs (with
+    /// the profile's selectedMap as the selection) → mark active.
+    /// A build failure (missingProvider / ruleSetWithoutProvider /
+    /// providerWithoutSource) or a core validation failure REFUSES
+    /// the switch — lastError names the reason and the previous
+    /// active config is untouched. selectedMap travels as the
+    /// config.apply selection; exitTargets / scriptId travel as
+    /// apply-time data, NOT as YAML keys (buildConfigYAML never
+    /// emits them): scriptId rides along in ExtendConfigStore
+    /// keyed by the custom profile's id (the old activateSubscription
+    /// behaviour, re-keyed from the host profile), and exitTargets
+    /// are stored on the profile — no Swift-side consumer resolves
+    /// added-rule exits against them yet (same as before 247; the
+    /// overlay-rules path does not resolve exits).
+    @MainActor
+    func activateCustomProfile(_ custom: CustomProfile) async {
+        // The override framework keys per-profile overrides off the
+        // active profile: record the switch before anything applies,
+        // so the extension's config.apply merge already sees it.
+        // Custom profiles have no ProfileStore row, so the override
+        // scope is keyed by the custom profile's id.
+        OverrideStore.noteActiveProfile(custom.id)
+        // 0. Build the complete YAML. The core fetches providers
+        // directly (http) or reads the linked files — no bake.
+        let yaml: String
+        do {
+            yaml = try CustomProfileStore.shared.buildConfigYAML(
+                profile: custom, localProxies: CustomProxyStore().rawProxies)
+        } catch {
+            lastError = "切换失败：\(error.localizedDescription)"
+            return
+        }
+        guard let data = yaml.data(using: .utf8),
+              Self.localSanityCheck(data) == nil else {
+            lastError = "切换失败：\(Self.localSanityCheck(data) ?? "配置为空")"
+            return
+        }
+        // v0.2.147 (re-keyed): the profile's chosen library script
+        // rides along in ExtendConfigStore under the custom
+        // profile's id. Only when the profile names one — nil
+        // leaves any stored settings alone. The id alone is NOT
+        // enough: the script only runs when mode == .script — so
+        // copy the library's current content and switch to script
+        // mode too. When the library entry is gone, record the id
+        // only and leave the text/mode as they are.
+        if let scriptId = custom.scriptId {
+            let extendStore = ExtendConfigStore()
+            var settings = extendStore.settings(for: custom.id)
+            let scriptStore = MitmScriptStore()
+            if let script = scriptStore.scripts.first(where: { $0.id == scriptId }),
+               let content = scriptStore.content(of: script) {
+                if settings.scriptId != scriptId || settings.scriptText != content
+                    || settings.mode != .script || !settings.scriptEnabled {
+                    settings.scriptId = scriptId
+                    settings.mode = .script
+                    settings.scriptEnabled = true
+                    settings.scriptText = content
+                    extendStore.update(settings, for: custom.id)
+                }
+            } else if settings.scriptId != scriptId {
+                settings.scriptId = scriptId
+                extendStore.update(settings, for: custom.id)
+            }
+        }
+        guard let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID)?
+                .appendingPathComponent(ConfigStore.configFileName) else {
+            lastError = "App Group 容器不可用，请检查 entitlements 与 App Group 配置"
+            return
+        }
+        let tunnelRunning = TunnelManager.shared.isRunning
+        // 1. Validate the built bytes with the core while it is
+        // reachable. The temp file lives in the App Group (the
+        // extension core reads it with a plain fs::read — the same
+        // pattern as validateCandidateText). A parse error aborts
+        // the switch before the broken config replaces the active
+        // one. When validation itself is unavailable, proceed —
+        // config.apply below reports the real error, if any.
+        if client.mode == .live {
+            do {
+                guard let dir = profilesDirectory else {
+                    throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "App Group 容器不可用"])
+                }
+                let tempURL = dir.appendingPathComponent(".custom-validate.yaml")
+                defer { try? FileManager.default.removeItem(at: tempURL) }
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try yaml.write(to: tempURL, atomically: true, encoding: .utf8)
+                let issues: [ConcordIssue]
+                if tunnelRunning {
+                    issues = try await client.configValidate(profilePath: tempURL.path)
+                } else {
+                    try await AppCore.shared.ensureValidationSession()
+                    issues = try await AppCore.shared.configValidate(profilePath: tempURL.path)
+                }
+                if !issues.isEmpty {
+                    validationIssues = issues
+                    lastError = "配置校验未通过：\(issues[0].message)"
+                    return
+                }
+                validationIssues = []
+            } catch {
+                // Validation unavailable: proceed — the extension
+                // validates again at the next VPN start, and the
+                // live apply below reports a rejection.
+            }
+        }
+        // v0.2.178 (R2): remember what the shared file held before
+        // this copy — the config the core is actually running. If
+        // the live apply below is rejected, the file is restored to
+        // these bytes (see the catch); without the backup the
+        // rejected config would stay in the file while the active
+        // profile is still the old one.
+        let previousSharedData = try? Data(contentsOf: shared)
+        // 2. Copy to the shared config.yaml: this is what the
+        // extension reads at startTunnel, so the switch takes
+        // effect at the next VPN start even when the tunnel is
+        // stopped right now.
+        do {
+            try FileManager.default.createDirectory(at: shared.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: shared, options: .atomic)
+        } catch {
+            lastError = "切换失败：\(error.localizedDescription)"
+            return
+        }
+        // 2b. Recompute the merged module files against the new
+        // shared config.yaml (same hook as applyProfile).
+        await onProfileApplied?()
+        // 3. Apply live when the tunnel is running, so the switch
+        // takes effect without a VPN restart. The selection is the
+        // profile's selectedMap (upstream setup passes it as the
+        // config.apply selection).
+        if client.mode == .live, tunnelRunning {
+            do {
+                let result = try await client.configApply(profilePath: shared.path, selection: custom.selectedMap)
+                applyWarnings = result.warnings
+                inspect = try await client.profileInspect(path: shared.path)
+                clearActiveFlags()
+                activeCustomProfileID = custom.id
+                CustomProfileStore.shared.selectedProfileID = custom.id
+                statusMessage = "已切换到 \(custom.name)（已立即生效）"
+                lastError = nil
+                await closeAllConnectionsIfNeeded()
+            } catch {
+                // v0.2.178 (R2): restore what the file held before
+                // step 2 (the config the core is actually running);
+                // fall back to the previously active profile's built
+                // bytes when the file did not exist before. markActive
+                // has NOT run yet, so builtActiveProfileData still
+                // yields the OLD active config.
+                var restoredName: String?
+                if let previous = previousSharedData,
+                   (try? previous.write(to: shared, options: .atomic)) != nil {
+                    restoredName = "之前生效的配置"
+                } else if let built = builtActiveProfileData(),
+                          (try? built.data.write(to: shared, options: .atomic)) != nil {
+                    restoredName = "当前配置「\(built.profile.name)」"
+                }
+                if let restoredName {
+                    await onProfileApplied?()
+                    lastError = "切换失败：\(error.localizedDescription)（已恢复为\(restoredName)）"
+                } else {
+                    lastError = "切换失败：\(error.localizedDescription)（文件已复制，下次启动 VPN 时会使用新配置）"
+                }
+            }
+            return
+        }
+        if client.mode == .sample {
+            // Sample transport: apply + inspect against the mock core.
+            do {
+                let result = try await client.configApply(profilePath: shared.path, selection: custom.selectedMap)
+                applyWarnings = result.warnings
+                inspect = try await client.profileInspect(path: shared.path)
+            } catch {
+                // The mock never throws; ignore.
+            }
+        }
+        inspect = client.mode == .live ? nil : inspect
+        clearActiveFlags()
+        activeCustomProfileID = custom.id
+        CustomProfileStore.shared.selectedProfileID = custom.id
+        statusMessage = "已切换到 \(custom.name)（下次启动 VPN 时生效）"
+        lastError = nil
+    }
+
     /// Validates, copies and applies one profile's YAML. Used by both
     /// activate and update (of the active profile). Switching to a
-    /// profile re-bakes its local overrides first (B10): a profile
-    /// whose custom-subscription blocks were wiped by an earlier
-    /// update gets them back from the store / its on-disk file.
+    /// profile re-applies its local overrides first (B10):
+    /// CustomProxyStore's local nodes + filter overrides are baked
+    /// into the bytes the core reads (reapplyLocalOverrides); the
+    /// v0.2.247 deletion removed the custom-subscription bake, so
+    /// there is no subscription block to restore anymore.
     @MainActor
     private func applyProfile(_ profile: Profile, data: Data) async {
         // An age-encrypted file is not a config yet: point at the
@@ -2924,41 +3110,11 @@ final class ProfileStore: ObservableObject {
             lastError = "切换失败：该订阅是 age 加密的，请先在编辑页填写 age 私钥并点「更新」解密"
             return
         }
-        // v0.2.219 (P0, standard 2): download-first — BEFORE
-        // the bake below, every mapped rule provider of the
-        // subscription baked into this profile must already be
-        // downloaded and confined to the path the baked YAML
-        // points at. The bake writes `type: file` entries from
-        // the confined files, so downloading after the bake
-        // would leave a broken entry in the bytes the core
-        // reads. A failure names the provider and aborts the
-        // switch here — never a silent fallback to the built-in
-        // no-proxy default.
-        if let subID = CustomSubscriptionStore.bakedSubscriptionID(for: profile.id),
-           let sub = CustomSubscriptionStore().subscriptions.first(where: { $0.id == subID }) {
-            do {
-                try await CustomSubscriptionStore.ensureRuleProviderFiles(for: sub)
-            } catch {
-                lastError = "切换失败：\(error.localizedDescription)"
-                return
-            }
-        }
+        // v0.2.247: the custom-subscription bake is deleted — there
+        // is no download-first provider step and no baked-text gate
+        // anymore. The core's configValidate below (step 1) is the
+        // only gate, plus the local sanity check after it.
         let data = reapplyLocalOverrides(to: data, for: profile)
-        // v0.2.219 (P0, standard 3): pre-apply gate on the baked
-        // bytes — config.validate only parses YAML and never
-        // checks cross-references, so a missing RULE-SET /
-        // duplicate key / unresolvable file provider would sail
-        // through validation and be rejected by config.apply
-        // instead (the 2026-12-01 failure). Block the switch
-        // here, naming the missing thing, and never write the
-        // broken config into the shared file.
-        if let bakedText = String(data: data, encoding: .utf8) {
-            let gateIssues = CustomSubscriptionStore.bakedTextIssues(bakedText)
-            if !gateIssues.isEmpty {
-                lastError = "切换失败：配置校验未通过：\(gateIssues.joined(separator: "；"))"
-                return
-            }
-        }
         if let problem = Self.localSanityCheck(data) {
             lastError = "切换失败：\(problem)"
             return
@@ -3115,110 +3271,53 @@ final class ProfileStore: ObservableObject {
         try? await client.connectionCloseAll()
     }
 
-    /// Re-bake the user's local additions into freshly downloaded
+    /// Re-apply the user's local additions into freshly downloaded
     /// (or newly switched-to) profile data, so a subscription
     /// update never silently drops them:
     ///  - form + raw custom proxies (CustomProxyStore, global)
     ///  - per-group filter overrides (global)
-    ///  - custom-subscription blocks (groups / providers / rules /
-    ///    dialers): the store is the source of truth, found through
-    ///    the bake map (which custom subscription was last applied
-    ///    to this profile); when there is no map entry, the blocks
-    ///    already in this profile's on-disk file are carried over
-    ///    verbatim, so bakes made before the map existed survive.
-    /// Baking is idempotent (markers are removed before re-insert),
-    /// so calling it twice on the same text is safe.
+    /// v0.2.247: the custom-subscription bake is DELETED — the core
+    /// fetches providers directly, so there is no bake step, no
+    /// bake map, no preserve/reapplyBakedBlocks, no
+    /// repairRuleProviders and no consolidateProviderSections.
+    /// The local-proxy bake STAYS: local nodes are app-side data
+    /// (CustomProxyStore is kept — upstream has custom_proxies too)
+    /// and nothing else injects them into the config the core reads.
+    /// Baking is idempotent, so calling it twice on the same text
+    /// is safe.
     func reapplyLocalOverrides(to data: Data, for profile: Profile) -> Data {
         guard let text = String(data: data, encoding: .utf8) else { return data }
         var result = CustomProxyStore.bakeCurrent(into: text)
         let store = CustomProxyStore()
         result = CustomProxyStore.bakeFilterOverrides(store.filterOverrides, into: result)
-        let customStore = CustomSubscriptionStore()
-        var bakedSub: CustomSubscription?
-        if let subID = CustomSubscriptionStore.bakedSubscriptionID(for: profile.id) {
-            if let sub = customStore.subscriptions.first(where: { $0.id == subID }) {
-                bakedSub = sub
-                result = CustomSubscriptionStore.bake(sub, into: result)
-            } else {
-                // The mapped custom subscription was deleted: drop
-                // the stale mapping, but keep whatever blocks the
-                // profile file already has (deleting the list entry
-                // alone must never wipe a profile's baked content).
-                CustomSubscriptionStore.clearBakedSubscription(for: profile.id)
-                if let oldText = oldProfileText(for: profile) {
-                    result = CustomSubscriptionStore.reapplyBakedBlocks(from: oldText, into: result)
-                }
-            }
-        } else if let oldText = oldProfileText(for: profile) {
-            result = CustomSubscriptionStore.reapplyBakedBlocks(from: oldText, into: result)
-        }
-        // v0.2.210: preserve hand-added proxy-groups. A group the
-        // user typed into the profile by hand (no markers) is
-        // wiped by a subscription re-download; re-insert groups
-        // that are in the old file but not in the fresh text.
-        // Runs last so the names it checks against already
-        // include the custom-subscription groups baked above —
-        // a hand-added group sharing a custom-sub name is never
-        // duplicated.
-        if let oldText = oldProfileText(for: profile) {
-            result = CustomSubscriptionStore.preserveHandAddedGroups(from: oldText, into: result)
-        }
-        // v0.2.211: preserve hand-added rule-providers (same
-        // wipe as groups — the custom-sub bake replaces the
-        // section and dedupes by name). Runs after groups so the
-        // provider names it checks already include the baked
-        // custom-sub providers.
-        if let oldText = oldProfileText(for: profile) {
-            result = CustomSubscriptionStore.preserveHandAddedRuleProviders(from: oldText, into: result)
-        }
-        // v0.2.220 (P0): repair AFTER the preserve steps above
-        // (they can re-introduce a stale confined-file entry
-        // from the old file) and BEFORE the merge: rewrite
-        // stale confined-file rule providers to http from the
-        // model, and append providers for RULE-SET rules that
-        // have none (a hand-added rule naming a provider that
-        // lives only in a custom subscription). bake() already
-        // repaired its own output above, so this is a no-op
-        // second pass on the bake path and the real repair on
-        // the reapplyBakedBlocks path (no bake map). The baked
-        // subscription goes first so its copy wins a name.
-        var repairSubs = customStore.subscriptions
-        if let bakedSub = bakedSub {
-            repairSubs.removeAll { $0.id == bakedSub.id }
-            repairSubs.insert(bakedSub, at: 0)
-        }
-        result = CustomSubscriptionStore.repairRuleProviders(in: result, using: repairSubs)
-        // v0.2.212: drop duplicate provider keys. A stale profile
-        // file (baked before the v0.2.200 dedupe) or the
-        // reapplyBakedBlocks path can leave the same name twice
-        // in one section, and the core's YAML parser rejects the
-        // whole config ("mapping key already defined"). Runs
-        // last so it also catches anything the preserve steps
-        // re-introduced. First occurrence wins (host's own
-        // provider outranks a baked duplicate).
-        //
-        // v0.2.219 (P0): the single-map merge replaces the
-        // first-wins dedupe (consolidateProviderSections): it
-        // also merges a second top-level section of the same
-        // key, dedupes proxy-groups (never covered before), and
-        // lets a VERIFIED downloaded file outrank a host http
-        // entry while an unverified file entry loses to http
-        // (CustomSubscriptionStore merge rule).
-        result = CustomSubscriptionStore.consolidateProviderSections(result)
         return result.data(using: .utf8) ?? data
     }
 
     /// The active profile's current built bytes — the exact bytes
     /// applyProfile writes to the shared config.yaml: the profile
-    /// file on disk with local overrides re-baked (custom proxies,
-    /// filter overrides, custom-subscription blocks). AppCore's
+    /// file on disk with local overrides re-applied (custom proxies,
+    /// filter overrides). For an active custom profile the bytes
+    /// are its built YAML (activateCustomProfile step 0). AppCore's
     /// FIX 2 stale-config heal compares the shared file against
     /// these bytes. Nil when there is no active profile, no file
-    /// on disk, or the file cannot be applied as-is: an
-    /// age-encrypted file (applyProfile refuses it too) or one
-    /// that fails the local sanity check — the caller then keeps
-    /// the existing shared config and the boot proceeds as before.
+    /// on disk (and no active custom profile), or the file cannot
+    /// be applied as-is: an age-encrypted file (applyProfile
+    /// refuses it too) or one that fails the local sanity check —
+    /// the caller then keeps the existing shared config and the
+    /// boot proceeds as before.
     func builtActiveProfileData() -> (profile: Profile, data: Data)? {
+        // v0.2.247: a custom profile has no file — rebuild its YAML
+        // (same build as activation). A build failure means the
+        // active config cannot be rebuilt: return nil so the heal
+        // leaves the shared file alone (it still holds the last
+        // good built bytes).
+        if let custom = activeCustomProfile {
+            guard let yaml = try? CustomProfileStore.shared.buildConfigYAML(
+                profile: custom, localProxies: CustomProxyStore().rawProxies),
+                  let data = yaml.data(using: .utf8),
+                  Self.localSanityCheck(data) == nil else { return nil }
+            return (Profile(id: custom.id, name: custom.name, kind: .custom, isActive: true), data)
+        }
         guard let profile = activeProfile,
               let url = fileURL(for: profile),
               let data = try? Data(contentsOf: url) else { return nil }
@@ -3228,42 +3327,22 @@ final class ProfileStore: ObservableObject {
         return (profile, built)
     }
 
-    /// The profile's current on-disk YAML text, if it has a file.
-    private func oldProfileText(for profile: Profile) -> String? {
-        guard let url = fileURL(for: profile) else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
-    }
-
     /// v0.2.222: repair the shared config.yaml on disk directly.
-    /// The 220 repair (repairRuleProviders, via reapplyLocalOverrides)
-    /// only runs on the profile-switch / subscription-update / editor-
-    /// save paths, and the launch heal (AppCore FIX 2) rebuilds from
-    /// the profile file — on the user's phone the on-disk config kept
-    /// its stale confined-file rule providers (YouTube etc.) and the
-    /// core rejected the whole config on every start, because none of
-    /// those paths rewrote the file the core actually reads. This
-    /// reads the shared file itself, repairs it in place (model first,
-    /// canonical blackmatrix7 URLs as fallback), and writes it back
-    /// atomically when it changed. Returns true when the file was
-    /// rewritten. Best-effort and synchronous: a missing file, an
-    /// unreadable file, or a failed write all return false and the
-    /// caller proceeds with the existing file. Called from the VPN
-    /// start path (ProxyStore.toggle) and the app-core boot path
-    /// (AppCore.ensureStarted) so the core never reads a config with
-    /// a stale confined-file provider.
+    /// v0.2.247: the 220 repair (repairRuleProviders) is DELETED
+    /// with the bake model — there is no model left that can map a
+    /// stale confined-file rule provider back to its http URL, so
+    /// this is now a no-op returning false (callers proceed with
+    /// the existing file, per the original contract). The confined
+    /// files themselves are NOT deleted in 247, so an existing
+    /// `type: file` entry still resolves to the file on disk; the
+    /// next profile switch / activation rewrites the shared file
+    /// cleanly from the profile file or the built custom YAML.
+    /// Known gap: a shared config the core is ALREADY rejecting
+    /// for a stale confined-file provider is not healed by this
+    /// anymore — one manual profile switch after updating to 247
+    /// rewrites it.
     func repairSharedConfigFile() -> Bool {
-        guard let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID)?
-                .appendingPathComponent(ConfigStore.configFileName),
-              let data = try? Data(contentsOf: shared),
-              let text = String(data: data, encoding: .utf8) else { return false }
-        let repaired = CustomSubscriptionStore.repairRuleProviders(in: text, using: CustomSubscriptionStore().subscriptions)
-        guard repaired != text, let repairedData = repaired.data(using: .utf8) else { return false }
-        do {
-            try repairedData.write(to: shared, options: .atomic)
-            return true
-        } catch {
-            return false
-        }
+        return false
     }
 
     /// Re-applies the active profile live (config.apply with no
@@ -3292,6 +3371,19 @@ final class ProfileStore: ObservableObject {
         for index in profiles.indices {
             profiles[index].isActive = profiles[index].id == profile.id
         }
+        // v0.2.247: exactly one active config — a url/file switch
+        // deactivates any custom profile.
+        activeCustomProfileID = nil
+        save()
+    }
+
+    /// Clears every isActive flag without marking a replacement
+    /// (v0.2.247: the custom-profile half of markActive — a custom
+    /// activation has no row in `profiles` to flag).
+    private func clearActiveFlags() {
+        for index in profiles.indices {
+            profiles[index].isActive = false
+        }
         save()
     }
 
@@ -3307,6 +3399,17 @@ final class ProfileStore: ObservableObject {
 
     /// The active profile's YAML text, if it has a file.
     func activeProfileYAML() -> String? {
+        // v0.2.247: a custom profile has no file — the YAML the
+        // core reads is the shared config.yaml (the built YAML
+        // activateCustomProfile wrote there). YAML editors that
+        // read this (ExtendConfigView etc.) show that text; their
+        // save path refuses when a custom profile is active
+        // (saveActiveProfileYAML), so this stays read-only for
+        // custom profiles.
+        if activeCustomProfile != nil {
+            guard let shared = ConfigStore.sharedFileURL(name: ConfigStore.configFileName) else { return nil }
+            return try? String(contentsOf: shared, encoding: .utf8)
+        }
         guard let profile = activeProfile, let url = fileURL(for: profile) else { return nil }
         return try? String(contentsOf: url, encoding: .utf8)
     }
@@ -3343,61 +3446,83 @@ final class ProfileStore: ObservableObject {
     /// Returns a message for the editor to show.
     @MainActor
     func saveActiveProfileYAML(_ text: String) async -> String {
+        // v0.2.247: a custom profile has no file — its YAML is
+        // built from the model, and the editor for it is
+        // CustomProfileView (autosaves via the store). Raw-YAML
+        // editors cannot save into it.
+        if activeCustomProfile != nil {
+            return "当前激活的是自定义订阅，请在自定义订阅编辑器里修改"
+        }
         guard let profile = activeProfile, let url = fileURL(for: profile) else {
             return "没有已激活的订阅，无法保存"
         }
         guard let data = text.data(using: .utf8) else {
             return "配置不是有效的 UTF-8 文本"
         }
-        // v0.2.220 (P0): the editor save used to write the raw
-        // text verbatim to the profile file AND the shared
-        // config.yaml — no bake, no gate. A hand-added
-        // `- RULE-SET,YouTube,流媒体` rule saved that way went
-        // straight to the core with the stale pre-212
-        // confined-file provider behind it, and the core
-        // rejected the WHOLE config ("rule set [YouTube] not
-        // found", 2026-12-02 — VPN unusable, 146 nodes
-        // untestable). Repair + merge first (this deliberately
-        // does NOT run the full bake or the preserve steps: the
-        // editor text stays authoritative — a group the user
-        // just deleted must stay deleted, and a hand tweak
-        // inside a managed block must not be reverted here;
-        // the managed blocks are re-derived on the next
-        // apply), then run the baked-text gate on the bytes
-        // the core will actually read.
-        let store = CustomSubscriptionStore()
-        var repairSubs = store.subscriptions
-        if let subID = CustomSubscriptionStore.bakedSubscriptionID(for: profile.id),
-           let sub = repairSubs.first(where: { $0.id == subID }) {
-            repairSubs.removeAll { $0.id == subID }
-            repairSubs.insert(sub, at: 0)
-        }
-        var baked = CustomSubscriptionStore.repairRuleProviders(in: text, using: repairSubs)
-        baked = CustomSubscriptionStore.consolidateProviderSections(baked)
-        let gateIssues = CustomSubscriptionStore.bakedTextIssues(baked)
-        if !gateIssues.isEmpty {
-            // Keep the user's edit in the profile file (no work
-            // lost), but do NOT overwrite the shared config.yaml
-            // and do NOT live-apply: the last working config
-            // stays live, and the message names exactly what is
-            // missing instead of the core rejecting everything
-            // with one opaque error.
+        // v0.2.247: the v0.2.220 repair + merge and the
+        // bakedTextIssues gate are DELETED with the bake layer.
+        // The editor text stays authoritative in the profile
+        // file (written verbatim, so no work is lost); the bytes
+        // the core actually reads are the local-overrides-applied
+        // text, and the CORE's configValidate is now the only
+        // gate before those bytes replace the shared config or
+        // are live-applied. A rejected config keeps the edit in
+        // the profile file but leaves the last working config
+        // live, and the message names the core's first issue.
+        let applied = reapplyLocalOverrides(to: data, for: profile)
+        if let problem = Self.localSanityCheck(applied) {
             do {
                 try saveProfileFile(profile: profile, data: data)
             } catch {
                 return "保存失败：\(error.localizedDescription)"
             }
-            return "已保存到订阅文件，但未应用：\(gateIssues.joined(separator: "；"))"
+            return "已保存到订阅文件，但未应用：\(problem)"
         }
-        guard let bakedData = baked.data(using: .utf8) else {
-            return "配置不是有效的 UTF-8 文本"
+        if client.mode == .live {
+            do {
+                // Temp file in the App Group (profilesDirectory),
+                // NOT the app's own tmp: the extension core reads
+                // it with a plain fs::read when the tunnel is
+                // running, and the app tmp is invisible to it
+                // (same pattern as validateCandidateText).
+                guard let dir = profilesDirectory else {
+                    throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "App Group 容器不可用"])
+                }
+                let tempURL = dir.appendingPathComponent(".save-validate.yaml")
+                defer { try? FileManager.default.removeItem(at: tempURL) }
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try applied.write(to: tempURL, options: .atomic)
+                let issues: [ConcordValidationIssue]
+                if TunnelManager.shared.isRunning {
+                    issues = try await client.configValidate(profilePath: tempURL.path)
+                } else {
+                    try await AppCore.shared.ensureValidationSession()
+                    issues = try await AppCore.shared.configValidate(profilePath: tempURL.path)
+                }
+                if !issues.isEmpty {
+                    validationIssues = issues
+                    do {
+                        try saveProfileFile(profile: profile, data: data)
+                    } catch {
+                        return "保存失败：\(error.localizedDescription)"
+                    }
+                    return "已保存到订阅文件，但未应用：\(issues[0].message)"
+                }
+                validationIssues = []
+            } catch {
+                // Validation unavailable (core busy, IPC hiccup, or
+                // the app core cannot boot): proceed as before —
+                // the live apply below / the next VPN start
+                // reports the real error, if any.
+            }
         }
         do {
-            try saveProfileFile(profile: profile, data: bakedData)
+            try saveProfileFile(profile: profile, data: data)
             if let shared = ConfigStore.sharedFileURL(name: ConfigStore.configFileName) {
                 try FileManager.default.createDirectory(
                     at: shared.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try bakedData.write(to: shared, options: .atomic)
+                try applied.write(to: shared, options: .atomic)
             }
         } catch {
             return "保存失败：\(error.localizedDescription)"
@@ -3480,12 +3605,21 @@ final class ProfileStore: ObservableObject {
             decodeMessage = "请先粘贴至少一行分享链接"
             return
         }
-        if client.mode == .live, !TunnelManager.shared.isRunning {
-            decodeMessage = "需先启动 VPN：链接解析由扩展内的核心执行"
-            return
-        }
+        // v0.2.247 (§4-A): the "需先启动 VPN" precondition is
+        // GONE — AppCore.convertDecodeLinks (mirroring
+        // convertEncodeLinks) decodes through the app-side
+        // validation session when the tunnel is stopped, so
+        // hysteria2 / tuic / ssr / etc. links decode without the
+        // VPN running. Sample mode keeps the mock as before.
         do {
-            decodedResults = try await client.convertDecodeLinks(lines: trimmed)
+            if client.mode == .live, TunnelManager.shared.isRunning {
+                decodedResults = try await client.convertDecodeLinks(lines: trimmed)
+            } else if client.mode == .live {
+                try await AppCore.shared.ensureValidationSession()
+                decodedResults = try await AppCore.shared.convertDecodeLinks(lines: trimmed)
+            } else {
+                decodedResults = try await client.convertDecodeLinks(lines: trimmed)
+            }
             decodedProxies = decodedResults.flatMap { $0 }
             decodeMessage = decodedProxies.isEmpty ? "没有解析出任何节点（请检查链接格式）" : nil
             lastError = nil

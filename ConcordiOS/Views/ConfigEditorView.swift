@@ -804,7 +804,7 @@ struct ConfigEditorView: View {
         if let profile = editedProfile, profile.kind == .url {
             let newTitle = editorTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             if !newTitle.isEmpty, newTitle != profile.name,
-               let issue = CustomSubscriptionStore.renameProviderProfileIssue(
+               let issue = renameProviderProfileIssue(
                    profileId: profile.id, oldName: profile.name, newName: newTitle,
                    otherProfileNames: profileStore.profiles.filter { $0.id != profile.id }.map { $0.name }) {
                 errorMessage = issue
@@ -854,12 +854,20 @@ struct ConfigEditorView: View {
         // swallowed — the rename and the file are already saved,
         // only the live engine still runs the old names.)
         if let renamed = profileRenamed {
-            let affected = CustomSubscriptionStore.renameProviderProfileReferences(
+            let affected = renameProviderProfileReferences(
                 profileId: renamed.profile.id, oldName: renamed.profile.name, newName: renamed.newTitle)
             var reapplyError: String?
-            for subId in affected {
-                if await profileStore.reapplyActiveForSubscription(id: subId),
-                   let error = profileStore.lastError {
+            for customId in affected {
+                // v0.2.247: the re-apply target is the ACTIVE
+                // custom profile only — re-activating rebuilds
+                // its YAML from the store (new provider name)
+                // and live-applies it. A custom profile that
+                // is not active needs nothing: its next
+                // activation builds from the renamed refs.
+                guard profileStore.activeCustomProfileID == customId,
+                      let custom = CustomProfileStore.shared.profile(id: customId) else { continue }
+                await profileStore.activateCustomProfile(custom)
+                if let error = profileStore.lastError {
                     reapplyError = error
                     break
                 }
@@ -873,6 +881,86 @@ struct ConfigEditorView: View {
         errorMessage = nil
         originalText = text
         try? FileManager.default.removeItem(at: draftURL)
+    }
+
+    // MARK: - URL-profile rename references (v0.2.247)
+    //
+    // v0.2.247 rewire of the deleted
+    // CustomSubscriptionStore.renameProviderProfileIssue /
+    // renameProviderProfileReferences (upstream Profiles.put →
+    // renameUse + renamedProxyProviders). Custom profiles link
+    // a URL profile by id (CustomProfileProviderRef
+    // .linkedProfileId), so a rename only has to move the refs
+    // still named the old profile name — a ref renamed locally
+    // in the editor keeps its name, exactly like the old
+    // map-key behaviour. Groups reference providers by name
+    // (useProviders), so those follow the rename; members are
+    // node/group names, not provider names, and are untouched.
+    // NOTE: the same two helpers exist in EditProfileView (the
+    // other rename path) — kept in sync by hand; do not let
+    // them drift. A shared home needs a new file + pbxproj
+    // entry, which is out of this package's scope.
+
+    /// Why a URL Profile rename from `oldName` to `newName`
+    /// cannot run. Nil = the rename is safe. Checks: empty;
+    /// the new name collides with another Profile's name
+    /// (exact match — upstream auto-dedups labels with
+    /// optimizeLabel, the app blocks instead, the 155
+    /// pattern); the new name collides with a proxy-provider
+    /// name in an affected custom profile (other than the
+    /// renamed one(s)).
+    private func renameProviderProfileIssue(profileId: UUID, oldName: String, newName: String, otherProfileNames: [String]) -> String? {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "请填写名称" }
+        guard trimmed != oldName else { return nil }
+        if otherProfileNames.contains(trimmed) {
+            return "已有同名配置「\(trimmed)」"
+        }
+        for custom in CustomProfileStore.shared.profiles {
+            let mapped = custom.proxyProviders.filter { $0.linkedProfileId == profileId && $0.name == oldName }
+            guard !mapped.isEmpty else { continue }
+            // Two definitions sharing oldName would leave the
+            // rewrite ambiguous — block it; the user renames
+            // one twin in the editor first.
+            if custom.proxyProviders.filter({ $0.name == oldName }).count > 1 {
+                return "自定义配置「\(custom.name)」里代理提供方「\(oldName)」重名，请先在自定义配置内重命名其中一个再改名"
+            }
+            if custom.proxyProviders.contains(where: { $0.name == trimmed && $0.name != oldName }) {
+                return "自定义配置「\(custom.name)」里已有代理提供方「\(trimmed)」"
+            }
+        }
+        return nil
+    }
+
+    /// Rewrites proxy-provider references after a URL Profile
+    /// is renamed. Only custom profiles linking the profile
+    /// (by linkedProfileId) whose provider ref is still named
+    /// the old profile name are touched: the ref takes the new
+    /// name and groups using it follow. Returns the ids of the
+    /// custom profiles that changed, so the caller can
+    /// re-apply the active one.
+    @discardableResult
+    private func renameProviderProfileReferences(profileId: UUID, oldName: String, newName: String) -> [UUID] {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != oldName else { return [] }
+        var affected: [UUID] = []
+        for var custom in CustomProfileStore.shared.profiles {
+            guard custom.proxyProviders.contains(where: { $0.linkedProfileId == profileId && $0.name == oldName }) else { continue }
+            // Defensive (the validator blocks duplicate oldName
+            // definitions and newName collisions): skip rather
+            // than half-rename.
+            guard custom.proxyProviders.filter({ $0.name == oldName }).count <= 1,
+                  !custom.proxyProviders.contains(where: { $0.name == trimmed }) else { continue }
+            for index in custom.proxyProviders.indices where custom.proxyProviders[index].name == oldName && custom.proxyProviders[index].linkedProfileId == profileId {
+                custom.proxyProviders[index].name = trimmed
+            }
+            for index in custom.groups.indices {
+                custom.groups[index].useProviders = custom.groups[index].useProviders.map { $0 == oldName ? trimmed : $0 }
+            }
+            CustomProfileStore.shared.updateProfile(custom)
+            affected.append(custom.id)
+        }
+        return affected
     }
 }
 
@@ -925,8 +1013,8 @@ enum YamlClashKeys {
         // fields, so this flat per-section list does the same —
         // select's default-selected, url-test/smart's tolerance,
         // smart's policy-priority, load-balance's strategy/hash-key.
-        // (CustomSubscriptionEditorView's CustomGroup already bakes
-        // tolerance + policy-priority; the key names match.)
+        // (CustomProfileGroup already carries tolerance +
+        // policy-priority; the key names match.)
         "proxy-groups": ["name", "type", "proxies", "use", "use-position",
                          "url", "interval", "lazy", "timeout", "max-failed-times",
                          "empty-fallback", "expected-status", "filter",

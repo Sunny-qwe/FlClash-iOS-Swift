@@ -60,18 +60,24 @@ final class RuleStore: ObservableObject {
     }
 
     /// The remote-backed rule-provider names, read straight from
-    /// the custom subscriptions. Static + non-isolated so init
-    /// can use it; the file read is one small JSON decode.
+    /// the custom profiles. Static + non-isolated so init
+    /// can use it; the store read is one small JSON decode.
+    /// v0.2.247: the old custom subscriptions are deleted — the
+    /// equivalent source is CustomProfile.ruleProviders with
+    /// kind http and a URL. Rule providers linked to a
+    /// ClashProvider record instead are NOT listed here: their
+    /// update lifecycle is ClashProviderStore.updateContent
+    /// (ProfilesView update-all / ContentView auto-update),
+    /// not the sync below.
     private static func remoteRuleProviderNames() -> Set<String> {
-        let store = CustomSubscriptionStore()
-        return Set(store.subscriptions.flatMap { $0.ruleProviders }
-            .filter { $0.kind == "http" && !$0.url.trimmingCharacters(in: .whitespaces).isEmpty }
+        Set(CustomProfileStore.shared.profiles.flatMap { $0.ruleProviders }
+            .filter { $0.kind == .http && !($0.url ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
             .map { $0.name })
     }
 
     /// Re-reads the remote-backed rule-provider names from the
-    /// custom subscriptions (their ruleProviders with kind http
-    /// and a URL — the ClashProvider equivalent).
+    /// custom profiles (their ruleProviders with kind http
+    /// and a URL).
     @MainActor
     func refreshAppRuleSetNames() {
         appRuleSetNames = Self.remoteRuleProviderNames()
@@ -228,10 +234,9 @@ final class RuleStore: ObservableObject {
     /// Whether this provider is an app rule set (upstream
     /// proxies.dart _isAppRuleSet via clashProvidersAction
     /// .remoteProviderOf): a Rule-type, File-vehicle provider
-    /// backed by a remote subscription. Our ClashProvider
-    /// equivalent is a CustomProvider in a custom subscription
-    /// (kind http, with a URL), matched by provider name — the
-    /// bake linkage is name-based, so the match is too. Plain
+    /// backed by a remote subscription. The app-side record is
+    /// a CustomProfileProviderRef in a custom profile (kind
+    /// http, with a URL), matched by provider name. Plain
     /// (not @MainActor): the sheet reads it synchronously from
     /// row bodies, and it only reads the cached name set (all
     /// writes go through the @MainActor refresh).
@@ -239,12 +244,21 @@ final class RuleStore: ObservableObject {
         provider.type == "rule" && provider.vehicleType == "File" && appRuleSetNames.contains(provider.name)
     }
 
-    private func remoteRuleProviderSource(for provider: ConcordProviderInfo) -> CustomProvider? {
+    /// The remote URL behind one app rule-set provider, read
+    /// from the custom profiles (v0.2.247 rewire of the deleted
+    /// CustomSubscriptionStore lookup): the first http rule
+    /// provider ref with this name and a URL. Nil when the
+    /// provider is not an app rule set, or its ref carries no
+    /// URL (a record-linked ref's URL lives in its
+    /// ClashProvider record — see remoteRuleProviderNames).
+    private func remoteRuleProviderURL(for provider: ConcordProviderInfo) -> String? {
         guard provider.type == "rule", provider.vehicleType == "File",
               appRuleSetNames.contains(provider.name) else { return nil }
-        let store = CustomSubscriptionStore()
-        return store.subscriptions.flatMap { $0.ruleProviders }
-            .first { $0.name == provider.name && $0.kind == "http" && !$0.url.trimmingCharacters(in: .whitespaces).isEmpty }
+        let refs = CustomProfileStore.shared.profiles.flatMap { $0.ruleProviders }
+        guard let ref = refs.first(where: { $0.name == provider.name && $0.kind == .http }),
+              let url = ref.url else { return nil }
+        let trimmed = url.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// Upstream proxies.dart updateProvider + clashProvidersAction
@@ -260,8 +274,8 @@ final class RuleStore: ObservableObject {
     /// only waste the fetch.
     @MainActor
     private func syncRemoteRuleProvider(_ provider: ConcordProviderInfo) async throws {
-        guard let source = remoteRuleProviderSource(for: provider),
-              let url = URL(string: source.url) else {
+        guard let urlString = remoteRuleProviderURL(for: provider),
+              let url = URL(string: urlString) else {
             throw NSError(domain: "ConcordRuleStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "该规则提供方没有可同步的远程订阅"])
         }
         guard client.mode == .sample || TunnelManager.shared.isRunning else {

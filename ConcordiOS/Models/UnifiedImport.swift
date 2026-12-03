@@ -91,14 +91,30 @@ final class UnifiedImporter: ObservableObject {
     }
 
     /// True when the whole text is one YAML document: no link lines,
-    /// and it declares proxies / proxy-groups / proxy-providers.
+    /// and it declares proxies / proxy-groups / proxy-providers /
+    /// rules / rule-providers. (§4-C: a rules-only doc is a YAML
+    /// doc too — localSanityCheck already accepts `rules:`.)
     static func looksLikeYamlDocument(_ text: String) -> Bool {
         let lines = nonEmptyLines(text)
         guard !lines.isEmpty else { return false }
         guard !lines.contains(where: { kind(of: $0) != .unknown }) else { return false }
         return lines.contains {
             $0.hasPrefix("proxies:") || $0.hasPrefix("proxy-groups:") || $0.hasPrefix("proxy-providers:")
+                || $0.hasPrefix("rules:") || $0.hasPrefix("rule-providers:")
         }
+    }
+
+    /// True when one pasted line looks like YAML, not a link and not
+    /// plain garbage (§4-D): a comment / document marker / list item
+    /// / `key:` line. Used by importLines to collapse a block of
+    /// YAML lines pasted together with links into ONE skipped-lines
+    /// summary row instead of a wall of red unknown rows.
+    static func looksLikeYamlLine(_ line: String) -> Bool {
+        if line.hasPrefix("#") || line == "---" || line.hasPrefix("- ") { return true }
+        guard let colon = line.firstIndex(of: ":") else { return false }
+        let key = line[..<colon]
+        guard !key.isEmpty, key.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return false }
+        return true
     }
 
     /// Detected kind of the first item (for the UI's type chip).
@@ -129,7 +145,7 @@ final class UnifiedImporter: ObservableObject {
     // MARK: - Entry points
 
     @MainActor
-    func importText(_ text: String, name: String? = nil, yamlName: String? = nil, ageSecretKey: String? = nil) async {
+    func importText(_ text: String, name: String? = nil, yamlName: String? = nil, ageSecretKey: String? = nil, single: Bool = false) async {
         guard !isImporting else { return }
         isImporting = true
         defer { isImporting = false }
@@ -145,6 +161,8 @@ final class UnifiedImporter: ObservableObject {
         var activationFailure: String?
         if Self.looksLikeYamlDocument(trimmed) {
             await importYamlDocument(trimmed, yamlName: yamlName ?? name)
+        } else if single {
+            await importSingleLine(trimmed, name: name, ageSecretKey: ageSecretKey)
         } else {
             await importLines(trimmed, name: name, ageSecretKey: ageSecretKey)
         }
@@ -267,6 +285,35 @@ final class UnifiedImporter: ObservableObject {
         }
     }
 
+    // MARK: - Single link (§4-G)
+
+    /// Single mode (upstream named_url_form, single branch): exactly
+    /// ONE link from the field — the first non-empty line. A whole
+    /// YAML document still goes through importYamlDocument (handled
+    /// by importText before this is called); extra lines after the
+    /// first are ignored, not batch-imported.
+    @MainActor
+    private func importSingleLine(_ text: String, name: String?, ageSecretKey: String? = nil) async {
+        guard let first = Self.nonEmptyLines(text).first else {
+            results.append(ImportLineResult(order: 0, line: text, kind: .unknown, succeeded: false, message: "无法识别：不是订阅链接、节点链接或 YAML"))
+            return
+        }
+        switch Self.kind(of: first) {
+        case .subscription:
+            switch await importSubscriptionURL(first, name: name, ageSecretKey: ageSecretKey) {
+            case .success(let profile):
+                results.append(ImportLineResult(order: 0, line: first, kind: .subscription, succeeded: true, message: "已导入订阅「\(profile.name)」"))
+                successProfiles.append((order: 0, profile: profile))
+            case .failure(let error):
+                results.append(ImportLineResult(order: 0, line: first, kind: .subscription, succeeded: false, message: "导入失败：\(error.message)"))
+            }
+        case .nodeLink:
+            await importNodeLines([(index: 0, line: first)], totalLines: 1)
+        case .unknown:
+            results.append(ImportLineResult(order: 0, line: first, kind: .unknown, succeeded: false, message: "无法识别：不是订阅链接、节点链接或 YAML，已跳过"))
+        }
+    }
+
     // MARK: - Lines (batch: every subscription link is its own
     // profile, ALL node links together are one profile)
 
@@ -275,7 +322,8 @@ final class UnifiedImporter: ObservableObject {
     /// their own profile; all node share links together become
     /// the one generated "我的节点" config; lines that are
     /// neither get an unrecognised row instead of being dropped
-    /// silently.
+    /// silently — except YAML-looking lines, which collapse into
+    /// one skipped-lines summary row (§4-D).
     @MainActor
     private func importLines(_ text: String, name: String?, ageSecretKey: String? = nil) async {
         let lines = Self.nonEmptyLines(text)
@@ -284,8 +332,23 @@ final class UnifiedImporter: ObservableObject {
             results.append(ImportLineResult(order: 0, line: lines.first ?? text, kind: .unknown, succeeded: false, message: "无法识别：不是订阅链接、节点链接或 YAML（整段 YAML 请单独粘贴导入）"))
             return
         }
+        // Unknown lines: plain garbage still gets its own row, but
+        // YAML-looking lines (§4-D, mixed YAML + link paste) collapse
+        // into ONE summary row — the link still imports, and the
+        // user sees a single "skipped N YAML lines" note instead of
+        // a wall of red rows.
+        var yamlSkipped = 0
+        var firstYamlOffset = 0
         for (offset, line) in lines.enumerated() where Self.kind(of: line) == .unknown {
-            results.append(ImportLineResult(order: offset, line: line, kind: .unknown, succeeded: false, message: "无法识别：不是订阅链接、节点链接或 YAML，已跳过"))
+            if Self.looksLikeYamlLine(line) {
+                if yamlSkipped == 0 { firstYamlOffset = offset }
+                yamlSkipped += 1
+            } else {
+                results.append(ImportLineResult(order: offset, line: line, kind: .unknown, succeeded: false, message: "无法识别：不是订阅链接、节点链接或 YAML，已跳过"))
+            }
+        }
+        if yamlSkipped > 0 {
+            results.append(ImportLineResult(order: firstYamlOffset, line: "YAML 内容", kind: .unknown, succeeded: false, message: "已跳过 \(yamlSkipped) 行 YAML 内容（整段 YAML 请单独粘贴导入）"))
         }
         // The form's name field names ONE profile: with several
         // subscription links it applies to none of them (each

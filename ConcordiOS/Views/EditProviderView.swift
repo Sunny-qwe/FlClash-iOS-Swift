@@ -11,9 +11,17 @@ import SwiftUI
 // name — the old name is left alone, since the core has no
 // rename/delete for providers. A TRUE rename (v0.2.156, upstream
 // ClashProviders.put) is offered in the "重命名提供方" section for
-// confined rule providers: it renames the ClashProvider record and
-// rewrites the RULE-SET references in every subscription mapping
-// the record.
+// a rule provider backed by a ClashProvider record: it renames
+// the record label and rewrites the RULE-SET references in every
+// custom profile linking the record. The record is resolved by
+// matching the provider's file path against the record's
+// downloaded content file (clash-providers/<md5(id@url)>);
+// v0.2.247: the old confined-path resolution
+// (providers/<sub-id>/rules/<token>) died with the custom
+// subscriptions, and providers still pointing at confined files
+// from an earlier version simply show no rename section until
+// the profile is switched once (the shared config is then
+// rewritten cleanly).
 
 struct EditProviderView: View {
     let provider: ConcordProviderInfo
@@ -21,11 +29,6 @@ struct EditProviderView: View {
     @EnvironmentObject private var ruleStore: RuleStore
     @EnvironmentObject private var profileStore: ProfileStore
     @Environment(\.dismiss) private var dismiss
-    /// Custom subscriptions, for resolving a confined rule
-    /// provider back to its owning definition + ClashProvider
-    /// record (v0.2.156 record rename; same pattern as
-    /// ProvidersView's delete swipe).
-    @StateObject private var customStore = CustomSubscriptionStore()
 
     @State private var name: String
     @State private var urlString = ""
@@ -33,10 +36,12 @@ struct EditProviderView: View {
     @State private var message: String?
     @State private var errorMessage: String?
     /// The ClashProvider record behind this provider, when the
-    /// provider is a confined rule provider baked from a custom
-    /// subscription (v0.2.156). Nil for profile-defined /
-    /// http-cache providers, which have no record to rename.
-    @State private var confinedRecord: ClashProvider?
+    /// provider is a rule provider backed by one (v0.2.156).
+    /// Nil for profile-defined / http-cache providers, which
+    /// have no record to rename. Resolved by matching the
+    /// provider's file path against the record's downloaded
+    /// content file (see .task).
+    @State private var linkedRecord: ClashProvider?
     @State private var isRenaming = false
     /// Provider text editing (FlClash providers.dart _EditProviderView
     /// IS an EditorPage over the provider's text file, load via
@@ -154,15 +159,16 @@ struct EditProviderView: View {
                         .foregroundStyle(.secondary)
                 }
                 // True record rename (v0.2.156; upstream
-                // ClashProviders.put): only for a confined rule
-                // provider — the record label is renamed and every
-                // custom subscription mapping the record has its
-                // RULE-SET references rewritten, then the active
-                // profile is re-applied when it bakes one of them.
+                // ClashProviders.put): only for a rule provider
+                // backed by a ClashProvider record — the record
+                // label is renamed and every custom profile
+                // linking the record has its RULE-SET references
+                // rewritten, then the active profile is
+                // re-applied when it references the record.
                 // No URL is needed and no content is re-downloaded.
-                if let record = confinedRecord {
+                if let record = linkedRecord {
                     Section("重命名提供方") {
-                        Text("将记录「\(record.label)」真正重命名为上方填写的名称：所有引用该提供方的订阅里的规则集引用都会一起改名，正在使用的配置也会重新应用。不需要重新填写订阅链接。")
+                        Text("将记录「\(record.label)」真正重命名为上方填写的名称：所有引用该提供方的自定义配置里的规则集引用都会一起改名，正在使用的配置也会重新应用。不需要重新填写订阅链接。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                         Button(isRenaming ? "重命名中…" : "重命名为「\(trimmedName)」") {
@@ -200,13 +206,18 @@ struct EditProviderView: View {
                 await ruleStore.loadProviderDetail(provider)
                 detailInfo = ruleStore.providerDetail
                 await loadText()
-                // v0.2.156: resolve the ClashProvider record behind
-                // a confined rule provider (path
-                // <home>/providers/<subID>/rules/<token>) so the
-                // rename section can offer a true rename.
-                if let owned = CustomSubscriptionStore.ownerOfConfinedRuleProvider(path: provider.path, in: customStore.subscriptions),
-                   let ref = owned.sub.ruleProviderMap[owned.provider.name] {
-                    confinedRecord = ClashProviderStore().provider(id: ref.clashProviderId)
+                // v0.2.247: resolve the ClashProvider record behind
+                // a rule provider by its content file. The core
+                // reports the provider's file path (absolute, or
+                // relative to the core home); a record-backed
+                // provider reads the record's downloaded content
+                // file, clash-providers/<md5(id@url)>, so the
+                // path ends with that suffix. Providers pointing
+                // at anything else have no record to rename.
+                if provider.type == "rule" {
+                    linkedRecord = ClashProviderStore().providers.first { record in
+                        provider.path.hasSuffix("clash-providers/\(record.fileName)")
+                    }
                 }
             }
             .toolbar {
@@ -226,53 +237,216 @@ struct EditProviderView: View {
     /// (v0.2.156). Nil when the name is unchanged (the button is
     /// disabled instead) or the rename is safe.
     private var renameIssue: String? {
-        guard let record = confinedRecord else { return nil }
+        guard let record = linkedRecord else { return nil }
         if trimmedName.isEmpty { return "请先输入提供方名称" }
         if trimmedName == record.label { return nil }
-        return CustomSubscriptionStore.renameClashProviderIssue(recordId: record.id, newLabel: trimmedName)
+        return clashProviderRenameIssue(recordId: record.id, newLabel: trimmedName)
     }
 
     /// True record rename (v0.2.156): rename the ClashProvider
-    /// record and rewrite every referencing subscription, then
-    /// re-apply the active profile when it bakes an affected
-    /// subscription so the running engine sees the new name
-    /// (apply rebuilds the provider sets fresh; no core RPC).
+    /// record and rewrite every referencing custom profile, then
+    /// re-apply the active profile when it references the
+    /// record, so the running engine sees the new name (the
+    /// re-apply rebuilds the provider sets fresh; no core RPC).
     /// A re-apply failure is surfaced, not swallowed (logic-audit
     /// B4, delete-flow pattern): the rename itself is already
     /// saved, only the live engine still runs the old names, so
     /// the sheet stays open with the error instead of dismissing
     /// with a false success.
     private func renameRecord() async {
-        guard let record = confinedRecord else { return }
+        guard let record = linkedRecord else { return }
         let newName = trimmedName
-        if let issue = CustomSubscriptionStore.renameClashProviderIssue(recordId: record.id, newLabel: newName) {
+        if let issue = clashProviderRenameIssue(recordId: record.id, newLabel: newName) {
             errorMessage = issue
             return
         }
         isRenaming = true
         defer { isRenaming = false }
-        let affected = CustomSubscriptionStore.renameClashProviderRecord(id: record.id, newLabel: newName)
+        renameClashProviderRecord(id: record.id, newLabel: newName)
         // The record label is new now even if the live re-apply
         // below fails — refresh the section state so it shows the
         // new label and the button disables.
-        confinedRecord = ClashProviderStore().provider(id: record.id)
+        linkedRecord = ClashProviderStore().provider(id: record.id)
         // Capture the re-apply failure BEFORE refresh(): a
         // successful refresh clears lastError, which would wipe
-        // the failure message.
-        var reapplyError: String?
-        for subId in affected {
-            if await profileStore.reapplyActiveForSubscription(id: subId),
-               let error = profileStore.lastError {
-                reapplyError = error
-                break
-            }
-        }
+        // the failure message. The re-apply itself is a no-op
+        // when nothing active references the record.
+        let beforeError = profileStore.lastError
+        await profileStore.reapplyActiveForRuleProviderRecord(id: record.id, label: newName)
         await ruleStore.refresh()
-        if let error = reapplyError {
+        if let error = profileStore.lastError, error != beforeError {
             errorMessage = "重命名已保存，但重新应用配置失败：\(error)（下次启动 VPN 时生效）"
             return
         }
         dismiss()
+    }
+
+    // MARK: - ClashProvider record rename (v0.2.247)
+    //
+    // v0.2.247 rewire of the deleted
+    // CustomSubscriptionStore.renameClashProviderIssue /
+    // renameClashProviderRecord (upstream ClashProviders.put →
+    // rulesDao.renameRuleProvider). Matching is by
+    // linkedClashProviderId, NOT by name — a local rename in
+    // the editor may have diverged the custom profile's ref
+    // name from the record label, and the record is still
+    // found. Per affected custom profile: the ref(s) named by
+    // the local name are renamed, RULE-SET rules are
+    // rewritten, and the DNS `rule-set:` policy references
+    // are rewritten (upstream renamedRuleSets). The old
+    // label is healed the same way when no ref still owns it.
+    // Callers validate with clashProviderRenameIssue first;
+    // renameClashProviderRecord returns [] when the label is
+    // unchanged or the record is gone, and the ids of the
+    // custom profiles that changed otherwise.
+
+    /// Why a ClashProvider record rename to `newLabel`
+    /// cannot run. Nil = the rename is safe.
+    private func clashProviderRenameIssue(recordId: UUID, newLabel: String) -> String? {
+        let trimmed = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "请先输入提供方名称" }
+        let clashStore = ClashProviderStore()
+        guard let record = clashStore.provider(id: recordId) else { return "找不到该提供方记录" }
+        guard trimmed != record.label else { return nil }
+        if clashStore.providers.contains(where: { $0.id != recordId && $0.label == trimmed }) {
+            return "已有同名提供方「\(trimmed)」"
+        }
+        for custom in CustomProfileStore.shared.profiles {
+            let localNames = custom.ruleProviders
+                .filter { $0.linkedClashProviderId == recordId }
+                .map { $0.name }
+            guard !localNames.isEmpty else { continue }
+            if Set(localNames).count > 1 {
+                return "自定义配置「\(custom.name)」里该提供方有两个不同的本地名称（\(localNames.joined(separator: "、"))），请先在自定义配置内统一名称再重命名"
+            }
+            let localName = localNames[0]
+            if custom.ruleProviders.contains(where: { $0.name == trimmed && $0.name != localName }) {
+                return "自定义配置「\(custom.name)」里已有规则提供方「\(trimmed)」"
+            }
+            // A policy-key rename must not silently overwrite
+            // an existing key. Check both the local-name
+            // rewrite and the old-label heal (same condition
+            // as the heal in renameClashProviderRecord: only
+            // when no provider still owns the old label).
+            let healsOldLabel = record.label != localName
+                && !custom.ruleProviders.contains(where: { $0.name == record.label })
+            let oldNames = healsOldLabel ? [localName, record.label] : [localName]
+            for policy in [custom.overrides.dns.nameserverPolicy, custom.overrides.dns.proxyServerNameserverPolicy].compactMap({ $0 }) {
+                for key in policy.keys {
+                    for old in oldNames {
+                        let renamed = Self.renamedRuleSetList(key, oldName: old, newName: trimmed)
+                        if renamed != key, policy[renamed] != nil {
+                            return "自定义配置「\(custom.name)」的 DNS 策略里已有「\(renamed)」"
+                        }
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Renames a ClashProvider record's label and rewrites
+    /// every custom profile linking the record. Returns the
+    /// ids of the custom profiles that changed.
+    @discardableResult
+    private func renameClashProviderRecord(id: UUID, newLabel: String) -> [UUID] {
+        let trimmed = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Validate first so a blocked rename is atomic — the
+        // label must not move while a profile is skipped by a
+        // defensive guard below.
+        guard clashProviderRenameIssue(recordId: id, newLabel: trimmed) == nil else { return [] }
+        let clashStore = ClashProviderStore()
+        guard var record = clashStore.provider(id: id),
+              !trimmed.isEmpty, trimmed != record.label else { return [] }
+        // Capture the old label BEFORE the update: after a
+        // local rename, DNS policy refs still carry the old
+        // record label while the local name diverged — the
+        // policy rewrite below must heal those refs too, not
+        // just the local-name ones.
+        let oldLabel = record.label
+        record.label = trimmed
+        clashStore.update(record)
+        var affected: [UUID] = []
+        for var custom in CustomProfileStore.shared.profiles {
+            let localNames = custom.ruleProviders
+                .filter { $0.linkedClashProviderId == id }
+                .map { $0.name }
+            // Defensive: the validator blocks a profile linking
+            // the record under two local names (both would have
+            // to become the same label) — if this ever runs
+            // unvalidated, skip the profile rather than
+            // half-renaming it.
+            guard Set(localNames).count <= 1, let localName = localNames.first else { continue }
+            // Refs named by the local name take the new label.
+            for index in custom.ruleProviders.indices where custom.ruleProviders[index].name == localName {
+                custom.ruleProviders[index].name = trimmed
+            }
+            for index in custom.rules.indices where custom.rules[index].action == .ruleSet && custom.rules[index].ruleProvider == localName {
+                custom.rules[index].ruleProvider = trimmed
+            }
+            Self.renameRuleSetPolicyReferences(in: &custom, oldName: localName, newName: trimmed)
+            // References still carrying the OLD record label —
+            // left dangling by a local rename, which never
+            // touched DNS policies — are healed too, but ONLY
+            // when no rule provider in this profile is still
+            // named the old label. A surviving provider of
+            // that name owns those references; rewriting them
+            // would break it, so they stay as they are — no
+            // worse than before this rename. Refs are never
+            // renamed by the old label (that would duplicate a
+            // YAML key at build).
+            if oldLabel != localName,
+               !custom.ruleProviders.contains(where: { $0.name == oldLabel }) {
+                for index in custom.rules.indices where custom.rules[index].action == .ruleSet && custom.rules[index].ruleProvider == oldLabel {
+                    custom.rules[index].ruleProvider = trimmed
+                }
+                Self.renameRuleSetPolicyReferences(in: &custom, oldName: oldLabel, newName: trimmed)
+            }
+            CustomProfileStore.shared.updateProfile(custom)
+            affected.append(custom.id)
+        }
+        return affected
+    }
+
+    /// Renames one name inside a `rule-set:` list key
+    /// ("rule-set:a,b" → "rule-set:a,new"). Non-rule-set keys
+    /// pass through unchanged.
+    private static func renamedRuleSetList(_ text: String, oldName: String, newName: String) -> String {
+        let lower = text.lowercased()
+        guard lower.hasPrefix("rule-set:") else { return text }
+        let prefix = String(text.prefix("rule-set:".count))
+        let rest = String(text.dropFirst("rule-set:".count))
+        let renamed = rest.split(separator: ",", omittingEmptySubsequences: false)
+            .map { part -> String in
+                let trimmed = part.trimmingCharacters(in: .whitespaces)
+                guard trimmed == oldName else { return String(part) }
+                let leading = part.prefix(while: { $0.isWhitespace })
+                let trailing = part.reversed().prefix(while: { $0.isWhitespace })
+                return String(leading) + newName + String(trailing.reversed())
+            }
+        return prefix + renamed.joined(separator: ",")
+    }
+
+    /// Rewrites the DNS `rule-set:` policy keys of one custom
+    /// profile (nameserver-policy +
+    /// proxy-server-nameserver-policy).
+    private static func renameRuleSetPolicyReferences(in custom: inout CustomProfile, oldName: String, newName: String) {
+        if var policy = custom.overrides.dns.nameserverPolicy {
+            var renamed: [String: String] = [:]
+            for (key, value) in policy {
+                renamed[renamedRuleSetList(key, oldName: oldName, newName: newName)] = value
+            }
+            policy = renamed
+            custom.overrides.dns.nameserverPolicy = policy
+        }
+        if var policy = custom.overrides.dns.proxyServerNameserverPolicy {
+            var renamed: [String: String] = [:]
+            for (key, value) in policy {
+                renamed[renamedRuleSetList(key, oldName: oldName, newName: newName)] = value
+            }
+            policy = renamed
+            custom.overrides.dns.proxyServerNameserverPolicy = policy
+        }
     }
 
     private func loadText() async {

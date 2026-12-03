@@ -659,6 +659,16 @@ struct OverrideSectionEditor: View {
             if section == .general, (spec.key == "routing-mark" || spec.key == "geodata-loader") {
                 return false
             }
+            // v0.2.247 (Package E): the GLOBAL DNS page offers
+            // only the 15 upstream normalProfileKeys
+            // (OverrideStore.dnsGlobalKeys). The other 16 keys
+            // are per-profile only (scope != nil keeps all 31).
+            // Only the add path is closed: an already-enabled key
+            // stays visible and removable (same precedent as the
+            // v0.2.234 general filter).
+            if section == .dns, scope == nil, !OverrideStore.dnsGlobalKeys.contains(spec.key) {
+                return false
+            }
             // C13-c2 (MuYu tunCongestionAvailable): the
             // congestion-controller key is only offered when the
             // core reports a congestion controller. Unknown (never
@@ -676,6 +686,40 @@ struct OverrideSectionEditor: View {
         }
     }
 
+    /// v0.2.247 (Package E): upstream's add-entry label depends on
+    /// the target (override.dart:81 vs :138). The global patch
+    /// target says "添加覆写项" (addOverrideEntry, l10n_zh:1032);
+    /// a per-profile target says "添加设置项" (addSettingEntry,
+    /// l10n_zh:1041). The old code said "添加覆写项" everywhere
+    /// (right for global, wrong for per-profile) and the toolbar
+    /// said "添加覆盖项", which is not an upstream string at all.
+    private var addEntryLabel: String {
+        scope == nil ? "添加覆写项" : "添加设置项"
+    }
+
+    /// v0.2.247 (Package E): upstream's empty state
+    /// (override.dart:553-560 — NullStatus label =
+    /// nullTip(target.entries), description = target.description).
+    /// Global DNS: "暂无覆写项" + dnsOverrideDesc (l10n_zh:1029
+    /// overrideEntries + :1692 nullTip + :1035 dnsOverrideDesc);
+    /// per-profile DNS: "暂无设置项" + profileSettingsDesc
+    /// (l10n_zh:1038 settingEntries + :1692 + :1044).
+    /// Other sections keep the existing strings (follow-up, not
+    /// this package).
+    private var emptyStateTitle: String {
+        guard section == .dns else { return "暂无已启用的覆盖项" }
+        return scope == nil ? "暂无覆写项" : "暂无设置项"
+    }
+
+    private var emptyStateDescription: String {
+        guard section == .dns else {
+            return showInlineAddRow ? "点下面的「添加覆写项」启用一项。" : "点右上角 ⊕ 添加一项。"
+        }
+        return scope == nil
+            ? "添加的项覆写 URL 和文件配置的 DNS。"
+            : "仅作用于当前配置，未添加的项使用默认值。"
+    }
+
     var body: some View {
         Section(section.label) {
             // B-130: upstream NullStatus — an empty section shows
@@ -684,11 +728,11 @@ struct OverrideSectionEditor: View {
             if enabledKeys.isEmpty {
                 VStack(spacing: 12) {
                     ContentUnavailableView(
-                        "暂无已启用的覆盖项",
+                        emptyStateTitle,
                         systemImage: "square.stack",
-                        description: Text(showInlineAddRow ? "点下面的「添加覆写项」启用一项。" : "点右上角 ⊕ 添加一项。")
+                        description: Text(emptyStateDescription)
                     )
-                    Button("添加…") {
+                    Button(addEntryLabel) {
                         showAddSheet = true
                     }
                     .font(.headline)
@@ -716,7 +760,7 @@ struct OverrideSectionEditor: View {
                 Button {
                     showAddSheet = true
                 } label: {
-                    Label("添加覆写项", systemImage: "plus.circle")
+                    Label(addEntryLabel, systemImage: "plus.circle")
                 }
                 // v0.2.216 P1-14: the row-inline 添加 button
                 // swells. Longest side is the label's ~120pt width
@@ -740,7 +784,7 @@ struct OverrideSectionEditor: View {
                     // v0.2.198: tonal pill via tonal: true (painted
                     // inside the label by the component).
                     // User request, IMG_1509.
-                    UpstreamBarButton(systemName: "plus", label: "添加覆盖项", tonal: true) {
+                    UpstreamBarButton(systemName: "plus", label: addEntryLabel, tonal: true) {
                         showAddSheet = true
                     }
                     .disabled(remainingSpecs.isEmpty)
@@ -839,12 +883,53 @@ struct OverrideSectionEditorCard: View {
             if section == .general, (spec.key == "routing-mark" || spec.key == "geodata-loader") {
                 return false
             }
+            // v0.2.247 (Package E): the GLOBAL DNS page offers
+            // only the 15 upstream normalProfileKeys
+            // (OverrideStore.dnsGlobalKeys). The other 16 keys
+            // are per-profile only (scope != nil keeps all 31).
+            // Only the add path is closed: an already-enabled key
+            // stays visible and removable (same precedent as the
+            // general filter above). This Card variant serves the
+            // generic Override hub's DNS section page, so the
+            // filter must live here too — otherwise the hub would
+            // offer the 16 per-profile-only keys globally.
+            if section == .dns, scope == nil, !OverrideStore.dnsGlobalKeys.contains(spec.key) {
+                return false
+            }
             if section == .tun, spec.key == "congestion-controller",
                let controllers = store.congestionControllers, controllers.isEmpty {
                 return false
             }
             return true
         }
+    }
+
+    /// v0.2.247 (Package D): same scope-dependent treatment
+    /// E gave the Section editor — upstream's add-entry label
+    /// depends on the target (override.dart:81 vs :138). The
+    /// global patch target says "添加覆写项"
+    /// (addOverrideEntry, l10n_zh:1032); a per-profile target
+    /// says "添加设置项" (addSettingEntry, l10n_zh:1041).
+    private var addEntryLabel: String {
+        scope == nil ? "添加覆写项" : "添加设置项"
+    }
+
+    /// v0.2.247 (Package D): same as the Section editor.
+    /// Global DNS: "暂无覆写项" + dnsOverrideDesc; per-profile
+    /// DNS: "暂无设置项" + profileSettingsDesc. Other sections
+    /// keep the existing strings.
+    private var emptyStateTitle: String {
+        guard section == .dns else { return "暂无已启用的覆盖项" }
+        return scope == nil ? "暂无覆写项" : "暂无设置项"
+    }
+
+    private var emptyStateDescription: String {
+        guard section == .dns else {
+            return showInlineAddRow ? "点下面的「添加覆写项」启用一项。" : "点右上角 ⊕ 添加一项。"
+        }
+        return scope == nil
+            ? "添加的项覆写 URL 和文件配置的 DNS。"
+            : "仅作用于当前配置，未添加的项使用默认值。"
     }
 
     /// The enabled rows + the inline add row, shared by the
@@ -860,7 +945,8 @@ struct OverrideSectionEditorCard: View {
             }
         }
         // v0.2.234: upstream's add row is an accent ⊕ + accent
-        // text "添加覆写项" — and it is HIDDEN, not disabled,
+        // text (addEntryLabel, scope-dependent since v0.2.247 D)
+        // — and it is HIDDEN, not disabled,
         // when nothing remains to add (upstream listed.length <
         // spec.values.length).
         if showInlineAddRow, !remainingSpecs.isEmpty {
@@ -872,7 +958,7 @@ struct OverrideSectionEditorCard: View {
                     Image(systemName: "plus.circle")
                         .font(.system(size: 22))
                         .foregroundStyle(ConcordTheme.accent)
-                    Text("添加覆写项")
+                    Text(addEntryLabel)
                         .font(.body)
                         .foregroundStyle(ConcordTheme.accent)
                     Spacer()
@@ -897,11 +983,11 @@ struct OverrideSectionEditorCard: View {
                     if enabledKeys.isEmpty {
                         VStack(spacing: 12) {
                             ContentUnavailableView(
-                                "暂无已启用的覆盖项",
+                                emptyStateTitle,
                                 systemImage: "square.stack",
-                                description: Text(showInlineAddRow ? "点下面的「添加覆写项」启用一项。" : "点右上角 ⊕ 添加一项。")
+                                description: Text(emptyStateDescription)
                             )
-                            Button("添加…") {
+                            Button(addEntryLabel) {
                                 showAddSheet = true
                             }
                             .font(.headline)
@@ -939,7 +1025,7 @@ struct OverrideSectionEditorCard: View {
                     // v0.2.198: tonal pill via tonal: true (painted
                     // inside the label by the component).
                     // User request, IMG_1509.
-                    UpstreamBarButton(systemName: "plus", label: "添加覆盖项", tonal: true) {
+                    UpstreamBarButton(systemName: "plus", label: addEntryLabel, tonal: true) {
                         showAddSheet = true
                     }
                     .disabled(remainingSpecs.isEmpty)
@@ -1172,7 +1258,11 @@ private struct OverrideAddSheet: View {
                     }
                 }
             }
-            .navigationTitle("添加覆写项")
+            // v0.2.247 (Package E): the sheet title is the
+            // target's add-entry label (override.dart:425) —
+            // "添加覆写项" for a global patch target, "添加设置项"
+            // for a per-profile target.
+            .navigationTitle(scope == nil ? "添加覆写项" : "添加设置项")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

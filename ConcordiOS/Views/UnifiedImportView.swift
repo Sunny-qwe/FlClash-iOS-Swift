@@ -1,16 +1,15 @@
 import SwiftUI
-import UIKit
 
-// MARK: - Import from link (FlClash: lib/views/profiles/add.dart)
-// ONE of the three separate add entries (the others are the 文件
-// picker and the 扫码 page, both reached from the Profiles + menu —
-// not from this page). Paste subscription links, node share links
-// or a whole YAML config — the page imports them as a batch
-// (upstream showNamedUrlsForm / addProfilesFromLinks): every
-// subscription link becomes its own profile, all node links
-// together become one "我的节点" profile. Link subscriptions
-// that return base64 node links are decoded and rebuilt into a Clash
-// config by ProfileStore, so they import like any other subscription.
+// MARK: - Import from link (FlClash: lib/views/profiles/add.dart
+// showNamedUrlsForm -> features/form/named_url_form.dart)
+// Upstream shape: a compact bottom sheet (showFormSheet), NOT a
+// full-page form — header with ✕ (close) / title / single⇄batch
+// toggle / ✓ (submit), then the fields in order: 名称 (optional),
+// 链接 (required), age 私钥 (optional). The sheet is presented
+// with .formSheetChrome() by ProfilesView. The ✓ submits; on
+// success the sheet dismisses (upstream behaviour) — no
+// field-clearing + stay-open pattern, no hero card, no clipboard
+// auto-fill, no kind chip, no per-line results, no tip text.
 // The QR scanner feeds this same form (ProfilesView hands the
 // scanned text in with autoImport).
 
@@ -26,12 +25,14 @@ struct UnifiedImportView: View {
     /// subscription imports in one step instead of needing a second
     /// visit to 编辑. Only used for subscription links.
     @State private var ageSecretKey = ""
-    /// v0.2.192 (C-46, upstream named_url_form.dart:236-260):
-    /// single-link vs batch mode. Batch (multi-line) is the
-    /// default — this page was batch-only before; single mode
-    /// takes one link in the same field.
-    @State private var isBatch = true
-    @State private var clipboardNotice: String?
+    /// v0.2.247: upstream named_url_form.dart opens SINGLE with a
+    /// toggle to batch — the old default (batch) is reversed.
+    @State private var isBatch = false
+    /// Shown when the ✓ submit is refused (empty field, invalid
+    /// link, no recognisable batch line) or when the import ran
+    /// and every line failed (the sheet stays open so the user can
+    /// fix the text; importer.summaryText carries the counts).
+    @State private var submitError: String?
     /// Text handed in by the QR scanner (ProfilesView): filled into
     /// the field and imported automatically when `autoImport` is set.
     private let initialText: String
@@ -45,17 +46,6 @@ struct UnifiedImportView: View {
         _importText = State(initialValue: initialText)
     }
 
-    /// The first item currently in the field, if recognisable
-    /// (the type chip shows the first item; the import itself
-    /// is a batch — see UnifiedImporter.importLines).
-    private var detectedKind: ImportKind {
-        UnifiedImporter.singleItemKind(importText)
-    }
-
-    private var isRecognised: Bool {
-        detectedKind != .unknown
-    }
-
     private var canImport: Bool {
         !importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !importer.isImporting
     }
@@ -63,9 +53,11 @@ struct UnifiedImportView: View {
     /// The existing profile using this exact subscription URL, if
     /// any (FlClash add.dart:60-62 existingUrls — the store also
     /// guards in addFromURL, this surfaces it before downloading).
+    /// Single mode only: in batch mode the field holds many lines.
     private var duplicateProfile: Profile? {
-        guard detectedKind == .subscription else { return nil }
+        guard !isBatch else { return nil }
         let url = importText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard UnifiedImporter.singleItemKind(url) == .subscription else { return nil }
         return profileStore.profiles.first {
             $0.kind == .url && $0.urlString?.trimmingCharacters(in: .whitespaces) == url
         }
@@ -73,11 +65,14 @@ struct UnifiedImportView: View {
 
     /// Link validation (FlClash add.dart:54-59 urlValidator with
     /// unwrapInstallConfigUrl: must be a URL or share link, else
-    /// invalidLinkTip). The kind chip already shows 未知; this is
-    /// the matching inline error text.
+    /// invalidLinkTip). Single mode only — batch lines are
+    /// validated per line by the importer.
     private var linkValidationError: String? {
+        guard !isBatch else { return nil }
         let text = importText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, detectedKind == .unknown else { return nil }
+        guard !text.isEmpty,
+              !UnifiedImporter.looksLikeYamlDocument(text),
+              UnifiedImporter.singleItemKind(text) == .unknown else { return nil }
         return "链接无效：不是订阅链接、节点链接或 YAML 配置"
     }
 
@@ -85,111 +80,94 @@ struct UnifiedImportView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    heroCard
-                    linkCard
-                    nameCard
-                    ageKeyCard
+                    // Fields in upstream order: 名称, 链接, age 私钥.
+                    nameField
+                    linkField
+                    ageKeyField
                     if let duplicate = duplicateProfile {
                         Text("该订阅链接已存在（「\(duplicate.name)」）：请直接更新该订阅，或先删除它再导入。")
                             .font(.footnote)
                             .foregroundStyle(.red)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if let error = linkValidationError {
+                    if let error = submitError ?? linkValidationError {
                         Text(error)
                             .font(.footnote)
                             .foregroundStyle(.red)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    importButton
-                    if !importer.results.isEmpty {
-                        resultsSection
-                    }
-                    if let summary = importer.summaryText {
+                    // One-line outcome when the import ran and the
+                    // sheet stayed open (everything failed, or the
+                    // switch failed after a successful import).
+                    // activatedName == nil is exactly "stayed open".
+                    if let summary = importer.summaryText,
+                       importer.activatedName == nil {
                         Text(summary)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    tipText
                 }
                 .padding(16)
             }
-            .concordPageBackground()
-            // v0.2.192 (C-46, upstream named_url_form.dart:243-252):
-            // batch mode is titled "批量导入", single mode
-            // "从链接导入".
             .navigationTitle(isBatch ? "批量导入" : "从链接导入")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    UpstreamBarButton(systemName: "xmark", label: "关闭") {
+                        dismiss()
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     // v0.2.192 (C-46): the single ⇄ batch switch
                     // icon (upstream named_url_form.dart:236-260).
                     UpstreamBarButton(systemName: isBatch ? "doc.text" : "list.bullet", label: isBatch ? "切换到单条导入" : "切换到批量导入") {
+                        submitError = nil
                         isBatch.toggle()
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
-                        // v0.2.219 (P4 F): toolbar text button — Tint.
-                        .buttonStyle(UpstreamTintButtonStyle())
+                    UpstreamBarButton(systemName: "checkmark", label: "提交") {
+                        Task { await performImport() }
+                    }
+                    .disabled(!canImport)
                 }
             }
             .task {
                 if autoImport, !importText.isEmpty {
                     await performImport()
-                    return
-                }
-                if importText.isEmpty,
-                   let clip = UIPasteboard.general.string,
-                   !clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   UnifiedImporter.singleItemKind(clip) != .unknown {
-                    importText = clip
-                    clipboardNotice = "已从剪贴板填入内容，检查后点「提交」"
                 }
             }
         }
     }
 
-    // MARK: - Hero
+    // MARK: - Name field (upstream: 名称, optional)
 
-    private var heroCard: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(ConcordTheme.accent.opacity(0.12))
-                    .frame(width: 52, height: 52)
-                Image(systemName: "square.and.arrow.down")
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(ConcordTheme.accent)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text("导入订阅或节点")
-                    .font(.body.weight(.bold))
-                Text(isBatch ? "批量导入：每行一条订阅链接或节点链接，点提交就行；多条节点链接会合成一个「我的节点」配置。" : "从链接导入：粘贴一条订阅链接或节点链接，点提交就行。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
+    private var nameField: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("名称")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+            TextField("可选", text: $profileName)
+                .font(.footnote.weight(.semibold))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 14))
         }
         .concordCard()
     }
 
-    // MARK: - Link field
+    // MARK: - Link field (upstream: 链接, required)
 
-    private var linkCard: some View {
+    private var linkField: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("链接")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if !importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    kindChip
-                }
-            }
+            Text("链接")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
             HStack(spacing: 8) {
-                TextField(isBatch ? "粘贴订阅链接或节点链接（每行一条）" : "粘贴订阅链接或节点链接", text: $importText, axis: .vertical)
+                TextField(isBatch ? "每行一个链接" : "必填", text: $importText, axis: .vertical)
                     .font(.footnote.weight(.semibold))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -203,174 +181,66 @@ struct UnifiedImportView: View {
                     }
                     .buttonStyle(UpstreamTintButtonStyle())
                 }
-                Button {
-                    if let clip = UIPasteboard.general.string,
-                       !clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                       UnifiedImporter.singleItemKind(clip) != .unknown {
-                        importText = clip
-                        clipboardNotice = "已从剪贴板填入内容，检查后点「提交」"
-                    } else {
-                        clipboardNotice = "剪贴板里没有可导入的链接"
-                    }
-                } label: {
-                    Label("粘贴", systemImage: "doc.on.clipboard")
-                        .font(.footnote.weight(.semibold))
-                }
-                .buttonStyle(.bordered)
-                .tint(ConcordTheme.accent)
-                .controlSize(.small)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 14))
-            Text("支持订阅链接（http / https）、ss / vmess / trojan / vless 等节点链接，或整段 YAML 配置。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            if let notice = clipboardNotice {
-                Text(notice)
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.accent)
-            }
         }
         .concordCard()
     }
 
-    private var kindChip: some View {
-        Text(detectedKind.rawValue)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(
-                (isRecognised ? ConcordTheme.accent : Color.red).opacity(0.12),
-                in: Capsule()
-            )
-            .foregroundStyle(isRecognised ? ConcordTheme.accent : Color.red)
-    }
+    // MARK: - Age key field (upstream: age 私钥, optional)
 
-    // MARK: - Name field
-
-    private var nameCard: some View {
+    private var ageKeyField: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("名称（可选）")
+            Text("age 私钥")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-            TextField("例如：我的订阅", text: $profileName)
+            SecureField("可选", text: $ageSecretKey)
                 .font(.footnote.weight(.semibold))
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 14))
-            Text("不填就用链接的域名当名字；节点链接会生成「我的节点」。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
         .concordCard()
     }
 
-    // MARK: - Age key field
-
-    private var ageKeyCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("age 私钥（可选，仅订阅链接）")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-            SecureField("age 加密订阅的私钥", text: $ageSecretKey)
-                .font(.footnote.weight(.semibold))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 14))
-            Text("age 加密的订阅填了私钥才能一次导入成功；不填会先存密文，去编辑页填私钥后再更新解密。私钥仅保存在本机。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .concordCard()
-    }
-
-    // MARK: - Import button
-
-    private var importButton: some View {
-        Button {
-            Task { await performImport() }
-        } label: {
-            Group {
-                if importer.isImporting {
-                    // v0.2.218 P2-7: the spinner was white because
-                    // it sat on the solid accent button; the Tint
-                    // button has no fill, so it takes the accent.
-                    ProgressView().tint(ConcordTheme.accent)
-                } else {
-                    Text("提交").fontWeight(.semibold)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 2)
-        }
-        // v0.2.218 P2-7: upstream's submit is a TextButton (tint
-        // on press), not a solid prominent button that darkens.
-        .buttonStyle(UpstreamTintButtonStyle())
-        .disabled(!canImport)
-    }
-
-    /// Import the field's content through UnifiedImporter (also
-    /// used by the QR scanner, which fills the field first).
+    /// Submit (upstream _handleSubmit): validate first — empty →
+    /// "链接不能为空", non-URL/share-link → invalidLinkTip, batch
+    /// with no recognisable line → the same tip. Then import
+    /// (single mode imports exactly the one link, §4-G) and dismiss
+    /// on success, like upstream's form popping with its values.
+    /// On failure the sheet stays open with the summary so the user
+    /// can fix the text.
     private func performImport() async {
-        let key = ageSecretKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        await importer.importText(importText, name: profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : profileName.trimmingCharacters(in: .whitespacesAndNewlines), ageSecretKey: key.isEmpty ? nil : key)
-        // Success: clear the field so the next link can be pasted
-        // straight away. Failure: keep the text so the user can
-        // fix it.
-        if importer.activatedName != nil {
-            importText = ""
-            profileName = ""
-            ageSecretKey = ""
-            clipboardNotice = nil
+        submitError = nil
+        let text = importText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            submitError = "链接不能为空"
+            return
         }
-    }
-
-    // MARK: - Results
-
-    private var resultsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("导入结果")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-            ForEach(importer.results) { result in
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: result.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(result.succeeded ? .green : .red)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(result.kind.rawValue)
-                                .font(.caption2)
-                                .fontWeight(.semibold)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(ConcordTheme.accent.opacity(0.12), in: Capsule())
-                                .foregroundStyle(ConcordTheme.accent)
-                            Text(result.line)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        Text(result.message)
-                            .font(.footnote)
-                    }
-                    Spacer()
+        if !UnifiedImporter.looksLikeYamlDocument(text) {
+            if isBatch {
+                guard UnifiedImporter.nonEmptyLines(text).contains(where: { UnifiedImporter.kind(of: $0) != .unknown }) else {
+                    submitError = "链接无效：不是订阅链接、节点链接或 YAML 配置"
+                    return
                 }
-                .padding(12)
-                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
-                .shadow(color: ConcordTheme.cardShadow, radius: 6, x: 0, y: 2)
+            } else if UnifiedImporter.singleItemKind(text) == .unknown {
+                submitError = "链接无效：不是订阅链接、节点链接或 YAML 配置"
+                return
             }
         }
-    }
-
-    private var tipText: some View {
-        Text("导入成功后会自动切换到这个配置，去仪表盘点播放键启动即可；首次安装需先在系统设置里信任开发者证书。")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+        let key = ageSecretKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        await importer.importText(importText, name: name.isEmpty ? nil : name, ageSecretKey: key.isEmpty ? nil : key, single: !isBatch)
+        // Success = the import switched to the new profile (the old
+        // field-clearing condition). A successful import whose switch
+        // failed, or an all-failed import, keeps the sheet open with
+        // the summary visible.
+        if importer.activatedName != nil {
+            dismiss()
+        }
     }
 }
