@@ -1072,7 +1072,17 @@ struct MergedPressEffect<Content: View>: View {
 /// simultaneous recognition is allowed, so the Menu still opens
 /// on the same tap. The view is clear and sized by its overlay
 /// frame; it paints nothing.
-private struct PressTrackerView: UIViewRepresentable {
+/// v0.2.242: also used by LogRowView — the row's press used to be
+/// tracked with a simultaneous zero-distance SwiftUI DragGesture,
+/// but on iOS 17 that drag recognises at touch-down on every row
+/// and claims the touch before the ScrollView's pan can start, so
+/// the list could only be scrolled via the scrollbar's proxy.
+/// A UIKit long-press recogniser with simultaneous recognition
+/// coexists with the scroll view's pan the way UIControl presses
+/// do (the same reason the Menu tap survives it), so the row gets
+/// its Ink press back without eating the pan. Internal (not
+/// private) so LogsView can use it.
+struct PressTrackerView: UIViewRepresentable {
     @Binding var pressed: Bool
 
     func makeUIView(context: Context) -> PressTrackerUIView {

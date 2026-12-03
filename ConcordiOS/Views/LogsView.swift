@@ -667,18 +667,41 @@ struct LogsView: View {
     ///
     /// v0.2.216 P1-11: the row still is NOT a Button — the nested
     /// Button trap above still applies — but it now shows the same
-    /// Ink state layer a Button + UpstreamInkButtonStyle would:
-    /// the press is tracked with a simultaneous zero-distance drag
-    /// (the row's onTapGesture and the pill Button still fire) and
-    /// the overlay uses the style's exact values (label @ 10%,
-    /// easeInOut 200 ms in, linear 200 ms out). The pill keeps its
-    /// Tint button style. The Ink corners are 24pt, the card's
-    /// radius (v0.2.233: was 10pt, the insetGrouped cell's radius).
+    /// Ink state layer a Button + UpstreamInkButtonStyle would.
+    /// The pill keeps its Tint button style. The Ink corners are
+    /// 24pt, the card's radius (v0.2.233: was 10pt, the
+    /// insetGrouped cell's radius).
+    /// v0.2.242: the press used to be tracked with a simultaneous
+    /// zero-distance SwiftUI DragGesture (the row's onTapGesture
+    /// and the pill Button still fired) — but on iOS 17 that drag
+    /// recognises at touch-down on EVERY row and claims the touch
+    /// before the ScrollView's pan can start tracking, so dragging
+    /// the list did nothing at all and only the scrollbar's
+    /// proxy.scrollTo could move it (user: "只能边上滑条滑动",
+    /// "整个屏幕任何地方都可以滑动"). Upstream has no drag on its
+    /// rows at all (logs.dart LogItem: RecordListItem onTap +
+    /// RecordLabel onPressed — tap-only, InkWell splash). The
+    /// press is now tracked at the UIKit level with
+    /// PressTrackerView (DesignSystem.swift): a zero-duration
+    /// UILongPressGestureRecognizer with simultaneous recognition
+    /// and cancelsTouchesInView false, which coexists with the
+    /// scroll view's pan the way UIControl presses do — the same
+    /// mechanism 241 used for the ⋮ Menu label. The 150 ms reveal
+    /// timer (G0-2) and the >10pt scroll-cancel
+    /// (allowableMovement) keep the exact old behaviour; the
+    /// overlay uses the style's exact values (label @ 10%,
+    /// easeInOut 200 ms in, linear 200 ms out).
     private struct LogRowView: View {
         let entry: ConcordLogEntry
         @Binding var selectedEntry: ConcordLogEntry?
         @EnvironmentObject private var logStore: LogStore
         @State private var pressed = false
+        /// UIKit press tracking (v0.2.242): true from touch-down
+        /// until lift-off or a move past 10pt (the scroll-cancel).
+        /// Drives the 150 ms reveal timer below; the ScrollView's
+        /// pan is untouched because the tracker recognises
+        /// simultaneously with it.
+        @State private var tracking = false
         /// Pending 150 ms press-reveal timer (v0.2.234, G0-2).
         @State private var pressRevealWorkItem: DispatchWorkItem?
 
@@ -746,33 +769,38 @@ struct LogsView: View {
                     .allowsHitTesting(false)
             }
             .animation(pressed ? .easeInOut(duration: 0.2) : .linear(duration: 0.2), value: pressed)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        // A drag that moves > 10pt has become a
-                        // scroll, not a press: drop the Ink the way
-                        // a row drops its highlight.
-                        if abs(value.translation.width) > 10 || abs(value.translation.height) > 10 {
-                            cancelPressReveal()
-                            pressed = false
-                        } else if !pressed && pressRevealWorkItem == nil {
-                            // v0.2.234 (G0-2): upstream reveals the
-                            // press layer 150 ms after touch-down
-                            // in lists, so a scroll that starts on
-                            // the row never flashes the highlight.
-                            // A real tap still shows it (the tap
-                            // lands after the delay); a scroll past
-                            // 10pt or lift-off cancels it first.
-                            let workItem = DispatchWorkItem { pressed = true }
-                            pressRevealWorkItem = workItem
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
-                        }
+            // v0.2.242: press tracking at the UIKit level — see the
+            // LogRowView header comment. The tracker overlay is a
+            // transparent UIView whose zero-duration long-press
+            // recogniser fires .began on touch-down and
+            // .ended/.cancelled/.failed on lift-off or a move past
+            // 10pt (the scroll-cancel); it recognises simultaneously
+            // with the ScrollView's pan and never cancels touches,
+            // so dragging anywhere on the list scrolls it (upstream
+            // LogItem has no drag on its rows). The 150 ms reveal
+            // (G0-2) and the tap-up flash below are unchanged.
+            .overlay {
+                PressTrackerView(pressed: $tracking)
+            }
+            .onChange(of: tracking) { _, nowTracking in
+                if nowTracking {
+                    if !pressed && pressRevealWorkItem == nil {
+                        // v0.2.234 (G0-2): upstream reveals the
+                        // press layer 150 ms after touch-down in
+                        // lists, so a scroll that starts on the row
+                        // never flashes the highlight. A real tap
+                        // still shows it (the tap lands after the
+                        // delay); a scroll past 10pt or lift-off
+                        // cancels it first (tracking goes false).
+                        let workItem = DispatchWorkItem { pressed = true }
+                        pressRevealWorkItem = workItem
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
                     }
-                    .onEnded { _ in
-                        cancelPressReveal()
-                        pressed = false
-                    }
-            )
+                } else {
+                    cancelPressReveal()
+                    pressed = false
+                }
+            }
             .onTapGesture {
                 UpstreamHaptics.tap()
                 selectedEntry = entry
