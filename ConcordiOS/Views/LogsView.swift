@@ -343,30 +343,35 @@ struct LogsView: View {
                         // default is error; ours is already .error
                         // too (SettingsStore.swift:68 — the "ours
                         // stays info" comment was stale).
+                        // v0.2.240: plain option Buttons — the
+                        // old header HStack + Divider + Picker
+                        // rendered as 4 ghost rows in one panel
+                        // (IMG_1632): SwiftUI flattens a Menu
+                        // content's container views into separate
+                        // rows (the header's sliders / 日志等级 /
+                        // error / ⌄ each became a row), and the
+                        // Picker inlined its options in the same
+                        // panel. Upstream logs.dart _buildMenuItems:
+                        // the submenu is just the 5 LogLevel
+                        // options, checked on the current one
+                        // (video reaudit-v2 frame_42: header row +
+                        // debug/info/warning/error ✓/silent, check
+                        // trailing). The label below (sliders +
+                        // 日志等级 + current level) stays — it is
+                        // the submenu row, rendered as one row.
                         Menu {
-                            // Submenu header row: the parent item
-                            // repeated (sliders icon + 日志等级 +
-                            // current value + down chevron), then a
-                            // divider, then the options.
-                            HStack(spacing: 12) {
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.system(size: 20))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("日志等级")
-                                        .font(.subheadline)
-                                    Text(settingsStore.logLevel.rawValue)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Divider()
-                            Picker("日志等级", selection: $settingsStore.logLevel) {
-                                ForEach(LogLevel.allCases) { level in
-                                    Text(level.rawValue).tag(level)
+                            ForEach(LogLevel.allCases) { level in
+                                Button {
+                                    settingsStore.logLevel = level
+                                } label: {
+                                    HStack {
+                                        Text(level.rawValue)
+                                        Spacer()
+                                        if settingsStore.logLevel == level {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 14, weight: .semibold))
+                                        }
+                                    }
                                 }
                             }
                         } label: {
@@ -1029,7 +1034,16 @@ private struct LogFilterPopup: View {
             }
         }
         .padding(.bottom, 8)
-        .frame(minWidth: 180)
+        // v0.2.240: fixed compact width (video reaudit-v2
+        // frame_10: the card spans ~38%-81% of screen width,
+        // ≈170pt, right edge at the filter button). The old
+        // minWidth let the rows' Spacer stretch the popup to
+        // ~85% of the screen (IMG_1631: a huge left-hugging
+        // white board). The level list is unchanged —
+        // presentLevels only (video + upstream
+        // record_filter.dart offer(): only values the loaded
+        // logs actually take).
+        .frame(width: 170)
         .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .shadow(color: Color.black.opacity(0.15), radius: 12, x: 0, y: 4)
     }

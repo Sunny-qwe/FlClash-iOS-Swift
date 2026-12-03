@@ -615,7 +615,17 @@ struct ConnectionsView: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { showMorePill = false }
+                // v0.2.240: hug the content — the old
+                // maxWidth: .infinity rows stretched the pill to
+                // the full screen width (IMG_1630: a full-width
+                // white bar). Video frame_46: the pill is a
+                // compact card, ~39% of screen width (~152pt for
+                // the single 关闭全部活动连接 row), top-right
+                // under the bar. fixedSize makes the pill as wide
+                // as its widest row; the rows' Spacers still
+                // spread the checkmarks inside it.
                 morePill
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.top, 8)
                     .padding(.trailing, 16)
             }
@@ -1458,13 +1468,14 @@ struct ConnectionsView: View {
     /// old chain chip + lifetime chip wrapped it in grey
     /// tonalFill pills (IMG_1624), which upstream does not
     /// have. Only failure / `×N` / MITM are chips (rowLabels).
+    /// v0.2.240 (M1): only the LAST node (upstream
+    /// tracker_info_item.dart:122 `chains.lastOrNull`) — the
+    /// full chain lives in the detail / timeline
+    /// (tracker_texts.dart connectionPath, reversed + →).
     /// The chain stays tappable — it adds an 出口 equals
     /// condition for the picked (last) node, like upstream's
     /// tappable RecordLabel — with Ink press feedback but no
-    /// resting background. All chain segments are kept,
-    /// joined by → (the video's chains are single-segment, so
-    /// it cannot distinguish; upstream shows only the last
-    /// node — see the v0.2.239 report).
+    /// resting background.
     /// v0.2.234: the MITM chip is tappable — it turns on the
     /// MITM facet. The failure and `×N` chips have no
     /// condition field, so they stay plain.
@@ -1480,7 +1491,7 @@ struct ConnectionsView: View {
                             connectionStore.conditions.append(draft)
                         }
                     } label: {
-                        Text(segments.joined(separator: " → ") + " · " + rowLifetimeText(connection, isLive: isLive))
+                        Text((segments.last ?? "") + " · " + rowLifetimeText(connection, isLive: isLive))
                             .font(.caption)
                             .foregroundStyle(ConcordTheme.onSurfaceVariant)
                             .lineLimit(1)
