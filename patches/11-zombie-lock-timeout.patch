@@ -1,4 +1,4 @@
-From bddc79b06260f0627d1d2712195d5abd232d580e Mon Sep 17 00:00:00 2001
+From 1adc8f50318675b3d611d5414b46053f426fdb92 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
 Date: Thu, 3 Dec 2026 02:12:03 +0000
 Subject: [PATCH] 11 zombie lock timeout
@@ -9,6 +9,7 @@ Subject: [PATCH] 11 zombie lock timeout
  crates/api/tests/behaviour.rs         |  2 +-
  crates/engine/src/engine.rs           | 19 +++++++-
  crates/engine/src/engine/reconcile.rs | 37 ++++++++++++++--
+ crates/engine/src/engine/tun.rs       |  6 +++
  crates/engine/src/engine/update.rs    | 23 +++++++++-
  crates/engine/src/engine/views.rs     | 62 ++++++++++++++++++++++++---
  crates/engine/tests/e2e.rs            |  6 +--
@@ -16,7 +17,7 @@ Subject: [PATCH] 11 zombie lock timeout
  crates/proto/src/types/config.rs      |  4 ++
  crates/rpc/tests/rpc.rs               |  5 ++-
  schema/api.json                       |  9 +++-
- 12 files changed, 165 insertions(+), 22 deletions(-)
+ 13 files changed, 171 insertions(+), 22 deletions(-)
 
 diff --git a/crates/api/src/control/config.rs b/crates/api/src/control/config.rs
 index 890361f7..af8f8ad5 100644
@@ -187,6 +188,23 @@ index 467475a9..ca4f0ca4 100644
      }
  
      /// The caller holds `state`.
+diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
+index c370580f..9c1897f8 100644
+--- a/crates/engine/src/engine/tun.rs
++++ b/crates/engine/src/engine/tun.rs
+@@ -24,6 +24,12 @@ pub(crate) struct TunSlot {
+ }
+ 
+ impl TunSlot {
++    /// The running runner, if one is up. Read by `tun_stats` for the
++    /// lock-free packet counters; the slot keeps owning the runner.
++    pub(crate) fn runner(&self) -> Option<&TunRunner> {
++        self.runner.as_ref()
++    }
++
+     fn running(&self) -> bool {
+         self.runner
+             .as_ref()
 diff --git a/crates/engine/src/engine/update.rs b/crates/engine/src/engine/update.rs
 index e5f9a701..01e2b141 100644
 --- a/crates/engine/src/engine/update.rs
@@ -243,7 +261,7 @@ index e5f9a701..01e2b141 100644
          if !change.is_empty() {
              self.publish_change(&mut seq, origin, Change::General(change));
 diff --git a/crates/engine/src/engine/views.rs b/crates/engine/src/engine/views.rs
-index 2c846670..f840bc47 100644
+index 2c846670..c86f51d8 100644
 --- a/crates/engine/src/engine/views.rs
 +++ b/crates/engine/src/engine/views.rs
 @@ -1,10 +1,13 @@
@@ -276,7 +294,7 @@ index 2c846670..f840bc47 100644
 +        self.tun
 +            .try_lock()
 +            .ok()
-+            .and_then(|slot| slot.as_ref().map(|runner| runner.stats().snapshot()))
++            .and_then(|slot| slot.runner().map(|runner| runner.stats().snapshot()))
 +    }
 +
      pub fn capabilities(&self) -> Capabilities {
