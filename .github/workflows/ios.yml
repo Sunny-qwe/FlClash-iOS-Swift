@@ -20,7 +20,7 @@ env:
   TUNNEL_BUNDLE_ID: com.sunny-qwe.concord-ios.PacketTunnel
   UPSTREAM_REPO: Vialibrex/concord
   # Pinned upstream commit the patches in patches/ are diffs against.
-  UPSTREAM_REF: 742e309e4e3a2ad92cd75324485b74a4eeddd0d2
+  UPSTREAM_REF: a9eba3497e226b1daf37c206e68f53678e5ed7c0
   CONCORD_PRODUCT_NAME: FlClash
   DYLIB: upstream/target/aarch64-apple-ios/release/libconcord_ios.dylib
   FRAMEWORK_DIR: build/Frameworks
