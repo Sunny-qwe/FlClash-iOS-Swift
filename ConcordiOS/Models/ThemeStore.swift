@@ -25,9 +25,9 @@ enum ThemeAppearance: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .system: return "跟随系统"
-        case .light: return "浅色"
-        case .dark: return "深色"
+        case .system: return "theme.appearance.system".l10n
+        case .light: return "theme.appearance.light".l10n
+        case .dark: return "theme.appearance.dark".l10n
         }
     }
 
@@ -52,12 +52,12 @@ enum ThemeAccent: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .blue: return "蓝色"
-        case .green: return "绿色"
-        case .purple: return "紫色"
-        case .orange: return "橙色"
-        case .teal: return "青色"
-        case .magenta: return "品红"
+        case .blue: return "theme.accent.blue".l10n
+        case .green: return "theme.accent.green".l10n
+        case .purple: return "theme.accent.purple".l10n
+        case .orange: return "theme.accent.orange".l10n
+        case .teal: return "theme.accent.teal".l10n
+        case .magenta: return "theme.accent.magenta".l10n
         }
     }
 
@@ -88,9 +88,9 @@ enum ThemeColorStyle: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .vivid: return "生动"
-        case .soft: return "柔和"
-        case .monochrome: return "单色"
+        case .vivid: return "theme.style.vivid".l10n
+        case .soft: return "theme.style.soft".l10n
+        case .monochrome: return "theme.style.monochrome".l10n
         }
     }
 }
@@ -105,8 +105,8 @@ enum ThemeNavBarStyle: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .floating: return "悬浮"
-        case .docked: return "停靠"
+        case .floating: return "theme.navbar.floating".l10n
+        case .docked: return "theme.navbar.docked".l10n
         }
     }
 }
@@ -129,33 +129,17 @@ enum ThemeTabAnimation: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .slide: return "滑动"
-        case .fade: return "淡入"
+        case .slide: return "theme.animation.slide".l10n
+        case .fade: return "theme.animation.fade".l10n
         }
     }
 }
 
-/// FlClash's liquid-glass mode (theme.dart _LiquidGlassItem,
-/// enum.dart:827): none / standard / ultra. Upstream default is
-/// none. Stored here; applying it needs iOS 26 glass rendering in
-/// the tab bar, which the current iOS 17 target does not do — the
-/// picker says so instead of pretending the choice takes effect
-/// today.
-enum ThemeLiquidGlassMode: String, CaseIterable, Identifiable {
-    case none = "none"
-    case standard = "standard"
-    case ultra = "ultra"
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .none: return "无"
-        case .standard: return "标准"
-        case .ultra: return "超强"
-        }
-    }
-}
+// v0.2.249 (S-N7): ThemeLiquidGlassMode is deleted with the
+// 液态玻璃 picker — the mode only ever saved a preference, nothing
+// read it outside the theme preview mock, and Liquid Glass needs
+// iOS 26 while the app targets iOS 17 (IPHONEOS_DEPLOYMENT_TARGET
+// = 17.0), so it could never take effect on the user's device.
 
 final class ThemeStore: ObservableObject {
     static let shared = ThemeStore()
@@ -185,9 +169,6 @@ final class ThemeStore: ObservableObject {
     /// Tab-switch animation (FlClash: slide / fade; our default
     /// slide since v0.2.105 — see the enum comment above).
     @Published var tabAnimation: ThemeTabAnimation = .slide
-    /// Liquid-glass mode (FlClash: none / standard / ultra,
-    /// default none).
-    @Published var liquidGlass: ThemeLiquidGlassMode = .none
 
     /// nil = follow the system (SwiftUI decides).
     var colorScheme: ColorScheme? {
@@ -255,7 +236,6 @@ final class ThemeStore: ObservableObject {
         var textScaleEnabled: Bool
         var textScale: Double
         var tabAnimation: String
-        var liquidGlass: String
 
         // The post-0.2.17 fields are decoded leniently so themes
         // saved by earlier versions still load.
@@ -271,10 +251,9 @@ final class ThemeStore: ObservableObject {
             textScaleEnabled = try c.decodeIfPresent(Bool.self, forKey: .textScaleEnabled) ?? false
             textScale = try c.decodeIfPresent(Double.self, forKey: .textScale) ?? 1.0
             tabAnimation = try c.decodeIfPresent(String.self, forKey: .tabAnimation) ?? "slide"
-            liquidGlass = try c.decodeIfPresent(String.self, forKey: .liquidGlass) ?? "none"
         }
 
-        init(appearance: String, accent: String, customAccentHex: String?, customColors: [String], pureBlack: Bool, colorStyle: String, navBarStyle: String, textScaleEnabled: Bool, textScale: Double, tabAnimation: String = "slide", liquidGlass: String = "none") {
+        init(appearance: String, accent: String, customAccentHex: String?, customColors: [String], pureBlack: Bool, colorStyle: String, navBarStyle: String, textScaleEnabled: Bool, textScale: Double, tabAnimation: String = "slide") {
             self.appearance = appearance
             self.accent = accent
             self.customAccentHex = customAccentHex
@@ -285,7 +264,6 @@ final class ThemeStore: ObservableObject {
             self.textScaleEnabled = textScaleEnabled
             self.textScale = textScale
             self.tabAnimation = tabAnimation
-            self.liquidGlass = liquidGlass
         }
     }
 
@@ -307,7 +285,6 @@ final class ThemeStore: ObservableObject {
         textScaleEnabled = saved.textScaleEnabled
         textScale = saved.textScale
         tabAnimation = ThemeTabAnimation(rawValue: saved.tabAnimation) ?? .slide
-        liquidGlass = ThemeLiquidGlassMode(rawValue: saved.liquidGlass) ?? .none
         // v0.2.105 migration: fade was the old default, and the
         // fade cross-fade ghosts two pages over each other
         // mid-switch (the "乱跳" the user reported on video), so a
@@ -327,7 +304,7 @@ final class ThemeStore: ObservableObject {
     }
 
     func save() {
-        let saved = Saved(appearance: appearance.rawValue, accent: accent.rawValue, customAccentHex: customAccentHex, customColors: customColors, pureBlack: pureBlack, colorStyle: colorStyle.rawValue, navBarStyle: navBarStyle.rawValue, textScaleEnabled: textScaleEnabled, textScale: textScale, tabAnimation: tabAnimation.rawValue, liquidGlass: liquidGlass.rawValue)
+        let saved = Saved(appearance: appearance.rawValue, accent: accent.rawValue, customAccentHex: customAccentHex, customColors: customColors, pureBlack: pureBlack, colorStyle: colorStyle.rawValue, navBarStyle: navBarStyle.rawValue, textScaleEnabled: textScaleEnabled, textScale: textScale, tabAnimation: tabAnimation.rawValue)
         guard let data = try? JSONEncoder().encode(saved) else { return }
         UserDefaults.standard.set(data, forKey: Self.storageKey)
     }

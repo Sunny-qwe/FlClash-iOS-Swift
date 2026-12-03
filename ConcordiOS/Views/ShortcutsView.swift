@@ -19,57 +19,57 @@ struct ShortcutsView: View {
     @State private var copiedURL: String?
 
     private let urlActions: [(url: String, title: String, subtitle: String)] = [
-        ("concord://vpn/on", "开启 VPN", "启动 VPN 隧道"),
-        ("concord://vpn/off", "关闭 VPN", "停止 VPN 隧道"),
-        ("concord://vpn/toggle", "切换 VPN 开关", "开着就关闭，关着就开启"),
-        ("concord://mode/rule", "规则模式", "把出站模式设为规则"),
-        ("concord://mode/global", "全局模式", "把出站模式设为全局"),
-        ("concord://mode/direct", "直连模式", "把出站模式设为直连"),
+        ("concord://vpn/on", "shortcuts.vpnOn", "shortcuts.vpnOnDesc"),
+        ("concord://vpn/off", "shortcuts.vpnOff", "shortcuts.vpnOffDesc"),
+        ("concord://vpn/toggle", "shortcuts.toggle", "shortcuts.toggleDesc"),
+        ("concord://mode/rule", "shortcuts.modeRule", "shortcuts.modeRuleDesc"),
+        ("concord://mode/global", "shortcuts.modeGlobal", "shortcuts.modeGlobalDesc"),
+        ("concord://mode/direct", "shortcuts.modeDirect", "shortcuts.modeDirectDesc"),
     ]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                UpstreamCardSection(header: "快捷指令动作") {
-                    Text("在 iPhone「快捷指令」App 里搜索 Lumen，就能找到这 4 个动作；也可以把它们放到小组件、自动化或操作按钮上。")
+                UpstreamCardSection(header: "shortcuts.actions".l10n) {
+                    Text("shortcuts.actionsIntro".l10n)
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                     UpstreamDivider(leading: 16)
-                    shortcutRow(icon: "power", title: "开启 VPN", subtitle: "启动 VPN 隧道")
+                    shortcutRow(icon: "power", title: "shortcuts.vpnOn".l10n, subtitle: "shortcuts.vpnOnDesc".l10n)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                     UpstreamDivider(leading: 72)
-                    shortcutRow(icon: "power.circle", title: "关闭 VPN", subtitle: "停止 VPN 隧道")
+                    shortcutRow(icon: "power.circle", title: "shortcuts.vpnOff".l10n, subtitle: "shortcuts.vpnOffDesc".l10n)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                     UpstreamDivider(leading: 72)
-                    shortcutRow(icon: "repeat", title: "切换 VPN 开关", subtitle: "开着就关闭，关着就开启")
+                    shortcutRow(icon: "repeat", title: "shortcuts.toggle".l10n, subtitle: "shortcuts.toggleDesc".l10n)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                     UpstreamDivider(leading: 72)
-                    shortcutRow(icon: "arrow.triangle.2.circlepath", title: "切换出站模式", subtitle: "规则 / 全局 / 直连，选一个")
+                    shortcutRow(icon: "arrow.triangle.2.circlepath", title: "shortcuts.modeRow".l10n, subtitle: "shortcuts.modeRowDesc".l10n)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                 }
 
-                UpstreamCardSection(header: "说明") {
-                    Text("快捷指令尽量在后台直接操作：开关 VPN 走系统 VPN 配置，切换模式先保存、VPN 运行时再实时应用到核心。")
+                UpstreamCardSection(header: "shortcuts.explainer".l10n) {
+                    Text("shortcuts.explainer1".l10n)
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                     UpstreamDivider(leading: 16)
-                    Text("如果某次操作在后台做不了（比如系统不让快捷指令直接碰 VPN 配置），这次操作会失败并在结果里写明原因——这时可以用下面的 URL 动作代替：用快捷指令里的「打开 URL」打开对应链接，App 打开后就会执行。")
+                    Text("shortcuts.explainer2".l10n)
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                 }
 
-                UpstreamCardSection(header: "URL 动作（备用）") {
-                    Text("点一行复制链接，粘贴到快捷指令的「打开 URL」动作里。")
+                UpstreamCardSection(header: "shortcuts.urlActions".l10n) {
+                    Text("shortcuts.urlHint".l10n)
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
@@ -83,7 +83,7 @@ struct ShortcutsView: View {
                             HStack(spacing: 16) {
                                 UpstreamRowIcon(systemName: "link")
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(action.title)
+                                    Text(action.title.l10n)
                                         .font(.body)
                                         .foregroundStyle(Color(.label))
                                     Text(action.url)
@@ -92,7 +92,7 @@ struct ShortcutsView: View {
                                 }
                                 Spacer()
                                 if copiedURL == action.url {
-                                    Text("已复制")
+                                    Text("common.copied".l10n)
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(.green)
                                 } else {
@@ -114,7 +114,7 @@ struct ShortcutsView: View {
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "快捷指令")
+        .upstreamNavBar(title: "tools.shortcuts".l10n)
     }
 
     private func shortcutRow(icon: String, title: String, subtitle: String) -> some View {

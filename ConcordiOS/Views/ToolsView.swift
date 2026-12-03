@@ -26,10 +26,13 @@ import SwiftUI
 // apply) and 免责声明 is the full 10-term text from FlClash.
 //
 // NOTE: the old Tools page also linked 规则 / 连接 / 日志 /
-// MITM拦截 / MITM模块 / IP质量 / 快捷指令 / 提供方. 规则 / 日志 /
-// IP质量 / 快捷指令 are reachable from the 常规 (Settings) page,
-// and the rest remain linked from there or from MITM / Profiles,
-// so no functionality is lost.
+// MITM拦截 / MITM模块 / IP质量 / 快捷指令 / 提供方. 规则
+// (the live-rules viewer) was deleted in v0.2.249 — upstream
+// has no such page; the added-rules editor stays reachable
+// from 进阶配置. 日志 / IP质量 are reachable from the 常规
+// (Settings) page, 快捷指令 is restored below in 其他
+// (v0.2.249 S-N1), and the rest remain linked from there or
+// from MITM / Profiles, so no functionality is lost.
 
 /// Tools destinations, navigated programmatically (see below).
 /// Internal (not private): the Advanced hub lives in its own
@@ -54,6 +57,7 @@ enum ToolsDestination: Hashable {
     case disclaimer
     case developer
     case about
+    case shortcuts
 }
 
 /// Posted when the Tools tab is re-tapped while already selected:
@@ -190,6 +194,15 @@ struct ToolsView: View {
                         }
                         UpstreamDivider()
                         UpstreamNavRow(icon: "info.circle", title: "tools.about".l10n) { navPath.append(.about) }
+                        // v0.2.249 (S-N1): the Shortcuts explainer page
+                        // is restored here. Upstream has no such page
+                        // (its hotkey page is desktop-only), but this
+                        // documents working iOS functionality — the 4
+                        // AppIntents + concord:// URL actions — so it
+                        // stays as an iOS-only row instead of being
+                        // deleted with the other dead pages.
+                        UpstreamDivider()
+                        UpstreamNavRow(icon: "command", title: "tools.shortcuts".l10n) { navPath.append(.shortcuts) }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -228,6 +241,7 @@ struct ToolsView: View {
                 case .disclaimer: DisclaimerView()
                 case .developer: DeveloperView()
                 case .about: AboutView()
+                case .shortcuts: ShortcutsView()
                     }
                 }
                 .concordNavBarBackground()

@@ -1931,7 +1931,9 @@ extension FlClashExport {
             "colorStyle": theme.colorStyle.rawValue,
             "pureBlack": theme.pureBlack,
             "sidebarBlur": false,
-            "liquidGlass": theme.liquidGlass.rawValue,
+            // v0.2.249 (S-N7): liquidGlass is deleted — it only ever
+            // saved a preference (iOS 17 target cannot render iOS 26
+            // glass), so backups no longer write or read it.
             "textScale": [
                 "enable": theme.textScaleEnabled,
                 "scale": theme.textScale,
@@ -1953,11 +1955,11 @@ extension FlClashExport {
             "delayTestTimeout": settings.delayTestTimeout,
             "tabAnimation": theme.tabAnimation.rawValue,
             "floatingNavigationBar": theme.navBarStyle == .floating,
-            "autoCheckUpdate": settings.autoCheckUpdate,
-            "updateChannel": settings.updateChannel == .prerelease ? "pre" : "stable",
             "acceptedDisclaimerVersion":
                 (defaults.bool(forKey: "ConcordiOS.disclaimer.consented") ? 1 : 0),
-            "minimizeOnExit": true,
+            // v0.2.249 (S-N6): minimizeOnExit is deleted — iOS has no
+            // minimize-to-tray behaviour, so backups no longer write
+            // the hardcoded true the old export carried.
             "developerMode": settings.developerMode,
             "restoreStrategy": context.restoreStrategy.rawValue,
             "checkCertificate": settings.checkCertificate,
@@ -2245,10 +2247,6 @@ enum FlClashConfigApply {
         if let app = FlClashJSON.dict(config["appSettingProps"]) {
             if let v = FlClashJSON.bool(app["onlyStatisticsProxy"]) { settings.onlyStatisticsProxy = v }
             if let v = FlClashJSON.int(app["delayTestTimeout"]) { settings.delayTestTimeout = v }
-            if let v = FlClashJSON.bool(app["autoCheckUpdate"]) { settings.autoCheckUpdate = v }
-            if let raw = FlClashJSON.string(app["updateChannel"]) {
-                settings.updateChannel = raw == "pre" ? .prerelease : .stable
-            }
             if let v = FlClashJSON.bool(app["developerMode"]) { settings.developerMode = v }
             if let v = FlClashJSON.bool(app["hideIp"]) { settings.hideIp = v }
             if let v = FlClashJSON.bool(app["closeConnections"]) { settings.autoCloseConnections = v }
@@ -2307,10 +2305,6 @@ enum FlClashConfigApply {
                 theme.colorStyle = style
             }
             if let v = FlClashJSON.bool(themeProps["pureBlack"]) { theme.pureBlack = v }
-            if let raw = FlClashJSON.string(themeProps["liquidGlass"]),
-               let mode = ThemeLiquidGlassMode(rawValue: raw) {
-                theme.liquidGlass = mode
-            }
             if let scale = FlClashJSON.dict(themeProps["textScale"]) {
                 if let v = FlClashJSON.bool(scale["enable"]) { theme.textScaleEnabled = v }
                 if let v = FlClashJSON.double(scale["scale"]) { theme.textScale = v }

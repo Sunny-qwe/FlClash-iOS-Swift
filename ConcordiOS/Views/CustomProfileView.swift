@@ -10,9 +10,11 @@ import Combine
 // body = _Overview (exactly upstream's 4 rows) + 策略组 section
 // below. PopGuard: isNew discard-if-untouched + rename-before-
 // leaving. Autosave on dispose (the store persists on every
-// mutation; disappear stamps updatedAt via updateProfile — the
-// activation wiring to the core is Package D's job. The only
-// ProfileStore touch is the isNew-discard delete, which routes
+// mutation; disappear stamps updatedAt via updateProfile — and
+// S-P2 re-applies the profile when it is the ACTIVE one and the
+// session changed it, via ProfileStore.activateCustomProfile, the
+// same call the profile card runs). The only other ProfileStore
+// touch is the isNew-discard delete, which routes
 // through ProfileStore.deleteCustomProfile (v0.2.247, Package
 // F1) so an active profile falls back instead of vanishing.
 //
@@ -48,8 +50,8 @@ struct CustomProfileView: View {
     @State private var showFileImporter = false
     @State private var pendingImport: CustomProfileYAMLImportResult?
     @State private var showReplaceConfirm = false
-    @State private var showDroppedNotice = false
-    @State private var droppedSubRules = 0
+    @State private var showImportNotice = false
+    @State private var importNoticeText = ""
     @State private var importError: String?
     @State private var isImporting = false
     @State private var showGroupsSort = false
@@ -62,6 +64,12 @@ struct CustomProfileView: View {
     @State private var showDeleteSelectedConfirm = false
     @State private var initialName = ""
     @State private var didCaptureInitial = false
+    /// JSON snapshot of the profile when the editor first
+    /// appeared (S-P2): compared on disappear so the active
+    /// profile is only re-applied when the session actually
+    /// changed it. Captured once — sub-page edits must still
+    /// count at the final pop, so re-appears do not re-snapshot.
+    @State private var initialProfileSnapshot: Data?
 
     private var profile: CustomProfile? { store.profile(id: profileID) }
 
@@ -108,15 +116,34 @@ struct CustomProfileView: View {
                 didCaptureInitial = true
                 initialName = profile?.name ?? ""
                 renameDraft = profile?.name ?? ""
+                initialProfileSnapshot = profile.flatMap { try? JSONEncoder().encode($0) }
             }
         }
         .onDisappear {
             // Autosave on dispose (upstream touchProfile +
             // autoApplyProfile): the store already persisted every
             // mutation; stamp updatedAt so the list order / time
-            // reflects the edit. Activation is Package D's job.
+            // reflects the edit.
             if let profile, !isUntouched || profile.name != initialName {
                 store.updateProfile(profile)
+            }
+            // S-P2: when the edited profile is the ACTIVE one and
+            // the session changed it, re-apply it — the same
+            // activateCustomProfile the profile card runs — so the
+            // tunnel stops running the pre-edit config. Silent,
+            // like EditProfileView.saveConfirmed → applyIfActive
+            // for url/file profiles: with the tunnel stopped this
+            // only rewrites the shared config.yaml for the next
+            // start; with it running it live-applies. A failed
+            // re-apply surfaces through ProfileStore.lastError
+            // exactly as a failed card tap does. Skipped for the
+            // isNew-untouched discard below (the profile is about
+            // to be deleted, not re-applied).
+            if let profile, !(isNew && isUntouched),
+               profileStore.activeCustomProfileID == profile.id,
+               let fresh = store.profile(id: profile.id),
+               (try? JSONEncoder().encode(fresh)) != initialProfileSnapshot {
+                Task { await profileStore.activateCustomProfile(fresh) }
             }
             if isNew, isUntouched {
                 // v0.2.247 (Package F1): delete through
@@ -152,10 +179,10 @@ struct CustomProfileView: View {
         } message: {
             Text("导入会替换当前自定义配置的策略组、规则、提供方、拨号代理和覆盖设置。")
         }
-        .alert("导入", isPresented: $showDroppedNotice) {
+        .alert("导入", isPresented: $showImportNotice) {
             Button("知道了", role: .cancel) {}
         } message: {
-            Text("导入完成，但有 \(droppedSubRules) 条子规则被丢弃（上游导入不支持子规则）。")
+            Text(importNoticeText)
         }
         .alert("导入失败", isPresented: Binding(
             get: { importError != nil },
@@ -542,10 +569,28 @@ struct CustomProfileView: View {
     private func applyPendingImport() {
         guard let result = pendingImport, let profile else { return }
         pendingImport = nil
+        // S-P8: imported node definitions go to the manual node
+        // library (upstream importCustomProfile's
+        // customProxies.putAll) BEFORE the profile is saved, so
+        // the groups that reference them build a valid YAML.
+        // addRawProxies dedupes by name against nodes already held.
+        if !result.proxies.isEmpty {
+            CustomProxyStore().addRawProxies(result.proxies)
+        }
         store.updateProfile(result.profile)
-        droppedSubRules = result.droppedSubRules
+        var noticeParts: [String] = []
         if result.droppedSubRules > 0 {
-            showDroppedNotice = true
+            noticeParts.append("有 \(result.droppedSubRules) 条子规则被丢弃（上游导入不支持子规则）。")
+        }
+        if !result.droppedTunKeys.isEmpty {
+            noticeParts.append("TUN 设置中有 \(result.droppedTunKeys.count) 个无法识别的键被丢弃：\(result.droppedTunKeys.joined(separator: "、"))。")
+        }
+        if result.proxies.count > 0 {
+            noticeParts.append("已导入 \(result.proxies.count) 个本地节点（写入手动节点库）。")
+        }
+        if !noticeParts.isEmpty {
+            importNoticeText = "导入完成。" + noticeParts.joined()
+            showImportNotice = true
         }
     }
 }
@@ -613,6 +658,59 @@ struct CustomProfileYAMLImportResult {
     /// Sub-rules the import could not carry over (upstream
     /// importConfigReplaceTip / customImportDroppedSubRules).
     var droppedSubRules: Int
+    /// Imported `proxies:` node definitions (S-P8): written to
+    /// the manual node library by applyPendingImport, so groups
+    /// referencing them build a valid YAML.
+    var proxies: [JSONValue]
+    /// `tun:` keys the model has no field for (S-P8): dropped,
+    /// and named in the import notice instead of silently lost.
+    var droppedTunKeys: [String]
+}
+
+/// Import mapping for a `tun:` YAML mapping (S-P8): every key
+/// CustomProfileTun stores becomes an override key, so the value
+/// round-trips through buildConfigYAML exactly like a migrated
+/// TUN section. Keys the model has no field for are returned so
+/// the caller can warn about them instead of dropping them
+/// silently. Mirrors the Dns/Ntp/Sniffer import enums, but there
+/// is no Tun fields table (no iOS editor), so the mapping is
+/// written out directly against CustomProfileTunKey raw values.
+enum CustomProfileTunImport {
+    @discardableResult
+    static func apply(json: JSONValue, to tun: inout CustomProfileTun,
+                      keys: inout Set<CustomProfileTunKey>) -> [String] {
+        guard case .object(let dict) = json else { return [] }
+        var dropped: [String] = []
+        func intList(_ value: JSONValue?) -> [Int]? {
+            value?.arrayValue?.compactMap(\.intValue)
+        }
+        for (key, value) in dict {
+            guard let tunKey = CustomProfileTunKey(rawValue: key) else {
+                dropped.append(key)
+                continue
+            }
+            keys.insert(tunKey)
+            switch tunKey {
+            case .enable: tun.enable = value.boolValue
+            case .stack: tun.stack = value.stringValue
+            case .mtu: tun.mtu = value.intValue
+            case .congestionController: tun.congestionController = value.stringValue
+            case .strictRoute: tun.strictRoute = value.boolValue
+            case .routeAddress: tun.routeAddress = value.stringList
+            case .routeExcludeAddress: tun.routeExcludeAddress = value.stringList
+            case .dnsHijack: tun.dnsHijack = value.stringList
+            case .udpTimeout: tun.udpTimeout = value.intValue
+            case .disableIcmpForwarding: tun.disableIcmpForwarding = value.boolValue
+            case .includeInterface: tun.includeInterface = value.stringList
+            case .excludeInterface: tun.excludeInterface = value.stringList
+            case .includeUid: tun.includeUid = intList(value)
+            case .excludeUid: tun.excludeUid = intList(value)
+            case .excludeSrcPort: tun.excludeSrcPort = intList(value)
+            case .excludeDstPort: tun.excludeDstPort = intList(value)
+            }
+        }
+        return dropped.sorted()
+    }
 }
 
 enum CustomProfileYAMLImporter {
@@ -640,11 +738,19 @@ enum CustomProfileYAMLImporter {
         // Dialers live on local proxy entries (upstream
         // appProxiesPayload): name -> dialer-proxy.
         var dialers: [String: String] = [:]
+        // S-P8: imported node definitions are KEPT (upstream
+        // importCustomProfile writes every imported proxy into
+        // the manual node library). Only the definitions with a
+        // name are usable — a nameless entry cannot be selected,
+        // so it is dropped with the dialer scan below.
+        var importedProxies: [JSONValue] = []
         for item in top["proxies"]?.arrayValue ?? [] {
             guard case .object(let node) = item,
-                  case .string(let name) = node["name"],
-                  case .string(let dialer) = node["dialer-proxy"], !dialer.isEmpty else { continue }
-            dialers[name] = dialer
+                  case .string(let name) = node["name"], !name.isEmpty else { continue }
+            importedProxies.append(item)
+            if case .string(let dialer) = node["dialer-proxy"], !dialer.isEmpty {
+                dialers[name] = dialer
+            }
         }
         out.dialers = dialers
         var overrides = CustomProfileOverrides()
@@ -657,10 +763,22 @@ enum CustomProfileYAMLImporter {
         if case .object(let sniffer) = top["sniffer"] {
             CustomProfileSnifferImport.apply(json: .object(sniffer), to: &overrides.sniffer, keys: &overrides.snifferKeys)
         }
-        // TUN is stored-only on iOS (no UI): import keeps it only
-        // when present, via the model defaults — not surfaced.
+        // S-P8: TUN is imported like the other three sections
+        // (CustomProfileTunImport maps every key the model has;
+        // keys it does not know are reported back as dropped
+        // instead of silently lost). TUN has no iOS editor
+        // (desktop-only upstream), but the values are stored and
+        // buildConfigYAML emits them — the same stored-only shape
+        // migration already produces.
+        var droppedTunKeys: [String] = []
+        if case .object(let tun) = top["tun"] {
+            droppedTunKeys = CustomProfileTunImport.apply(
+                json: .object(tun), to: &overrides.tun, keys: &overrides.tunKeys)
+        }
         out.overrides = overrides
-        return CustomProfileYAMLImportResult(profile: out, droppedSubRules: dropped)
+        return CustomProfileYAMLImportResult(
+            profile: out, droppedSubRules: dropped,
+            proxies: importedProxies, droppedTunKeys: droppedTunKeys)
     }
 
     private static func parseGroup(_ value: JSONValue) -> CustomProfileGroup? {

@@ -5,7 +5,7 @@
 // + "运行中" pill + progress bar + mode pills) with upstream's full
 // live MiniScreen: a 168pt phone frame (aspect 9:17) sketching the
 // app's four pages under the LIVE theme — accent, appearance,
-// floating vs docked bar, liquid glass — with a tappable tab bar.
+// floating vs docked bar — with a tappable tab bar.
 // Tapping a tab switches the sketched page with the user's chosen
 // tab animation (slide offsets, fade cross-fades, ~300 ms), and
 // changing the animation setting advances the preview one tab, as
@@ -28,7 +28,6 @@ struct ThemeLivePreview: View {
 
     private var unit: CGFloat { Self.phoneWidth / 20 }
     private var floatingBar: Bool { themeStore.navBarStyle == .floating }
-    private var glass: Bool { floatingBar && themeStore.liquidGlass != .none }
     private var barHeight: CGFloat { floatingBar ? unit * 3.2 : unit * 3.6 }
 
     var body: some View {
@@ -81,10 +80,12 @@ struct ThemeLivePreview: View {
             removal: .move(edge: forward ? .leading : .trailing))
     }
 
-    /// The tab bar: a floating capsule with shadow (glass when
-    /// liquid glass is on), or a docked full-width rect; the
-    /// selected destination gets the indicator pill, a primary dot
-    /// and a primary label bar (upstream _paintDestinations).
+    /// The tab bar: a floating capsule with shadow, or a docked
+    /// full-width rect; the selected destination gets the indicator
+    /// pill, a primary dot and a primary label bar (upstream
+    /// _paintDestinations). v0.2.249 (S-N7): the glass branch is
+    /// gone with liquidGlass — the preview mock was its only
+    /// reader, and iOS 26 glass cannot render on the iOS 17 target.
     private var miniTabBar: some View {
         let margin = unit * 1.5
         let barRect: CGRect = floatingBar
@@ -93,22 +94,7 @@ struct ThemeLivePreview: View {
             : CGRect(x: 0, y: Self.phoneHeight - barHeight,
                      width: Self.phoneWidth, height: barHeight)
         return ZStack(alignment: .topLeading) {
-            if glass {
-                Capsule()
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        Capsule()
-                            .stroke(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.5),
-                                             Color.white.opacity(0.08),
-                                             Color.white.opacity(0.3)],
-                                    startPoint: .topLeading, endPoint: .bottomTrailing),
-                                lineWidth: unit * 0.15)
-                    )
-                    .shadow(color: Color(.label).opacity(0.12),
-                            radius: unit, x: 0, y: unit * 0.3)
-            } else if floatingBar {
+            if floatingBar {
                 Capsule()
                     .fill(ConcordTheme.cardBackground)
                     .shadow(color: Color(.label).opacity(0.12),

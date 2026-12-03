@@ -12,8 +12,17 @@ import SwiftUI
 
 struct AddedRulesView: View {
     @EnvironmentObject private var profileStore: ProfileStore
+    @EnvironmentObject private var client: ConcordClient
+    @EnvironmentObject private var moduleStore: MitmModuleStore
     @StateObject private var rulesStore = AddedRulesStore()
+    @StateObject private var proxyStore = CustomProxyStore()
     @State private var searchText = ""
+    /// S-P6 (v0.2.249): the restart tip, shown only when a live
+    /// re-apply failed while the VPN is running — the same banner
+    /// the MITM module switch shows.
+    @State private var showRestartTip = false
+    @State private var isRestartingVpn = false
+    @State private var restartError: String?
     /// Structured add/edit sheet (nil = closed).
     @State private var editingRule: RuleFormDraft?
     @State private var showPresets = false
@@ -59,11 +68,11 @@ struct AddedRulesView: View {
                     }
                     .onDelete { offsets in
                         rulesStore.rules.remove(atOffsets: offsets)
-                        rulesStore.save()
+                        saveRules()
                     }
                     .onMove { from, to in
                         rulesStore.rules.move(fromOffsets: from, toOffset: to)
-                        rulesStore.save()
+                        saveRules()
                     }
                 } else {
                     if visibleRules.isEmpty {
@@ -79,7 +88,7 @@ struct AddedRulesView: View {
                             let rule = visibleRules[index]
                             rulesStore.rules.removeAll { $0 == rule }
                         }
-                        rulesStore.save()
+                        saveRules()
                     }
                 }
             }
@@ -95,7 +104,12 @@ struct AddedRulesView: View {
                                     .foregroundStyle(targetColor(parsed.target))
                                     .lineLimit(1)
                             }
-                            Button("启用") { rulesStore.setRule(rule, disabled: false) }
+                            Button("启用") {
+                                rulesStore.setRule(rule, disabled: false)
+                                // setRule saves internally — the
+                                // live re-apply still goes here.
+                                Task { await liveApplyAfterSave() }
+                            }
                                 // v0.2.219 (P4 F): in-row text button — Tint.
                                 .buttonStyle(UpstreamTintButtonStyle())
                                 .font(.footnote.weight(.semibold))
@@ -106,6 +120,20 @@ struct AddedRulesView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            // S-N8 (upstream added_rules.dart:194): the Exits
+            // section — per-exit target picker over the exits
+            // above. Hidden when there are no exits.
+            ExitTargetsSection(
+                exits: exitList,
+                targets: exitTargets,
+                outboundNames: exitOutbounds,
+                fallback: exitFallback,
+                modulesByExit: moduleExitsByName,
+                groups: exitGroups,
+                proxies: exitProxies,
+                canEdit: profileStore.activeProfile != nil,
+                footnote: exitFootnote,
+                onSelect: selectExitTarget)
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
         // v0.2.165 (D): no EditButton (upstream rules.dart has no
@@ -119,6 +147,15 @@ struct AddedRulesView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(ConcordTheme.pageBackground)
+        .overlay(alignment: .top) {
+            if showRestartTip {
+                LiveApplyRestartBanner(isBusy: isRestartingVpn) {
+                    Task { await restartVpn() }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+        }
         .upstreamNavBar(title: "附加规则")
         // v0.2.192 (C-57): no top-bar buttons — the actions live
         // in the title row (rulesSectionHeader). Leaving the page
@@ -136,17 +173,25 @@ struct AddedRulesView: View {
                 for rule in preset.rawRules where !rulesStore.rules.contains(rule) {
                     rulesStore.rules.append(rule)
                 }
-                rulesStore.save()
+                saveRules()
             }
             .formSheetChrome()
         }
         .alert("删除所选的 \(selectedRules.count) 条规则？", isPresented: $showDeleteConfirm) {
             Button("删除", role: .destructive) {
                 rulesStore.rules.removeAll { selectedRules.contains($0) }
-                rulesStore.save()
+                saveRules()
                 selectedRules.removeAll()
             }
             Button("取消", role: .cancel) {}
+        }
+        .alert("重启失败", isPresented: Binding(
+            get: { restartError != nil },
+            set: { if !$0 { restartError = nil } }
+        )) {
+            Button("好", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(restartError ?? "")
         }
     }
 
@@ -211,6 +256,106 @@ struct AddedRulesView: View {
             }
         }
         return out
+    }
+
+    /// S-N8 Exits (upstream added_rules.dart:194,258): the
+    /// exits the enabled global added rules + enabled MITM
+    /// modules name, resolved against the ACTIVE profile's map.
+    /// Raw added-rule strings carry no customExit flag, so an
+    /// exit here is a rule target that is neither a built-in
+    /// nor an outbound of the active config (a typo'd group
+    /// name surfaces the same way — upstream shows it red —
+    /// and the picker maps it to a real target). The active
+    /// custom profile's map lives on CustomProfile; a url/file
+    /// profile's on Profile (activeExitTargets). Module exits
+    /// come from the enabled modules' parses, like the More
+    /// page. The picker writes the map, refreshes
+    /// exit-targets.json, and re-applies: a custom profile
+    /// rebuilds (its rules resolve in buildConfigYAML); a
+    /// url/file profile live-applies (its added rules resolve
+    /// in the extension's overlay build — see the section
+    /// footnote while that step is pending).
+    private var activeCustom: CustomProfile? { profileStore.activeCustomProfile }
+
+    private var exitTargets: [String: String] { profileStore.activeExitTargets }
+
+    private var exitYamlContext: (groups: [(name: String, type: String)], proxies: [(name: String, type: String)], fallback: String?) {
+        guard let yaml = profileStore.activeProfileYAML() else { return ([], [], nil) }
+        let parsed = ProfileStore.exitContext(ofYAML: yaml)
+        return (parsed.groups, parsed.proxies, parsed.fallback)
+    }
+
+    private var exitOutbounds: Set<String> {
+        if let custom = activeCustom {
+            return ExitTargetResolver.outboundNames(
+                of: custom, localProxyNames: Set(proxyStore.proxies.map(\.name)))
+        }
+        return Set(exitYamlContext.groups.map(\.name))
+            .union(exitYamlContext.proxies.map(\.name))
+    }
+
+    private var exitFallback: String? {
+        if let custom = activeCustom {
+            return ExitTargetResolver.matchTarget(of: custom.rules)
+        }
+        return exitYamlContext.fallback
+    }
+
+    private var exitGroups: [(name: String, type: String)] {
+        if let custom = activeCustom {
+            return custom.groups.map { ($0.name, $0.type.rawValue) }.sorted { $0.name < $1.name }
+        }
+        return exitYamlContext.groups.sorted { $0.name < $1.name }
+    }
+
+    private var exitProxies: [(name: String, type: String)] {
+        if activeCustom != nil {
+            return proxyStore.proxies.map { ($0.name, $0.type) }.sorted { $0.name < $1.name }
+        }
+        return exitYamlContext.proxies.sorted { $0.name < $1.name }
+    }
+
+    private var moduleExitsByName: [String: [String]] {
+        var out: [String: [String]] = [:]
+        for module in moduleStore.modules where module.enabled {
+            guard let content = moduleStore.parsedContent(for: module) else { continue }
+            for exit in content.exits {
+                out[exit, default: []].append(module.name)
+            }
+        }
+        return out
+    }
+
+    private var exitList: [String] {
+        var exits = ExitTargetResolver.customExitsOfAddedRules(
+            rulesStore.rules, outboundNames: exitOutbounds)
+        for exit in moduleExitsByName.keys.sorted() where !exits.contains(exit) {
+            exits.append(exit)
+        }
+        return exits
+    }
+
+    private var exitFootnote: String? {
+        if activeCustom != nil { return nil }
+        if profileStore.activeProfile == nil {
+            return "没有生效中的配置：先切换到一个配置，出口目标才能保存。"
+        }
+        return "出口目标已保存到当前配置；附加规则的出口分流在扩展接入后生效。"
+    }
+
+    private func selectExitTarget(exit: String, target: String) {
+        let value = target.isEmpty ? nil : target
+        if let custom = activeCustom {
+            CustomProfileStore.shared.setExitTarget(exit: exit, target: value, in: custom)
+            if let fresh = CustomProfileStore.shared.profile(id: custom.id) {
+                Task { await profileStore.activateCustomProfile(fresh) }
+            }
+            return
+        }
+        guard let profile = profileStore.activeProfile else { return }
+        profileStore.setExitTarget(exit: exit, target: value, for: profile)
+        profileStore.refreshExitTargetsFileForActive()
+        Task { await liveApplyAfterSave() }
     }
 
     private func selectAllVisible() {
@@ -290,7 +435,38 @@ struct AddedRulesView: View {
         } else if !rulesStore.rules.contains(text) {
             rulesStore.rules.append(text)
         }
+        saveRules()
+    }
+
+    /// Saves the rules file, then re-applies live when the tunnel
+    /// is running (S-P6): the extension merges the fresh
+    /// added-rules.json into config.apply's overlay. Success and
+    /// the VPN-off case stay silent (the save just works / applies
+    /// at the next start, like the DNS pages); a failed live
+    /// apply shows the restart tip instead of silently doing
+    /// nothing. All save sites in this view go through here.
+    private func saveRules() {
         rulesStore.save()
+        Task { await liveApplyAfterSave() }
+    }
+
+    /// Re-applies after a save; shows the restart tip only when
+    /// the tunnel is running and the live apply did not take.
+    private func liveApplyAfterSave() async {
+        if await LiveApplyAfterSave.apply(client: client) == .needsRestart {
+            showRestartTip = true
+        }
+    }
+
+    /// Restarts the tunnel from the tip; a failure surfaces as an alert.
+    private func restartVpn() async {
+        isRestartingVpn = true
+        defer { isRestartingVpn = false }
+        if let error = await LiveApplyAfterSave.restartTunnel() {
+            restartError = error
+        } else {
+            showRestartTip = false
+        }
     }
 }
 

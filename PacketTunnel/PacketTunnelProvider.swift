@@ -185,6 +185,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// re-baseline).
     private let trafficFileName = "traffic.json"
     private let addedRulesFileName = "added-rules.json"
+    /// S-N8: the exit map ProfileStore.refreshExitTargetsFile
+    /// writes on every profile activation (see readExitTargets
+    /// below for the file contract).
+    private let exitTargetsFileName = "exit-targets.json"
     private let hostsFileName = "hosts.json"
 
     // The tunnel interface address. tun.start takes CIDR prefixes
@@ -2927,6 +2931,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if (user?["h2"] as? Bool) == true || (modules?["h2"] as? Bool) == true {
             mitm["h2"] = true
         }
+        // S-N8: mitm.module-policy — every policy name the enabled
+        // modules name, resolved against exit-targets.json (see
+        // resolvedModulePolicy below). Nil = no key: today's
+        // behaviour, byte-identical.
+        if let policy = resolvedModulePolicy(modules: modules) {
+            mitm["module-policy"] = policy
+        }
         return mitm
     }
 
@@ -2951,7 +2962,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             rules.append(contentsOf: modules)
         }
         if let added = readSharedJSONArray(name: addedRulesFileName) {
-            rules.append(contentsOf: added)
+            // S-N8: resolve exit targets in the user's added rules
+            // against exit-targets.json (ProfileStore writes it on
+            // every profile activation). Only a line whose target
+            // names an exit in the map is rewritten; module rules
+            // above pass through untouched — their policies resolve
+            // via mitm.module-policy in mergedMitmOverlay(),
+            // exactly like upstream (task.dart: the core maps
+            // module policies; the host never rewrites module rule
+            // lines). Empty / missing file = every line
+            // byte-identical.
+            if let exitTargets = readExitTargets(), !exitTargets.targets.isEmpty {
+                rules.append(contentsOf: added.map {
+                    Self.resolvedAddedRuleLine($0, targets: exitTargets.targets,
+                                               outboundNames: exitTargets.outboundNames,
+                                               fallback: exitTargets.fallback)
+                })
+            } else {
+                rules.append(contentsOf: added)
+            }
         }
         // FINAL has no core branch (build_cond) — a FINAL line
         // makes the core reject the whole config. Rewrite it to
@@ -2970,6 +2999,208 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let head = line[..<comma].trimmingCharacters(in: .whitespaces)
         guard head.uppercased() == "FINAL" else { return line }
         return "MATCH" + line[comma...]
+    }
+
+    // MARK: - Exit-target resolution (S-N8)
+    //
+    // A local mirror of the app's ExitTargetResolver
+    // (CustomProfileStore.swift) — the extension target cannot
+    // see the app target, so the resolver is duplicated here,
+    // exactly like rewriteFinalRule above (and its copy in
+    // ExtendConfigStore). Upstream: FlClash
+    // lib/common/task.dart exitTargetResolver (lines 111-129):
+    // a target is usable if it is a built-in RuleTarget or an
+    // outbound name of the built config; resolve(exit) returns
+    // the mapped value when usable, else the exit itself when
+    // it names an outbound, else the fallback (the profile's
+    // last MATCH target), else DIRECT. An unresolvable target
+    // never errors and never stays dangling.
+
+    /// The exit-targets file ProfileStore.refreshExitTargetsFile
+    /// writes on every profile activation (and
+    /// refreshExitTargetsFileForActive after a mapping change
+    /// or a failed-switch restore):
+    ///   {"targets": {exit: target, ...},
+    ///    "outboundNames": [name, ...],
+    ///    "fallback": "<MATCH target>" | absent}
+    /// The "fallback" key is ABSENT (not null) when the profile
+    /// has no MATCH rule — read as nil below. Nil return when
+    /// the file is missing or malformed: callers treat that as
+    /// "no map", i.e. old behaviour.
+    private func readExitTargets() -> (
+        targets: [String: String], outboundNames: Set<String>, fallback: String?
+    )? {
+        guard let json = readSharedJSON(name: exitTargetsFileName),
+              let targets = json["targets"] as? [String: String] else { return nil }
+        let outboundNames = Set(json["outboundNames"] as? [String] ?? [])
+        return (targets: targets, outboundNames: outboundNames,
+                fallback: json["fallback"] as? String)
+    }
+
+    /// The 14 built-in rule targets (upstream builtin.rs;
+    /// CustomProfileGroup.reservedTargets14 in the app).
+    private static let exitBuiltinTargets: Set<String> = [
+        "DIRECT", "REJECT", "REJECT-DROP", "PASS", "PASS-RULE",
+        "COMPATIBLE", "GLOBAL", "REJECT-NO-DROP", "REJECT-TINYGIF",
+        "REJECT-IMG", "REJECT-DICT", "REJECT-ARRAY", "REJECT-200",
+        "REJECT-VIDEO",
+    ]
+
+    /// All rule types the pin core accepts
+    /// (AddedRulesStore.ruleTypes in the app) plus FINAL, the
+    /// legacy editor alias.
+    private static let exitRuleTypes: Set<String> = [
+        "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX",
+        "DOMAIN-WILDCARD", "GEOSITE", "GEOIP", "SRC-GEOIP",
+        "IP-CIDR", "IP-CIDR6", "IP-ASN", "SRC-IP-ASN",
+        "IP-SUFFIX", "SRC-IP-SUFFIX", "SRC-IP-CIDR",
+        "SRC-PORT", "DST-PORT", "IN-PORT", "DSCP",
+        "PROCESS-NAME", "PROCESS-PATH",
+        "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX",
+        "PROCESS-NAME-WILDCARD", "PROCESS-PATH-WILDCARD",
+        "NETWORK", "UID", "IN-TYPE", "IN-USER", "IN-NAME",
+        "AND", "OR", "NOT", "SUB-RULE", "RULE-SET",
+        "MATCH", "FINAL", "REMATCH-NAME", "SCRIPT",
+        "URL-REGEX", "USER-AGENT",
+    ]
+
+    /// Types whose payload is everything between the type and
+    /// the final target (AddedRulesStore.commaPayloadTypes in
+    /// the app).
+    private static let exitCommaPayloadTypes: Set<String> = [
+        "AND", "OR", "NOT", "SUB-RULE",
+        "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX",
+    ]
+
+    /// Upstream usable(): a built-in target, or an outbound
+    /// (proxy / proxy-group name) of the built config.
+    private static func exitIsUsable(_ target: String?, outboundNames: Set<String>) -> Bool {
+        guard let target, !target.isEmpty else { return false }
+        return exitBuiltinTargets.contains(target) || outboundNames.contains(target)
+    }
+
+    /// Upstream exitTargetResolver, verbatim: mapped-when-usable,
+    /// else the exit itself when it names an outbound, else the
+    /// MATCH fallback, else DIRECT. The fallback is returned
+    /// as-is (upstream does not usability-check it either).
+    private static func resolveExit(_ exit: String, targets: [String: String],
+                                    outboundNames: Set<String>, fallback: String?) -> String {
+        if let mapped = targets[exit], exitIsUsable(mapped, outboundNames: outboundNames) {
+            return mapped
+        }
+        if outboundNames.contains(exit) { return exit }
+        return fallback ?? "DIRECT"
+    }
+
+    /// Quote-aware comma split (the core's QUOTED_PAYLOAD:
+    /// URL-REGEX / USER-AGENT payloads may hold commas inside
+    /// double quotes). Mirrors AddedRulesStore.quotedParts via
+    /// ExitTargetResolver.splitRuleLine in the app.
+    private static func splitRuleLine(_ line: String) -> [String] {
+        var parts: [String] = []
+        var quoted = false
+        var start = line.startIndex
+        var i = line.startIndex
+        while i < line.endIndex {
+            let c = line[i]
+            if c == "\"" {
+                quoted.toggle()
+            } else if c == "," && !quoted {
+                parts.append(String(line[start..<i]).trimmingCharacters(in: .whitespaces))
+                start = line.index(after: i)
+            }
+            i = line.index(after: i)
+        }
+        parts.append(String(line[start...]).trimmingCharacters(in: .whitespaces))
+        return parts
+    }
+
+    /// The target of one raw rule line, or nil when the line has
+    /// none / does not parse. MATCH / FINAL take parts[1];
+    /// comma-payload types (AND / OR / NOT / SUB-RULE /
+    /// *-REGEX) take the last field; SUB-RULE returns nil — its
+    /// last field names a sub-rule, not an outbound — so callers
+    /// never resolve it. Plain types take parts[2]. Mirror of
+    /// ExitTargetResolver.targetOfAddedRuleLine in the app.
+    private static func targetOfAddedRuleLine(_ line: String) -> String? {
+        let parts = splitRuleLine(line)
+        guard parts.count >= 2, let type = parts.first?.uppercased(),
+              exitRuleTypes.contains(type) else { return nil }
+        switch type {
+        case "MATCH", "FINAL":
+            return parts[1].isEmpty ? nil : parts[1]
+        case "SUB-RULE":
+            return nil
+        default:
+            if exitCommaPayloadTypes.contains(type) {
+                guard let last = parts.last, !last.isEmpty else { return nil }
+                return last
+            }
+            guard parts.count >= 3, !parts[2].isEmpty else { return nil }
+            return parts[2]
+        }
+    }
+
+    /// The same line with its target replaced, payload and flags
+    /// untouched (same field positions as targetOfAddedRuleLine).
+    /// Mirror of ExitTargetResolver.addedRuleLine in the app.
+    private static func addedRuleLine(_ line: String, withTarget target: String) -> String {
+        let parts = splitRuleLine(line)
+        guard parts.count >= 2, let type = parts.first?.uppercased() else { return line }
+        var out = parts
+        switch type {
+        case "MATCH", "FINAL":
+            out[1] = target
+        default:
+            if exitCommaPayloadTypes.contains(type) {
+                out[out.count - 1] = target
+            } else if out.count >= 3 {
+                out[2] = target
+            } else {
+                return line
+            }
+        }
+        return out.joined(separator: ",")
+    }
+
+    /// Resolve one global added-rule line against the active
+    /// profile's map. Only a line whose target names an exit in
+    /// `targets` is rewritten — every other line (group /
+    /// proxy / built-in target, unparseable line) passes through
+    /// byte-identical. Empty map = no-op (callers gate on it;
+    /// this also returns the line unchanged). Mirror of
+    /// ExitTargetResolver.resolvedAddedRuleLine in the app.
+    private static func resolvedAddedRuleLine(_ line: String, targets: [String: String],
+                                              outboundNames: Set<String>, fallback: String?) -> String {
+        guard !targets.isEmpty,
+              let target = targetOfAddedRuleLine(line),
+              targets[target] != nil else { return line }
+        return addedRuleLine(line, withTarget: resolveExit(target, targets: targets,
+                                                           outboundNames: outboundNames, fallback: fallback))
+    }
+
+    /// Upstream task.dart:422-431: every policy an enabled module
+    /// names maps through the same resolver into
+    /// mitm.module-policy. `modules` is module-mitm.json; its
+    /// "exits" key is the parser's namedPolicies set
+    /// (MitmModuleStore.writeMergedFile writes it) — every
+    /// non-built-in policy the enabled modules' rules name, so
+    /// the extension never re-derives them from the rule
+    /// strings. Nil when there is nothing to map (no modules
+    /// file, no exits, or an empty targets map) — then no
+    /// module-policy key is emitted and the overlay is
+    /// byte-identical to before. Mirror of
+    /// ExitTargetResolver.resolvedModulePolicy in the app.
+    private func resolvedModulePolicy(modules: [String: Any]?) -> [String: String]? {
+        guard let exits = modules?["exits"] as? [String], !exits.isEmpty,
+              let exitTargets = readExitTargets(), !exitTargets.targets.isEmpty else { return nil }
+        var policy: [String: String] = [:]
+        for exit in exits {
+            policy[exit] = Self.resolveExit(exit, targets: exitTargets.targets,
+                                            outboundNames: exitTargets.outboundNames,
+                                            fallback: exitTargets.fallback)
+        }
+        return policy
     }
 
     // MARK: - Module network + rule providers (module-mitm.json)

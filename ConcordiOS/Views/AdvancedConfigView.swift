@@ -25,7 +25,7 @@ struct AdvancedConfigView: View {
     @EnvironmentObject private var moduleStore: MitmModuleStore
 
     private var moduleSubtitle: String {
-        moduleStore.modules.isEmpty ? "无" : "\(moduleStore.modules.count) 项"
+        moduleStore.modules.isEmpty ? "common.none".l10n : String(format: "common.count.rows".l10n, "\(moduleStore.modules.count)")
     }
 
     private var hostnameSubtitle: String {
@@ -33,32 +33,32 @@ struct AdvancedConfigView: View {
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        if names.isEmpty { return "无" }
+        if names.isEmpty { return "common.none".l10n }
         let invalid = names.filter { !MitmHostnameEditorView.isValidHostname($0) }.count
-        if invalid > 0 { return "\(names.count) 条中 \(invalid) 条无效" }
-        return "\(names.count) 项"
+        if invalid > 0 { return String(format: "advanced.hostnames.invalid".l10n, "\(names.count)", "\(invalid)") }
+        return String(format: "common.count.rows".l10n, "\(names.count)")
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 UpstreamCardSection(header: nil) {
-                    UpstreamNavRow(icon: "key", title: "网络") { navigate(.advancedNetwork) }
+                    UpstreamNavRow(icon: "key", title: "advanced.network".l10n) { navigate(.advancedNetwork) }
                     UpstreamDivider()
                     UpstreamNavRow(icon: "server.rack", title: "DNS") { navigate(.advancedDns) }
                     UpstreamDivider()
-                    UpstreamNavRow(icon: "list.bullet.rectangle", title: "附加规则") { navigate(.advancedRules) }
+                    UpstreamNavRow(icon: "list.bullet.rectangle", title: "advanced.rules".l10n) { navigate(.advancedRules) }
                     UpstreamDivider()
-                    UpstreamNavRow(icon: "chevron.left.forwardslash.chevron.right", title: "脚本") { navigate(.advancedScripts) }
+                    UpstreamNavRow(icon: "chevron.left.forwardslash.chevron.right", title: "advanced.scripts".l10n) { navigate(.advancedScripts) }
                 }
-                UpstreamCardSection(header: "自定义") {
-                    UpstreamNavRow(icon: "globe", title: "代理") { navigate(.advancedProxies) }
+                UpstreamCardSection(header: "advanced.custom".l10n) {
+                    UpstreamNavRow(icon: "globe", title: "advanced.proxies".l10n) { navigate(.advancedProxies) }
                     UpstreamDivider()
-                    UpstreamNavRow(icon: "archivebox", title: "规则集") { navigate(.advancedProviders) }
+                    UpstreamNavRow(icon: "archivebox", title: "settings.ruleProviders".l10n) { navigate(.advancedProviders) }
                     UpstreamDivider()
-                    UpstreamNavRow(icon: "line.3.horizontal.decrease", title: "筛选") { navigate(.advancedFilters) }
+                    UpstreamNavRow(icon: "line.3.horizontal.decrease", title: "advanced.filters".l10n) { navigate(.advancedFilters) }
                     UpstreamDivider()
-                    UpstreamNavRow(icon: "photo.on.rectangle.angled", title: "图标集") { navigate(.iconSets) }
+                    UpstreamNavRow(icon: "photo.on.rectangle.angled", title: "advanced.iconSets".l10n) { navigate(.iconSets) }
                 }
                 UpstreamCardSection(header: "MITM") {
                     HStack(spacing: 16) {
@@ -78,21 +78,21 @@ struct AdvancedConfigView: View {
                     NavigationLink {
                         MitmModulesView().concordNavBarBackground().modifier(FullScreenDragBack())
                     } label: {
-                        UpstreamNavRowContent(icon: "puzzlepiece", title: "模块", subtitle: moduleSubtitle)
+                        UpstreamNavRowContent(icon: "puzzlepiece", title: "advanced.modules".l10n, subtitle: moduleSubtitle)
                     }
                     .buttonStyle(RowOpenMorphButtonStyle())
                     UpstreamDivider()
                     NavigationLink {
                         MitmHostnameEditorView().concordNavBarBackground().modifier(FullScreenDragBack())
                     } label: {
-                        UpstreamNavRowContent(icon: "scope", title: "主机名", subtitle: hostnameSubtitle)
+                        UpstreamNavRowContent(icon: "scope", title: "advanced.hostnames".l10n, subtitle: hostnameSubtitle)
                     }
                     .buttonStyle(RowOpenMorphButtonStyle())
                     UpstreamDivider()
                     NavigationLink {
                         MitmOptionsView().concordNavBarBackground().modifier(FullScreenDragBack())
                     } label: {
-                        UpstreamNavRowContent(icon: "slider.horizontal.3", title: "选项")
+                        UpstreamNavRowContent(icon: "slider.horizontal.3", title: "advanced.options".l10n)
                     }
                     .buttonStyle(RowOpenMorphButtonStyle())
                 }
@@ -110,6 +110,6 @@ struct AdvancedConfigView: View {
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "进阶配置")
+        .upstreamNavBar(title: "tools.advanced".l10n)
     }
 }

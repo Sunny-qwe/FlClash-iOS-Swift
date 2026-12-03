@@ -485,6 +485,27 @@ final class LogStore: ObservableObject {
     /// page show the persisted diagnostics.
     @MainActor
     func refresh() async {
+        // v0.2.249 (S-P18): 日志捕获 off stops app-side collection,
+        // not just the Tools entry. When openLogs is off this returns
+        // immediately and drops any retained entries, so nothing is
+        // pulled, merged or kept in memory while capture is off;
+        // turning it back on repopulates on the next tick. Honest
+        // limit: the core-side log buffer (AppCore log.watch +
+        // the extension's snapshot file) still accumulates while
+        // off — only the app-side pull/merge/publish stops here.
+        // Stopping the core stream itself would need unsubscribing
+        // log.watch in AppCore, which is out of this change.
+        guard SettingsStore.savedOpenLogs() else {
+            if !entries.isEmpty || !vpnDiagnosticEntries.isEmpty || !warnings.isEmpty
+                || heldEntries != nil || heldVpnRows != nil {
+                entries = []
+                vpnDiagnosticEntries = []
+                warnings = []
+                heldEntries = nil
+                heldVpnRows = nil
+            }
+            return
+        }
         guard !refreshInFlight else { return }
         refreshInFlight = true
         defer { refreshInFlight = false }

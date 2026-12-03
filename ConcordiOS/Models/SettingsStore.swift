@@ -4,7 +4,7 @@ import Combine
 // MARK: - Settings store (FlClash: Tools -> General / TUN / DNS / MITM / Network)
 // FlClash's config pages map to Concord config.general (read) and
 // config.patch (write). The fields below mirror the Clash/Concord
-// general config: mode, log level, ports, allow LAN, IPv6, sniffing,
+// general config: mode, log level, ports, allow LAN, IPv6,
 // TUN, DNS and MITM.
 //
 // On iOS, TUN and MITM are special:
@@ -41,27 +41,6 @@ enum LogLevel: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// Update channel (FlClash: enum.dart:831 `UpdateChannel { stable,
-/// pre }`, AppSettingProps `updateChannel`, default stable —
-/// models/config.dart:284; labels l10n_zh.dart:195-201 更新渠道 /
-/// 正式版 / 预览版). The rs line publishes only prereleases and
-/// offers no channel picker in source, so the picker below is our
-/// own, in Settings style; the setting name and labels mirror
-/// upstream. The repo has never tagged a prerelease, so the
-/// prerelease channel is a placeholder until one exists.
-enum UpdateChannel: String, CaseIterable, Identifiable {
-    case stable = "stable"
-    case prerelease = "prerelease"
-
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .stable: return "正式版"
-        case .prerelease: return "预览版"
-        }
-    }
-}
-
 final class SettingsStore: ObservableObject {
     // General (config.general)
     @Published var mode: OutboundMode = .rule
@@ -79,7 +58,6 @@ final class SettingsStore: ObservableObject {
     /// toggle was effectively off for everyone; existing installs are
     /// migrated once in load() via unifiedDelayMigrated).
     @Published var unifiedDelay: Bool = true
-    @Published var sniffing: Bool = true
     // TCP keep-alive (core GeneralConfig `keep-alive-idle` /
     // `keep-alive-interval` / `disable-keep-alive`). Upstream
     // FlClash defaults: interval 30, idle 15
@@ -122,14 +100,14 @@ final class SettingsStore: ObservableObject {
 
     // Startup / requests (FlClash: Tools -> 常规): auto-run on
     // launch, close all connections on profile switch, verify
-    // subscription certificates, auto-check for updates, and
-    // whether the log page appears on the Tools page.
+    // subscription certificates, and whether the log page
+    // appears on the Tools page. (v0.2.249: the auto-check-for-
+    // updates preference is deleted with the whole update check,
+    // per user decision 2026-12-03.)
     @Published var autoRun: Bool = false
-    /// FlClash general.dart _startupItems: 退出时最小化
-    /// (AppSettingProps.minimizeOnExit, upstream @Default(true)).
-    /// Stored preference only on iOS — iOS has no minimize-on-exit
-    /// behaviour; the toggle exists for upstream parity.
-    @Published var minimizeOnExit: Bool = true
+    // v0.2.249 (S-N6): 退出时最小化 (minimizeOnExit) is deleted —
+    // iOS has no minimize-to-tray behaviour and nothing ever read
+    // the preference; the row, the field and the backup line are gone.
     // v0.2.219: upstream AppSettingProps.closeConnections
     // @Default(true) (rs.2 config.dart) — a fresh install closes
     // connections on profile switch, like upstream; a saved value
@@ -145,12 +123,6 @@ final class SettingsStore: ObservableObject {
     /// so the totals jump does not inflate one day.
     @Published var onlyStatisticsProxy: Bool = false
     @Published var checkCertificate: Bool = true
-    @Published var autoCheckUpdate: Bool = false
-    /// Update channel (FlClash AppSettingProps.updateChannel,
-    /// default stable). Only the release-based check reads it
-    /// (AboutView); the automatic check tracks the latest commit
-    /// (UpdateChecker.check), which has no channel.
-    @Published var updateChannel: UpdateChannel = .stable
     @Published var openLogs: Bool = false
     /// The core's find-process mode (config.general, display-only:
     /// what the core currently reports). The
@@ -407,7 +379,7 @@ final class SettingsStore: ObservableObject {
         // Autosave: every toggle / field change persists to UserDefaults
         // and rewrites the shared files the extension reads. Before this
         // only a handful of controls saved on change — most settings
-        // (ports, sniffing, DNS, TUN stack/MTU, auto-update, developer
+        // (ports, DNS, TUN stack/MTU, auto-update, developer
         // mode, …) were silently lost on restart. objectWillChange fires
         // before the change lands, so the save is deferred to the next
         // main-actor turn, when the new values are in place. save()
@@ -429,7 +401,6 @@ final class SettingsStore: ObservableObject {
         var ipv6: Bool
         var tcpConcurrent: Bool
         var unifiedDelay: Bool
-        var sniffing: Bool
         var globalUa: String
         var delayTestTimeout: Int
         var tunEnabled: Bool
@@ -487,11 +458,8 @@ final class SettingsStore: ObservableObject {
         var mitmCapture: Bool
         var mitmCaptureEntries: Int
         var autoRun: Bool
-        var minimizeOnExit: Bool
         var autoCloseConnections: Bool
         var checkCertificate: Bool
-        var autoCheckUpdate: Bool
-        var updateChannel: String
         var openLogs: Bool
         var routeExcludeAddress: [String]
         var bypassPrivateRoute: Bool
@@ -513,7 +481,7 @@ final class SettingsStore: ObservableObject {
 
         // The MITM fields are new: decode them leniently so settings
         // saved before they existed still load.
-        init(mode: String, logLevel: String, mixedPort: Int, socksPort: Int, allowLan: Bool, ipv6: Bool, tcpConcurrent: Bool, unifiedDelay: Bool, sniffing: Bool, globalUa: String, delayTestTimeout: Int, tunEnabled: Bool, tunStack: String, tunMtu: Int, dnsEnabled: Bool, dnsNameserver: String, dnsFakeIpEnabled: Bool, dnsFakeIpRange: String, autoUpdateProfiles: Bool, developerMode: Bool, mitmEnabled: Bool, mitmHostnames: String, mitmCaFingerprint: String, autoRun: Bool = false, minimizeOnExit: Bool = true, autoCloseConnections: Bool = true, checkCertificate: Bool = true, autoCheckUpdate: Bool = false, updateChannel: String = "stable", openLogs: Bool = false, routeExcludeAddress: [String] = [], bypassPrivateRoute: Bool = true, dnsHijack: Bool = true, dnsListen: String = "", dnsPreferH3: Bool = false, dnsUseHosts: Bool = true, dnsUseSystemHosts: Bool = true, dnsRespectRules: Bool = false, dnsIpv6Timeout: Int = 100, dnsCacheAlgorithm: String = "lru", dnsCacheMaxSize: Int = 1024, dnsEnhancedMode: String = "fake-ip", dnsFakeIpRange6: String = "", dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"], dnsFakeIpFilterMode: String = "blacklist", dnsFakeIpTtl: Int = 1, dnsDefaultNameserver: [String] = ["114.114.114.114", "223.5.5.5", "8.8.8.8", "1.0.0.1"], dnsNameserverPolicy: [String: String] = [:], dnsExtraNameservers: [String] = [], dnsFallback: [String] = [], dnsFallbackLazyQuery: Bool = false, dnsProxyServerNameserver: [String] = [], dnsProxyServerNameserverPolicy: [String: String] = [:], dnsDirectNameserver: [String] = [], dnsDirectNameserverFollowPolicy: Bool = false, dnsFallbackFilterGeoip: Bool = true, dnsFallbackFilterGeoipCode: String = "", dnsFallbackFilterGeosite: [String] = [], dnsFallbackFilterIpcidr: [String] = [], dnsFallbackFilterDomain: [String] = [], interfaceName: String = "", interfaceNameMode: String = "clear", userAgents: [String] = [], authEnabled: Bool = false, authUsername: String = "", authPassword: String = "", externalControllerSecret: String = "", externalControllerEnabled: Bool = false, mitmSkipServerCertVerify: Bool = false, mitmAutoQuicBlock: Bool = true, mitmTrustedFingerprint: String = "", mitmCapture: Bool = false, mitmCaptureEntries: Int = 128, hideIp: Bool = false, dnsIpv6: Bool = false, findProcessModeSetting: String = "strict", keepAliveIdle: Int = 15, keepAliveInterval: Int = 30, disableKeepAlive: Bool = false, includeAllNetworks: Bool = false, excludeLocalNetworks: Bool = true, excludeAPNs: Bool = true, excludeCellularServices: Bool = true, enforceRoutes: Bool = false, excludeDeviceCommunication: Bool = true, onlyStatisticsProxy: Bool = false, appendSystemDns: Bool = false, unifiedDelayMigrated: Bool = false, externalControllerCors: Bool = true) {
+        init(mode: String, logLevel: String, mixedPort: Int, socksPort: Int, allowLan: Bool, ipv6: Bool, tcpConcurrent: Bool, unifiedDelay: Bool, globalUa: String, delayTestTimeout: Int, tunEnabled: Bool, tunStack: String, tunMtu: Int, dnsEnabled: Bool, dnsNameserver: String, dnsFakeIpEnabled: Bool, dnsFakeIpRange: String, autoUpdateProfiles: Bool, developerMode: Bool, mitmEnabled: Bool, mitmHostnames: String, mitmCaFingerprint: String, autoRun: Bool = false, autoCloseConnections: Bool = true, checkCertificate: Bool = true, openLogs: Bool = false, routeExcludeAddress: [String] = [], bypassPrivateRoute: Bool = true, dnsHijack: Bool = true, dnsListen: String = "", dnsPreferH3: Bool = false, dnsUseHosts: Bool = true, dnsUseSystemHosts: Bool = true, dnsRespectRules: Bool = false, dnsIpv6Timeout: Int = 100, dnsCacheAlgorithm: String = "lru", dnsCacheMaxSize: Int = 1024, dnsEnhancedMode: String = "fake-ip", dnsFakeIpRange6: String = "", dnsFakeIpFilter: [String] = ["dns.msftncsi.com", "www.msftncsi.com", "www.msftconnecttest.com"], dnsFakeIpFilterMode: String = "blacklist", dnsFakeIpTtl: Int = 1, dnsDefaultNameserver: [String] = ["114.114.114.114", "223.5.5.5", "8.8.8.8", "1.0.0.1"], dnsNameserverPolicy: [String: String] = [:], dnsExtraNameservers: [String] = [], dnsFallback: [String] = [], dnsFallbackLazyQuery: Bool = false, dnsProxyServerNameserver: [String] = [], dnsProxyServerNameserverPolicy: [String: String] = [:], dnsDirectNameserver: [String] = [], dnsDirectNameserverFollowPolicy: Bool = false, dnsFallbackFilterGeoip: Bool = true, dnsFallbackFilterGeoipCode: String = "", dnsFallbackFilterGeosite: [String] = [], dnsFallbackFilterIpcidr: [String] = [], dnsFallbackFilterDomain: [String] = [], interfaceName: String = "", interfaceNameMode: String = "clear", userAgents: [String] = [], authEnabled: Bool = false, authUsername: String = "", authPassword: String = "", externalControllerSecret: String = "", externalControllerEnabled: Bool = false, mitmSkipServerCertVerify: Bool = false, mitmAutoQuicBlock: Bool = true, mitmTrustedFingerprint: String = "", mitmCapture: Bool = false, mitmCaptureEntries: Int = 128, hideIp: Bool = false, dnsIpv6: Bool = false, findProcessModeSetting: String = "strict", keepAliveIdle: Int = 15, keepAliveInterval: Int = 30, disableKeepAlive: Bool = false, includeAllNetworks: Bool = false, excludeLocalNetworks: Bool = true, excludeAPNs: Bool = true, excludeCellularServices: Bool = true, enforceRoutes: Bool = false, excludeDeviceCommunication: Bool = true, onlyStatisticsProxy: Bool = false, appendSystemDns: Bool = false, unifiedDelayMigrated: Bool = false, externalControllerCors: Bool = true) {
             self.mode = mode
             self.logLevel = logLevel
             self.mixedPort = mixedPort
@@ -522,7 +490,6 @@ final class SettingsStore: ObservableObject {
             self.ipv6 = ipv6
             self.tcpConcurrent = tcpConcurrent
             self.unifiedDelay = unifiedDelay
-            self.sniffing = sniffing
             self.globalUa = globalUa
             self.delayTestTimeout = delayTestTimeout
             self.tunEnabled = tunEnabled
@@ -543,11 +510,8 @@ final class SettingsStore: ObservableObject {
             self.mitmCapture = mitmCapture
             self.mitmCaptureEntries = mitmCaptureEntries
             self.autoRun = autoRun
-            self.minimizeOnExit = minimizeOnExit
             self.autoCloseConnections = autoCloseConnections
             self.checkCertificate = checkCertificate
-            self.autoCheckUpdate = autoCheckUpdate
-            self.updateChannel = updateChannel
             self.openLogs = openLogs
             self.routeExcludeAddress = routeExcludeAddress
             self.bypassPrivateRoute = bypassPrivateRoute
@@ -616,7 +580,6 @@ final class SettingsStore: ObservableObject {
             tcpConcurrent = try c.decode(Bool.self, forKey: .tcpConcurrent)
             unifiedDelay = try c.decode(Bool.self, forKey: .unifiedDelay)
             unifiedDelayMigrated = try c.decodeIfPresent(Bool.self, forKey: .unifiedDelayMigrated) ?? false
-            sniffing = try c.decode(Bool.self, forKey: .sniffing)
             globalUa = try c.decode(String.self, forKey: .globalUa)
             delayTestTimeout = try c.decode(Int.self, forKey: .delayTestTimeout)
             tunEnabled = try c.decode(Bool.self, forKey: .tunEnabled)
@@ -647,11 +610,8 @@ final class SettingsStore: ObservableObject {
             let storedCaptureEntries = try c.decodeIfPresent(Int.self, forKey: .mitmCaptureEntries) ?? 128
             mitmCaptureEntries = [128, 500, 1000, 2000, 5000, 10000, 20000].contains(storedCaptureEntries) ? storedCaptureEntries : 128
             autoRun = try c.decodeIfPresent(Bool.self, forKey: .autoRun) ?? false
-            minimizeOnExit = try c.decodeIfPresent(Bool.self, forKey: .minimizeOnExit) ?? true
             autoCloseConnections = try c.decodeIfPresent(Bool.self, forKey: .autoCloseConnections) ?? true
             checkCertificate = try c.decodeIfPresent(Bool.self, forKey: .checkCertificate) ?? true
-            autoCheckUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdate) ?? false
-            updateChannel = try c.decodeIfPresent(String.self, forKey: .updateChannel) ?? "stable"
             openLogs = try c.decodeIfPresent(Bool.self, forKey: .openLogs) ?? false
             routeExcludeAddress = try c.decodeIfPresent([String].self, forKey: .routeExcludeAddress) ?? []
             bypassPrivateRoute = try c.decodeIfPresent(Bool.self, forKey: .bypassPrivateRoute) ?? true
@@ -717,21 +677,10 @@ final class SettingsStore: ObservableObject {
     }
 
     func save() {
-        let saved = Saved(mode: mode.rawValue, logLevel: logLevel.rawValue, mixedPort: mixedPort, socksPort: socksPort, allowLan: allowLan, ipv6: ipv6, tcpConcurrent: tcpConcurrent, unifiedDelay: unifiedDelay, sniffing: sniffing, globalUa: globalUa, delayTestTimeout: delayTestTimeout, tunEnabled: tunEnabled, tunStack: tunStack, tunMtu: tunMtu, dnsEnabled: dnsEnabled, dnsNameserver: dnsNameserver, dnsFakeIpEnabled: dnsFakeIpEnabled, dnsFakeIpRange: dnsFakeIpRange, autoUpdateProfiles: autoUpdateProfiles, developerMode: developerMode, mitmEnabled: mitmEnabled, mitmHostnames: mitmHostnames, mitmCaFingerprint: mitmCaFingerprint, autoRun: autoRun, minimizeOnExit: minimizeOnExit, autoCloseConnections: autoCloseConnections, checkCertificate: checkCertificate, autoCheckUpdate: autoCheckUpdate, updateChannel: updateChannel.rawValue, openLogs: openLogs, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, dnsListen: dnsListen, dnsPreferH3: dnsPreferH3, dnsUseHosts: dnsUseHosts, dnsUseSystemHosts: dnsUseSystemHosts, dnsRespectRules: dnsRespectRules, dnsIpv6Timeout: dnsIpv6Timeout, dnsCacheAlgorithm: dnsCacheAlgorithm, dnsCacheMaxSize: dnsCacheMaxSize, dnsEnhancedMode: dnsEnhancedMode, dnsFakeIpRange6: dnsFakeIpRange6, dnsFakeIpFilter: dnsFakeIpFilter, dnsFakeIpFilterMode: dnsFakeIpFilterMode, dnsFakeIpTtl: dnsFakeIpTtl, dnsDefaultNameserver: dnsDefaultNameserver, dnsNameserverPolicy: dnsNameserverPolicy, dnsExtraNameservers: dnsExtraNameservers, dnsFallback: dnsFallback, dnsFallbackLazyQuery: dnsFallbackLazyQuery, dnsProxyServerNameserver: dnsProxyServerNameserver, dnsProxyServerNameserverPolicy: dnsProxyServerNameserverPolicy, dnsDirectNameserver: dnsDirectNameserver, dnsDirectNameserverFollowPolicy: dnsDirectNameserverFollowPolicy, dnsFallbackFilterGeoip: dnsFallbackFilterGeoip, dnsFallbackFilterGeoipCode: dnsFallbackFilterGeoipCode, dnsFallbackFilterGeosite: dnsFallbackFilterGeosite, dnsFallbackFilterIpcidr: dnsFallbackFilterIpcidr, dnsFallbackFilterDomain: dnsFallbackFilterDomain, interfaceName: interfaceName, interfaceNameMode: interfaceNameMode, userAgents: userAgents, authEnabled: authEnabled, authUsername: authUsername, authPassword: authPassword, externalControllerSecret: externalControllerSecret, externalControllerEnabled: externalControllerEnabled, mitmSkipServerCertVerify: mitmSkipServerCertVerify, mitmAutoQuicBlock: mitmAutoQuicBlock, mitmTrustedFingerprint: mitmTrustedFingerprint, mitmCapture: mitmCapture, mitmCaptureEntries: mitmCaptureEntries, hideIp: hideIp, dnsIpv6: dnsIpv6, findProcessModeSetting: findProcessModeSetting, keepAliveIdle: keepAliveIdle, keepAliveInterval: keepAliveInterval, disableKeepAlive: disableKeepAlive, includeAllNetworks: includeAllNetworks, excludeLocalNetworks: excludeLocalNetworks, excludeAPNs: excludeAPNs, excludeCellularServices: excludeCellularServices, enforceRoutes: enforceRoutes, excludeDeviceCommunication: excludeDeviceCommunication, onlyStatisticsProxy: onlyStatisticsProxy, appendSystemDns: appendSystemDns, unifiedDelayMigrated: unifiedDelayMigrated, externalControllerCors: externalControllerCors)
+        let saved = Saved(mode: mode.rawValue, logLevel: logLevel.rawValue, mixedPort: mixedPort, socksPort: socksPort, allowLan: allowLan, ipv6: ipv6, tcpConcurrent: tcpConcurrent, unifiedDelay: unifiedDelay, globalUa: globalUa, delayTestTimeout: delayTestTimeout, tunEnabled: tunEnabled, tunStack: tunStack, tunMtu: tunMtu, dnsEnabled: dnsEnabled, dnsNameserver: dnsNameserver, dnsFakeIpEnabled: dnsFakeIpEnabled, dnsFakeIpRange: dnsFakeIpRange, autoUpdateProfiles: autoUpdateProfiles, developerMode: developerMode, mitmEnabled: mitmEnabled, mitmHostnames: mitmHostnames, mitmCaFingerprint: mitmCaFingerprint, autoRun: autoRun, autoCloseConnections: autoCloseConnections, checkCertificate: checkCertificate, openLogs: openLogs, routeExcludeAddress: routeExcludeAddress, bypassPrivateRoute: bypassPrivateRoute, dnsHijack: dnsHijack, dnsListen: dnsListen, dnsPreferH3: dnsPreferH3, dnsUseHosts: dnsUseHosts, dnsUseSystemHosts: dnsUseSystemHosts, dnsRespectRules: dnsRespectRules, dnsIpv6Timeout: dnsIpv6Timeout, dnsCacheAlgorithm: dnsCacheAlgorithm, dnsCacheMaxSize: dnsCacheMaxSize, dnsEnhancedMode: dnsEnhancedMode, dnsFakeIpRange6: dnsFakeIpRange6, dnsFakeIpFilter: dnsFakeIpFilter, dnsFakeIpFilterMode: dnsFakeIpFilterMode, dnsFakeIpTtl: dnsFakeIpTtl, dnsDefaultNameserver: dnsDefaultNameserver, dnsNameserverPolicy: dnsNameserverPolicy, dnsExtraNameservers: dnsExtraNameservers, dnsFallback: dnsFallback, dnsFallbackLazyQuery: dnsFallbackLazyQuery, dnsProxyServerNameserver: dnsProxyServerNameserver, dnsProxyServerNameserverPolicy: dnsProxyServerNameserverPolicy, dnsDirectNameserver: dnsDirectNameserver, dnsDirectNameserverFollowPolicy: dnsDirectNameserverFollowPolicy, dnsFallbackFilterGeoip: dnsFallbackFilterGeoip, dnsFallbackFilterGeoipCode: dnsFallbackFilterGeoipCode, dnsFallbackFilterGeosite: dnsFallbackFilterGeosite, dnsFallbackFilterIpcidr: dnsFallbackFilterIpcidr, dnsFallbackFilterDomain: dnsFallbackFilterDomain, interfaceName: interfaceName, interfaceNameMode: interfaceNameMode, userAgents: userAgents, authEnabled: authEnabled, authUsername: authUsername, authPassword: authPassword, externalControllerSecret: externalControllerSecret, externalControllerEnabled: externalControllerEnabled, mitmSkipServerCertVerify: mitmSkipServerCertVerify, mitmAutoQuicBlock: mitmAutoQuicBlock, mitmTrustedFingerprint: mitmTrustedFingerprint, mitmCapture: mitmCapture, mitmCaptureEntries: mitmCaptureEntries, hideIp: hideIp, dnsIpv6: dnsIpv6, findProcessModeSetting: findProcessModeSetting, keepAliveIdle: keepAliveIdle, keepAliveInterval: keepAliveInterval, disableKeepAlive: disableKeepAlive, includeAllNetworks: includeAllNetworks, excludeLocalNetworks: excludeLocalNetworks, excludeAPNs: excludeAPNs, excludeCellularServices: excludeCellularServices, enforceRoutes: enforceRoutes, excludeDeviceCommunication: excludeDeviceCommunication, onlyStatisticsProxy: onlyStatisticsProxy, appendSystemDns: appendSystemDns, unifiedDelayMigrated: unifiedDelayMigrated, externalControllerCors: externalControllerCors)
         guard let data = try? JSONEncoder().encode(saved) else { return }
         UserDefaults.standard.set(data, forKey: storageKey)
         saveSharedFiles()
-        // B6: the master sniffing switch lives here, but the
-        // effective enable (master && SnifferStore.enable) is
-        // written by SnifferStore.save() into sniffer.json — so a
-        // master-switch change only propagates if sniffer.json is
-        // re-saved. Do it on every settings save (the blob above
-        // is already persisted, so savedSniffing() reads the new
-        // value). No loop: SnifferStore.save() never touches this
-        // store. Cheap (one small JSON write) and covers every
-        // path that flips the switch (view,
-        // backup restore).
-        SnifferStore.shared.save()
     }
 
     /// Re-read the settings from UserDefaults and rewrite the shared
@@ -742,14 +691,14 @@ final class SettingsStore: ObservableObject {
         saveSharedFiles()
     }
 
-    /// The saved master sniffing toggle, for stores that cannot reach
-    /// this store's instance: SnifferStore reads it when writing
-    /// sniffer.json, so the effective enable stays master && own.
-    /// True when nothing was ever saved (the default is on).
-    static func savedSniffing() -> Bool {
+    /// The saved log-capture toggle, for stores that cannot reach
+    /// this store's instance: LogStore reads it in refresh() so
+    /// turning 日志捕获 off stops app-side log collection (v0.2.249
+    /// S-P18). False when nothing was ever saved (the default is off).
+    static func savedOpenLogs() -> Bool {
         guard let data = UserDefaults.standard.data(forKey: "ConcordiOS.settings.v1"),
-              let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return true }
-        return saved.sniffing
+              let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return false }
+        return saved.openLogs
     }
 
     /// Persist a mode change made outside this store's instance (the
@@ -1262,7 +1211,6 @@ final class SettingsStore: ObservableObject {
         tcpConcurrent = saved.tcpConcurrent
         unifiedDelay = saved.unifiedDelay
         unifiedDelayMigrated = saved.unifiedDelayMigrated
-        sniffing = saved.sniffing
         globalUa = saved.globalUa
         delayTestTimeout = min(max(saved.delayTestTimeout, 500), 15000)
         tunEnabled = saved.tunEnabled
@@ -1283,11 +1231,8 @@ final class SettingsStore: ObservableObject {
         mitmCapture = saved.mitmCapture
         mitmCaptureEntries = saved.mitmCaptureEntries
         autoRun = saved.autoRun
-        minimizeOnExit = saved.minimizeOnExit
         autoCloseConnections = saved.autoCloseConnections
         checkCertificate = saved.checkCertificate
-        autoCheckUpdate = saved.autoCheckUpdate
-        updateChannel = UpdateChannel(rawValue: saved.updateChannel) ?? .stable
         openLogs = saved.openLogs
         routeExcludeAddress = saved.routeExcludeAddress
         bypassPrivateRoute = saved.bypassPrivateRoute

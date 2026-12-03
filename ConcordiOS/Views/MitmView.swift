@@ -151,19 +151,21 @@ struct MitmView: View {
         return hosts.allSatisfy { $0.hasPrefix("-") }
     }
 
-    /// The capture switch lives in the MITM options page
-    /// (进阶配置 → MITM → 选项， the "抓包" status row,
-    /// mitm.json `capture`): when capturing is off this page would
+    /// The capture switch lives on the Requests page ⋯ menu
+    /// ("HTTP 抓包", ConnectionsView.swift:692-722, mitm.json
+    /// `capture`): when capturing is off this page would
     /// otherwise be a dead end (audit B46). v0.2.137: the in-page
     /// toggle is gone (upstream's capture control lives only on
     /// the capture settings page) — the banner only explains where
-    /// to turn it on.
+    /// to turn it on. v0.2.249 (S-P17): the old text pointed at
+    /// "进阶配置 → MITM → 选项", whose 抓包 row was deleted in
+    /// v0.2.234 — the banner now points at the Requests page.
     private var captureOffBanner: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("MITM 捕获未开启：拦截记录不会保存。")
+            Text("mitm.captureOff".l10n)
                 .font(.caption2)
                 .foregroundStyle(.orange)
-            Text("在「进阶配置 → MITM → 选项」里点「抓包」开启；开启后下次启动 VPN（或重新应用配置）生效；最多保留 \(settingsStore.mitmCaptureEntries) 条。")
+            Text(String(format: "mitm.captureOff.hint".l10n, "\(settingsStore.mitmCaptureEntries)"))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -225,9 +227,11 @@ struct MitmView: View {
 }
 
 // MARK: - Shared exchange helpers (file scope, v0.2.159)
-// Moved out of MitmView so MitmCaptureListView can use them too:
-// the standalone list's rows are upstream HttpRequestRows, which
-// need the same rewrite mark and duration text as MitmView's rows.
+// Moved out of MitmView so the (now deleted, v0.2.249 S-N1)
+// standalone capture list could use them too: the list's rows
+// were upstream HttpRequestRows, which need the same rewrite
+// mark and duration text as MitmView's rows. The helpers stay —
+// MitmView's own rows still use them.
 
 /// The rewrite mark upstream appends to a finished exchange
 /// (`exchangeMark`): the answer label, or the first action kind's
@@ -252,215 +256,6 @@ private func exchangeMark(_ exchange: MitmExchangeSummary) -> String? {
 /// The duration as upstream shows it (`httpMillisText`).
 private func httpMillisText(_ millis: Int64) -> String {
     millis < 1000 ? "\(millis) ms" : String(format: "%.1f s", Double(millis) / 1000)
-}
-
-// MARK: - Standalone capture list (v0.2.153)
-
-// The "MITM 拦截记录" entry cut in v0.2.141 pointed at
-// MitmView(), but MitmView is per-connection only since the
-// v0.2.143 rebuild (init(connectionId:) — no standalone init,
-// and mitm.exchanges needs a connection id). The standalone
-// list is the same feed upstream's Requests page shows: the
-// cross-connection mitm.query (MitmStore.runQuery), newest
-// first, with the same search / paging / detail / context menu
-// as the Connections HTTP segment. It shares MitmStore with
-// that segment (one store, one query state). There is NO 1 s
-// poll here, unlike the Connections segment: ContentView's
-// slidingTabView keeps all four tab pages mounted (off-screen
-// HStack / opacity-0 ZStack), so a .task loop in this page
-// would keep running on other tabs and fight the Connections
-// poll over the shared query state (search wipe, paging
-// reset). The live feed stays on the Connections page; this
-// list refreshes on appear, on search submit, on
-// pull-to-refresh, and on the toolbar button.
-
-struct MitmCaptureListView: View {
-    @EnvironmentObject private var mitmStore: MitmStore
-    @EnvironmentObject private var settingsStore: SettingsStore
-    @EnvironmentObject private var moduleStore: MitmModuleStore
-    /// The exchange context menu's state — same model as MitmView.
-    @StateObject private var menuModel = MitmExchangeMenuModel()
-    @State private var detailSummary: MitmExchangeSummary?
-
-    var body: some View {
-        Group {
-            if mitmStore.isQuerying && mitmStore.queryResults.isEmpty {
-                ProgressView("正在加载拦截记录…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if mitmStore.queryResults.isEmpty {
-                ContentUnavailableView("暂无拦截记录", systemImage: "eye.slash", description: Text(httpCaptureNoHosts ? "在“主机名”中添加主机后才会记录。" : (mitmStore.queryMessage ?? "开启抓包后，这里列出全部连接的拦截记录")))
-            } else {
-                VStack(spacing: 0) {
-                    if let matched = mitmStore.queryMatched, let held = mitmStore.queryHeld {
-                        Text("共 \(matched) 条匹配（已保留 \(held) 条）· 已加载 \(mitmStore.queryResults.count) 条")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal)
-                            .padding(.vertical, 4)
-                    }
-                    // v0.2.153 audit N2: a fresh query clears this
-                    // when results arrive, so a message here means
-                    // the "加载更多" page failed — show it instead
-                    // of failing silently.
-                    if let message = mitmStore.queryMessage {
-                        Text(message)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal)
-                            .padding(.vertical, 4)
-                    }
-                    List {
-                        ForEach(mitmStore.queryResults) { exchange in
-                            Button { detailSummary = exchange } label: {
-                                httpExchangeRow(exchange)
-                            }
-                            .buttonStyle(UpstreamInkButtonStyle())
-                            .contextMenu {
-                                MitmExchangeMenuButtons(summary: exchange, model: menuModel)
-                            }
-                            .listRowBackground(ConcordTheme.cardBackground)
-                        }
-                        if mitmStore.queryNext != nil {
-                            Button("加载更多") {
-                                Task { await mitmStore.runQuery(loadMore: true) }
-                            }
-                            // v0.2.218 P2-6: upstream TonalButton —
-                            // Swell only (was Tint, v0.2.216).
-                            .buttonStyle(UpstreamSwellButtonStyle())
-                            .disabled(mitmStore.isQuerying)
-                        }
-                    }
-                    .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
-                    .refreshable {
-                        await mitmStore.runQuery()
-                    }
-                }
-                .padding(.top, 40)
-            }
-        }
-        // v0.2.66: tab-bar clearance for pushed pages.
-        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
-        .mitmExchangeMenuOverlays(menuModel, moduleStore: moduleStore)
-        .scrollContentBackground(.hidden)
-        .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "MITM 拦截记录")
-        // v0.2.165 (B): the top .searchable + its .onSubmit are
-        // deleted — upstream has no search on this tab. The store
-        // property stays: MitmStore.queryText is still written by
-        // ConnectionsView (shared search) and read by runQuery.
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "arrow.clockwise", label: "刷新") {
-                    Task { await mitmStore.runQuery() }
-                }
-            }
-        }
-        .sheet(item: $detailSummary) { summary in
-            MitmExchangeDetailView(summary: summary)
-                // Same snap sheet as MitmView / ConnectionsView.
-                .presentationDetents([.fraction(0.5625), .fraction(0.9)])
-                .presentationDragIndicator(.visible)
-        }
-        .task {
-            // No 1 s poll: the tab pages stay mounted, so a loop
-            // here would fight the Connections poll over the
-            // shared MitmStore state (see the header comment).
-            // Refresh is on appear, on search submit, on
-            // pull-to-refresh, and on the toolbar button.
-            await mitmStore.runQuery()
-        }
-    }
-
-    /// Upstream httpCaptureHasNoHost (http_capture.dart:10-12) —
-    /// same computation as MitmView's: no listed host and no
-    /// enabled module means capture records nothing.
-    private var httpCaptureNoHosts: Bool {
-        guard !moduleStore.modules.contains(where: { $0.enabled }) else { return false }
-        let hosts = settingsStore.mitmHostnames.split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        return hosts.allSatisfy { $0.hasPrefix("-") }
-    }
-
-    /// One cross-connection row — upstream HttpRequestRow
-    /// (http_requests.dart:268): leading method well, title = path
-    /// (15pt subheadline), subtitle = host · process (12pt grey,
-    /// + the rewrite mark when one acted), trailing = status
-    /// (13pt semibold, upstream httpStatusColor: red ≥400, green
-    /// 2xx, grey otherwise; 进行中 while pending, 失败 when the
-    /// exchange failed) over "size · duration" (11pt grey). The
-    /// old row showed the host as the title, the path as a second
-    /// line, the start time, and a red error line — upstream has
-    /// none of those (the error text lives in the detail sheet);
-    /// the time column is dropped with them. Unlike MitmView's
-    /// per-connection rows, this list spans connections, so it
-    /// shows the host too.
-    private func httpExchangeRow(_ exchange: MitmExchangeSummary) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            UpstreamLabelWell(label: exchange.method)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(httpRowTitle(of: exchange))
-                    .font(.subheadline)
-                    .foregroundStyle(Color(.label))
-                    .lineLimit(1)
-                Text(httpRowSubtitle(of: exchange))
-                    .font(.caption)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .lineLimit(1)
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(httpRowStatusText(of: exchange))
-                    .font(.footnote.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(httpRowStatusColor(of: exchange))
-                Text("\(ConcordFormat.bytes(exchange.responseSize)) · \(httpMillisText(exchange.duration))")
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 2)
-    }
-
-    /// Upstream HttpRequestRow title: the path (with query), or
-    /// the whole URL when the core sent no path.
-    private func httpRowTitle(of exchange: MitmExchangeSummary) -> String {
-        if let path = exchange.path, !path.isEmpty { return path }
-        return exchange.url
-    }
-
-    /// Upstream HttpRequestRow subtitle: host · process (+ the
-    /// rewrite mark, which upstream shows as a MetaChip beside
-    /// them — appended here as text, since this row has no chip).
-    private func httpRowSubtitle(of exchange: MitmExchangeSummary) -> String {
-        var parts: [String] = []
-        if let host = exchange.host, !host.isEmpty { parts.append(host) }
-        if let process = exchange.app?.process, !process.isEmpty { parts.append(process) }
-        if let mark = exchangeMark(exchange) { parts.append(mark) }
-        return parts.joined(separator: " · ")
-    }
-
-    /// Upstream HttpRequestRow status text: the code, 进行中 while
-    /// pending, 失败 (connectionsFailed) when it failed.
-    private func httpRowStatusText(of exchange: MitmExchangeSummary) -> String {
-        if exchange.status > 0 { return "\(exchange.status)" }
-        if exchange.pending ?? false { return "进行中" }
-        return "失败"
-    }
-
-    /// Upstream httpStatusColor (mitm_texts.dart:26): red ≥400,
-    /// green 2xx, grey otherwise; pending is grey, failed is red.
-    private func httpRowStatusColor(of exchange: MitmExchangeSummary) -> Color {
-        if exchange.status >= 400 { return .red }
-        if exchange.status >= 200 && exchange.status < 300 { return .green }
-        if exchange.status == 0 && !(exchange.pending ?? false) { return .red }
-        return ConcordTheme.onSurfaceVariant
-    }
 }
 
 // MARK: - Exchange detail (mitm.exchange / mitm.body)

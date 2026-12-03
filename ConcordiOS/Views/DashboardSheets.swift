@@ -723,7 +723,13 @@ struct ServiceStatusSheet: View {
     }
 
     private func recheckAll() async {
-        await trafficStore.serviceProbeStore.probeAll(proxy: probeProxy, names: trafficStore.orderedServiceNames)
+        // S-P15 (v0.2.249): only the enabled services, like
+        // upstream's enabledServiceTargets and every other probe
+        // path here (probeServices defaults to
+        // enabledServiceNames). The full list used to re-probe
+        // disabled services, and probeServices' wholesale replace
+        // then resurrected them in the table.
+        await trafficStore.serviceProbeStore.probeAll(proxy: probeProxy, names: trafficStore.enabledServiceNames)
         await probeNodeIPs(source: "全部检测")
     }
 
@@ -2487,7 +2493,7 @@ struct ServiceManageSheet: View {
                     }
                 }
                 Section {
-                    Text("拖动右侧手柄调整检测顺序；关闭的服务不参与「检测」，「全部检测」仍会检测全部服务。至少保留 1 个启用服务。")
+                    Text("拖动右侧手柄调整检测顺序；关闭的服务不参与检测。至少保留 1 个启用服务。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

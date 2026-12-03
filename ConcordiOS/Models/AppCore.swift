@@ -1099,34 +1099,35 @@ final class AppCore {
         tearDown()
     }
 
-    /// Shuts the app-side core down for real (v0.2.243):
-    /// engine.shutdown drops the applied config, the DNS cache,
-    /// the geo mappings and the connection table, then the session
-    /// closes. stop() above only stops the listeners — the
-    /// applied state stays resident, which is why the VPN toggle
-    /// used to drop the app by only ~1 MB. Used where the in-app
-    /// core is no longer needed at all: the tunnel coming up and
-    /// the idle shutdown. The next use re-boots through
+    /// Shuts the app-side core down for real (v0.2.243, corrected
+    /// v0.2.249): closing the session (tearDown() below, which
+    /// calls concord_ios_close_session) destroys the in-process
+    /// core instance, dropping the applied config, the DNS cache,
+    /// the geo mappings and the connection table — that is what
+    /// frees the memory. stop() above only stops the listeners,
+    /// so the applied state stays resident, which is why the VPN
+    /// toggle used to drop the app by only ~1 MB. NOTE: there is
+    /// no "engine.shutdown" RPC in the core — the method registry
+    /// (crates/proto/src/registry.rs at core pin 9c417da) registers
+    /// only engine.state / engine.start / engine.stop, so the
+    /// engine.shutdown request this function used to send always
+    /// failed with "method not found" and every idle shutdown was
+    /// logged as a failure. The session close below is the whole
+    /// release; nothing is sent to the core first. Used where the
+    /// in-app core is no longer needed at all: the tunnel coming
+    /// up and the idle shutdown. The next use re-boots through
     /// ensureStarted (core.init + config.apply + engine.start),
     /// so a shutdown only ever costs one re-boot, never a
-    /// failure. Best-effort: a failed or timed-out shutdown still
-    /// closes the session below, and the memory note records the
-    /// outcome. Never call while a delay test or probe is in
+    /// failure. Never call while a delay test or probe is in
     /// flight — the caller checks inFlightRequestCount first.
     @MainActor
     func shutdown() async {
         guard session != 0 else { return }
         let before = Self.appResidentBytes()
         let stamp = Self.bootReportTimestamp(Date())
-        var outcome = "成功"
-        do {
-            _ = try await sendRequest(method: "engine.shutdown", params: [:], resultType: EmptyResult.self, timeoutSeconds: 10)
-        } catch {
-            outcome = "engine.shutdown 失败（\(error.localizedDescription)），会话仍关闭"
-        }
         tearDown()
         let after = Self.appResidentBytes()
-        Self.recordIdleShutdownMemoryNote("[\(stamp)] 闲置停核心：\(outcome)，应用 RSS 停前 \(Self.formatMB(before)) → 停后 \(Self.formatMB(after))，30 秒后补记")
+        Self.recordIdleShutdownMemoryNote("[\(stamp)] 闲置停核心：会话已关闭，应用 RSS 停前 \(Self.formatMB(before)) → 停后 \(Self.formatMB(after))，30 秒后补记")
         // The +30 s reading: malloc arenas and mapped pages drain
         // lazily after the drop, so the immediate post-stop number
         // understates the release.

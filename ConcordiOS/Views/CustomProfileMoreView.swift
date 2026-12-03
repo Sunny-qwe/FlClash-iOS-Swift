@@ -10,11 +10,15 @@ import SwiftUI
 // stays stored-only in the model.
 //
 // Upstream also renders ExitsSection(modulesOnly: true) below the
-// rows. There is NO exits surface in Swift (grep: no ExitsSection
-// / exitTargets UI anywhere; exitTargets exists only as
-// apply-time data on CustomProfile) — nothing is wired in here
-// and no new exits system is invented (see APPLY-LOG-editor.md
-// open item 1; Package B owns activation-time exitTargets).
+// rows (custom.dart:582): one row per exit the enabled MITM
+// modules name, each with a target picker (ExitTargetsSection
+// below, shared with AddedRulesView). Picking a target stores it
+// in profile.exitTargets; the build step resolves the modules'
+// policies against it (ExitTargetResolver) and the active
+// profile's map is written to exit-targets.json for the
+// extension's overlay build. The section hides itself when no
+// enabled module names a policy — upstream's ExitsSection does
+// the same (SizedBox.shrink on empty exits).
 //
 // Sub-pages: dialers (custom/dialers.dart: per-proxy rows, tap ->
 // selection sheet 本地节点 / 策略组, loop-filtered, empty state
@@ -28,6 +32,9 @@ struct CustomProfileMoreView: View {
     let profileID: UUID
 
     @ObservedObject private var store = CustomProfileStore.shared
+    @EnvironmentObject private var profileStore: ProfileStore
+    @EnvironmentObject private var moduleStore: MitmModuleStore
+    @StateObject private var proxyStore = CustomProxyStore()
 
     private var profile: CustomProfile? { store.profile(id: profileID) }
 
@@ -39,6 +46,55 @@ struct CustomProfileMoreView: View {
     private var dialerCount: Int { profile?.dialers.count ?? 0 }
     private var hasDialerIssues: Bool { issues.contains { $0.scope == "dialer" } }
     private var hasNtpIssues: Bool { issues.contains { $0.scope == "ntp" } }
+
+    /// Enabled MITM modules' policy names (upstream
+    /// mitmModuleExitsProvider): exit -> module names using it.
+    /// The Swift parser reads them (parsedContent); the core's
+    /// mitm.readModule parse names the same policies.
+    private var moduleExitsByName: [String: [String]] {
+        var out: [String: [String]] = [:]
+        for module in moduleStore.modules where module.enabled {
+            guard let content = moduleStore.parsedContent(for: module) else { continue }
+            for exit in content.exits {
+                out[exit, default: []].append(module.name)
+            }
+        }
+        return out
+    }
+
+    private var exitOutbounds: Set<String> {
+        guard let profile else { return [] }
+        return ExitTargetResolver.outboundNames(
+            of: profile, localProxyNames: Set(proxyStore.proxies.map(\.name)))
+    }
+
+    private var exitFallback: String? {
+        profile.flatMap { ExitTargetResolver.matchTarget(of: $0.rules) }
+    }
+
+    private var exitGroups: [(name: String, type: String)] {
+        (profile?.groups ?? []).map { ($0.name, $0.type.rawValue) }
+            .sorted { $0.name < $1.name }
+    }
+
+    private var exitProxies: [(name: String, type: String)] {
+        proxyStore.proxies.map { ($0.name, $0.type) }
+            .sorted { $0.name < $1.name }
+    }
+
+    /// Store one picked target (S-N8): the map lives on this
+    /// profile; when it is the active one the S-P2 re-apply
+    /// rebuilds the YAML with the new resolution (and writes
+    /// exit-targets.json for the overlay build). A non-active
+    /// profile's map is written at its next activation.
+    private func selectExitTarget(exit: String, target: String) {
+        guard let profile else { return }
+        store.setExitTarget(exit: exit, target: target.isEmpty ? nil : target, in: profile)
+        if profileStore.activeCustomProfileID == profile.id,
+           let fresh = store.profile(id: profile.id) {
+            Task { await profileStore.activateCustomProfile(fresh) }
+        }
+    }
 
     var body: some View {
         List {
@@ -65,6 +121,20 @@ struct CustomProfileMoreView: View {
                             stateRed: false)
                 }
             }
+            // Upstream custom.dart:582 ExitsSection(modulesOnly:
+            // true) — module policies only; the profile's own
+            // custom-exit rules resolve against the same map in
+            // buildConfigYAML and surface in the 附加规则 page.
+            ExitTargetsSection(
+                exits: Array(moduleExitsByName.keys).sorted(),
+                targets: profile?.exitTargets ?? [:],
+                outboundNames: exitOutbounds,
+                fallback: exitFallback,
+                modulesByExit: moduleExitsByName,
+                groups: exitGroups,
+                proxies: exitProxies,
+                canEdit: profile != nil,
+                onSelect: selectExitTarget)
         }
         .navigationTitle("更多")
         .navigationBarTitleDisplayMode(.inline)
@@ -534,5 +604,236 @@ enum CustomProfileSnifferImport {
             if let snifferKey = CustomProfileSnifferKey(rawValue: key) { keys.insert(snifferKey) }
         }
         sniffer = holder
+    }
+}
+
+// MARK: - ExitsSection (S-N8; upstream added_rules.dart:258)
+//
+// One row per exit — a custom-exit target an added rule names,
+// or a policy name an enabled MITM module's rules name — with a
+// target picker (upstream ExitsSection + SelectionSheet). Shared
+// by CustomProfileMoreView (modulesOnly: true, upstream
+// custom.dart:582) and AddedRulesView (full list, upstream
+// added_rules.dart:194). The section hides itself when there
+// are no exits, exactly like upstream (SizedBox.shrink).
+//
+// Row display mirrors upstream _buildExit: the trailing shows
+// the stored target, or "默认" when none, in red when the
+// stored target is not usable (not a built-in, not an outbound
+// of the active config); the subtitle shows the effective
+// target when nothing usable is stored (the exit itself when
+// it names an outbound, else the MATCH fallback) plus
+// "来自模块：…" when MITM modules use the exit. The picker
+// offers only usable targets — 默认 (the effective default),
+// 基础策略 (upstream RuleTarget.ruleTargetNames), 策略组,
+// 代理 — so a stored mapping always resolves; validate()
+// still flags mappings that went stale (group / node renamed
+// or deleted) or were migrated in.
+
+struct ExitTargetsSection: View {
+    let exits: [String]
+    let targets: [String: String]
+    let outboundNames: Set<String>
+    let fallback: String?
+    let modulesByExit: [String: [String]]
+    let groups: [(name: String, type: String)]
+    let proxies: [(name: String, type: String)]
+    let canEdit: Bool
+    var footnote: String? = nil
+    var onSelect: (String, String) -> Void
+
+    @State private var pickingExit: String?
+
+    /// Upstream RuleTarget.ruleTargetNames order (base targets
+    /// + GLOBAL, the group the core adds after parsing).
+    static let builtinPickerTargets = [
+        "DIRECT", "REJECT", "REJECT-DROP", "PASS", "PASS-RULE", "COMPATIBLE", "GLOBAL",
+    ]
+
+    /// The effective default for an exit (upstream _handleSelect
+    /// defaultTarget): the exit itself when it names an
+    /// outbound, else the MATCH fallback.
+    private func defaultTarget(for exit: String) -> String? {
+        outboundNames.contains(exit) ? exit : fallback
+    }
+
+    private func isInvalid(_ exit: String) -> Bool {
+        guard let stored = targets[exit] else { return false }
+        return !ExitTargetResolver.isUsable(stored, outboundNames: outboundNames)
+    }
+
+    /// The subtitle's effective target (upstream _buildExit
+    /// `actual`): shown only when nothing usable is stored.
+    private func actualTarget(for exit: String) -> String? {
+        if let stored = targets[exit],
+           ExitTargetResolver.isUsable(stored, outboundNames: outboundNames) {
+            return nil
+        }
+        if outboundNames.contains(exit) { return exit }
+        if let fallback, ExitTargetResolver.isUsable(fallback, outboundNames: outboundNames) {
+            return fallback
+        }
+        return nil
+    }
+
+    var body: some View {
+        Group {
+            if !exits.isEmpty {
+                Section("出口") {
+                    ForEach(exits, id: \.self) { exit in
+                        exitRow(exit)
+                    }
+                    if let footnote {
+                        Text(footnote)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .sheet(item: Binding(
+            get: { pickingExit.map(ExitPickerTarget.init(name:)) },
+            set: { pickingExit = $0?.name }
+        )) { target in
+            ExitTargetPickerSheet(
+                exit: target.name,
+                current: targets[target.name] ?? "",
+                defaultTarget: defaultTarget(for: target.name) ?? "DIRECT",
+                groups: groups,
+                proxies: proxies
+            ) { selected in
+                onSelect(target.name, selected)
+            }
+            .formSheetChrome()
+        }
+    }
+
+    private func exitRow(_ exit: String) -> some View {
+        let content = HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(exit)
+                    .font(.body)
+                    .foregroundStyle(Color(.label))
+                    .lineLimit(1)
+                let lines = subtitleLines(for: exit)
+                if !lines.isEmpty {
+                    Text(lines.joined(separator: "\n"))
+                        .font(.caption)
+                        .foregroundStyle(Color(.secondaryLabel))
+                        .lineLimit(2)
+                }
+            }
+            Spacer()
+            Text(targets[exit] ?? "默认")
+                .font(.system(.subheadline, design: .monospaced))
+                .foregroundStyle(isInvalid(exit) ? .red : Color(.tertiaryLabel))
+                .lineLimit(1)
+            if canEdit {
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(Color(.tertiaryLabel))
+            }
+        }
+        if canEdit {
+            return AnyView(Button { pickingExit = exit } label: { content }.buttonStyle(.plain))
+        }
+        return AnyView(content)
+    }
+
+    private func subtitleLines(for exit: String) -> [String] {
+        var lines: [String] = []
+        if let actual = actualTarget(for: exit) {
+            lines.append(actual)
+        }
+        if let modules = modulesByExit[exit], !modules.isEmpty {
+            lines.append("来自模块：\(modules.joined(separator: ", "))")
+        }
+        return lines
+    }
+}
+
+private struct ExitPickerTarget: Identifiable {
+    var id: String { name }
+    var name: String
+}
+
+/// The per-exit target picker (upstream added_rules.dart
+/// _handleSelect SelectionSheet): 默认 first (subtitle = the
+/// effective default), then 基础策略, 策略组, 代理. A built-in
+/// target that collides with a group name is left out of
+/// 基础策略 (upstream: `if (!groupTypes.containsKey(name))`),
+/// so the group wins the name. Tapping a row selects and
+/// dismisses; "" from 默认 removes the mapping.
+private struct ExitTargetPickerSheet: View {
+    let exit: String
+    let current: String
+    let defaultTarget: String
+    let groups: [(name: String, type: String)]
+    let proxies: [(name: String, type: String)]
+    var onSelect: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var groupNames: Set<String> { Set(groups.map(\.name)) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    pickerRow(name: "默认", subtitle: defaultTarget, value: "")
+                }
+                Section("基础策略") {
+                    ForEach(ExitTargetsSection.builtinPickerTargets.filter { !groupNames.contains($0) }, id: \.self) { name in
+                        pickerRow(name: name, subtitle: nil, value: name)
+                    }
+                }
+                if !groups.isEmpty {
+                    Section("策略组") {
+                        ForEach(groups, id: \.name) { group in
+                            pickerRow(name: group.name, subtitle: group.type, value: group.name)
+                        }
+                    }
+                }
+                if !proxies.isEmpty {
+                    Section("代理") {
+                        ForEach(proxies, id: \.name) { proxy in
+                            pickerRow(name: proxy.name, subtitle: proxy.type, value: proxy.name)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(exit)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .buttonStyle(UpstreamTintButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func pickerRow(name: String, subtitle: String?, value: String) -> some View {
+        Button {
+            onSelect(value)
+            dismiss()
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).foregroundStyle(Color(.label))
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(Color(.secondaryLabel))
+                    }
+                }
+                Spacer()
+                if value == current || (value.isEmpty && current.isEmpty) {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(ConcordTheme.accent)
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 }

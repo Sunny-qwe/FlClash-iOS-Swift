@@ -10,7 +10,12 @@ import SwiftUI
 //
 // v0.2.159: sections, order and wording follow upstream theme.dart
 // (live preview / 主题模式 / 纯黑模式 choice group / 主题色彩 /
-// 配色风格 / 底栏 / 选项卡动画 / 液态玻璃 / 字体 / 文本缩放).
+// 配色风格 / 底栏 / 选项卡动画 / 字体 / 文本缩放).
+// v0.2.249 (S-N7): the 液态玻璃 section is deleted — the picker
+// only saved a preference, nothing ever read it, and Liquid Glass
+// (.glassEffect) needs iOS 26 while the app targets iOS 17
+// (IPHONEOS_DEPLOYMENT_TARGET = 17.0), so it cannot work on the
+// user's iOS 17.6.1 device at all.
 // Kept, restyled only: the teal + magenta presets, the inline
 // 自定义颜色 picker, and the pure-black option (now a 标准/纯黑
 // choice group, as upstream). The reset is a header icon, shown
@@ -36,10 +41,10 @@ struct ThemePickerView: View {
     /// shipped (kept, not removed) plus the magenta preset (#B86CA2,
     /// the video's rendered primary) added in v0.2.68.
     private static let extraPresets: [(label: String, hex: String)] = [
-        ("粉色", "#FF2D55"),
-        ("红色", "#FF383C"),
-        ("黄色", "#FFCC00"),
-        ("灰色", "#8E8E93"),
+        ("theme.preset.pink", "#FF2D55"),
+        ("theme.preset.red", "#FF383C"),
+        ("theme.preset.yellow", "#FFCC00"),
+        ("theme.preset.grey", "#8E8E93"),
     ]
 
     /// True when the colour differs from upstream's default (blue
@@ -64,12 +69,12 @@ struct ThemePickerView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                UpstreamCardSection(header: "预览") {
+                UpstreamCardSection(header: "theme.preview".l10n) {
                     ThemeLivePreview()
                         .padding(16)
                 }
 
-                footerSection(header: "主题模式", footer: "「跟随系统」时 App 跟随 iPhone 的深色 / 浅色设置自动切换。") {
+                footerSection(header: "theme.mode".l10n, footer: "theme.modeDesc".l10n) {
                     ForEach(Array(ThemeAppearance.allCases.enumerated()), id: \.element) { index, appearance in
                         appearanceRow(appearance)
                         if index < ThemeAppearance.allCases.count - 1 {
@@ -78,10 +83,10 @@ struct ThemePickerView: View {
                     }
                 }
 
-                footerSection(header: "纯黑模式", footer: "纯黑模式只在深色下生效：页面背景变纯黑，卡片变深灰。") {
-                    Picker("纯黑模式", selection: pureBlackChoice) {
-                        Text("标准").tag(0)
-                        Text("纯黑").tag(1)
+                footerSection(header: "theme.pureBlack".l10n, footer: "theme.pureBlackDesc".l10n) {
+                    Picker("theme.pureBlack".l10n, selection: pureBlackChoice) {
+                        Text("theme.pureBlack.standard".l10n).tag(0)
+                        Text("theme.pureBlack.pure".l10n).tag(1)
                     }
                     .pickerStyle(.segmented)
                     .padding(16)
@@ -91,7 +96,7 @@ struct ThemePickerView: View {
                 // _PrimaryColorItem), shown only when non-default.
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("主题色彩")
+                        Text("theme.colors".l10n)
                             .font(.headline)
                             .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         Spacer()
@@ -102,7 +107,7 @@ struct ThemePickerView: View {
                                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
                             }
                             .buttonStyle(UpstreamTintButtonStyle())
-                            .accessibilityLabel("恢复默认颜色")
+                            .accessibilityLabel("theme.resetColor".l10n)
                         }
                     }
                     VStack(spacing: 0) {
@@ -144,7 +149,7 @@ struct ThemePickerView: View {
                                             color: Color(hex: preset.hex) ?? .gray,
                                             isSelected: themeStore.customAccentHex == preset.hex
                                         )
-                                        Text(preset.label)
+                                        Text(preset.label.l10n)
                                             .font(.caption2)
                                             .foregroundStyle(themeStore.customAccentHex == preset.hex ? Color(.label) : .secondary)
                                     }
@@ -173,7 +178,7 @@ struct ThemePickerView: View {
                                 // half of that menu (no edit flow exists
                                 // here), now with upstream's confirm.
                                 .contextMenu {
-                                    Button("删除", role: .destructive) {
+                                    Button("common.delete".l10n, role: .destructive) {
                                         deletingCustomColor = hex
                                     }
                                 }
@@ -184,7 +189,7 @@ struct ThemePickerView: View {
                         // — 配色风格 is an options row INSIDE the
                         // 主题色彩 card, not its own card.
                         UpstreamDivider(leading: 16)
-                        Picker("配色风格", selection: $themeStore.colorStyle) {
+                        Picker("theme.colorStyle".l10n, selection: $themeStore.colorStyle) {
                             ForEach(ThemeColorStyle.allCases) { style in
                                 Text(style.label).tag(style)
                             }
@@ -208,7 +213,7 @@ struct ThemePickerView: View {
                         } label: {
                             HStack(spacing: 16) {
                                 UpstreamRowIcon(systemName: "plus.circle")
-                                Text("添加颜色")
+                                Text("theme.addColor".l10n)
                                     .font(.body)
                                     .foregroundStyle(Color(.label))
                                 Spacer()
@@ -225,14 +230,14 @@ struct ThemePickerView: View {
                         ConcordTheme.cardBackground,
                         in: RoundedRectangle(cornerRadius: 24, style: .continuous)
                     )
-                    Text("主题色会用在按钮、开关、选中状态和进度条上。生动：原样；柔和：降低饱和度；单色：灰色主题色。")
+                    Text("theme.colorDesc".l10n)
                         .font(.footnote)
                         .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .padding(.horizontal, 16)
                 }
 
-                footerSection(header: "底栏", footer: "悬浮：底部悬浮胶囊栏；停靠：系统自带底部标签栏。") {
-                    Picker("底栏", selection: $themeStore.navBarStyle) {
+                footerSection(header: "theme.navBar".l10n, footer: "theme.navBarDesc".l10n) {
+                    Picker("theme.navBar".l10n, selection: $themeStore.navBarStyle) {
                         ForEach(ThemeNavBarStyle.allCases) { style in
                             Text(style.label).tag(style)
                         }
@@ -242,8 +247,8 @@ struct ThemePickerView: View {
                     .padding(16)
                 }
 
-                footerSection(header: "选项卡动画", footer: "滑动：页面左右滑动切换；淡入：页面淡入淡出切换。") {
-                    Picker("选项卡动画", selection: $themeStore.tabAnimation) {
+                footerSection(header: "theme.tabAnimation".l10n, footer: "theme.tabAnimationDesc".l10n) {
+                    Picker("theme.tabAnimation".l10n, selection: $themeStore.tabAnimation) {
                         ForEach(ThemeTabAnimation.allCases) { animation in
                             Text(animation.label).tag(animation)
                         }
@@ -253,25 +258,14 @@ struct ThemePickerView: View {
                     .padding(16)
                 }
 
-                footerSection(header: "液态玻璃", footer: "液态玻璃需要 iOS 26 及支持玻璃材质的界面；当前版本只保存你的选择，界面暂无可见变化。") {
-                    Picker("液态玻璃", selection: $themeStore.liquidGlass) {
-                        ForEach(ThemeLiquidGlassMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: themeStore.liquidGlass) { _, _ in themeStore.save() }
-                    .padding(16)
-                }
-
-                footerSection(header: "字体", footer: "系统默认字体，或已安装的任意字体。") {
+                footerSection(header: "settings.font".l10n, footer: "theme.fontDesc".l10n) {
                     NavigationLink {
                         FontPickerView().modifier(FullScreenDragBack())
                     } label: {
                         UpstreamNavRowContent(
                             icon: "textformat",
-                            title: "字体",
-                            value: fontStore.selectedFamily ?? "默认"
+                            title: "settings.font".l10n,
+                            value: fontStore.selectedFamily ?? "common.default".l10n
                         )
                     }
                     // v0.2.219 (P4): upstream theme.dart:784-860
@@ -284,7 +278,7 @@ struct ThemePickerView: View {
                     .buttonStyle(RowOpenMorphButtonStyle())
                 }
 
-                footerSection(header: "文本缩放", footer: nil) {
+                footerSection(header: "theme.textScale".l10n, footer: nil) {
                     // v0.2.192 (TH8): upstream theme.dart:863-960
                     // _TextScaleFactorItem — a 跟随系统/自定义
                     // segmented control, an Aa preview scaled by
@@ -341,7 +335,7 @@ struct ThemePickerView: View {
                         UpstreamDivider(leading: 16)
                         HStack {
                             Spacer()
-                            Button("恢复") {
+                            Button("theme.textScale.reset".l10n) {
                                 themeStore.textScale = 1.0
                                 themeStore.save()
                             }
@@ -366,31 +360,31 @@ struct ThemePickerView: View {
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "主题")
+        .upstreamNavBar(title: "tools.theme".l10n)
         // FlClash theme.dart:109-135 _PrimaryColorItem reset:
         // confirm, then back to the default blue + vivid
         // style (and the preset list back to the defaults,
         // which here means clearing user-added swatches).
-        .alert("恢复默认颜色吗？", isPresented: $showResetConfirm) {
-            Button("恢复默认", role: .destructive) {
+        .alert("theme.resetColor.confirm".l10n, isPresented: $showResetConfirm) {
+            Button("theme.resetColor.default".l10n, role: .destructive) {
                 themeStore.accent = .blue
                 themeStore.customAccentHex = nil
                 themeStore.customColors = []
                 themeStore.colorStyle = .vivid
                 themeStore.save()
             }
-            Button("取消", role: .cancel) {}
+            Button("common.cancel".l10n, role: .cancel) {}
         } message: {
-            Text("主题色会回到默认蓝色，颜色风格回到生动，自己添加的颜色也会清空。")
+            Text("theme.resetColor.message".l10n)
         }
         // Upstream _handleDelete confirms before removing a
         // custom colour (and falls back to the default blue when
         // the deleted colour was the active one).
-        .alert("删除这个自定义颜色吗？", isPresented: Binding(
+        .alert("theme.deleteColor.confirm".l10n, isPresented: Binding(
             get: { deletingCustomColor != nil },
             set: { if !$0 { deletingCustomColor = nil } }
         )) {
-            Button("删除", role: .destructive) {
+            Button("common.delete".l10n, role: .destructive) {
                 if let hex = deletingCustomColor {
                     themeStore.customColors.removeAll { $0 == hex }
                     if themeStore.customAccentHex == hex {
@@ -400,7 +394,7 @@ struct ThemePickerView: View {
                 }
                 deletingCustomColor = nil
             }
-            Button("取消", role: .cancel) { deletingCustomColor = nil }
+            Button("common.cancel".l10n, role: .cancel) { deletingCustomColor = nil }
         }
     }
 
@@ -520,8 +514,8 @@ struct ThemePickerView: View {
                     // app uses for pill slides (ProxiesView).
                     .animation(.timingCurve(0.215, 0.61, 0.355, 1.0, duration: 0.25), value: themeStore.textScaleEnabled)
                 HStack(spacing: 0) {
-                    textScaleSegment(title: "跟随系统", value: false)
-                    textScaleSegment(title: "自定义", value: true)
+                    textScaleSegment(title: "theme.appearance.system".l10n, value: false)
+                    textScaleSegment(title: "theme.custom".l10n, value: true)
                 }
             }
         }
@@ -597,7 +591,7 @@ private struct CustomColorPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                UpstreamCardSection(header: "预览") {
+                UpstreamCardSection(header: "theme.preview".l10n) {
                     HStack(spacing: 16) {
                         Circle()
                             .fill(selectedColor)
@@ -614,8 +608,8 @@ private struct CustomColorPage: View {
                     }
                     .padding(16)
                 }
-                UpstreamCardSection(header: "颜色") {
-                    ColorPicker("自定义颜色", selection: $selectedColor)
+                UpstreamCardSection(header: "theme.customColor".l10n) {
+                    ColorPicker("theme.customColor".l10n, selection: $selectedColor)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .frame(minHeight: 56)
@@ -632,7 +626,7 @@ private struct CustomColorPage: View {
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "自定义颜色")
+        .upstreamNavBar(title: "theme.customColor".l10n)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 UpstreamBarButton(systemName: "checkmark", label: "common.confirm".l10n) {
@@ -640,7 +634,7 @@ private struct CustomColorPage: View {
                     if onConfirm(hex) {
                         dismiss()
                     } else {
-                        message = "这个颜色已经加过了"
+                        message = "theme.customColor.exists".l10n
                     }
                 }
             }

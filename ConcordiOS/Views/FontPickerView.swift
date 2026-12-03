@@ -41,7 +41,7 @@ struct FontPickerView: View {
                     fontStore.select(nil)
                 } label: {
                     HStack(spacing: 12) {
-                        Text("默认")
+                        Text("common.default".l10n)
                             .foregroundStyle(Color(.label))
                         Spacer()
                         if fontStore.selectedFamily == nil {
@@ -52,7 +52,7 @@ struct FontPickerView: View {
                 }
                 .buttonStyle(UpstreamInkButtonStyle())
             } footer: {
-                Text("默认使用 iOS 系统字体。")
+                Text("font.defaultNote".l10n)
                     .font(.footnote)
             }
 
@@ -75,11 +75,19 @@ struct FontPickerView: View {
                     .buttonStyle(UpstreamInkButtonStyle())
                 }
             } header: {
-                Text("已安装字体")
+                Text("font.installed".l10n)
                     .font(.headline)
                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
             } footer: {
-                Text("iOS 自带字体大多只含拉丁字母，中文仍会用系统字体显示；英文与数字会按所选字体显示。")
+                // v0.2.249 (S-P19): honest scope — the pick only
+                // reaches text with no explicit font (the root
+                // .environment(\.font) in ConcordiOSApp). Most of
+                // the app sets its size explicitly, so titles and
+                // body text are unaffected; only the minority of
+                // labels that use the default font change. Chinese
+                // always falls back to the system font on top of
+                // that (most iOS families are Latin-only).
+                Text("font.scopeNote".l10n)
                     .font(.footnote)
             }
         }
@@ -91,25 +99,25 @@ struct FontPickerView: View {
         .scrollContentBackground(.hidden)
         .padding(.top, 16)
         .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "字体")
+        .upstreamNavBar(title: "settings.font".l10n)
         } else {
             // v0.2.192 (F3): loading state — upstream
             // font_family.dart:61-64 shows a NullStatus font
             // illustration while loading; ours is the same
             // ContentUnavailableView + a spinner.
             ContentUnavailableView {
-                Label("正在加载字体…", systemImage: "textformat")
+                Label("font.loading".l10n, systemImage: "textformat")
             } description: {
-                Text("正在读取已安装字体")
+                Text("font.loadingDesc".l10n)
             } actions: {
                 ProgressView()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ConcordTheme.pageBackground)
-            .upstreamNavBar(title: "字体")
+            .upstreamNavBar(title: "settings.font".l10n)
         }
         if (families?.count ?? 0) >= 10 {
-            DockedSearchBar(text: $searchText, prompt: "搜索字体")
+            DockedSearchBar(text: $searchText, prompt: "font.search".l10n)
                 .padding(.horizontal, 16)
                 .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
         }

@@ -7,10 +7,13 @@ import UniformTypeIdentifiers
 // card (no "CA 证书" header) and the four toggles card, with the
 // footer note "只有信任用户证书的应用（多为浏览器）会被解密。" under
 // the certificate card. The trust-check section, the capture
-// section (抓包 / 重启隧道）, the "MITM 的改动需重启隧道后生效。"
-// note, the mitmStatusMessage line, the engine-capability note,
-// the install hint/message lines and the export confirm dialog are
-// gone (upstream has none of them). Two flagged keeps: the
+// section (抓包 / 重启隧道）, the mitmStatusMessage line, the
+// engine-capability note, the install hint/message lines and the
+// export confirm dialog are gone (upstream has none of them).
+// The "MITM 的改动需重启隧道后生效。" note is back in v0.2.249
+// under the toggles card, reworded for the live re-apply (S-P7):
+// the switches re-apply live while the VPN runs. Two flagged
+// keeps: the
 // trusted-fingerprint field (core-supported `trusted-fingerprint`,
 // no upstream UI) and the 保留条数 picker (the only UI for the
 // capture-entries limit — deleting it would remove the setting
@@ -39,6 +42,104 @@ import UniformTypeIdentifiers
 /// installed" from "installed but not fully trusted", so the view
 /// splits them with the CA files on disk (AppCore
 /// .caCertificateFileExists) — see trustStatusText.
+
+// MARK: - Live re-apply after shared-file changes (S-P5/S-P6/S-P7, v0.2.249)
+
+/// The outcome of re-applying the active config after a page saved
+/// a shared file (mitm.json / hosts.json / added-rules.json): the
+/// extension merges those files fresh into config.apply's overlay
+/// (PacketTunnelProvider.buildApplyOverlay), so a live re-apply
+/// picks them up without restarting the tunnel — the same channel
+/// OverrideStore.applyOverrides uses for DNS. config.patch has no
+/// mitm/hosts/rules fields (core schema at pin 9c417da), so there
+/// is no lighter patch for these; the full re-apply IS the live
+/// channel. The capture switch rides along too: the extension
+/// merges mitm.json's "capture" into config.apply's
+/// options.mitmCapture on the live path.
+enum LiveApplyOutcome {
+    /// The running core re-applied the fresh files: live now.
+    case appliedLive
+    /// No tunnel is running: the files are saved and the next VPN
+    /// start applies them.
+    case deferredToNextStart
+    /// A tunnel IS running but the live re-apply did not take
+    /// (the core rejected it) — offer a tunnel restart.
+    case needsRestart
+}
+
+/// Re-applies the active config live after a shared-file save.
+/// Callers save first, then call this; success and the VPN-off
+/// case stay silent (the change just works / applies at the next
+/// start, like the DNS pages), and only .needsRestart needs UI —
+/// the restart tip below. Uses configApply(profilePath: nil),
+/// like applyGeneralToCore / applyDnsSettings, so it also works
+/// for custom profiles (whose shared config.yaml IS the applied
+/// config); ProfileStore.reapplyActive would fail for those — its
+/// profile path is nil for a synthetic .custom profile.
+struct LiveApplyAfterSave {
+    @MainActor
+    static func apply(client: ConcordClient) async -> LiveApplyOutcome {
+        guard client.mode == .live else { return .deferredToNextStart }
+        guard TunnelManager.shared.isRunning else { return .deferredToNextStart }
+        do {
+            _ = try await client.configApply(profilePath: nil)
+            return .appliedLive
+        } catch {
+            return .needsRestart
+        }
+    }
+
+    /// Restarts the tunnel (stop, then start), like the MITM
+    /// module switch's restart tip. Returns an error message, or
+    /// nil on success.
+    @MainActor
+    static func restartTunnel() async -> String? {
+        await TunnelManager.shared.stop()
+        do {
+            try await TunnelManager.shared.start()
+            return nil
+        } catch {
+            return "重启 VPN 失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+/// The floating restart tip (the same banner the MITM module
+/// switch shows — MitmModulesView's MitmFloatingBanner, which is
+/// private to that file): "VPN 相关配置已改动，点击重启", the
+/// whole banner tappable to restart the tunnel. Shown only when
+/// a live re-apply failed while the VPN is running.
+struct LiveApplyRestartBanner: View {
+    var isBusy: Bool = false
+    var onTap: () -> Void
+
+    var body: some View {
+        Button {
+            UpstreamHaptics.tap()
+            onTap()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text("VPN 相关配置已改动，点击重启")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.leading)
+                Spacer()
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
+    }
+}
 private struct MitmTrustResult {
     /// The leaf the core signs for the trust store to verify
     /// (FlClash mitmCheckHost).
@@ -1319,12 +1420,19 @@ private final class HostnameGutterView: UIView {
 // decryption, v0.2.137).
 struct MitmOptionsView: View {
     @EnvironmentObject private var settingsStore: SettingsStore
+    @EnvironmentObject private var client: ConcordClient
     @Environment(\.scenePhase) private var scenePhase
     // h2 / decrypt-untrusted live in UserDefaults (@AppStorage in
     // SettingsView too, same keys) — the core reads them via
     // SettingsStore.mitmConfig.
     @AppStorage("ConcordiOS.mitmH2") private var mitmH2 = false
     @AppStorage("ConcordiOS.mitmDecryptUntrusted") private var mitmDecryptUntrusted = false
+    /// S-P5/S-P6/S-P7 (v0.2.249): the restart tip, shown only
+    /// when a live re-apply failed while the VPN is running —
+    /// the same banner the MITM module switch shows.
+    @State private var showRestartTip = false
+    @State private var isRestartingVpn = false
+    @State private var restartError: String?
 
     @State private var trustResult: MitmTrustResult?
     @State private var isCheckingTrust = false
@@ -1396,6 +1504,15 @@ struct MitmOptionsView: View {
             .animation(.easeOut(duration: 0.25), value: optionsPhase)
         }
         .background(ConcordTheme.pageBackground)
+        .overlay(alignment: .top) {
+            if showRestartTip {
+                LiveApplyRestartBanner(isBusy: isRestartingVpn) {
+                    Task { await restartVpn() }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+        }
         .upstreamNavBar(title: "选项")
         .concordNavBarBackground()
         .task {
@@ -1453,6 +1570,14 @@ struct MitmOptionsView: View {
         } message: {
             Text(installErrorMessage ?? "打不开安装页面。")
         }
+        .alert("重启失败", isPresented: Binding(
+            get: { restartError != nil },
+            set: { if !$0 { restartError = nil } }
+        )) {
+            Button("好", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(restartError ?? "")
+        }
         .alert(detailInfo?.subject ?? "", isPresented: Binding(
             get: { detailInfo != nil },
             set: { if !$0 { detailInfo = nil } }
@@ -1485,6 +1610,15 @@ struct MitmOptionsView: View {
                         .padding(.leading, 16)
                 }
                 mitmTogglesSection
+                // S-P7 (v0.2.249): the "MITM 的改动需重启隧道后生效。"
+                // note, deleted with the capture section in v0.2.234,
+                // restored with the live-apply wording — the four
+                // switches + 保留条数 re-apply live while the VPN
+                // runs, and apply at the next start when it is off.
+                Text("VPN 运行时改动立即生效；VPN 关闭时，下次启动生效。")
+                    .font(.footnote)
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    .padding(.leading, 16)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -1515,25 +1649,25 @@ struct MitmOptionsView: View {
             cardRow(
                 Toggle("跳过服务器证书验证", isOn: $settingsStore.mitmSkipServerCertVerify)
                     .toggleStyle(UpstreamToggleStyle())
-                    .onChange(of: settingsStore.mitmSkipServerCertVerify) { _, _ in settingsStore.save() }
+                    .onChange(of: settingsStore.mitmSkipServerCertVerify) { _, _ in saveMitmOptions() }
             )
             UpstreamDivider(leading: 16)
             cardRow(
                 Toggle("阻止 QUIC", isOn: $settingsStore.mitmAutoQuicBlock)
                     .toggleStyle(UpstreamToggleStyle())
-                    .onChange(of: settingsStore.mitmAutoQuicBlock) { _, _ in settingsStore.save() }
+                    .onChange(of: settingsStore.mitmAutoQuicBlock) { _, _ in saveMitmOptions() }
             )
             UpstreamDivider(leading: 16)
             cardRow(
                 Toggle("HTTP/2", isOn: $mitmH2)
                     .toggleStyle(UpstreamToggleStyle())
-                    .onChange(of: mitmH2) { _, _ in settingsStore.save() }
+                    .onChange(of: mitmH2) { _, _ in saveMitmOptions() }
             )
             UpstreamDivider(leading: 16)
             cardRow(
                 Toggle("本机未信任时也解密", isOn: $mitmDecryptUntrusted)
                     .toggleStyle(UpstreamToggleStyle())
-                    .onChange(of: mitmDecryptUntrusted) { _, _ in settingsStore.save() }
+                    .onChange(of: mitmDecryptUntrusted) { _, _ in saveMitmOptions() }
             )
             UpstreamDivider(leading: 16)
             Button(action: {}) {
@@ -1542,9 +1676,38 @@ struct MitmOptionsView: View {
                         Text("\(value) 条").tag(value)
                     }
                 }
-                .onChange(of: settingsStore.mitmCaptureEntries) { _, _ in settingsStore.save() }
+                .onChange(of: settingsStore.mitmCaptureEntries) { _, _ in saveMitmOptions() }
             }
             .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+        }
+    }
+
+    /// Saves mitm.json, then re-applies live when the tunnel is
+    /// running (S-P6/S-P7): the extension merges the fresh
+    /// mitm.json into config.apply's overlay. Success and the
+    /// VPN-off case stay silent; a failed live apply shows the
+    /// restart tip instead of silently doing nothing.
+    private func saveMitmOptions() {
+        settingsStore.save()
+        Task { await liveApplyAfterSave() }
+    }
+
+    /// Re-applies after a save; shows the restart tip only when
+    /// the tunnel is running and the live apply did not take.
+    private func liveApplyAfterSave() async {
+        if await LiveApplyAfterSave.apply(client: client) == .needsRestart {
+            showRestartTip = true
+        }
+    }
+
+    /// Restarts the tunnel from the tip; a failure surfaces as an alert.
+    private func restartVpn() async {
+        isRestartingVpn = true
+        defer { isRestartingVpn = false }
+        if let error = await LiveApplyAfterSave.restartTunnel() {
+            restartError = error
+        } else {
+            showRestartTip = false
         }
     }
 
@@ -1820,7 +1983,15 @@ struct MitmOptionsView: View {
 // deletes the old CA before regenerating).
 struct MitmEnableToggle: View {
     @EnvironmentObject private var settingsStore: SettingsStore
+    @EnvironmentObject private var client: ConcordClient
     @State private var showEnableConfirm = false
+    /// S-P7 (v0.2.249): the restart prompt, shown only when a
+    /// live re-apply failed while the VPN is running — the same
+    /// restart the module switch's banner offers. This toggle has
+    /// no page surface of its own (it lives in the Advanced
+    /// Config MITM card), so the prompt is an alert, not a banner.
+    @State private var showRestartAlert = false
+    @State private var restartError: String?
     var onEnabled: (() -> Void)? = nil
 
     var body: some View {
@@ -1832,6 +2003,7 @@ struct MitmEnableToggle: View {
                 } else {
                     settingsStore.mitmEnabled = false
                     settingsStore.save()
+                    Task { await liveApplyAfterSave() }
                 }
             }
         ))
@@ -1846,11 +2018,46 @@ struct MitmEnableToggle: View {
                     settingsStore.mitmEnabled = true
                     settingsStore.save()
                     onEnabled?()
+                    await liveApplyAfterSave()
                 }
             }
             Button("取消", role: .cancel) {}
         } message: {
             Text("开启后，FlClash 能读取发往被解密主机的全部内容，包括 Cookie 和密码。请只为需要改写的主机开启。")
+        }
+        .alert("VPN 相关配置已改动", isPresented: $showRestartAlert) {
+            Button("重启 VPN") {
+                Task { await restartVpn() }
+            }
+            Button("稍后", role: .cancel) {}
+        } message: {
+            Text("重新应用失败，重启隧道后生效。")
+        }
+        .alert("重启失败", isPresented: Binding(
+            get: { restartError != nil },
+            set: { if !$0 { restartError = nil } }
+        )) {
+            Button("好", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(restartError ?? "")
+        }
+    }
+
+    /// Re-applies live after the toggle saved (S-P7); shows the
+    /// restart prompt only when the tunnel is running and the
+    /// live apply did not take.
+    private func liveApplyAfterSave() async {
+        if await LiveApplyAfterSave.apply(client: client) == .needsRestart {
+            showRestartAlert = true
+        }
+    }
+
+    /// Restarts the tunnel from the prompt; a failure surfaces as an alert.
+    private func restartVpn() async {
+        if let error = await LiveApplyAfterSave.restartTunnel() {
+            restartError = error
+        } else {
+            showRestartAlert = false
         }
     }
 }

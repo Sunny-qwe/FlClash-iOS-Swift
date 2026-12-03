@@ -131,8 +131,18 @@ struct Profile: Identifiable, Codable {
     /// this same field (integration pass) instead of matching
     /// providers by name.
     var subscriptionInfo: SubscriptionInfo?
+    /// Per-exit outbound target (upstream Profile.exitTargets,
+    /// profile.dart:80): exit name -> group / proxy / built-in
+    /// target. Applies to THIS profile's global added rules and
+    /// MITM module policies (S-N8); the active profile's map is
+    /// written to exit-targets.json at activation for the
+    /// extension's overlay build (refreshExitTargetsFile), and
+    /// custom profiles keep their own map on CustomProfile
+    /// (resolved in buildConfigYAML). Default [:] decodes old
+    /// profiles.v1 rows that predate the field.
+    var exitTargets: [String: String] = [:]
 
-    init(id: UUID = UUID(), name: String, kind: ProfileKind, urlString: String? = nil, fileName: String? = nil, updatedAt: Date? = nil, isActive: Bool = false, note: String? = nil, ageSecretKey: String? = nil, autoUpdate: Bool = false, autoUpdateIntervalMinutes: Int? = nil, subscriptionInfo: SubscriptionInfo? = nil) {
+    init(id: UUID = UUID(), name: String, kind: ProfileKind, urlString: String? = nil, fileName: String? = nil, updatedAt: Date? = nil, isActive: Bool = false, note: String? = nil, ageSecretKey: String? = nil, autoUpdate: Bool = false, autoUpdateIntervalMinutes: Int? = nil, subscriptionInfo: SubscriptionInfo? = nil, exitTargets: [String: String] = [:]) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -145,6 +155,37 @@ struct Profile: Identifiable, Codable {
         self.autoUpdate = autoUpdate
         self.autoUpdateIntervalMinutes = autoUpdateIntervalMinutes
         self.subscriptionInfo = subscriptionInfo
+        self.exitTargets = exitTargets
+    }
+
+    /// Custom Decodable: mirrors the synthesized one, except
+    /// `exitTargets` uses `decodeIfPresent` (S-N8). The field was
+    /// added in v0.2.249; rows written by earlier versions have no
+    /// such key, and Swift's synthesized init treats a defaulted
+    /// non-optional property as REQUIRED (verified on 6.4.3: a
+    /// missing key fails the whole `[Profile]` decode, which would
+    /// make `load()` return with zero profiles on upgrade). Same
+    /// pattern as CustomProfile.init(from:) (decodeIfPresent).
+    private enum CodingKeys: String, CodingKey {
+        case id, name, kind, urlString, fileName, updatedAt, isActive, note
+        case ageSecretKey, autoUpdate, autoUpdateIntervalMinutes, subscriptionInfo, exitTargets
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(ProfileKind.self, forKey: .kind)
+        urlString = try c.decodeIfPresent(String.self, forKey: .urlString)
+        fileName = try c.decodeIfPresent(String.self, forKey: .fileName)
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
+        isActive = try c.decodeIfPresent(Bool.self, forKey: .isActive) ?? false
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+        ageSecretKey = try c.decodeIfPresent(String.self, forKey: .ageSecretKey)
+        autoUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoUpdate) ?? false
+        autoUpdateIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .autoUpdateIntervalMinutes)
+        subscriptionInfo = try c.decodeIfPresent(SubscriptionInfo.self, forKey: .subscriptionInfo)
+        exitTargets = try c.decodeIfPresent([String: String].self, forKey: .exitTargets) ?? [:]
     }
 }
 
@@ -1678,6 +1719,141 @@ final class ProfileStore: ObservableObject {
         return urlChanged
     }
 
+    // MARK: - Exit targets (S-N8; upstream Profile.exitTargets)
+
+    /// The active profile's exit map, whichever kind is active:
+    /// a custom profile keeps its map on CustomProfile (checked
+    /// first — the synthetic activeProfile row for a custom
+    /// profile carries no map), a url/file profile on Profile.
+    var activeExitTargets: [String: String] {
+        activeCustomProfile?.exitTargets ?? activeProfile?.exitTargets ?? [:]
+    }
+
+    /// Set (or clear, when target is nil / empty) one exit
+    /// mapping on a url/file profile (S-N8). Persists via
+    /// save(); callers refresh the shared file and re-apply
+    /// afterwards (see the Exits pickers). Custom profiles go
+    /// through CustomProfileStore.setExitTarget instead.
+    func setExitTarget(exit: String, target: String?, for profile: Profile) {
+        guard !exit.isEmpty,
+              let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        if let target, !target.isEmpty {
+            profiles[index].exitTargets[exit] = target
+        } else {
+            profiles[index].exitTargets.removeValue(forKey: exit)
+        }
+        save()
+    }
+
+    /// Outbound names + MATCH fallback of a profile YAML
+    /// document (S-N8): proxy / proxy-group names and the last
+    /// MATCH target. `groups` / `proxies` carry the entries'
+    /// types for the Exits picker; `outboundNames` is their
+    /// union. Unparseable / missing sections yield empty names
+    /// and a nil fallback (the resolver then falls back to
+    /// DIRECT). Static so the Exits UI can read the active
+    /// profile's context from activeProfileYAML().
+    static func exitContext(ofYAML text: String) -> (
+        outboundNames: Set<String>,
+        groups: [(name: String, type: String)],
+        proxies: [(name: String, type: String)],
+        fallback: String?
+    ) {
+        guard let doc = try? YamlParser.parse(text),
+              case .object(let top) = doc else { return ([], [], [], nil) }
+        var names = Set<String>()
+        var groups: [(name: String, type: String)] = []
+        var proxies: [(name: String, type: String)] = []
+        for (key, into) in [("proxy-groups", true), ("proxies", false)] {
+            guard case .array(let items) = top[key] else { continue }
+            for item in items {
+                guard case .object(let entry) = item,
+                      case .string(let name) = entry["name"], !name.isEmpty else { continue }
+                names.insert(name)
+                let type: String
+                if case .string(let raw) = entry["type"] { type = raw } else { type = "" }
+                if into { groups.append((name: name, type: type)) }
+                else { proxies.append((name: name, type: type)) }
+            }
+        }
+        var fallback: String?
+        if case .array(let rules) = top["rules"] {
+            for item in rules.reversed() {
+                guard case .string(let line) = item else { continue }
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard trimmed.uppercased().hasPrefix("MATCH,") else { continue }
+                let target = String(trimmed.dropFirst("MATCH,".count))
+                    .trimmingCharacters(in: .whitespaces)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                if !target.isEmpty { fallback = target; break }
+            }
+        }
+        return (names, groups, proxies, fallback)
+    }
+
+    /// The shared exit-targets file for the extension's overlay
+    /// build (S-N8): the profile being activated's exit map +
+    /// the outbound names of the config the core is about to
+    /// read + the MATCH fallback, so the extension can resolve
+    /// added-rule targets and mitm.module-policy with NO YAML
+    /// parsing of its own (see ExitTargetResolver). The app
+    /// never rewrites added-rules.json itself — the stored
+    /// strings keep their exit names, so a profile switch
+    /// re-resolves them against the new profile's map. Empty
+    /// map = an empty targets object; the extension then leaves
+    /// every rule untouched.
+    ///
+    /// File contract (PacketTunnelProvider overlayRules() /
+    /// mergedMitmOverlay() follow-up reads this exact shape):
+    ///   exit-targets.json =
+    ///     {"targets": {exit: target, ...},
+    ///      "outboundNames": [name, ...],
+    ///      "fallback": "<MATCH target>" | absent}
+    func refreshExitTargetsFile(targets: [String: String], outboundNames: Set<String>, fallback: String?) {
+        guard let url = ConfigStore.sharedFileURL(name: "exit-targets.json") else { return }
+        var json: [String: Any] = [
+            "targets": targets,
+            "outboundNames": Array(outboundNames).sorted(),
+        ]
+        if let fallback { json["fallback"] = fallback }
+        guard let data = try? JSONSerialization.data(withJSONObject: json) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// refreshExitTargetsFile for the profile that is active
+    /// right now (custom profiles resolve from the model;
+    /// url/file profiles from their YAML). Used by the Exits
+    /// pickers after a mapping changes, and after a failed
+    /// switch restores the previous config.
+    func refreshExitTargetsFileForActive() {
+        if let custom = activeCustomProfile {
+            let proxyNames = Set(CustomProxyStore().rawProxies.compactMap { value -> String? in
+                guard case .object(let dict) = value,
+                      case .string(let name) = dict["name"] else { return nil }
+                return name
+            })
+            refreshExitTargetsFile(
+                targets: custom.exitTargets,
+                outboundNames: ExitTargetResolver.outboundNames(of: custom, localProxyNames: proxyNames),
+                fallback: ExitTargetResolver.matchTarget(of: custom.rules))
+            return
+        }
+        guard let profile = activeProfile else {
+            refreshExitTargetsFile(targets: [:], outboundNames: [], fallback: nil)
+            return
+        }
+        let context: (outboundNames: Set<String>, fallback: String?)
+        if let yaml = activeProfileYAML() {
+            let parsed = Self.exitContext(ofYAML: yaml)
+            context = (parsed.outboundNames, parsed.fallback)
+        } else {
+            context = ([], nil)
+        }
+        refreshExitTargetsFile(targets: profile.exitTargets,
+                               outboundNames: context.outboundNames, fallback: context.fallback)
+    }
+
     /// File size + last-modified of a profile's YAML, for the edit
     /// page's file row (FlClash shows the same two facts).
     func profileFileInfo(_ profile: Profile) -> (size: Int, lastModified: Date?)? {
@@ -2917,14 +3093,17 @@ final class ProfileStore: ObservableObject {
     /// providerWithoutSource) or a core validation failure REFUSES
     /// the switch — lastError names the reason and the previous
     /// active config is untouched. selectedMap travels as the
-    /// config.apply selection; exitTargets / scriptId travel as
-    /// apply-time data, NOT as YAML keys (buildConfigYAML never
-    /// emits them): scriptId rides along in ExtendConfigStore
-    /// keyed by the custom profile's id (the old activateSubscription
-    /// behaviour, re-keyed from the host profile), and exitTargets
-    /// are stored on the profile — no Swift-side consumer resolves
-    /// added-rule exits against them yet (same as before 247; the
-    /// overlay-rules path does not resolve exits).
+    /// config.apply selection; scriptId travels as apply-time
+    /// data, NOT as a YAML key (it rides along in
+    /// ExtendConfigStore keyed by the custom profile's id, the
+    /// old activateSubscription behaviour, re-keyed from the host
+    /// profile). exitTargets ARE consumed at activation (S-N8):
+    /// buildConfigYAML resolves the profile's custom-exit rules
+    /// against them, and refreshExitTargetsFile below writes the
+    /// map (+ outbound names + MATCH fallback) to
+    /// exit-targets.json for the extension's overlay build, so
+    /// the global added rules and mitm.module-policy resolve
+    /// against this profile too.
     @MainActor
     func activateCustomProfile(_ custom: CustomProfile) async {
         // The override framework keys per-profile overrides off the
@@ -3038,6 +3217,20 @@ final class ProfileStore: ObservableObject {
             lastError = "切换失败：\(error.localizedDescription)"
             return
         }
+        // 2a. S-N8: write the exit-targets file for the extension's
+        // overlay build (added rules + mitm.module-policy resolve
+        // against THIS profile's map). The outbound names are the
+        // groups + local proxies the built YAML carries; the
+        // fallback is the profile's last MATCH target.
+        let customProxyNames = Set(CustomProxyStore().rawProxies.compactMap { value -> String? in
+            guard case .object(let dict) = value,
+                  case .string(let name) = dict["name"] else { return nil }
+            return name
+        })
+        refreshExitTargetsFile(
+            targets: custom.exitTargets,
+            outboundNames: ExitTargetResolver.outboundNames(of: custom, localProxyNames: customProxyNames),
+            fallback: ExitTargetResolver.matchTarget(of: custom.rules))
         // 2b. Recompute the merged module files against the new
         // shared config.yaml (same hook as applyProfile).
         await onProfileApplied?()
@@ -3073,6 +3266,10 @@ final class ProfileStore: ObservableObject {
                 }
                 if let restoredName {
                     await onProfileApplied?()
+                    // S-N8: the restored file belongs to the still-
+                    // active profile, so the exit-targets file must
+                    // describe that profile again, not the failed one.
+                    refreshExitTargetsFileForActive()
                     lastError = "切换失败：\(error.localizedDescription)（已恢复为\(restoredName)）"
                 } else {
                     lastError = "切换失败：\(error.localizedDescription)（文件已复制，下次启动 VPN 时会使用新配置）"
@@ -3197,6 +3394,21 @@ final class ProfileStore: ObservableObject {
             lastError = "切换失败：\(error.localizedDescription)"
             return
         }
+        // 2a. S-N8: write the exit-targets file for the extension's
+        // overlay build (added rules + mitm.module-policy resolve
+        // against THIS profile's map). The outbound names + MATCH
+        // fallback come from the baked bytes just written — the
+        // config the core is about to read.
+        let exitContext: (outboundNames: Set<String>, fallback: String?)
+        if let text = String(data: data, encoding: .utf8) {
+            let parsed = Self.exitContext(ofYAML: text)
+            exitContext = (parsed.outboundNames, parsed.fallback)
+        } else {
+            exitContext = ([], nil)
+        }
+        refreshExitTargetsFile(targets: profile.exitTargets,
+                               outboundNames: exitContext.outboundNames,
+                               fallback: exitContext.fallback)
         // 2b. Recompute the merged module files against the new
         // shared config.yaml (profileDigest + merged profile
         // providers). This hook only rewrites the file — it does NOT
@@ -3242,6 +3454,10 @@ final class ProfileStore: ObservableObject {
                 }
                 if let restoredName {
                     await onProfileApplied?()
+                    // S-N8: the restored file belongs to the still-
+                    // active profile — refresh the exit-targets
+                    // file for that profile, not the failed one.
+                    refreshExitTargetsFileForActive()
                     lastError = "切换失败：\(error.localizedDescription)（已恢复为\(restoredName)）"
                 } else {
                     lastError = "切换失败：\(error.localizedDescription)（文件已复制，下次启动 VPN 时会使用新配置）"

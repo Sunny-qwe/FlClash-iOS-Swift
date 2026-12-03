@@ -1,226 +1,5 @@
 import SwiftUI
 
-// MARK: - Update check (FlClash: About -> 检查更新）
-// Compares the latest commit on the repo's main branch (GitHub
-// API) with the last head the app has seen. No auth needed for
-// public repos. The result is also used by the 启动时自动检查更
-// 新 setting (ContentView).
-struct UpdateChecker {
-    static let lastSeenHeadKey = "ConcordiOS.lastSeenHead"
-
-    struct Result {
-        let sha: String
-        let message: String
-        let date: String
-        /// True when this head differs from the last one the app saw.
-        let isNew: Bool
-    }
-
-    static func check() async -> Result? {
-        guard let url = URL(string: "https://api.github.com/repos/Sunny-qwe/concord-ios/commits/main") else {
-            return nil
-        }
-        do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let sha = json["sha"] as? String,
-                  let commit = json["commit"] as? [String: Any],
-                  let message = commit["message"] as? String else {
-                return nil
-            }
-            let date = ((commit["committer"] as? [String: Any])?["date"] as? String) ?? ""
-            let lastSeen = UserDefaults.standard.string(forKey: lastSeenHeadKey)
-            let isNew = lastSeen.map { $0 != sha } ?? false
-            UserDefaults.standard.set(sha, forKey: lastSeenHeadKey)
-            return Result(sha: sha, message: message, date: date, isNew: isNew)
-        } catch {
-            return nil
-        }
-    }
-
-    /// Release-based check (A-M3): the About page checks the latest
-    /// GitHub Release instead of the latest commit — a release is
-    /// what the user actually installs. The commit-based check()
-    /// above stays for the dashboard card and ContentView's
-    /// start-up check, which track development head.
-    struct ReleaseAsset {
-        let name: String
-        let downloadUrl: String
-        let size: Int64
-    }
-
-    struct ReleaseResult {
-        let tag: String
-        let name: String?
-        let body: String?
-        let htmlUrl: String?
-        let publishedAt: String
-        /// True when the release tag is newer than the running version.
-        let isNew: Bool
-        /// The release's files (used by the developer download test
-        /// to find the .ipa asset).
-        let assets: [ReleaseAsset]
-    }
-
-    /// Semver version comparison (FlClash
-    /// lib/common/release_version.dart `ReleaseVersion`): an
-    /// optional leading `v`, exactly `major.minor.patch`, an
-    /// optional `-prerelease` of dot-separated identifiers, and an
-    /// optional `+build` that only breaks a precedence tie. A
-    /// release outranks its own prereleases (0.2.87 > 0.2.87-beta.1);
-    /// prerelease identifiers compare numerically when both are
-    /// numeric, numeric sorts below alphanumeric, otherwise
-    /// lexically; a longer identifier list wins when the shared
-    /// prefix ties (0.2.87-beta.2 > 0.2.87-beta.1). Tags that do
-    /// not parse as semver fall back to the old numeric dotted
-    /// comparison, so an unreleased running build is still not
-    /// "older" than the latest release.
-    private struct ParsedVersion {
-        let major: Int
-        let minor: Int
-        let patch: Int
-        let prerelease: [String]
-        let build: Int
-    }
-
-    private static func parseVersion(_ tag: String) -> ParsedVersion? {
-        var rest = tag.trimmingCharacters(in: .whitespaces)
-        if rest.hasPrefix("v") { rest = String(rest.dropFirst()) }
-        var build = 0
-        if let plus = rest.firstIndex(of: "+") {
-            guard let value = Int(rest[rest.index(after: plus)...]) else { return nil }
-            build = value
-            rest = String(rest[..<plus])
-        }
-        var prerelease: [String] = []
-        if let dash = rest.firstIndex(of: "-") {
-            let pre = String(rest[rest.index(after: dash)...])
-            guard !pre.isEmpty else { return nil }
-            prerelease = pre.split(separator: ".").map(String.init)
-            rest = String(rest[..<dash])
-        }
-        let parts = rest.split(separator: ".")
-        guard parts.count == 3,
-              let major = Int(parts[0]),
-              let minor = Int(parts[1]),
-              let patch = Int(parts[2]) else { return nil }
-        return ParsedVersion(major: major, minor: minor, patch: patch, prerelease: prerelease, build: build)
-    }
-
-    /// Upstream `_compareIdentifier`: numeric identifiers compare
-    /// numerically, a numeric identifier sorts below an
-    /// alphanumeric one, two alphanumeric identifiers compare
-    /// lexically.
-    private static func comparePrereleaseIdentifier(_ a: String, _ b: String) -> ComparisonResult {
-        let numberA = a.allSatisfy(\.isNumber) ? Int(a) : nil
-        let numberB = b.allSatisfy(\.isNumber) ? Int(b) : nil
-        switch (numberA, numberB) {
-        case let (x?, y?): return x < y ? .orderedAscending : (x > y ? .orderedDescending : .orderedSame)
-        case (_?, nil): return .orderedAscending
-        case (nil, _?): return .orderedDescending
-        default: return a < b ? .orderedAscending : (a > b ? .orderedDescending : .orderedSame)
-        }
-    }
-
-    private static func compareVersions(_ candidate: String, _ current: String) -> ComparisonResult {
-        guard let cand = parseVersion(candidate), let curr = parseVersion(current) else {
-            // Fallback: the old numeric dotted comparison.
-            let candParts = candidate.split(separator: ".").map { Int($0) ?? 0 }
-            let currParts = current.split(separator: ".").map { Int($0) ?? 0 }
-            for i in 0..<max(candParts.count, currParts.count) {
-                let a = i < candParts.count ? candParts[i] : 0
-                let b = i < currParts.count ? currParts[i] : 0
-                if a != b { return a > b ? .orderedDescending : .orderedAscending }
-            }
-            return .orderedSame
-        }
-        for (a, b) in [(cand.major, curr.major), (cand.minor, curr.minor), (cand.patch, curr.patch)] {
-            if a != b { return a > b ? .orderedDescending : .orderedAscending }
-        }
-        if cand.prerelease.isEmpty, curr.prerelease.isEmpty {
-            // Both are releases: precedence tied, compare build below.
-        } else if cand.prerelease.isEmpty || curr.prerelease.isEmpty {
-            // A release outranks a prerelease of the same core version.
-            return cand.prerelease.isEmpty ? .orderedDescending : .orderedAscending
-        } else {
-            for i in 0..<min(cand.prerelease.count, curr.prerelease.count) {
-                let order = comparePrereleaseIdentifier(cand.prerelease[i], curr.prerelease[i])
-                if order != .orderedSame { return order }
-            }
-            if cand.prerelease.count != curr.prerelease.count {
-                return cand.prerelease.count > curr.prerelease.count ? .orderedDescending : .orderedAscending
-            }
-        }
-        if cand.build != curr.build {
-            return cand.build > curr.build ? .orderedDescending : .orderedAscending
-        }
-        return .orderedSame
-    }
-
-    private static func isVersion(_ candidate: String, newerThan current: String) -> Bool {
-        compareVersions(candidate, current) == .orderedDescending
-    }
-
-    /// Channel (FlClash `request.dart:113` checkForUpdate(channel)):
-    /// stable reads `releases/latest`, which never names a
-    /// prerelease; prerelease reads the releases list
-    /// (`releases?per_page=100`, newest first — upstream
-    /// `newestOfAllReleases` reads the same list) and takes the
-    /// first non-draft release. The repo has never tagged a
-    /// prerelease, so until one exists the prerelease channel
-    /// returns the same newest stable release.
-    static func checkRelease(currentVersion: String, channel: UpdateChannel = .stable) async -> ReleaseResult? {
-        let urlString: String
-        switch channel {
-        case .stable:
-            urlString = "https://api.github.com/repos/Sunny-qwe/concord-ios/releases/latest"
-        case .prerelease:
-            urlString = "https://api.github.com/repos/Sunny-qwe/concord-ios/releases?per_page=100"
-        }
-        guard let url = URL(string: urlString) else {
-            return nil
-        }
-        do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            let releaseJSON: [String: Any]?
-            switch channel {
-            case .stable:
-                releaseJSON = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            case .prerelease:
-                let releases = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
-                releaseJSON = releases.first { ($0["draft"] as? Bool) != true && $0["tag_name"] is String }
-            }
-            guard let json = releaseJSON,
-                  let tag = json["tag_name"] as? String else {
-                return nil
-            }
-            let cleanTag = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-            // Semver comparison, not string inequality: a running
-            // unreleased build (e.g. 0.2.54) is newer than the
-            // latest release (0.2.53) and must not be told to
-            // "update" to it; a prerelease (0.2.87-beta.1) is newer
-            // than 0.2.86 but older than its own 0.2.87 release.
-            let isNew = Self.isVersion(cleanTag, newerThan: currentVersion)
-            let assets = ((json["assets"] as? [[String: Any]]) ?? []).compactMap { asset -> ReleaseAsset? in
-                guard let name = asset["name"] as? String,
-                      let downloadUrl = asset["browser_download_url"] as? String else { return nil }
-                return ReleaseAsset(name: name, downloadUrl: downloadUrl, size: (asset["size"] as? Int64) ?? 0)
-            }
-            return ReleaseResult(
-                tag: tag,
-                name: json["name"] as? String,
-                body: json["body"] as? String,
-                htmlUrl: json["html_url"] as? String,
-                publishedAt: (json["published_at"] as? String) ?? "",
-                isNew: isNew,
-                assets: assets
-            )
-        } catch {
-            return nil
-        }
-    }
-}
-
 // MARK: - About (FlClash: AboutView)
 
 struct AboutView: View {
@@ -237,12 +16,6 @@ struct AboutView: View {
     /// re-triggered before the previous hide fires.
     @State private var showDevModeBanner = false
     @State private var devModeBannerToken = 0
-    @State private var releaseResult: UpdateChecker.ReleaseResult?
-    @State private var isCheckingUpdate = false
-    /// v0.2.68 (MuYu): the update result is a MODAL dialog, not a
-    /// top banner + persistent "更新" Section.
-    @State private var showUpdateDialog = false
-    @State private var updateCheckFailed = false
 
     private var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.24"
@@ -261,36 +34,14 @@ struct AboutView: View {
         return nil
     }
 
-    private func checkForUpdate() async {
-        isCheckingUpdate = true
-        defer { isCheckingUpdate = false }
-        if let result = await UpdateChecker.checkRelease(currentVersion: version, channel: settingsStore.updateChannel) {
-            releaseResult = result
-            updateCheckFailed = false
-        } else {
-            releaseResult = nil
-            updateCheckFailed = true
-        }
-        showUpdateDialog = true
-    }
-
-    /// The update dialog's message (MuYu f_069): up to date, a new
-    /// version, or a failed check.
-    private var updateDialogMessage: String {
-        if updateCheckFailed {
-            return "检查更新失败（网络或 GitHub API 不可用）。"
-        }
-        if let result = releaseResult {
-            return result.isNew ? "发现新版本 \(result.tag)" : "当前应用已经是最新版了"
-        }
-        return "当前应用已经是最新版了"
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 // Hero (upstream _AboutHero): logo / name / version
-                // pill / GPL-3.0 pill / desc / 检查更新 button.
+                // pill / GPL-3.0 pill / desc. (v0.2.249: the
+                // 检查更新 button and the 更新 section are deleted
+                // with the whole update check, per user decision
+                // 2026-12-03 — no update checking in this app.)
                 VStack(spacing: 12) {
                     Button {
                         // A-M6: taps more than 1 s apart restart the
@@ -378,47 +129,9 @@ struct AboutView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    // A-D1: the check-update button lives in the
-                    // hero (upstream AboutView: a tonal button
-                    // under the description), not in its own section.
-                    // v0.2.192 (A2): upstream about.dart:213-219 —
-                    // TonalButton size bar + sync glyph: tonalFill
-                    // capsule, 44pt bar height, arrow.clockwise.
-                    Button {
-                        Task { await checkForUpdate() }
-                    } label: {
-                        Label(isCheckingUpdate ? "检查中…" : "检查更新", systemImage: "arrow.clockwise")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color(.label))
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 12)
-                            .frame(minHeight: 44)
-                            .background(ConcordTheme.tonalFill, in: Capsule())
-                    }
-                    // v0.2.216 P1-10: a TonalButton swells on press
-                    // (was Ink). Longest side is the capsule's
-                    // ~120pt width (icon + 检查更新 + padding).
-                    .buttonStyle(UpstreamSwellButtonStyle(longestSide: 120))
-                    .disabled(isCheckingUpdate)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
-
-                // 更新 (upstream about.dart:89-102): the
-                // 自动检查更新 toggle, relocated here from 常规 →
-                // 请求 (v0.2.159). It only controls CHECKING for
-                // updates — the user declined any in-app
-                // self-update/install flow (2026-11-27).
-                UpstreamCardSection(header: "更新") {
-                    Toggle("自动检查更新", isOn: $settingsStore.autoCheckUpdate)
-                        .font(.body)
-                        .foregroundStyle(Color(.label))
-                        .toggleStyle(UpstreamToggleStyle())
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                }
-                .onChange(of: settingsStore.autoCheckUpdate) { _, _ in settingsStore.save() }
 
                 // v0.2.138 (user decision 2026-11-26): the
                 // contributor section is GONE — no original-developer
@@ -436,7 +149,7 @@ struct AboutView: View {
                 UpstreamCardSection(header: "更多") {
                     aboutLink(
                         title: "项目主页",
-                        urlString: "https://github.com/Sunny-qwe/concord-ios",
+                        urlString: "https://github.com/Sunny-qwe/FlClash-iOS-Swift",
                         icon: "chevron.left.forwardslash.chevron.right"
                     )
                     UpstreamDivider()
@@ -459,11 +172,6 @@ struct AboutView: View {
         }
         .background(ConcordTheme.pageBackground)
         .upstreamNavBar(title: "关于")
-        .overlay {
-            if showUpdateDialog {
-                updateDialog
-            }
-        }
         // A-M5 (v0.2.136): the developer-mode success banner —
         // a transient top toast, auto-hidden after 2 s.
         .overlay(alignment: .top) {
@@ -483,61 +191,6 @@ struct AboutView: View {
             }
         }
         .animation(.easeOut(duration: 0.25), value: showDevModeBanner)
-    }
-    /// The update-result modal dialog (MuYu f_069): dimmed
-    /// backdrop, centered card, "检查更新" title, the result
-    /// message, a download button when a new version exists, and
-    /// a single full-width accent "确定" button.
-    private var updateDialog: some View {
-        ZStack {
-            Color.black.opacity(0.4)
-                .ignoresSafeArea()
-                .onTapGesture { showUpdateDialog = false }
-            VStack(alignment: .leading, spacing: 16) {
-                Text("检查更新")
-                    .font(.headline)
-                Text(updateDialogMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                if let result = releaseResult, result.isNew,
-                   let urlString = result.htmlUrl, let url = URL(string: urlString) {
-                    // v0.2.219 (E): upstream's update-dialog confirm
-                    // is a TextButton (common.dart
-                    // checkUpdateResultHandle: confirmText =
-                    // goDownload) — tint on press. The system Link
-                    // had no press feedback, so this is a Button
-                    // opening the same URL (the aboutLink pattern);
-                    // the accent foreground keeps the link-blue look.
-                    Button {
-                        _ = openURL(url)
-                    } label: {
-                        Text("前往下载新版本")
-                            .font(.footnote.weight(.semibold))
-                    }
-                    .foregroundStyle(ConcordTheme.accent)
-                    .buttonStyle(UpstreamTintButtonStyle())
-                } else if let result = releaseResult, result.isNew {
-                    Text("新版本需在 GitHub Actions 重新构建 IPA 后手动安装，本应用内无法直接更新。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Button("确定") { showUpdateDialog = false }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(ConcordTheme.accent, in: RoundedRectangle(cornerRadius: 12))
-                    // v0.2.218 P2-9: upstream's dialog confirm is
-                    // a TextButton (tint on press); this had no
-                    // buttonStyle, so it ran SwiftUI's default.
-                    .buttonStyle(UpstreamTintButtonStyle())
-            }
-            .padding(20)
-            .frame(maxWidth: 320)
-            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20))
-            .shadow(radius: 16)
-            .padding(.horizontal, 32)
-        }
     }
 
     /// A-M4: a link row with a 40x40 raised badge tile leading,

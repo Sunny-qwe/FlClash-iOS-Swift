@@ -42,11 +42,6 @@ struct DeveloperView: View {
     /// "消息测试" card section is gone.
     @State private var toastBanner: DevBanner?
     @State private var toastBannerToken = 0
-    @State private var isDownloadTesting = false
-
-    private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.24"
-    }
 
     var body: some View {
         ScrollView {
@@ -88,11 +83,6 @@ struct DeveloperView: View {
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                     }
-                    UpstreamDivider(leading: 16)
-                    devButtonRow(isDownloadTesting ? "下载测试中…" : "更新下载测试") {
-                        Task { await runDownloadTest() }
-                    }
-                    .disabled(isDownloadTesting)
                     UpstreamDivider(leading: 16)
                     // V-M1 (v0.2.138): upstream's live-status preview
                     // (views/developer.dart liveStatusTest ->
@@ -312,38 +302,6 @@ struct DeveloperView: View {
         let letters = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
         let length = Int.random(in: 20...200)
         return String((0..<length).map { _ in letters.randomElement()! })
-    }
-
-    /// V-M3: a real download test — fetch the latest release, find
-    /// its .ipa asset, download it to a temporary file, report the
-    /// bytes, and delete it. When the release carries no .ipa the
-    /// test says so instead of failing silently.
-    private func runDownloadTest() async {
-        isDownloadTesting = true
-        defer { isDownloadTesting = false }
-        message = "正在查询最新版本…"
-        guard let release = await UpdateChecker.checkRelease(currentVersion: version) else {
-            message = "更新检查失败（网络或 GitHub API 不可用）"
-            return
-        }
-        guard let asset = release.assets.first(where: { $0.name.lowercased().hasSuffix(".ipa") }),
-              let url = URL(string: asset.downloadUrl) else {
-            message = "最新版本 \(release.tag) 没有 IPA 文件可下载（仅源码包或其他文件）"
-            return
-        }
-        message = "正在下载 \(asset.name)…"
-        do {
-            let (tmpUrl, response) = try await URLSession.shared.download(from: url)
-            defer { try? FileManager.default.removeItem(at: tmpUrl) }
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                message = "下载失败：服务器返回 \((response as? HTTPURLResponse)?.statusCode ?? -1)"
-                return
-            }
-            let bytes = (try? FileManager.default.attributesOfItem(atPath: tmpUrl.path)[.size] as? Int64) ?? asset.size
-            message = "下载测试成功：\(asset.name) 共 \(ConcordFormat.bytes(bytes))，临时文件已删除。"
-        } catch {
-            message = "下载失败：\(error.localizedDescription)"
-        }
     }
 
     /// V-D4 (v0.2.138, aligned v0.2.145): prune scope matches upstream's

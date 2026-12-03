@@ -9,158 +9,29 @@ import SwiftUI
 // keys win over the global ones; the extension merges them into
 // config.apply's overlay (see OverrideStore).
 //
-// The same section editor is reused by TunOverrideView (the TUN
-// section on its own page).
-//
 // v0.2.159: upstream has NO override hub — OverrideView is one
 // page per section (General / DNS / TUN / NTP / Sniffer), with an
 // app-bar add button and a quick-edit (YAML) app-bar button. The
-// hub is kept (it is the override editor's navigation unit in
-// this app), restyled to upstream cards; the per-section pages
-// match upstream's one-page-per-section shape. The per-profile
-// inline section mirrors FlClash's DnsView.profile /
+// per-section pages match upstream's one-page-per-section shape.
+// The per-profile inline section mirrors FlClash's DnsView.profile /
 // NtpView.profile / SnifferView.profile (same page, profile
 // target). Override keys are NOT added/removed here — only
 // restyled (the map did not compare key specs against upstream
 // *OverrideKey enums).
+//
+// v0.2.249 (S-N1/S-N5): the all-scope hub page itself is deleted
+// (see the note on `enum OverrideView` below); this file now holds
+// only the shared section editors + the YAML validation helpers.
 
-struct OverrideView: View {
-    @ObservedObject private var store = OverrideStore.shared
-    @EnvironmentObject private var profileStore: ProfileStore
-    @State private var scope: String? = nil
-    /// YAML at page entry, for the apply-on-leave check (FlClash
-    /// edits update the target live; ours applies when leaving
-    /// with changes, or on 应用覆盖）.
-    @State private var baselineYAML: String?
-    /// YAML quick-edit sheet (v0.2.165 D): the inline quick-edit
-    /// TextEditor is gone — upstream override.dart opens the YAML
-    /// editor from the ✎ bar button instead, so the hub ✎ opens
-    /// this sheet for the whole scope (section = nil).
-    @State private var showYamlSheet = false
-
-    init(scope: String? = nil) {
-        _scope = State(initialValue: scope)
-    }
-
-    /// Leading icon per override section (the hub rows are nav
-    /// rows, so each needs a grey UpstreamRowIcon).
-    private func sectionIcon(_ section: OverrideSection) -> String {
-        switch section {
-        case .general: return "slider.horizontal.3"
-        case .dns: return "network"
-        case .tun: return "cable.connector"
-        case .sniffer: return "antenna.radiowaves.left.and.right"
-        case .ntp: return "clock"
-        }
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Text("覆盖只对启用的项生效：没启用的项用订阅自己的值。全局覆盖对所有订阅生效，单个订阅的覆盖优先于全局。改动在离开本页时自动应用（VPN 运行时立即生效，否则下次启动 VPN 时生效）。")
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                UpstreamCardSection(header: "作用范围") {
-                    // v0.2.216 P1-13: the whole row is a Button with
-                    // Ink (the state layer); the menu is still
-                    // opened by the Picker inside — the Button's
-                    // action is intentionally empty, there is no
-                    // programmatic way to open a Menu Picker.
-                    Button {} label: {
-                        HStack(spacing: 16) {
-                            Text("作用范围")
-                                .font(.body)
-                                .foregroundStyle(Color(.label))
-                            Spacer()
-                            Picker("", selection: $scope) {
-                                Text("全局（全部订阅）").tag(nil as String?)
-                                ForEach(profileStore.profiles) { profile in
-                                    Text(profile.name).tag(profile.id.uuidString as String?)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .labelsHidden()
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 56)
-                    }
-                    .buttonStyle(UpstreamInkButtonStyle())
-                }
-                // One page per section (FlClash DnsView / NtpView /
-                // SnifferView / TunView + general overrides, each its
-                // own OverrideView with its own title and app-bar add
-                // button). Tapping a row pushes that section's editor.
-                UpstreamCardSection(header: "覆盖分组") {
-                    ForEach(OverrideSection.allCases) { section in
-                        if section != OverrideSection.allCases.first { UpstreamDivider() }
-                        NavigationLink {
-                            OverrideSectionPage(section: section, scope: scope).modifier(FullScreenDragBack())
-                                .concordNavBarBackground()
-                        } label: {
-                            UpstreamNavRowContent(
-                                icon: sectionIcon(section),
-                                title: section.label,
-                                value: "\(store.state(scope: scope, section: section).count) 项已启用"
-                            )
-                        }
-                        // v0.2.234 (Part 3): upstream rows are ink
-                        // only — no morph (scale + opacity).
-                        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
-                    }
-                }
-                // B-131: no YAML preview section (upstream
-                // override pages have none — quick-edit opens the
-                // editor directly). The ✎ bar button stays: it is
-                // the editor entry.
-                // B-135 (v0.2.192, P2): no "应用覆盖" button —
-                // upstream override pages apply live; leaving the
-                // page applies via .onDisappear below
-                // (applyOverrides is idempotent). The apply
-                // message still shows below when set.
-                // v0.2.165 (D): the inline YAML quick-edit card is
-                // gone — upstream override.dart opens the YAML
-                // editor from the ✎ bar button, so editing now
-                // lives in OverrideYamlQuickEditSheet (hub ✎ =
-                // whole scope, section-page ✎ = that section).
-                if let message = store.applyMessage {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, ConcordTheme.pushedPageClearance)
-        }
-        .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "覆盖")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "square.and.pencil", label: "快速编辑 YAML") {
-                    showYamlSheet = true
-                }
-            }
-        }
-        .sheet(isPresented: $showYamlSheet) {
-            OverrideYamlQuickEditSheet(scope: scope, section: nil)
-                .formSheetChrome()
-        }
-        .task {
-            baselineYAML = store.yamlText(scope: scope)
-        }
-        .onChange(of: scope) { _, newScope in
-            baselineYAML = store.yamlText(scope: newScope)
-        }
-        .onDisappear {
-            // FlClash applies override edits live; ours applies on
-            // leaving when anything changed (the explicit 应用覆盖
-            // button below does the same on demand).
-            if baselineYAML != store.yamlText(scope: scope) {
-                Task { await store.applyOverrides() }
-            }
-        }
-    }
+// v0.2.249 (S-N1/S-N5): the OverrideView hub page (all-scope
+// overview + quick edit) is deleted — upstream rs.2 has NO
+// all-scope override hub (override.dart is one page per
+// section; Swift already has those as DnsSettingsView / the
+// per-profile inline sections using OverrideSectionEditor
+// below). What remains of this type is only the shared YAML
+// validation helpers the quick-edit sheet uses — hence the
+// enum namespace, not a View.
+enum OverrideView {
 
     // MARK: - YAML 快速编辑校验（v0.2.55，v0.2.165 D 改为共享静态方法）
 
@@ -581,41 +452,8 @@ private struct OverrideYamlQuickEditSheet: View {
     }
 }
 
-/// One section on its own page (FlClash override.dart: one
-/// OverrideView per section).
-private struct OverrideSectionPage: View {
-    let section: OverrideSection
-    let scope: String?
-    @State private var editableScope: String?
-
-    init(section: OverrideSection, scope: String?) {
-        self.section = section
-        self.scope = scope
-        _editableScope = State(initialValue: scope)
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                // B-128: an independent section page has no inline
-                // "添加覆盖项" row — add lives in the top bar ⊕
-                // only (upstream override.dart:560-580). B-129:
-                // quick-edit ✎ exists only for NTP and Sniffer
-                // (the specs with the OverrideQuickEdit mixin);
-                // TUN / general / DNS-global have none.
-                OverrideSectionEditorCard(section: section, scope: $editableScope, showToolbarAdd: true, showToolbarQuickEdit: section == .ntp || section == .sniffer, showInlineAddRow: false)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 40)
-            .padding(.bottom, ConcordTheme.pushedPageClearance)
-        }
-        .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: section.label)
-    }
-}
-
-// MARK: - One section's override editor (shared by OverrideView
-// and TunOverrideView)
+// MARK: - One section's override editor (shared by the DNS page
+// and the per-profile inline sections)
 
 struct OverrideSectionEditor: View {
     let section: OverrideSection
@@ -803,9 +641,8 @@ struct OverrideSectionEditor: View {
 
 /// Card version of OverrideSectionEditor (v0.2.159): the same
 /// enabled-key rows + add button inside an UpstreamCardSection,
-/// for the ScrollView pages (OverrideSectionPage, the per-profile
-/// inline card). The Section version above is kept unchanged for
-/// TunOverrideView, which still embeds it in a List.
+/// for the ScrollView pages (the per-profile inline card). The
+/// Section version above is kept unchanged for List embeddings.
 /// Upstream display labels for the general section (override.dart
 /// _generalOverrideSpec). The store's labels differ — 测速地址 /
 /// 统一延迟测试 / TCP 并发 / the ipv6 + test-url descriptions —
@@ -1061,7 +898,7 @@ struct InlineProfileOverrideSection: View {
     /// v0.2.219 (P4 F): press tracking for the scope row below —
     /// the LogRowView pattern (LogsView.swift), not a nested Button
     /// (a Button inside a List row miscalculates row heights).
-    /// Same fix C group made in TunOverrideView:55-103.
+    /// Same fix C group made for the (v0.2.249-deleted) TUN override page.
     @State private var scopePressed = false
 
     var body: some View {
@@ -1085,7 +922,7 @@ struct InlineProfileOverrideSection: View {
             // overlay paints it; the Menu still receives the tap.
             // A drag past 10pt is a list scroll and drops the Ink.
             // Corner radius 10 fits the insetGrouped cell (same as
-            // LogRowView; same fix as TunOverrideView:55-103).
+            // LogRowView; same fix as the (v0.2.249-deleted) TUN override page).
             .overlay {
                 Color(.label)
                     .opacity(scopePressed ? 0.1 : 0)

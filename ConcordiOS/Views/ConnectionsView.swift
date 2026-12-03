@@ -99,6 +99,13 @@ struct ConnectionsView: View {
     @State private var dnsBannerMessage: String?
     @State private var dnsBannerIsError = false
     @State private var dnsBannerToken = 0
+    /// S-P5 (v0.2.249): the restart tip, shown only when a live
+    /// re-apply failed while the VPN is running (capture switch /
+    /// entries menu / decrypt-or-exclude host) — the same banner
+    /// the MITM module switch shows.
+    @State private var showRestartTip = false
+    @State private var isRestartingVpn = false
+    @State private var restartError: String?
     /// Kill-all confirmation (upstream _closeActiveConnections).
     @State private var showKillAllConfirm = false
     /// The HTTP segment's tapped exchange (opens its detail sheet).
@@ -453,21 +460,32 @@ struct ConnectionsView: View {
             }
         }
         // v0.2.234: the DNS-cache banner (upstream _clearDnsCache →
-        // dialogs.showBanner), a transient top toast.
+        // dialogs.showBanner), a transient top toast. The S-P5
+        // restart tip shares this overlay (same top slot as the
+        // module switch's banner) so the two never overlap.
         .overlay(alignment: .top) {
-            if let dnsBannerMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: dnsBannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(dnsBannerIsError ? .red : .green)
-                    Text(dnsBannerMessage)
-                        .font(.footnote)
+            VStack(spacing: 8) {
+                if showRestartTip {
+                    LiveApplyRestartBanner(isBusy: isRestartingVpn) {
+                        Task { await restartVpn() }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
-                .shadow(radius: 8)
-                .padding(.top, 8)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                if let dnsBannerMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: dnsBannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(dnsBannerIsError ? .red : .green)
+                        Text(dnsBannerMessage)
+                            .font(.footnote)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
+                    .shadow(radius: 8)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
         }
         .animation(.easeOut(duration: 0.25), value: dnsBannerMessage)
@@ -487,6 +505,14 @@ struct ConnectionsView: View {
         } message: {
             // Upstream _closeActiveConnections shows the count.
             Text("将关闭全部 \(connectionStore.connections.count) 个活动连接。")
+        }
+        .alert("重启失败", isPresented: Binding(
+            get: { restartError != nil },
+            set: { if !$0 { restartError = nil } }
+        )) {
+            Button("好", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(restartError ?? "")
         }
         .refreshable {
             switch segment {
@@ -556,6 +582,11 @@ struct ConnectionsView: View {
             let tickTimer = Timer.publish(every: 1.0, on: .main, in: .default).autoconnect()
             for await _ in tickTimer.values {
                 guard !Task.isCancelled else { break }
+                // S-P16 (v0.2.249): foreground gate, like the
+                // Dashboard loop (TunnelManager.isAppForeground) —
+                // the 1 s poll used to keep refreshing snapshots
+                // in the background.
+                guard TunnelManager.shared.isAppForeground else { continue }
                 guard TunnelManager.shared.isRunning || AppCore.shared.isRunning else { continue }
                 await connectionStore.refresh()
                 if segment == .dns {
@@ -609,6 +640,32 @@ struct ConnectionsView: View {
         if segment == .http {
             mitmStore.queryText = connectionStore.searchText
             Task { await mitmStore.runQuery() }
+        }
+    }
+
+    /// S-P5 (v0.2.249): re-applies live after a capture save (the
+    /// ⋯ menu's on/off + entries, and the detail page's
+    /// decrypt-or-exclude host below): the extension merges the
+    /// fresh mitm.json into config.apply's overlay, so the core
+    /// actually starts/stops capturing — the HTTP segment used to
+    /// appear immediately (it only reads the local setting) while
+    /// the core kept the old capture state. Success and the
+    /// VPN-off case stay silent; a failed live apply shows the
+    /// restart tip instead of silently doing nothing.
+    private func liveApplyAfterSave() async {
+        if await LiveApplyAfterSave.apply(client: client) == .needsRestart {
+            showRestartTip = true
+        }
+    }
+
+    /// Restarts the tunnel from the tip; a failure surfaces as an alert.
+    private func restartVpn() async {
+        isRestartingVpn = true
+        defer { isRestartingVpn = false }
+        if let error = await LiveApplyAfterSave.restartTunnel() {
+            restartError = error
+        } else {
+            showRestartTip = false
         }
     }
 
@@ -692,6 +749,7 @@ struct ConnectionsView: View {
                     settingsStore.mitmCapture = true
                     settingsStore.save()
                     showMorePill = false
+                    Task { await liveApplyAfterSave() }
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -715,6 +773,7 @@ struct ConnectionsView: View {
                     settingsStore.mitmCapture = false
                     settingsStore.save()
                     showMorePill = false
+                    Task { await liveApplyAfterSave() }
                 } label: {
                     HStack {
                         Text("关闭")
@@ -736,6 +795,7 @@ struct ConnectionsView: View {
                             settingsStore.mitmCaptureEntries = value
                             settingsStore.save()
                             showMorePill = false
+                            Task { await liveApplyAfterSave() }
                         } label: {
                             HStack {
                                 Text("\(value) 条")
@@ -2117,6 +2177,12 @@ struct ConnectionDetailView: View {
     /// applyMitmHostChange shows a confirm dialog first).
     @State private var pendingMitmHostChange: MitmHostChange?
     @State private var showMitmHostConfirm = false
+    /// S-P5 (v0.2.249): the restart tip, shown only when a live
+    /// re-apply failed while the VPN is running (decrypt-or-
+    /// exclude host) — the same banner the MITM module switch shows.
+    @State private var showRestartTip = false
+    @State private var isRestartingVpn = false
+    @State private var restartError: String?
 
     /// The connection as the store holds it now: the live table,
     /// else the recent list, else the opening snapshot (a
@@ -2177,7 +2243,9 @@ struct ConnectionDetailView: View {
     /// Applies a confirmed host change (upstream applyMitmHostChange):
     /// the host goes first in the hostname list, as `host` or
     /// `-host`, and the settings save like the MITM page's own
-    /// hostname edits (takes effect on the next apply / VPN restart).
+    /// hostname edits — then re-applies live when the tunnel is
+    /// running (S-P5), so the core actually decrypts/excludes the
+    /// host now instead of at the next apply / VPN restart.
     private func applyMitmHostChange(_ change: MitmHostChange, host: String) {
         var hostnames = settingsStore.mitmHostnames
             .split(separator: ",")
@@ -2187,6 +2255,27 @@ struct ConnectionDetailView: View {
         hostnames.insert(change.exclude ? "-\(host)" : host, at: 0)
         settingsStore.mitmHostnames = hostnames.joined(separator: ", ")
         settingsStore.save()
+        Task { await liveApplyAfterSave() }
+    }
+
+    /// S-P5 (v0.2.249): re-applies live after the hostname save;
+    /// shows the restart tip only when the tunnel is running and
+    /// the live apply did not take.
+    private func liveApplyAfterSave() async {
+        if await LiveApplyAfterSave.apply(client: client) == .needsRestart {
+            showRestartTip = true
+        }
+    }
+
+    /// Restarts the tunnel from the tip; a failure surfaces as an alert.
+    private func restartVpn() async {
+        isRestartingVpn = true
+        defer { isRestartingVpn = false }
+        if let error = await LiveApplyAfterSave.restartTunnel() {
+            restartError = error
+        } else {
+            showRestartTip = false
+        }
     }
 
     /// Upstream tracker_info_detail.dart: the detail page has
@@ -2387,6 +2476,15 @@ struct ConnectionDetailView: View {
                 }
             }
             .background(ConcordTheme.pageBackground)
+            .overlay(alignment: .top) {
+                if showRestartTip {
+                    LiveApplyRestartBanner(isBusy: isRestartingVpn) {
+                        Task { await restartVpn() }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                }
+            }
             // v0.2.192 (C-10, upstream
             // tracker_selection.dart:52-56): the sheet title is
             // the host (ConnectionsView.detailTitle), not "连接详情".
@@ -2420,6 +2518,14 @@ struct ConnectionDetailView: View {
                 Button("取消", role: .cancel) {}
             } message: {
                 Text(pendingMitmHostChange?.tip ?? "")
+            }
+            .alert("重启失败", isPresented: Binding(
+                get: { restartError != nil },
+                set: { if !$0 { restartError = nil } }
+            )) {
+                Button("好", role: .cancel) { UpstreamHaptics.tap() }
+            } message: {
+                Text(restartError ?? "")
             }
             .onChange(of: isGone) { _, gone in
                 if gone { dismiss() }
@@ -2456,6 +2562,10 @@ struct ConnectionDetailView: View {
                 let tickTimer = Timer.publish(every: 1.0, on: .main, in: .default).autoconnect()
                 for await _ in tickTimer.values {
                     guard !Task.isCancelled else { break }
+                    // S-P16 (v0.2.249): foreground gate, like the
+                    // Dashboard loop — the detail's 1 s poll used
+                    // to keep refreshing in the background too.
+                    guard TunnelManager.shared.isAppForeground else { continue }
                     guard TunnelManager.shared.isRunning || AppCore.shared.isRunning else { continue }
                     await connectionStore.refresh()
                     if isGone { break }

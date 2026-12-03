@@ -62,6 +62,13 @@ struct LogsView: View {
     /// below) — the native Menu closes on pick and cannot toggle
     /// a level off.
     @State private var showFilterPopup = false
+    /// S-P13 (v0.2.249): the transient note shown after a
+    /// log-level change — applyGeneralToCore's message, which the
+    /// page never displayed before, so a VPN-off change looked
+    /// like nothing happened. Auto-hidden by token, like the
+    /// Requests page's DNS toast.
+    @State private var logLevelNotice: String?
+    @State private var logLevelNoticeToken = 0
 
     /// v0.2.234: upstream RecordFeedList(reverse: true) shows the
     /// newest log FIRST. LogStore keeps entries oldest-first, so
@@ -453,16 +460,30 @@ struct LogsView: View {
             // same .onChange pattern DashboardView uses for mode.
             // With the VPN off applyGeneralToCore returns early
             // by design (it guards on TunnelManager.isRunning),
-            // so the level is only saved then; the running
-            // in-app overlay core gets no live patch either —
-            // AppCore only observes unifiedDelay, never
-            // logLevel — so the new level reaches a core at the
-            // next VPN start (extension) or not at all for the
-            // overlay until a live-patch channel is added.
+            // so the level is only saved then. The result is shown
+            // as a transient note below (S-P13): with the VPN off
+            // the note says the level applies at the next VPN
+            // start, and when the in-app core is the log source
+            // it adds that the running in-app core keeps the old
+            // level until then — patching the in-app core directly
+            // is not possible from here (AppCore exposes no
+            // log-level patch; its sendRequest is private).
             .onChange(of: settingsStore.logLevel) { _, _ in
                 UpstreamHaptics.tap()
                 settingsStore.save()
-                Task { await settingsStore.applyGeneralToCore() }
+                Task {
+                    await settingsStore.applyGeneralToCore()
+                    var notice = settingsStore.generalApplyMessage
+                    if !TunnelManager.shared.isRunning, AppCore.shared.isRunning,
+                       let message = notice {
+                        notice = message + "（当前应用内核心仍用旧等级）"
+                    }
+                    logLevelNotice = notice
+                    let token = logLevelNoticeToken + 1
+                    logLevelNoticeToken = token
+                    try? await Task.sleep(for: .seconds(4))
+                    if logLevelNoticeToken == token { logLevelNotice = nil }
+                }
             }
             .sheet(item: $selectedEntry) { entry in
                 LogEntryDetailView(entry: entry)
@@ -523,9 +544,33 @@ struct LogsView: View {
                 let tickTimer = Timer.publish(every: 1.0, on: .main, in: .default).autoconnect()
                 for await _ in tickTimer.values {
                     guard !Task.isCancelled else { break }
+                    // S-P16 (v0.2.249): foreground gate, like the
+                    // Dashboard loop (TunnelManager.isAppForeground)
+                    // — the 1 s poll used to keep reading snapshots
+                    // in the background.
+                    guard TunnelManager.shared.isAppForeground else { continue }
                     await logStore.refresh()
                 }
             }
+            // S-P13 (v0.2.249): the transient log-level note (see
+            // logLevelNotice above).
+            .overlay(alignment: .top) {
+                if let logLevelNotice {
+                    HStack(spacing: 8) {
+                        Image(systemName: "info.circle.fill")
+                            .foregroundStyle(.secondary)
+                        Text(logLevelNotice)
+                            .font(.footnote)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 12))
+                    .shadow(radius: 8)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.25), value: logLevelNotice)
     }
 
     /// Opens the page at the newest row, once: the first time the

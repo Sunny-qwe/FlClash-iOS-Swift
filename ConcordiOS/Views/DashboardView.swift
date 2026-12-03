@@ -154,7 +154,6 @@ struct DashboardView: View {
     /// reaches the root only through the leaf's onChange (see
     /// probedOutboundIp below) and the probe() return.
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.openURL) private var openURL
 
     @AppStorage("ConcordiOS.dashboard.show.speed") private var showSpeed = true
     @AppStorage("ConcordiOS.dashboard.show.mode") private var showMode = true
@@ -297,18 +296,6 @@ struct DashboardView: View {
     @State private var showMemoryDetail = false
     @State private var isReleasingMemory = false
     @State private var memoryReleaseMessage: String?
-    /// Update state (v0.2.146, D-46/D-51): the standalone update
-    /// card is deleted, but the check result still feeds the
-    /// live-status deck's update entry — the same UpdateChecker
-    /// the About page uses, the last result kept in AppStorage so
-    /// the deck shows something before the first check of the
-    /// session.
-    @State private var isCheckingUpdate = false
-    @AppStorage("ConcordiOS.update.lastSha") private var lastUpdateSha = ""
-    @AppStorage("ConcordiOS.update.lastMessage") private var lastUpdateMessage = ""
-    @AppStorage("ConcordiOS.update.lastDate") private var lastUpdateDate = ""
-    @AppStorage("ConcordiOS.update.lastIsNew") private var lastUpdateIsNew = false
-    @AppStorage("ConcordiOS.update.lastChecked") private var lastUpdateChecked = false
     /// The last probe fetch failed (no data): while running, the
     /// card shows "服务失败" instead of the loading skeletons.
     /// The module the dashboard is asking about (fork 0a55a31
@@ -397,18 +384,6 @@ struct DashboardView: View {
             order.append(id)
         }
         return order
-    }
-
-    private func checkForUpdate() async {
-        isCheckingUpdate = true
-        defer { isCheckingUpdate = false }
-        if let result = await UpdateChecker.check() {
-            lastUpdateSha = result.sha
-            lastUpdateMessage = result.message
-            lastUpdateDate = result.date
-            lastUpdateIsNew = result.isNew
-            lastUpdateChecked = true
-        }
     }
 
     /// Restarts the core (v0.2.146, D-51): the live-status deck's
@@ -978,22 +953,15 @@ struct DashboardView: View {
             Spacer()
             // v0.2.86: upstream dashboard.dart statusActions —
             // the faults badge first, then the live-status pill
-            // (core / update / MITM / warnings deck); both hidden
+            // (core / MITM / warnings deck); both hidden
             // while editing. Both are TrafficStore leaves, so the
             // 1 s tick never re-evaluates this view (v0.2.69).
             if !isEditingDashboard {
                 DashboardServiceFaultsBadge()
                 DashboardLiveStatusPill(
-                    isCheckingUpdate: isCheckingUpdate,
                     onStartCore: { Task { await proxyStore.toggle() } },
                     onRestartCore: restartCore,
-                    onReviewMitm: { reviewNext() },
-                    onOpenReleases: {
-                        if let url = URL(string: "https://github.com/Sunny-qwe/concord-ios/releases/latest") {
-                            openURL(url)
-                        }
-                    },
-                    onCheckUpdate: { Task { await checkForUpdate() } }
+                    onReviewMitm: { reviewNext() }
                 )
             }
             // v0.2.192 (D1): upstream dashboard.dart:88-103 —
@@ -1671,6 +1639,17 @@ struct DashboardView: View {
                 TotalRequestStatCell(statNumberSize: statNumberSize, statsDestination: $statsDestination)
                 DnsQueriesStatCell(statNumberSize: statNumberSize, statsDestination: $statsDestination)
             }
+            // S-P14 (v0.2.249): the "最近请求" count is a 1 s
+            // sampling count, like the traffic table's split —
+            // short-lived connections that open and close between
+            // two polls are never seen. The core exposes no
+            // cumulative counter (core.stats is RSS only at pin
+            // 9c417da); upstream's exact count comes from counting
+            // connection.watch opens in-process. Same disclosure
+            // as the traffic table's footnote.
+            Text("最近请求为每秒采样统计，两次采样之间开闭的短连接不会计入。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
         .concordCard()
     }
@@ -1734,8 +1713,11 @@ private func dashboardCount(_ count: Int) -> String {
 /// count is the unbounded opened-connection total since core
 /// setup (TrafficStore.totalRequestCount), NOT the 200-capped
 /// recentConnections the sheet renders — upstream's
-/// requestCountProvider is cumulative too. Tapping opens the
-/// recent-connections sheet, like before.
+/// requestCountProvider is cumulative too. Sampled, not exact:
+/// it is fed by the dashboard's 1 s poll (noteSeenConnectionIds),
+/// so a connection that opens and closes between two polls is
+/// missed — the card carries a footnote saying so (S-P14).
+/// Tapping opens the recent-connections sheet, like before.
 private struct TotalRequestStatCell: View {
     @EnvironmentObject private var trafficStore: TrafficStore
 
@@ -2266,12 +2248,11 @@ private struct DashboardServiceFaultsBadge: View {
 /// other dashboard sheets.
 /// Live-status pill (v0.2.146, D-51 — upstream live_status.dart
 /// LiveStatusButton): the title row's single entry into the
-/// live-status deck (core / update / MITM consent / warnings).
-/// No statuses → hidden... except only-the-core-running, which
-/// shrinks to a small green check button (the deck would hold
-/// only the core card). Otherwise the pill wears the most
-/// important status (core stopped/starting > update > MITM >
-/// warnings) with its tint, plus the count when more than one
+/// live-status deck (core / MITM consent / warnings). No statuses
+/// → hidden... except only-the-core-running, which shrinks to a
+/// small green check button (the deck would hold only the core
+/// card). Otherwise the pill wears the most important status
+/// (core stopped/starting > MITM > warnings) with its tint, plus the count when more than one
 /// status is present (the warnings count when warnings are the
 /// only status, else the icon alone). Tapping opens the deck
 /// sheet; the MITM action dismisses the deck first, then starts
@@ -2282,15 +2263,9 @@ private struct DashboardLiveStatusPill: View {
     @EnvironmentObject private var tunnelManager: TunnelManager
     @EnvironmentObject private var mitmModuleStore: MitmModuleStore
 
-    @AppStorage("ConcordiOS.update.lastIsNew") private var lastUpdateIsNew = false
-    @AppStorage("ConcordiOS.update.lastMessage") private var lastUpdateMessage = ""
-
-    let isCheckingUpdate: Bool
     let onStartCore: () -> Void
     let onRestartCore: () -> Void
     let onReviewMitm: () -> Void
-    let onOpenReleases: () -> Void
-    let onCheckUpdate: () -> Void
 
     @State private var showDeck = false
 
@@ -2303,24 +2278,23 @@ private struct DashboardLiveStatusPill: View {
     }
 
     private var hasCoreStatus: Bool { corePhase != .running }
-    private var hasUpdateStatus: Bool { lastUpdateIsNew || isCheckingUpdate }
     private var mitmPending: [String] { mitmModuleStore.modulesAwaitingConsent.map { $0.name } }
     private var hasMitmStatus: Bool { !mitmPending.isEmpty }
     private var hasWarningsStatus: Bool { !trafficStore.lastWarnings.isEmpty }
 
     private var statusCount: Int {
-        (hasCoreStatus ? 1 : 0) + (hasUpdateStatus ? 1 : 0) + (hasMitmStatus ? 1 : 0) + (hasWarningsStatus ? 1 : 0)
+        (hasCoreStatus ? 1 : 0) + (hasMitmStatus ? 1 : 0) + (hasWarningsStatus ? 1 : 0)
     }
 
-    /// The top status (upstream order): core first, then update,
-    /// MITM, warnings.
+    /// The top status (upstream order): core first, then MITM,
+    /// warnings. (v0.2.249: the update entry is deleted with the
+    /// whole update check, per user decision 2026-12-03.)
     private var topStatus: (icon: String, tint: Color)? {
         if hasCoreStatus {
             return corePhase == .starting
                 ? ("arrow.triangle.2.circlepath", .blue)
                 : ("power", .secondary)
         }
-        if hasUpdateStatus { return ("arrow.down.circle.fill", .blue) }
         if hasMitmStatus { return ("shield.fill", .purple) }
         if hasWarningsStatus { return ("exclamationmark.triangle.fill", .orange) }
         return nil
@@ -2402,11 +2376,6 @@ private struct DashboardLiveStatusPill: View {
                 corePhase: corePhase,
                 coreError: tunnelManager.lastError,
                 warnings: trafficStore.lastWarnings,
-                update: hasUpdateStatus ? LiveStatusUpdateInfo(
-                    isNew: lastUpdateIsNew,
-                    isChecking: isCheckingUpdate,
-                    message: lastUpdateMessage.isEmpty ? nil : lastUpdateMessage
-                ) : nil,
                 mitmPending: mitmPending,
                 onStartCore: onStartCore,
                 onRestartCore: { showDeck = false; onRestartCore() },
@@ -2416,9 +2385,7 @@ private struct DashboardLiveStatusPill: View {
                         try? await Task.sleep(for: .milliseconds(300))
                         onReviewMitm()
                     }
-                },
-                onOpenReleases: onOpenReleases,
-                onCheckUpdate: onCheckUpdate
+                }
             )
             .navigationTitle("实时状态")
             .navigationBarTitleDisplayMode(.inline)

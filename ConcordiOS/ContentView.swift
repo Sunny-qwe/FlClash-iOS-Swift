@@ -527,24 +527,6 @@ struct ContentView: View {
                     await profileStore.reapplyActiveForRuleProviderRecord(id: id, label: clashProviderStore.provider(id: id)?.label ?? "")
                 }
             }
-            // Auto-check for updates on launch (v0.2.85):
-            // upstream update_status.dart installs directly
-            // from the update row with NO dialog, so the old
-            // "发现更新" alert is gone. The result is recorded
-            // silently in the same AppStorage keys the
-            // Dashboard update card reads (see DashboardView
-            // checkForUpdate), so the card shows the
-            // "发现新提交" pill — tapping the card opens the
-            // Releases page straight away.
-            if settingsStore.autoCheckUpdate {
-                if let result = await UpdateChecker.check() {
-                    UserDefaults.standard.set(result.sha, forKey: "ConcordiOS.update.lastSha")
-                    UserDefaults.standard.set(result.message, forKey: "ConcordiOS.update.lastMessage")
-                    UserDefaults.standard.set(result.date, forKey: "ConcordiOS.update.lastDate")
-                    UserDefaults.standard.set(result.isNew, forKey: "ConcordiOS.update.lastIsNew")
-                    UserDefaults.standard.set(true, forKey: "ConcordiOS.update.lastChecked")
-                }
-            }
             // v0.2.174 (D4): launch prepare finished.
             LaunchHeartbeat.mark("prepare-done")
         }

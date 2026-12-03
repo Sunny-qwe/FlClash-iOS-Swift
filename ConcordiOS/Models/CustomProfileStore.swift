@@ -23,10 +23,14 @@ import Combine
 //   3. Package B hands that YAML to the existing apply path
 //      (ProfileStore: configValidate, then write the shared
 //      config.yaml + configApply) and passes profile.selectedMap
-//      as the selection and profile.exitTargets / scriptId the
-//      way upstream's setup does. selectedMap / exitTargets /
-//      scriptId are apply-time data — they are NOT YAML keys and
-//      buildConfigYAML does not emit them.
+//      as the selection and profile.scriptId the way upstream's
+//      setup does. selectedMap / scriptId are apply-time data —
+//      they are NOT YAML keys and buildConfigYAML does not emit
+//      them. exitTargets ARE consumed here, client-side like
+//      upstream (ExitTargetResolver below): a rule with
+//      customExit has its target replaced by the resolved
+//      outbound while the YAML is rendered; the stored rule
+//      keeps its exit name. Empty exitTargets = no rewrite.
 //   4. The global patch (mixed-port, mode, log-level, …) and the
 //      app-wide DNS/TUN overlays are applied by the existing
 //      apply path exactly as for url/file profiles; the YAML
@@ -90,6 +94,218 @@ enum CustomProfileBuildError: Error, CustomStringConvertible, Equatable {
         case .providerWithoutSource(let name):
             return "提供方「\(name)」没有可用的来源（文件不存在或链接为空）：请重新关联或删除它"
         }
+    }
+}
+
+// MARK: - Exit-target resolution (S-N8)
+//
+// Client-side, upstream lib/common/task.dart exitTargetResolver
+// (lines 111-129) + makeRealProfileTask (lines 400-430),
+// mirrored verbatim. The core at pin 9c417da has NO
+// exit-targets channel (ConfigApplyParams = profile / overlay /
+// selection / options / host only, api.json), so — exactly like
+// upstream — the app resolves exits while building the config:
+//
+//   exitTargets: [exit name: real target], stored per profile
+//     (CustomProfile.exitTargets; url/file profiles keep theirs
+//     on Profile.exitTargets). An "exit" is the placeholder
+//     target of a rule with customExit (upstream Rule.customExit,
+//     set by the rule form's "Custom exit" target) or a policy
+//     name an enabled MITM module's rules name.
+//   resolve(exit): the mapped target when it is usable (a
+//     built-in target or an outbound of the built config); else
+//     the exit itself when it already names an outbound;
+//     else the fallback (the profile's last MATCH target),
+//     else DIRECT. An unmapped exit NEVER stays dangling and
+//     NEVER fails the build — it falls back, exactly as
+//     upstream. The Exits UI flags such a mapping at edit time
+//     instead (validate() below).
+//   Rewritten pieces: (a) custom-profile rules with customExit,
+//     in buildConfigYAML below (the `rules:` key comes from the
+//     profile, so the rewrite survives config.apply); (b) global
+//     added rules, via resolvedAddedRuleLine — the bake site is
+//     the extension's overlayRules() (PacketTunnelProvider),
+//     which reads them from exit-targets.json (written by
+//     ProfileStore.refreshExitTargetsFile); (c) mitm.module-policy,
+//     via resolvedModulePolicy — same file, mergedMitmOverlay().
+//     (b) and (c) are NOT wired in this file: see
+//     ProfileStore.refreshExitTargetsFile for the file contract
+//     and the v0.2.249 report for the exact extension follow-up.
+//
+// No-op rule: every rewrite here is gated on the map being
+// non-empty (buildConfigYAML skips resolution entirely when
+// exitTargets is empty), so existing configs byte-identical
+// until the user maps an exit.
+enum ExitTargetResolver {
+    /// Built-in rule targets (upstream RuleTarget.ruleTargets:
+    /// DIRECT / REJECT / REJECT-DROP / PASS / PASS-RULE /
+    /// COMPATIBLE / GLOBAL) plus the REJECT-* variants Swift
+    /// already validates as rule targets
+    /// (CustomProfileGroup.reservedTargets14) — a mapped target
+    /// naming one of these is usable, same as upstream.
+    static let builtinTargets: Set<String> = Set(CustomProfileGroup.reservedTargets14)
+
+    /// Upstream usable(): a built-in target, or an outbound
+    /// (proxy / proxy-group name) of the built config.
+    static func isUsable(_ target: String?, outboundNames: Set<String>) -> Bool {
+        guard let target, !target.isEmpty else { return false }
+        return builtinTargets.contains(target) || outboundNames.contains(target)
+    }
+
+    /// Upstream exitTargetResolver, verbatim: mapped-when-usable,
+    /// else the exit itself when it names an outbound, else the
+    /// MATCH fallback, else DIRECT. The fallback is returned
+    /// as-is (upstream does not usability-check it either).
+    static func resolve(_ exit: String, targets: [String: String],
+                        outboundNames: Set<String>, fallback: String?) -> String {
+        if let mapped = targets[exit], isUsable(mapped, outboundNames: outboundNames) {
+            return mapped
+        }
+        if outboundNames.contains(exit) { return exit }
+        return fallback ?? "DIRECT"
+    }
+
+    /// Upstream lastMatchTarget: the target of the last MATCH
+    /// rule (top-level rules only, in order), or nil when there
+    /// is none. The raw target is returned as-is — upstream
+    /// parses the raw rule lines the same way.
+    static func matchTarget(of rules: [CustomProfileRule]) -> String? {
+        for rule in rules.reversed() where rule.action == .match {
+            let target = rule.target.trimmingCharacters(in: .whitespaces)
+            if !target.isEmpty { return target }
+        }
+        return nil
+    }
+
+    /// The outbound names of a custom profile's built config
+    /// (upstream outboundNamesOf(rawConfig)): its group names
+    /// plus its local proxy names. Provider-supplied node names
+    /// are not known offline — upstream's rawConfig path has the
+    /// same limit (its core-side _outboundNamesOf covers only
+    /// non-custom profiles).
+    static func outboundNames(of profile: CustomProfile, localProxyNames: Set<String>) -> Set<String> {
+        Set(profile.groups.map(\.name)).union(localProxyNames)
+    }
+
+    // MARK: Raw added-rule lines (global added rules)
+
+    /// Quote-aware comma split (the core's QUOTED_PAYLOAD:
+    /// URL-REGEX / USER-AGENT payloads may hold commas inside
+    /// double quotes). Mirrors AddedRulesStore.quotedParts,
+    /// which is private there.
+    static func splitRuleLine(_ line: String) -> [String] {
+        var parts: [String] = []
+        var quoted = false
+        var start = line.startIndex
+        var i = line.startIndex
+        while i < line.endIndex {
+            let c = line[i]
+            if c == "\"" {
+                quoted.toggle()
+            } else if c == "," && !quoted {
+                parts.append(String(line[start..<i]).trimmingCharacters(in: .whitespaces))
+                start = line.index(after: i)
+            }
+            i = line.index(after: i)
+        }
+        parts.append(String(line[start...]).trimmingCharacters(in: .whitespaces))
+        return parts
+    }
+
+    /// The target of one raw rule line, or nil when the line has
+    /// none / does not parse. MATCH / FINAL take parts[1];
+    /// comma-payload types (AND / OR / NOT / SUB-RULE /
+    /// *-REGEX) take the last field; SUB-RULE returns nil — its
+    /// last field names a sub-rule, not an outbound — so callers
+    /// never resolve it. Plain types take parts[2].
+    static func targetOfAddedRuleLine(_ line: String) -> String? {
+        let parts = splitRuleLine(line)
+        guard parts.count >= 2, let type = parts.first?.uppercased(),
+              AddedRulesStore.knownTypes.contains(type) else { return nil }
+        switch type {
+        case "MATCH", "FINAL":
+            return parts[1].isEmpty ? nil : parts[1]
+        case "SUB-RULE":
+            return nil
+        default:
+            if AddedRulesStore.commaPayloadTypes.contains(type) {
+                guard let last = parts.last, !last.isEmpty else { return nil }
+                return last
+            }
+            guard parts.count >= 3, !parts[2].isEmpty else { return nil }
+            return parts[2]
+        }
+    }
+
+    /// The same line with its target replaced, payload and flags
+    /// untouched (same field positions as targetOfAddedRuleLine).
+    static func addedRuleLine(_ line: String, withTarget target: String) -> String {
+        let parts = splitRuleLine(line)
+        guard parts.count >= 2, let type = parts.first?.uppercased() else { return line }
+        var out = parts
+        switch type {
+        case "MATCH", "FINAL":
+            out[1] = target
+        default:
+            if AddedRulesStore.commaPayloadTypes.contains(type) {
+                out[out.count - 1] = target
+            } else if out.count >= 3 {
+                out[2] = target
+            } else {
+                return line
+            }
+        }
+        return out.joined(separator: ",")
+    }
+
+    /// Resolve one global added-rule line against the active
+    /// profile's map. Raw added-rule strings carry no customExit
+    /// flag (unlike upstream Rule), so the marker of a custom
+    /// exit here is the target itself: only a line whose target
+    /// names an exit in `targets` is rewritten — every other
+    /// line (group / proxy / built-in target, unparseable line)
+    /// passes through byte-identical. Empty map = no-op.
+    static func resolvedAddedRuleLine(_ line: String, targets: [String: String],
+                                      outboundNames: Set<String>, fallback: String?) -> String {
+        guard !targets.isEmpty,
+              let target = targetOfAddedRuleLine(line),
+              targets[target] != nil else { return line }
+        return addedRuleLine(line, withTarget: resolve(target, targets: targets,
+                                                       outboundNames: outboundNames, fallback: fallback))
+    }
+
+    /// The exits a list of raw added-rule lines names (upstream
+    /// customExitsOf, adapted: no customExit flag on raw strings,
+    /// so an exit is a target that is neither a built-in nor an
+    /// outbound of the active config — including a target the
+    /// map already covers). Used by the Exits UI.
+    static func customExitsOfAddedRules(_ lines: [String], outboundNames: Set<String>) -> [String] {
+        var exits: [String] = []
+        var seen = Set<String>()
+        for line in lines {
+            guard let target = targetOfAddedRuleLine(line),
+                  !isUsable(target, outboundNames: outboundNames),
+                  seen.insert(target).inserted else { continue }
+            exits.append(target)
+        }
+        return exits
+    }
+
+    // MARK: MITM module-policy
+
+    /// Upstream task.dart:422-431: every policy an enabled
+    /// module names maps through the same resolver into
+    /// mitm.module-policy. Empty map = [:] (no policy key):
+    /// with no exit mapped, today's behaviour is kept
+    /// byte-identical (see the no-op rule above).
+    static func resolvedModulePolicy(_ policies: Set<String>, targets: [String: String],
+                                     outboundNames: Set<String>, fallback: String?) -> [String: String] {
+        guard !targets.isEmpty else { return [:] }
+        var out: [String: String] = [:]
+        for policy in policies {
+            out[policy] = resolve(policy, targets: targets, outboundNames: outboundNames, fallback: fallback)
+        }
+        return out
     }
 }
 
@@ -434,6 +650,30 @@ final class CustomProfileStore: ObservableObject {
         setDialer(proxy: proxy, dialer: nil, in: profile)
     }
 
+    // MARK: - Exit targets (S-N8; upstream Profile.exitTargets)
+
+    /// Set one exit mapping (exit name -> real target) on the
+    /// profile. An empty / nil target removes the mapping (the
+    /// exit then resolves to itself when it names an outbound,
+    /// else the MATCH fallback — upstream's "默认"). The Exits
+    /// picker only offers usable targets, so a stored mapping
+    /// normally always resolves; validate() still flags a
+    /// mapping whose target stopped existing (group / node
+    /// renamed or deleted, or a migrated mapping).
+    func setExitTarget(exit: String, target: String?, in profile: CustomProfile) {
+        guard var copy = self.profile(id: profile.id), !exit.isEmpty else { return }
+        if let target, !target.isEmpty {
+            copy.exitTargets[exit] = target
+        } else {
+            copy.exitTargets.removeValue(forKey: exit)
+        }
+        updateProfile(copy)
+    }
+
+    func removeExitTarget(exit: String, in profile: CustomProfile) {
+        setExitTarget(exit: exit, target: nil, in: profile)
+    }
+
     // MARK: - Overrides (upstream DnsView.profile / NtpView /
     // SnifferView / TunView per profile)
 
@@ -472,7 +712,82 @@ final class CustomProfileStore: ObservableObject {
     // MARK: - Validation
 
     func validate(_ profile: CustomProfile) -> [CustomProfileIssue] {
-        profile.validate()
+        var issues = profile.validate()
+        // S-P10: a referenced provider with no readable source
+        // fails the WHOLE activation in buildConfigYAML
+        // (providerWithoutSource), so flag it here — at edit time,
+        // per provider — instead of failing the switch silently.
+        // The linked-record lookup is resolvedFilePath above: a
+        // rule provider whose only source is a ClashProvider
+        // record with no downloaded content file is sourceless.
+        for name in profile.referencedProxyProviders {
+            guard let ref = profile.proxyProviders.first(where: { $0.name == name }),
+                  !ref.hasReadableSource(resolvedPath: resolvedFilePath(forProxyProvider: ref)) else { continue }
+            issues.append(CustomProfileIssue(
+                scope: "provider", subjectId: ref.id,
+                message: "代理提供方「\(name)」没有可用的来源（链接、文件路径或关联的订阅均不可读），激活该配置会失败"))
+        }
+        for name in profile.referencedRuleProviders {
+            guard let ref = profile.ruleProviders.first(where: { $0.name == name }),
+                  !ref.hasReadableSource(resolvedPath: resolvedFilePath(forRuleProvider: ref)) else { continue }
+            issues.append(CustomProfileIssue(
+                scope: "provider", subjectId: ref.id,
+                message: "规则提供方「\(name)」没有可用的来源（链接、文件路径或关联的规则提供方记录均不可读），激活该配置会失败"))
+        }
+        // S-P3: a group member that is neither another group, a
+        // built-in target, nor a node in the manual node library
+        // has no `proxies:` entry in the built YAML, so the core
+        // rejects the config at activation while the editor looks
+        // fine. Flag it here, at edit time, instead.
+        let groupNames = Set(profile.groups.map(\.name))
+        let rawProxyNames = Set(CustomProxyStore().rawProxies.compactMap { value -> String? in
+            guard case .object(let dict) = value,
+                  case .string(let name) = dict["name"] else { return nil }
+            return name
+        })
+        for group in profile.groups {
+            // Only for groups with no `use:` providers: a member
+            // of a `use:` group may legitimately be a node the
+            // provider supplies (its name is not resolvable
+            // offline), so flagging it would be a false positive.
+            guard group.useProviders.isEmpty else { continue }
+            for member in group.members
+            where !groupNames.contains(member)
+                && !CustomProfileGroup.reservedTargets14.contains(member)
+                && !rawProxyNames.contains(member) {
+                issues.append(CustomProfileIssue(
+                    scope: "group", subjectId: group.id,
+                    message: "策略组「\(group.name)」的成员「\(member)」没有节点定义（请从节点来源复制，或在手动节点里添加），激活该配置会失败"))
+            }
+        }
+        // S-N8: an exit mapping whose target is not a built-in
+        // and not an outbound of this profile can never resolve
+        // — the resolver falls back to the MATCH target instead
+        // of the mapped one — so flag it here, at edit time,
+        // like the S-P3 / S-P10 checks above. The picker only
+        // offers usable targets, so this fires for migrated /
+        // backup-imported mappings and for targets that stopped
+        // existing when a group or node was renamed or deleted.
+        // An exit NAME that is itself a built-in target is also
+        // flagged: upstream's rule form refuses to create such
+        // an exit (it would shadow the built-in).
+        let exitOutbounds = groupNames.union(rawProxyNames)
+        let exitFallback = ExitTargetResolver.matchTarget(of: profile.rules)
+        for (exit, target) in profile.exitTargets {
+            if ExitTargetResolver.builtinTargets.contains(exit) {
+                issues.append(CustomProfileIssue(
+                    scope: "exit",
+                    message: "出口名称「\(exit)」是内置目标，不能作为自定义出口（请删除这条映射）"))
+                continue
+            }
+            guard ExitTargetResolver.isUsable(target, outboundNames: exitOutbounds) else {
+                issues.append(CustomProfileIssue(
+                    scope: "exit",
+                    message: "出口目标「\(exit)」指向「\(target)」：它不是策略组、节点或内置目标，激活时将按默认出口「\(exitFallback ?? "DIRECT")」分流"))
+                continue
+            }
+        }
+        return issues
     }
 }
 
@@ -502,8 +817,13 @@ extension CustomProfileStore {
     /// the ClashProvider content file / a stored path.
     ///
     /// NOT emitted (apply-time data, Package B passes them to the
-    /// existing apply path): selectedMap (core selection),
-    /// exitTargets, scriptId. The global patch (mixed-port, mode,
+    /// existing apply path): selectedMap (core selection) and
+    /// scriptId. exitTargets ARE consumed here, client-side like
+    /// upstream: a rule with customExit has its target replaced
+    /// by ExitTargetResolver while the YAML is rendered (see the
+    /// rules / sub-rules sections below); the stored rule keeps
+    /// its exit name, and an empty exitTargets map disables the
+    /// rewrite entirely. The global patch (mixed-port, mode,
     /// log-level, …) and app-wide DNS/TUN overlays are also NOT
     /// emitted here — the apply path adds them exactly as it does
     /// for url/file profiles.
@@ -519,6 +839,36 @@ extension CustomProfileStore {
         lines.append("# 自定义配置「\(profile.name)」")
         lines.append("# 由 FlClash-iOS 生成（上游自定义配置形状）；提供方由核心直接拉取，不经过烘焙。")
         lines.append("")
+
+        // --- exit-target resolution context (S-N8) ---
+        // Outbound names of the built config (groups + the local
+        // proxies being emitted) and the MATCH fallback, exactly
+        // as upstream's outboundNamesOf / lastMatchTarget. The
+        // resolver closure below is a no-op when exitTargets is
+        // empty — the emitted YAML is then byte-identical to
+        // before this change.
+        let localProxyNames = Set(localProxies.compactMap { value -> String? in
+            guard case .object(let dict) = value,
+                  case .string(let name) = dict["name"] else { return nil }
+            return name
+        })
+        let exitOutbounds = ExitTargetResolver.outboundNames(of: profile, localProxyNames: localProxyNames)
+        let exitFallback = ExitTargetResolver.matchTarget(of: profile.rules)
+        let resolveExit: (String) -> String = { exit in
+            ExitTargetResolver.resolve(exit, targets: profile.exitTargets,
+                                       outboundNames: exitOutbounds, fallback: exitFallback)
+        }
+        // Upstream rewrites only added rules (data.rules are
+        // emitted raw in task.dart); Swift's custom rules CAN
+        // carry customExit — backup import marks MATCH rules so
+        // (FlClashRule.parse) — and emitting the raw exit name
+        // would make the core reject the config, so the same
+        // resolver runs over the custom profile's own rules and
+        // sub-rules here. The stored rules keep their exit names.
+        let resolveRuleLine: (CustomProfileRule) -> String = { rule in
+            guard !profile.exitTargets.isEmpty else { return rule.yamlLine }
+            return rule.resolvedYamlLine(resolveExit: resolveExit)
+        }
 
         // --- proxies (local nodes; dialers applied by name) ---
         // Duplicate names would make the core reject the whole
@@ -600,7 +950,7 @@ extension CustomProfileStore {
             }
             lines.append("rules:")
             for rule in profile.rules {
-                lines.append("  - \(rule.yamlLine)")
+                lines.append("  - \(resolveRuleLine(rule))")
             }
             lines.append("")
         }
@@ -609,11 +959,12 @@ extension CustomProfileStore {
         if !profile.subRules.isEmpty {
             lines.append("sub-rules:")
             for sub in profile.subRules {
-                if sub.yamlLines.isEmpty {
+                let subLines = sub.rules.map(resolveRuleLine)
+                if subLines.isEmpty {
                     lines.append("  \(CustomProfileYamlValue.quote(sub.name)): []")
                 } else {
                     lines.append("  \(CustomProfileYamlValue.quote(sub.name)):")
-                    for line in sub.yamlLines {
+                    for line in subLines {
                         lines.append("    - \(line)")
                     }
                 }
@@ -664,18 +1015,21 @@ extension CustomProfileStore {
         return url.path
     }
 
-    /// Absolute path for a linked rule provider. The ClashProvider
-    /// content file lives under the App Group; Package B/C wires
-    /// the exact lookup (ClashProviderStore) — until then a ref
-    /// with only a linkedClashProviderId and no stored path
-    /// resolves to nil and the entry falls back to its stored
-    /// `path` / `url`. See APPLY-LOG-model.md open items.
+    /// Absolute path for a linked rule provider: the ClashProvider
+    /// record's downloaded content file
+    /// (`clash-providers/<md5(id@url)>` under the App Group —
+    /// ClashProvider.fileName / ClashProviderStore.contentFileURL).
+    /// Nil when the ref has no linked record, the record is gone,
+    /// or its content file was never downloaded / was deleted —
+    /// then buildConfigYAML falls back to the ref's stored `path`
+    /// / `url`, and validate() flags the provider as sourceless
+    /// instead of failing the whole activation silently.
     private func resolvedFilePath(forRuleProvider ref: CustomProfileProviderRef) -> String? {
-        // No ClashProviderStore lookup here on purpose: this file
-        // must stay compilable without that store's API, and the
-        // migration writes an explicit `path` for every converted
-        // rule provider (see CustomProfileMigration).
-        return nil
+        guard let id = ref.linkedClashProviderId,
+              let record = ClashProviderStore().provider(id: id),
+              let url = ClashProviderStore.contentFileURL(for: record),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url.path
     }
 
     /// One local proxy definition (JSONValue) as a YAML list item,

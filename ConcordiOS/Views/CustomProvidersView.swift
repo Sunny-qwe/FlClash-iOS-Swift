@@ -1,24 +1,26 @@
 import SwiftUI
 
-// MARK: - External resources page (v0.2.247, Package C)
+// MARK: - External resources page (v0.2.247, Package C; editable v0.2.249, S-P9)
 //
 // Upstream shape: FlClash rs.2 lib/views/profiles/custom/
-// providers.dart (CustomProvidersView). This is a READ-ONLY
-// derived view of the providers actually referenced by groups /
-// rules — NOT an editable definition list (that was the old
-// Swift editor's shape). Proxy section: name + last-update +
-// edit button; rule section: name + file last-modified; invalid
-// entries show an info button with "提供方不存在"; empty state
-// "暂无" + illustration.
-//
-// Provider options = upstream's 10 only (providers.dart
-// _ProviderOption: url / interval / timeout / lazy /
-// expectedStatus / additionalPrefix / additionalSuffix / udp /
-// skipCertVerify / ipVersion). The Swift-only extras are DELETED
-// here and never surfaced: TCP Fast Open, MPTCP, UDP over TCP,
-// 上行/下行限速, 出站网卡, 路由标记, 证书校验名, provider-level
-// filter / exclude-filter / exclude-type / healthCheck toggle,
-// domain-set format.
+// providers.dart (CustomProvidersView): two sections (代理 / 规则)
+// of the providers actually referenced by groups / rules, each row
+// name + last-update (+ edit button for proxy providers, opening
+// the 10 upstream options). Upstream's own page is read-only —
+// providers arrive through import / the group `use:` picker —
+// but the Swift store already has the full CRUD
+// (add/update/deleteProxyProvider + add/update/deleteRuleProvider)
+// with zero UI callers, so a provider could only enter through
+// import / migration / copy and could never be fixed or removed
+// afterwards (S-P9). This page therefore adds the CRUD around the
+// upstream shape: every DEFINED provider is listed (not only the
+// referenced ones — a just-added provider shows before any group
+// uses it), with add (+ menu), edit (source URL / path, interval,
+// behavior / format; the proxy options sheet stays one tap away
+// inside the edit sheet) and swipe-to-delete, plus the missing-
+// reference rows upstream shows (red + info). A provider the
+// profile's groups/rules reference but does not define is still
+// flagged, never silently invented here.
 
 struct CustomProvidersView: View {
     let profileID: UUID
@@ -26,17 +28,43 @@ struct CustomProvidersView: View {
     @ObservedObject private var store = CustomProfileStore.shared
     @EnvironmentObject private var profileStore: ProfileStore
     @StateObject private var clashStore = ClashProviderStore()
-    @State private var editingProxyProvider: CustomProfileProviderRef?
+    @State private var editingProvider: CustomProviderEditDraft?
     @State private var invalidInfoName: String?
+    /// (ref, isRule) pending a delete confirm.
+    @State private var deleteTarget: CustomProfileProviderRef?
+    @State private var deleteTargetIsRule = false
 
     private var profile: CustomProfile? { store.profile(id: profileID) }
 
-    private var proxyNames: [String] {
-        Array(profile?.referencedProxyProviders ?? []).sorted()
+    /// Every DEFINED provider (S-P9): upstream's page lists only
+    /// the referenced ones, but an added provider must show before
+    /// any group/rule uses it, and a defined-but-unreferenced one
+    /// must be deletable.
+    private var definedProxyProviders: [CustomProfileProviderRef] {
+        (profile?.proxyProviders ?? []).sorted { $0.name < $1.name }
     }
 
-    private var ruleNames: [String] {
-        Array(profile?.referencedRuleProviders ?? []).sorted()
+    private var definedRuleProviders: [CustomProfileProviderRef] {
+        (profile?.ruleProviders ?? []).sorted { $0.name < $1.name }
+    }
+
+    /// Referenced names with no definition (upstream's invalid
+    /// rows): shown red, never silently invented.
+    private var missingProxyNames: [String] {
+        Array(profile?.referencedProxyProviders ?? [])
+            .filter { name in !(profile?.proxyProviders.contains(where: { $0.name == name }) ?? false) }
+            .sorted()
+    }
+
+    private var missingRuleNames: [String] {
+        Array(profile?.referencedRuleProviders ?? [])
+            .filter { name in !(profile?.ruleProviders.contains(where: { $0.name == name }) ?? false) }
+            .sorted()
+    }
+
+    private var isEmpty: Bool {
+        definedProxyProviders.isEmpty && definedRuleProviders.isEmpty
+            && missingProxyNames.isEmpty && missingRuleNames.isEmpty
     }
 
     var body: some View {
@@ -44,22 +72,40 @@ struct CustomProvidersView: View {
             if profile == nil {
                 ContentUnavailableView("配置不存在", systemImage: "doc",
                                        description: Text("该自定义配置已被删除。"))
-            } else if proxyNames.isEmpty && ruleNames.isEmpty {
+            } else if isEmpty {
                 ContentUnavailableView("暂无", systemImage: "square.stack",
-                                       description: Text("暂无外部资源"))
+                                       description: Text("暂无外部资源，点右上角 + 添加提供方。"))
             } else {
                 List {
-                    if !proxyNames.isEmpty {
+                    if !definedProxyProviders.isEmpty || !missingProxyNames.isEmpty {
                         Section("代理") {
-                            ForEach(proxyNames, id: \.self) { name in
-                                proxyRow(name: name)
+                            ForEach(definedProxyProviders) { ref in
+                                proxyRow(ref: ref)
+                            }
+                            .onDelete { offsets in
+                                for index in offsets {
+                                    deleteTarget = definedProxyProviders[index]
+                                    deleteTargetIsRule = false
+                                }
+                            }
+                            ForEach(missingProxyNames, id: \.self) { name in
+                                missingRow(name: name)
                             }
                         }
                     }
-                    if !ruleNames.isEmpty {
+                    if !definedRuleProviders.isEmpty || !missingRuleNames.isEmpty {
                         Section("规则") {
-                            ForEach(ruleNames, id: \.self) { name in
-                                ruleRow(name: name)
+                            ForEach(definedRuleProviders) { ref in
+                                ruleRow(ref: ref)
+                            }
+                            .onDelete { offsets in
+                                for index in offsets {
+                                    deleteTarget = definedRuleProviders[index]
+                                    deleteTargetIsRule = true
+                                }
+                            }
+                            ForEach(missingRuleNames, id: \.self) { name in
+                                missingRow(name: name)
                             }
                         }
                     }
@@ -73,6 +119,25 @@ struct CustomProvidersView: View {
             ToolbarItem(placement: .topBarLeading) {
                 UpstreamBackButton()
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("添加代理提供方") {
+                        editingProvider = CustomProviderEditDraft(
+                            ref: CustomProfileProviderRef(name: "代理提供方"),
+                            isRule: false, isNew: true)
+                    }
+                    Button("添加规则提供方") {
+                        editingProvider = CustomProviderEditDraft(
+                            ref: CustomProfileProviderRef(name: "规则提供方"),
+                            isRule: true, isNew: true)
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                }
+                .disabled(profile == nil)
+            }
         }
         .alert("提供方不存在", isPresented: Binding(
             get: { invalidInfoName != nil },
@@ -82,80 +147,390 @@ struct CustomProvidersView: View {
         } message: {
             Text("提供方「\(invalidInfoName ?? "")」不存在：它被策略组或规则引用，但该配置没有定义它。")
         }
-        .sheet(item: $editingProxyProvider) { ref in
-            CustomProxyProviderOptionsView(profileID: profileID, provider: ref)
-        }
-    }
-
-    @ViewBuilder
-    private func proxyRow(name: String) -> some View {
-        let invalid = !(profile?.proxyProviders.contains(where: { $0.name == name }) ?? false)
-        let linkedProfile = profileStore.profiles.first(where: { $0.name == name })
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .font(.body)
-                    .foregroundStyle(invalid ? .red : Color(.label))
-                    .lineLimit(1)
-                if !invalid, let text = CustomProfileUI.lastUpdateText(linkedProfile?.updatedAt) {
-                    Text(text)
-                        .font(.caption)
-                        .foregroundStyle(Color(.secondaryLabel))
+        .alert("删除提供方", isPresented: Binding(
+            get: { deleteTarget != nil },
+            set: { if !$0 { deleteTarget = nil } }
+        )) {
+            Button("删除", role: .destructive) { deleteConfirmed() }
+            Button("取消", role: .cancel) { deleteTarget = nil }
+        } message: {
+            if let target = deleteTarget {
+                let users = providerUsers(target, isRule: deleteTargetIsRule)
+                if users.isEmpty {
+                    Text("确定删除提供方「\(target.name)」吗？")
+                } else {
+                    Text("提供方「\(target.name)」正被\(users.joined(separator: "、"))使用，删除后这些引用会失效。")
                 }
-            }
-            Spacer()
-            if invalid {
-                Button {
-                    invalidInfoName = name
-                } label: {
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(.red)
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
             } else {
-                Button {
-                    if let ref = profile?.proxyProviders.first(where: { $0.name == name }) {
-                        editingProxyProvider = ref
-                    }
-                } label: {
-                    Image(systemName: "pencil")
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
+                Text("")
             }
+        }
+        .sheet(item: $editingProvider) { draft in
+            CustomProviderEditView(profileID: profileID, draft: draft)
+        }
+    }
+
+    /// Where a provider is referenced, for the delete confirm
+    /// (same shape as the group in-use confirm).
+    private func providerUsers(_ ref: CustomProfileProviderRef, isRule: Bool) -> [String] {
+        guard let profile else { return [] }
+        if isRule {
+            return profile.rules
+                .filter { $0.ruleProvider == ref.name }
+                .map { "规则「\($0.yamlLine)」" }
+        }
+        return profile.groups
+            .filter { $0.useProviders.contains(ref.name) }
+            .map { "策略组「\($0.name)」" }
+    }
+
+    private func deleteConfirmed() {
+        guard let target = deleteTarget, let profile else { deleteTarget = nil; return }
+        if deleteTargetIsRule {
+            store.deleteRuleProvider(target, in: profile)
+        } else {
+            store.deleteProxyProvider(target, in: profile)
+        }
+        deleteTarget = nil
+    }
+
+    /// One-line source summary for a row subtitle.
+    private func sourceSummary(_ ref: CustomProfileProviderRef) -> String? {
+        if ref.kind == .file {
+            if ref.linkedProfileId != nil { return "关联订阅（文件来源）" }
+            if ref.linkedClashProviderId != nil { return "关联规则提供方记录（文件来源）" }
+            return ref.path?.isEmpty == false ? ref.path : "未设置文件路径"
+        }
+        if ref.linkedProfileId != nil { return "关联订阅" }
+        if ref.linkedClashProviderId != nil { return "关联规则提供方记录" }
+        return ref.url?.isEmpty == false ? ref.url : "未设置链接"
+    }
+
+    @ViewBuilder
+    private func proxyRow(ref: CustomProfileProviderRef) -> some View {
+        let linkedProfile = profileStore.profiles.first(where: { $0.name == ref.name })
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ref.name)
+                    .font(.body)
+                    .foregroundStyle(Color(.label))
+                    .lineLimit(1)
+                if let text = CustomProfileUI.lastUpdateText(linkedProfile?.updatedAt) {
+                    Text(text)
+                        .font(.caption)
+                        .foregroundStyle(Color(.secondaryLabel))
+                } else if let summary = sourceSummary(ref) {
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(Color(.secondaryLabel))
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            Button {
+                editingProvider = CustomProviderEditDraft(ref: ref, isRule: false, isNew: false)
+            } label: {
+                Image(systemName: "pencil")
+                    .foregroundStyle(Color(.label))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
         }
     }
 
     @ViewBuilder
-    private func ruleRow(name: String) -> some View {
-        let invalid = !(profile?.ruleProviders.contains(where: { $0.name == name }) ?? false)
-        let record = clashStore.providers.first(where: { $0.label == name })
+    private func ruleRow(ref: CustomProfileProviderRef) -> some View {
+        let record = clashStore.providers.first(where: { $0.label == ref.name })
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(name)
+                Text(ref.name)
                     .font(.body)
-                    .foregroundStyle(invalid ? .red : Color(.label))
+                    .foregroundStyle(Color(.label))
                     .lineLimit(1)
-                if !invalid, let text = CustomProfileUI.lastUpdateText(record?.updatedAt) {
+                if let text = CustomProfileUI.lastUpdateText(record?.updatedAt) {
                     Text(text)
+                        .font(.caption)
+                        .foregroundStyle(Color(.secondaryLabel))
+                } else if let summary = sourceSummary(ref) {
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(Color(.secondaryLabel))
+                        .lineLimit(1)
+                }
+                if let behavior = ref.behavior, !behavior.isEmpty {
+                    Text("behavior：\(behavior)\(ref.format.map { " · \($0)" } ?? "")")
                         .font(.caption)
                         .foregroundStyle(Color(.secondaryLabel))
                 }
             }
             Spacer()
-            if invalid {
-                Button {
-                    invalidInfoName = name
-                } label: {
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(.red)
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
+            Button {
+                editingProvider = CustomProviderEditDraft(ref: ref, isRule: true, isNew: false)
+            } label: {
+                Image(systemName: "pencil")
+                    .foregroundStyle(Color(.label))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private func missingRow(name: String) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.body)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button {
+                invalidInfoName = name
+            } label: {
+                Image(systemName: "info.circle")
+                    .foregroundStyle(.red)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// One provider being added / edited (S-P9). The sheet edits a
+/// draft; nothing is written to the store until 保存, so cancelling
+/// an add leaves no placeholder behind.
+private struct CustomProviderEditDraft: Identifiable {
+    var id: String { ref.id }
+    var ref: CustomProfileProviderRef
+    var isRule: Bool
+    var isNew: Bool
+}
+
+/// Add / edit form for one provider (S-P9): name, source kind
+/// (http/file) + URL / path, update interval, and — for rule
+/// providers — behavior / format. A linked provider (a proxy
+/// provider pointing at a URL profile, or a rule provider pointing
+/// at a ClashProvider record) takes its source from the linked
+/// record (S-P10 resolves it at build time); the URL / path fields
+/// stay editable as the fallback, and the note says so.
+private struct CustomProviderEditView: View {
+    let profileID: UUID
+    let draft: CustomProviderEditDraft
+
+    @ObservedObject private var store = CustomProfileStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var ref: CustomProfileProviderRef
+    @State private var intervalText: String
+    @State private var showOptions = false
+    @State private var showDeleteConfirm = false
+    @State private var errorMessage: String?
+
+    init(profileID: UUID, draft: CustomProviderEditDraft) {
+        self.profileID = profileID
+        self.draft = draft
+        _ref = State(initialValue: draft.ref)
+        _intervalText = State(initialValue: draft.ref.interval.map(String.init) ?? "")
+    }
+
+    private var isLinked: Bool {
+        ref.linkedProfileId != nil || ref.linkedClashProviderId != nil
+    }
+
+    private var validationError: String? {
+        let name = ref.name.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty { return "请填写提供方名称。" }
+        if !isLinked {
+            if ref.kind == .http, (ref.url ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+                return "请填写来源链接。"
+            }
+            if ref.kind == .file, (ref.path ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+                return "请填写文件路径。"
             }
         }
+        return nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("提供方") {
+                    HStack {
+                        Text("名称").foregroundStyle(Color(.label))
+                        Spacer()
+                        TextField("必填", text: $ref.name)
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(Color(.label))
+                    }
+                    Picker("来源", selection: $ref.kind) {
+                        Text("链接").tag(CustomProfileProviderKind.http)
+                        Text("文件").tag(CustomProfileProviderKind.file)
+                    }
+                    .pickerStyle(.segmented)
+                    if ref.kind == .http {
+                        HStack {
+                            Text("链接").foregroundStyle(Color(.label))
+                            Spacer()
+                            TextField("https://…", text: Binding(
+                                get: { ref.url ?? "" },
+                                set: { ref.url = $0.isEmpty ? nil : $0 }
+                            ))
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(Color(.label))
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        }
+                    } else {
+                        HStack {
+                            Text("文件路径").foregroundStyle(Color(.label))
+                            Spacer()
+                            TextField("绝对路径", text: Binding(
+                                get: { ref.path ?? "" },
+                                set: { ref.path = $0.isEmpty ? nil : $0 }
+                            ))
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(Color(.label))
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        }
+                    }
+                    HStack {
+                        Text("更新间隔").foregroundStyle(Color(.label))
+                        Spacer()
+                        TextField("选填", text: $intervalText)
+                            .multilineTextAlignment(.trailing)
+                            .keyboardType(.numberPad)
+                            .foregroundStyle(Color(.label))
+                            .frame(width: 90)
+                        Text("秒")
+                            .font(.body)
+                            .foregroundStyle(Color(.secondaryLabel))
+                    }
+                    if isLinked {
+                        Text("该提供方已关联订阅 / 规则提供方记录：来源取自关联记录；这里的链接 / 路径仅在关联记录不可读时作备用。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if draft.isRule {
+                    Section("规则") {
+                        Picker("行为", selection: Binding(
+                            get: { ref.behavior ?? "" },
+                            set: { ref.behavior = $0.isEmpty ? nil : $0 }
+                        )) {
+                            Text("默认（classical）").tag("")
+                            Text("domain").tag("domain")
+                            Text("ipcidr").tag("ipcidr")
+                            Text("classical").tag("classical")
+                        }
+                        Picker("格式", selection: Binding(
+                            get: { ref.format ?? "" },
+                            set: { ref.format = $0.isEmpty ? nil : $0 }
+                        )) {
+                            Text("自动").tag("")
+                            Text("yaml").tag("yaml")
+                            Text("text").tag("text")
+                            Text("mrs").tag("mrs")
+                        }
+                        Text("未填行为时核心按 classical 处理；格式留空时核心自动识别。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if !draft.isNew {
+                    Section("选项") {
+                        Button { showOptions = true } label: {
+                            HStack {
+                                Text("提供方选项").foregroundStyle(Color(.label))
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(Color(.tertiaryLabel))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        Text("健康检查、名称前后缀与连接选项（上游的 10 个选项）。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+                if !draft.isNew {
+                    Section {
+                        Button("删除提供方", role: .destructive) { showDeleteConfirm = true }
+                    }
+                }
+            }
+            .navigationTitle(draft.isNew
+                ? (draft.isRule ? "添加规则提供方" : "添加代理提供方")
+                : (draft.isRule ? "编辑规则提供方" : "编辑代理提供方"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .buttonStyle(UpstreamTintButtonStyle())
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("保存") { save() }
+                        .buttonStyle(UpstreamTintButtonStyle())
+                }
+            }
+            .alert("删除提供方", isPresented: $showDeleteConfirm) {
+                Button("删除", role: .destructive) { delete() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("确定删除提供方「\(ref.name)」吗？")
+            }
+            .sheet(isPresented: $showOptions) {
+                CustomProxyProviderOptionsView(profileID: profileID, provider: ref)
+            }
+        }
+        .formSheetChrome()
+    }
+
+    private func save() {
+        guard let profile = store.profile(id: profileID) else { return }
+        if let error = validationError {
+            errorMessage = error
+            return
+        }
+        var edited = ref
+        edited.name = edited.name.trimmingCharacters(in: .whitespaces)
+        edited.interval = intervalText.isEmpty ? nil : Int(intervalText)
+        if draft.isNew {
+            // add* appends a placeholder with a fresh id; retarget
+            // the draft onto that id, then update it in place.
+            let created = draft.isRule
+                ? store.addRuleProvider(to: profile)
+                : store.addProxyProvider(to: profile)
+            guard let created else { return }
+            edited.id = created.id
+            if draft.isRule {
+                store.updateRuleProvider(edited, in: profile)
+            } else {
+                store.updateProxyProvider(edited, in: profile)
+            }
+        } else if draft.isRule {
+            store.updateRuleProvider(edited, in: profile)
+        } else {
+            store.updateProxyProvider(edited, in: profile)
+        }
+        dismiss()
+    }
+
+    private func delete() {
+        guard let profile = store.profile(id: profileID) else { return }
+        if draft.isRule {
+            store.deleteRuleProvider(ref, in: profile)
+        } else {
+            store.deleteProxyProvider(ref, in: profile)
+        }
+        dismiss()
     }
 }
 

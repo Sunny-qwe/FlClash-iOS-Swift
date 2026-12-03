@@ -1391,14 +1391,20 @@ final class ProxyStore: ObservableObject {
                 // v0.2.97 gap 3 (upstream FlClash
                 // providers/actions/proxies.dart changeProxy calls
                 // closeConnections/resetNetwork after a successful
-                // switch): reset the core's network so EXISTING
-                // connections move to the new node too — without
-                // this only new connections use it, and e.g.
-                // Telegram stays on the old node.
-                // closeConnections is NOT exposed in the core FFI,
-                // so only the resetNetwork half is possible.
-                // Best-effort: a reset failure must not fail the
-                // switch that already succeeded.
+                // switch): close the live connections first when
+                // the user has 自动关闭连接 on (SettingsStore
+                // default true, synced onto ProfileStore by
+                // ContentView / the 常规 page), then reset the
+                // network so NEW connections move to the new node
+                // too. connection.close IS exposed (ConcordClient
+                // .connectionCloseAll, api.json at core 9c417da) —
+                // the old comment claiming otherwise was wrong.
+                // Best-effort: a close/reset failure must not fail
+                // the switch that already succeeded.
+                if profileStore?.autoCloseConnections == true,
+                   client.mode == .live, TunnelManager.shared.isRunning {
+                    try? await client.connectionCloseAll()
+                }
                 try? await client.networkReset()
             }
             lastError = nil

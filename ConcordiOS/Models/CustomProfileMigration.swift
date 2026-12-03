@@ -139,6 +139,22 @@ struct CustomProfileMigrationReport: Codable, Equatable {
 
 enum CustomProfileMigration {
     static let hasRunKey = "ConcordiOS.customProfileMigration.v1"
+    /// Legacy subscription ids (LegacyCustomSubscription.id) that
+    /// already migrated cleanly or with warnings (S-P11 retry):
+    /// a later launch retries ONLY the items not in this set, so
+    /// a failed item is not lost and a successful one is never
+    /// duplicated. Cleared when migrateAll(force:) runs.
+    private static let migratedIDsKey = "ConcordiOS.customProfileMigration.v1.migratedIDs"
+
+    private static func migratedIDs() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: migratedIDsKey) ?? [])
+    }
+
+    private static func recordMigrated(_ id: UUID) {
+        var ids = migratedIDs()
+        ids.insert(id.uuidString)
+        UserDefaults.standard.set(Array(ids), forKey: migratedIDsKey)
+    }
     private static let legacyFileName = "custom-subscriptions.json"
     private static let clashProvidersFileName = "clash-providers.json"
     private static let inlineRuleProviderDirectory = "custom-rule-providers"
@@ -150,16 +166,27 @@ enum CustomProfileMigration {
 
     /// Run the one-time migration. Reads the old file, converts
     /// each subscription, appends the converted profiles to
-    /// `store` (names de-duplicated there), and sets `hasRun`.
-    /// When `hasRun` is already set and `force` is false, returns
-    /// an empty report with `alreadyRan == true` and does nothing.
-    /// When the old file does not exist, returns a report with
-    /// `sourceMissing == true` and does NOT set `hasRun` (a file
-    /// restored later can still be migrated).
+    /// `store` (names de-duplicated there), and sets `hasRun`
+    /// only when nothing failed. When `hasRun` is already set and
+    /// `force` is false, returns an empty report with
+    /// `alreadyRan == true` and does nothing. When the old file
+    /// does not exist, returns a report with `sourceMissing ==
+    /// true` and does NOT set `hasRun` (a file restored later can
+    /// still be migrated).
+    ///
+    /// S-P11 retry: a failed item does NOT set `hasRun`, and the
+    /// ids of items that did migrate are recorded (migratedIDs),
+    /// so the next launch retries only the failures instead of
+    /// duplicating the successes or losing the failures. A file
+    /// that is not a JSON array likewise leaves `hasRun` unset
+    /// and is retried on the next launch.
     @discardableResult
     static func migrateAll(into store: CustomProfileStore = .shared, force: Bool = false) -> CustomProfileMigrationReport {
         if hasRun && !force {
             return CustomProfileMigrationReport(alreadyRan: true)
+        }
+        if force {
+            UserDefaults.standard.removeObject(forKey: migratedIDsKey)
         }
         guard let url = ConfigStore.sharedFileURL(name: legacyFileName) else {
             return CustomProfileMigrationReport(sourceMissing: true,
@@ -170,14 +197,16 @@ enum CustomProfileMigration {
         }
         guard let data = try? Data(contentsOf: url),
               let raw = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
-            hasRun = true
             return CustomProfileMigrationReport(topLevelError: "旧的自定义订阅文件不是 JSON 数组，无法迁移（文件已保留，请手动导出）")
         }
         let clashProviders = loadClashProviderPaths()
+        let done = migratedIDs()
         var report = CustomProfileMigrationReport(total: raw.count)
+        var attempted = 0
         for (index, element) in raw.enumerated() {
             guard let itemData = try? JSONSerialization.data(withJSONObject: element),
                   let legacy = try? JSONDecoder().decode(LegacyCustomSubscription.self, from: itemData) else {
+                attempted += 1
                 report.failed += 1
                 report.items.append(CustomProfileMigrationItemResult(
                     sourceName: "第 \(index + 1) 项",
@@ -186,9 +215,14 @@ enum CustomProfileMigration {
                     error: "该订阅无法解析（字段损坏），已跳过；原文件已保留"))
                 continue
             }
+            // Already migrated on an earlier launch (S-P11):
+            // skip it — re-appending would duplicate the profile.
+            guard !done.contains(legacy.id.uuidString) else { continue }
+            attempted += 1
             var warnings: [String] = []
             let converted = convert(legacy, clashProviders: clashProviders, warnings: &warnings)
             let saved = store.appendProfile(converted)
+            recordMigrated(legacy.id)
             if warnings.isEmpty {
                 report.clean += 1
                 report.items.append(CustomProfileMigrationItemResult(
@@ -201,7 +235,17 @@ enum CustomProfileMigration {
                     status: .warned, warnings: warnings, profileId: saved.id))
             }
         }
-        hasRun = true
+        // total = what this run actually attempted (already-
+        // migrated items are not re-counted); the heartbeat log
+        // and the report sheet both read total == clean + warned
+        // + failed.
+        report.total = attempted
+        // Only mark done when nothing failed: failures stay
+        // retryable on the next launch (their ids are not in
+        // migratedIDs, and unparseable items have no id at all).
+        if report.failed == 0 {
+            hasRun = true
+        }
         return report
     }
 
@@ -315,6 +359,18 @@ enum CustomProfileMigration {
         profile.selectedMap = legacy.selectedMap
         profile.scriptId = legacy.scriptId
         profile.exitTargets = legacy.exitTargets
+        // S-N8: exitTargets are carried over AND take effect now
+        // — custom-exit rules resolve against them in
+        // buildConfigYAML, and the map is editable in the
+        // custom profile's 更多 → 出口 (plus 附加规则 → 出口
+        // for the active profile). The MITM module-policy half
+        // still rides the extension's overlay build (see
+        // ProfileStore.refreshExitTargetsFile): until that
+        // follow-up lands, a module policy's mapping is stored
+        // but the module's own rules keep their raw policy name.
+        if !legacy.exitTargets.isEmpty {
+            warnings.append("出口目标（\(legacy.exitTargets.count) 个）已保存，可在「更多 → 出口」里查看和修改；自定义规则的出口目标在激活时按此分流")
+        }
         return profile
     }
 

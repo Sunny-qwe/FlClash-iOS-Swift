@@ -70,6 +70,19 @@ struct NetworkSettingsView: View {
         return options
     }
 
+    /// The TUN stack options the extension passes to tun.start
+    /// (v0.2.249 S-P21): gvisor is the stored default, system is
+    /// the other stack the core accepts. The current value is
+    /// always offered so a stored value outside this list stays
+    /// editable (same pattern as congestionOptions above).
+    private var tunStackOptions: [String] {
+        var options = ["gvisor", "system"]
+        if !options.contains(settingsStore.tunStack) {
+            options.append(settingsStore.tunStack)
+        }
+        return options
+    }
+
     /// Saves the MTU dialog (1280–65535, upstream
     /// network.dart:350-356 minTunMtu/maxTunMtu). A bad value
     /// re-opens the dialog with the error as its message (the
@@ -78,7 +91,7 @@ struct NetworkSettingsView: View {
     private func saveMtu() {
         let raw = mtuText.trimmingCharacters(in: .whitespaces)
         guard let value = Int(raw), (1280...65535).contains(value) else {
-            mtuError = "MTU 应为 1280–65535 的数字"
+            mtuError = "network.mtu.error".l10n
             DispatchQueue.main.async { showMtuDialog = true }
             return
         }
@@ -138,7 +151,7 @@ struct NetworkSettingsView: View {
                             Task { await settingsStore.applyGeneralToCore() }
                         }
                     UpstreamDivider(leading: 16)
-                    Toggle("DNS 劫持", isOn: $settingsStore.dnsHijack)
+                    Toggle("network.dnsHijack".l10n, isOn: $settingsStore.dnsHijack)
                         .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
                         .onChange(of: settingsStore.dnsHijack) { _, _ in settingsStore.save() }
                 }
@@ -147,15 +160,59 @@ struct NetworkSettingsView: View {
                 // number row, B-50) / TCP 拥塞控制 (options) /
                 // 绕过私有路由地址 toggle / 路由地址 (list edit
                 // page, B-48) / 排除路由地址 (list edit page, B-48).
-                // v0.2.246: the iOS-only extension rows (enable /
-                // stack / DNS server) have no card anywhere — the
-                // "TUN 基础" card the old comment named does not
-                // exist, and tunEnabled / tunStack have no UI and
-                // no runtime read (frozen at stored defaults).
-                // Pre-existing orphan from the v0.2.233 选项-card
-                // removal; flagged in the 246 report, not re-homed
-                // in this round.
-                UpstreamCardSection(header: "虚拟网卡") {
+                // v0.2.249 (S-P21): the TUN master switch + stack
+                // picker join the card (top two rows). Upstream
+                // shows the TUN toggle desktop-only (network.dart
+                // networkOptionsItems: `if (isDesktop) TUNItem()`),
+                // but on iOS these values are LIVE — SettingsStore
+                // writes them to tunnel.json on every save and the
+                // extension reads them at startup (enabled=false
+                // throws .tunDisabled and the tunnel never starts;
+                // stack feeds tun.start) — so they get rows here
+                // instead of staying frozen at true / gvisor. The
+                // v0.2.246 comment that claimed "no runtime read"
+                // was wrong (see the audit S-P21 correction).
+                UpstreamCardSection(header: "network.tunCard".l10n) {
+                    // v0.2.249 (S-P21): TUN enable — the iOS data
+                    // plane. Off = VPN cannot start (the extension
+                    // throws .tunDisabled; see the footnote below).
+                    Toggle("TUN", isOn: $settingsStore.tunEnabled)
+                        .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
+                        .onChange(of: settingsStore.tunEnabled) { _, _ in settingsStore.save() }
+                    UpstreamDivider(leading: 16)
+                    // v0.2.249 (S-P21): TUN stack — the packet-channel
+                    // stack the extension passes to tun.start.
+                    // gvisor is the stored default; system is the
+                    // other stack the core accepts. The current value
+                    // is always offered so a stored value outside
+                    // this list stays editable.
+                    Button {} label: {
+                        HStack {
+                            Text("network.tunStack".l10n)
+                                .font(.body)
+                                .foregroundStyle(Color(.label))
+                            Spacer()
+                            Picker("network.tunStack".l10n, selection: Binding(
+                                get: { settingsStore.tunStack },
+                                set: {
+                                    settingsStore.tunStack = $0
+                                    settingsStore.save()
+                                }
+                            )) {
+                                ForEach(tunStackOptions, id: \.self) { option in
+                                    Text(option).tag(option)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(Color(.label))
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+                    UpstreamDivider(leading: 16)
                     // v0.2.233: the MTU value is a subtitle under
                     // the title, no chevron (upstream network.dart
                     // tap-to-edit number row, value subtitle +
@@ -189,11 +246,11 @@ struct NetworkSettingsView: View {
                     // the Button's action is intentionally empty.
                     Button {} label: {
                         HStack {
-                            Text("TCP 拥塞控制")
+                            Text("network.congestion".l10n)
                                 .font(.body)
                                 .foregroundStyle(Color(.label))
                             Spacer()
-                            Picker("TCP 拥塞控制", selection: Binding(
+                            Picker("network.congestion".l10n, selection: Binding(
                                 get: { congestionValue },
                                 set: {
                                     overrideStore.setValue(scope: nil, section: .tun, key: "congestion-controller", value: .string($0))
@@ -226,30 +283,30 @@ struct NetworkSettingsView: View {
                     }
                     .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
                     UpstreamDivider(leading: 16)
-                    Toggle("绕过私有路由地址", isOn: $settingsStore.bypassPrivateRoute)
+                    Toggle("network.bypassPrivateRoute".l10n, isOn: $settingsStore.bypassPrivateRoute)
                         .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
                         .onChange(of: settingsStore.bypassPrivateRoute) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
                     NavigationLink {
                         NetworkRouteListPage(
-                            title: "路由地址",
+                            title: "network.routeAddress".l10n,
                             items: Binding(
                                 get: { routeAddresses },
                                 set: { setRouteAddresses($0) }
                             ),
-                            placeholder: "路由地址，如 0.0.0.0/0"
+                            placeholder: "network.routeAddress.placeholder".l10n
                         )
                     } label: {
                         // v0.2.233: no leading icon; the value
                         // ("无" / "N 项") is a footnote subtitle
                         // under the title (upstream route rows).
-                        NetworkRouteNavRow(title: "路由地址", subtitle: routeAddresses.isEmpty ? "无" : "\(routeAddresses.count) 项")
+                        NetworkRouteNavRow(title: "network.routeAddress".l10n, subtitle: routeAddresses.isEmpty ? "common.none".l10n : String(format: "common.count.rows".l10n, "\(routeAddresses.count)"))
                     }
                     .buttonStyle(RowOpenMorphButtonStyle())
                     UpstreamDivider(leading: 16)
                     NavigationLink {
                         NetworkRouteListPage(
-                            title: "排除路由地址",
+                            title: "network.routeExcludeAddress".l10n,
                             items: Binding(
                                 get: { settingsStore.routeExcludeAddress },
                                 set: {
@@ -257,46 +314,59 @@ struct NetworkSettingsView: View {
                                     settingsStore.save()
                                 }
                             ),
-                            placeholder: "排除地址，如 192.168.1.0/24"
+                            placeholder: "network.routeExclude.placeholder".l10n
                         )
                     } label: {
-                        NetworkRouteNavRow(title: "排除路由地址", subtitle: settingsStore.routeExcludeAddress.isEmpty ? "无" : "\(settingsStore.routeExcludeAddress.count) 项")
+                        NetworkRouteNavRow(title: "network.routeExcludeAddress".l10n, subtitle: settingsStore.routeExcludeAddress.isEmpty ? "common.none".l10n : String(format: "common.count.rows".l10n, "\(settingsStore.routeExcludeAddress.count)"))
                     }
                     .buttonStyle(RowOpenMorphButtonStyle())
+                    UpstreamDivider(leading: 16)
+                    // v0.2.249 (S-P21): TUN is the only data plane on
+                    // iOS — turning it off makes the next VPN start
+                    // fail with "TUN 已在设置中关闭" (extension
+                    // .tunDisabled). Stack changes also apply at the
+                    // next VPN start.
+                    Text("network.tunNote".l10n)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                 }
                 // v0.2.233: the 选项 card is REMOVED (strict 1:1 —
                 // upstream gates its rows desktop-only, absent on
                 // Android). The interface rows were functional on
                 // iOS, but the user confirmed removal. The TUN 覆盖
-                // link was this card's row, so TunOverrideView is
-                // now unreachable from this page (the view itself
-                // stays — other entry points may exist).
-                UpstreamCardSection(header: "系统隧道网络") {
-                    Toggle("包含所有网络", isOn: $settingsStore.includeAllNetworks)
+                // link was this card's row; the page it opened
+                // (TunOverrideView) is deleted in v0.2.249 (S-N4)
+                // — upstream exposes the TUN override section only
+                // on desktop, and its extra keys have no effect on
+                // iOS; the mobile tunItems are all on this page.
+                UpstreamCardSection(header: "network.systemTunnel".l10n) {
+                    Toggle("network.includeAll".l10n, isOn: $settingsStore.includeAllNetworks)
                         .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
                         .onChange(of: settingsStore.includeAllNetworks) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    Toggle("排除本地网络", isOn: $settingsStore.excludeLocalNetworks)
+                    Toggle("network.excludeLocal".l10n, isOn: $settingsStore.excludeLocalNetworks)
                         .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
                         .onChange(of: settingsStore.excludeLocalNetworks) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    Toggle("排除 APN", isOn: $settingsStore.excludeAPNs)
+                    Toggle("network.excludeApn".l10n, isOn: $settingsStore.excludeAPNs)
                         .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
                         .onChange(of: settingsStore.excludeAPNs) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    Toggle("排除蜂窝服务", isOn: $settingsStore.excludeCellularServices)
+                    Toggle("network.excludeCellular".l10n, isOn: $settingsStore.excludeCellularServices)
                         .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
                         .onChange(of: settingsStore.excludeCellularServices) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    Toggle("强制路由", isOn: $settingsStore.enforceRoutes)
+                    Toggle("network.enforceRoutes".l10n, isOn: $settingsStore.enforceRoutes)
                         .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
                         .onChange(of: settingsStore.enforceRoutes) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    Toggle("排除设备间通信", isOn: $settingsStore.excludeDeviceCommunication)
+                    Toggle("network.excludeDevice".l10n, isOn: $settingsStore.excludeDeviceCommunication)
                         .toggleStyle(UpstreamToggleStyle(rowPadding: 16))
                         .onChange(of: settingsStore.excludeDeviceCommunication) { _, _ in settingsStore.save() }
                     UpstreamDivider(leading: 16)
-                    Text("下次启动 VPN 时生效。")
+                    Text("network.nextStartNote".l10n)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 16)
@@ -312,7 +382,7 @@ struct NetworkSettingsView: View {
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "网络")
+        .upstreamNavBar(title: "network.title".l10n)
         // B-49 (P2): no save button — every discrete control saves
         // in its own onChange (above), text fields save on submit,
         // and leaving the page saves once more as a backstop
@@ -326,19 +396,20 @@ struct NetworkSettingsView: View {
         .alert("MTU", isPresented: $showMtuDialog) {
             TextField("MTU（1280–65535）", text: $mtuText)
                 .keyboardType(.numberPad)
-            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
-            Button("重置为 9000") {
+            Button("common.cancel".l10n, role: .cancel) { UpstreamHaptics.tap() }
+            Button("network.mtu.reset".l10n) {
                 UpstreamHaptics.tap()
                 settingsStore.tunMtu = 9000
                 settingsStore.save()
             }
-            Button("保存") { UpstreamHaptics.tap(); saveMtu() }
+            Button("common.save".l10n) { UpstreamHaptics.tap(); saveMtu() }
         } message: {
-            Text(mtuError ?? "MTU 取值 1280–65535，默认 9000，下次启动 VPN 时生效。")
+            Text(mtuError ?? "network.mtu.message".l10n)
         }
         .task {
             // The congestion gate needs the capability before the
-            // user opens the picker (same refresh as TunOverrideView).
+            // user opens the picker (same refresh the deleted
+            // TunOverrideView used to do).
             if overrideStore.congestionControllers == nil {
                 await overrideStore.refreshCongestionCapability()
             }
@@ -382,7 +453,7 @@ private struct NetworkRouteListPage: View {
                 // (illustration + 暂无数据).
                 VStack(spacing: 12) {
                     RouteEmptyIllustration()
-                    Text("暂无数据")
+                    Text("common.noData".l10n)
                         .font(.headline)
                         .foregroundStyle(Color(.label))
                 }
@@ -425,20 +496,20 @@ private struct NetworkRouteListPage: View {
                 // IMG_1509) painted a white circle; removed per the
                 // upstream-parity directive — no tonal:, no
                 // whiteCircle: (both default false).
-                UpstreamBarButtonMenu(systemName: "plus", label: "添加") {
+                UpstreamBarButtonMenu(systemName: "plus", label: "common.add".l10n) {
                     Button {
                         UpstreamHaptics.tap()
                         addText = ""
                         addError = nil
                         showAddDialog = true
                     } label: {
-                        Label("添加", systemImage: "plus")
+                        Label("common.add".l10n, systemImage: "plus")
                     }
                     Button {
                         UpstreamHaptics.tap()
                         showQuickEdit = true
                     } label: {
-                        Label("快速编辑", systemImage: "square.and.pencil")
+                        Label("common.quickEdit".l10n, systemImage: "square.and.pencil")
                     }
                 }
             }
@@ -447,38 +518,38 @@ private struct NetworkRouteListPage: View {
             RouteQuickEditSheet(items: $items)
                 .formSheetChrome()
         }
-        .alert("添加", isPresented: $showAddDialog) {
+        .alert("common.add".l10n, isPresented: $showAddDialog) {
             TextField(placeholder, text: $addText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
-            Button("添加") { UpstreamHaptics.tap(); addItem() }
+            Button("common.cancel".l10n, role: .cancel) { UpstreamHaptics.tap() }
+            Button("common.add".l10n) { UpstreamHaptics.tap(); addItem() }
         } message: {
-            Text(addError ?? "CIDR 格式，如 0.0.0.0/0。")
+            Text(addError ?? "network.routeList.cidrHint".l10n)
         }
-        .alert("编辑", isPresented: Binding(
+        .alert("common.edit".l10n, isPresented: Binding(
             get: { editingIndex != nil },
             set: { if !$0 { editingIndex = nil } }
         )) {
             TextField(placeholder, text: $editText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("取消", role: .cancel) { UpstreamHaptics.tap(); editingIndex = nil }
-            Button("保存") { UpstreamHaptics.tap(); saveEditedItem() }
+            Button("common.cancel".l10n, role: .cancel) { UpstreamHaptics.tap(); editingIndex = nil }
+            Button("common.save".l10n) { UpstreamHaptics.tap(); saveEditedItem() }
         } message: {
-            Text(editError ?? "CIDR 格式，如 0.0.0.0/0。")
+            Text(editError ?? "network.routeList.cidrHint".l10n)
         }
     }
 
     private func addItem() {
         let value = addText.trimmingCharacters(in: .whitespaces)
         guard NetworkSettingsView.isValidCIDR(value) else {
-            addError = "格式不对，应为 a.b.c.d/n 或 IPv6 地址/n"
+            addError = "network.routeList.invalid".l10n
             DispatchQueue.main.async { showAddDialog = true }
             return
         }
         guard !items.contains(value) else {
-            addError = "这条已存在"
+            addError = "network.routeList.exists".l10n
             DispatchQueue.main.async { showAddDialog = true }
             return
         }
@@ -495,12 +566,12 @@ private struct NetworkRouteListPage: View {
             return
         }
         guard NetworkSettingsView.isValidCIDR(value) else {
-            editError = "格式不对，应为 a.b.c.d/n 或 IPv6 地址/n"
+            editError = "network.routeList.invalid".l10n
             DispatchQueue.main.async { editingIndex = index }
             return
         }
         guard !items.contains(value) else {
-            editError = "这条已存在"
+            editError = "network.routeList.exists".l10n
             DispatchQueue.main.async { editingIndex = index }
             return
         }
@@ -552,7 +623,7 @@ private struct RouteQuickEditSheet: View {
                 }
             }
             .background(ConcordTheme.pageBackground)
-            .navigationTitle("快速编辑")
+            .navigationTitle("common.quickEdit".l10n)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -561,7 +632,7 @@ private struct RouteQuickEditSheet: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "保存") {
+                    UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "common.save".l10n) {
                         commit()
                     }
                 }
@@ -583,7 +654,7 @@ private struct RouteQuickEditSheet: View {
             if line.isEmpty { continue }
             let number = offset + 1
             guard NetworkSettingsView.isValidCIDR(line) else {
-                parseError = "第 \(number) 行：格式不对，应为 a.b.c.d/n 或 IPv6 地址/n"
+                parseError = String(format: "network.routeList.lineInvalid".l10n, "\(number)")
                 return
             }
             if out.contains(line) { continue }

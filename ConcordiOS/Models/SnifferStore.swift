@@ -11,10 +11,13 @@ import Combine
 // the shared sniffer.json, merged by the extension into
 // config.apply's overlay as "sniffer".
 //
-// The master switch is the 通用 page's 流量嗅探 toggle
-// (SettingsStore.sniffing): the effective enable written here is
-// master && this page's own enable, so turning the master off
-// disables sniffing without losing the per-protocol choices.
+// v0.2.249 (S-N2): there used to be a 通用 page 流量嗅探 master
+// switch (SettingsStore.sniffing) gating this store's enable
+// (effectiveEnable = master && own). Upstream has no such master
+// — SnifferView is per-profile only — and the master's only UI
+// lived in the now-deleted SnifferSettingsView, so a user who
+// turned it off could never turn it back on. The gate is removed:
+// effectiveEnable is this store's own enable.
 
 /// One protocol's sniff config: ports (empty = the protocol's
 /// standard port) and override-destination (nil = inherit).
@@ -65,9 +68,15 @@ final class SnifferStore: ObservableObject {
         }
     }
 
-    /// Effective enable: the 通用 master switch AND this page's own.
+    /// Effective enable: this page's own 状态. v0.2.249 (S-N2):
+    /// the old master && own computation is gone with the global
+    /// 流量嗅探 master switch (SettingsStore.sniffing, deleted
+    /// with the dead SnifferSettingsView — upstream has no global
+    /// sniffer page, only per-profile SnifferView): the master
+    /// could be turned off with no UI left to turn it back on, so
+    /// the gate is removed rather than re-homed.
     var effectiveEnable: Bool {
-        SettingsStore.savedSniffing() && enable
+        enable
     }
 
     private func sniffDict(_ config: SniffProtocolConfig) -> [String: Any] {

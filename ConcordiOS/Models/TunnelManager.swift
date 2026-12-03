@@ -304,6 +304,9 @@ final class TunnelManager: ObservableObject {
             // returns early then). v0.2.243: a full shutdown,
             // not just stop() — the listeners-only stop left
             // the applied state resident in the app process.
+            // (v0.2.249: the release is the session close in
+            // shutdown(), not an engine.shutdown RPC — no such
+            // method exists in the core registry.)
             await AppCore.shared.shutdown()
             // v0.2.101 (Issue 1): re-run the zombie probe on
             // every connect, not only after startTunnel() — an
@@ -575,6 +578,9 @@ final class TunnelManager: ObservableObject {
         // listeners-only stop left the applied state resident in
         // the app process, so the app kept carrying the dead
         // in-app engine's memory while the tunnel ran.
+        // (v0.2.249: the release is the session close in
+        // shutdown(), not an engine.shutdown RPC — no such
+        // method exists in the core registry.)
         await AppCore.shared.shutdown()
         if manager.connection.status == .disconnecting {
             try await waitForStableStatus(manager: manager)
@@ -1705,13 +1711,15 @@ final class TunnelManager: ObservableObject {
     /// A stopped core is re-booted on demand by the next use
     /// (every caller goes through AppCore.ensureStarted), so a
     /// shutdown only ever costs one re-boot, never a failure.
-    /// v0.2.243: the stop is a full engine.shutdown (not the
+    /// v0.2.243: the stop is a full shutdown (not the
     /// listeners-only stop), so the applied state is actually
-    /// released; and the v0.2.101 residual gap is closed — the
-    /// in-flight counter in AppCore (inFlightRequestCount) now
-    /// tells this poller when a DNS query, service probe or
-    /// config validate is running, so none of them is ever cut
-    /// off mid-call with "核心会话已关闭".
+    /// released — the release is the session close in
+    /// AppCore.shutdown() (v0.2.249: there is no engine.shutdown
+    /// RPC in the core registry); and the v0.2.101 residual gap
+    /// is closed — the in-flight counter in AppCore
+    /// (inFlightRequestCount) now tells this poller when a DNS
+    /// query, service probe or config validate is running, so
+    /// none of them is ever cut off mid-call with "核心会话已关闭".
     private func checkAppCoreIdleShutdown() async {
         guard !isRunning else {
             appCoreRunningSince = nil

@@ -3,8 +3,8 @@ import Combine
 
 // MARK: - Localisation
 //
-// The app's localised strings live in Localizable.xcstrings (424
-// keys as of v0.2.145) and are compiled into per-language
+// The app's localised strings live in Localizable.xcstrings (568
+// keys as of v0.2.249) and are compiled into per-language
 // Localizable.strings in each <lang>.lproj. `"key".l10n` resolves
 // through the language the user picked in Tools -> 语言 — NOT
 // through Bundle.main's system language.
@@ -22,16 +22,23 @@ import Combine
 // sync with AppleLanguages, so a relaunch resolves the same
 // language for anything that reads Bundle.main.
 //
-// Honest limit (v0.2.145, after the auditor-driven pass 2):
-// the 4 tabs + Tools/Settings chrome switches — titles, section
-// headers, toggles, buttons, labels, prompts, empty states,
-// short notices, validation/format messages, count strings.
-// Still hardcoded Chinese: the 11 multi-sentence explanatory
-// paragraphs in SettingsView, and every other page
-// (Connections, MITM, Developer, Logs, and the Tools/Settings
-// sub-pages not covered here). A key missing from the picked
-// language falls back to Chinese, so untranslated keys never
-// show a raw key.
+// Honest limit (v0.2.249, after the S-P20 pass): the 4 tabs +
+// Tools/Settings chrome switch, and now also the Advanced Config
+// page, Network page (+ route list), Font picker, Theme picker
+// (incl. ThemeStore enum labels), Shortcuts page, MITM
+// capture-off banner, and the SettingsView startup / request /
+// inbound / connection / core-override / logs sections + port
+// form — titles, section headers, toggles, buttons, labels,
+// prompts, empty states, short notices, validation/format
+// messages, count strings.
+// Still hardcoded Chinese: the remaining SettingsView sections
+// (provider side-load, resources sync) and its long explanatory
+// paragraphs, and every other page (Dashboard, Profiles,
+// Proxies, Connections, Logs, MITM cert detail, Developer, and
+// the Tools/Settings sub-pages not covered here). New keys in
+// this pass carry zh-Hans + en only; es/fr/ja/ko/ru fall back
+// to zh-Hans. A key missing from the picked language falls back
+// to Chinese, so untranslated keys never show a raw key.
 
 /// The user-picked app language, shared by .l10n and by the
 /// Tools picker. "" means "follow the system" (Bundle.main).

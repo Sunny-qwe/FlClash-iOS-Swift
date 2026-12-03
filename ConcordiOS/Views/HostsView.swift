@@ -32,8 +32,15 @@ import SwiftUI
 
 struct HostsView: View {
     @EnvironmentObject private var profileStore: ProfileStore
+    @EnvironmentObject private var client: ConcordClient
     @Environment(\.dismiss) private var dismiss
     @State private var hosts: [(host: String, ip: String)] = []
+    /// S-P6 (v0.2.249): the restart tip, shown only when a live
+    /// re-apply failed while the VPN is running — the same banner
+    /// the MITM module switch shows.
+    @State private var showRestartTip = false
+    @State private var isRestartingVpn = false
+    @State private var restartError: String?
     /// The active subscription's own hosts (read-only here).
     @State private var subscriptionHosts: [(host: String, ip: String)] = []
     /// The last saved user entries (B-123): the ↺ toolbar button
@@ -126,6 +133,15 @@ struct HostsView: View {
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
+        .overlay(alignment: .top) {
+            if showRestartTip {
+                LiveApplyRestartBanner(isBusy: isRestartingVpn) {
+                    Task { await restartVpn() }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+        }
         // v0.2.234: no .upstreamNavBar — the back button needs a
         // custom action (the return-with-unsaved-changes guard),
         // so the bar is built here like EditProfileView does
@@ -246,6 +262,14 @@ struct HostsView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("是否保存更改？")
+        }
+        .alert("重启失败", isPresented: Binding(
+            get: { restartError != nil },
+            set: { if !$0 { restartError = nil } }
+        )) {
+            Button("好", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text(restartError ?? "")
         }
     }
 
@@ -445,6 +469,32 @@ struct HostsView: View {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
         savedHosts = hosts
+        // S-P6 (v0.2.249): re-apply live when the tunnel is
+        // running — the extension merges the fresh hosts.json into
+        // config.apply's overlay. Success and the VPN-off case
+        // stay silent (the save just works / applies at the next
+        // start, like the DNS pages); a failed live apply shows
+        // the restart tip instead of silently doing nothing.
+        Task { await liveApplyAfterSave() }
+    }
+
+    /// Re-applies after a save; shows the restart tip only when
+    /// the tunnel is running and the live apply did not take.
+    private func liveApplyAfterSave() async {
+        if await LiveApplyAfterSave.apply(client: client) == .needsRestart {
+            showRestartTip = true
+        }
+    }
+
+    /// Restarts the tunnel from the tip; a failure surfaces as an alert.
+    private func restartVpn() async {
+        isRestartingVpn = true
+        defer { isRestartingVpn = false }
+        if let error = await LiveApplyAfterSave.restartTunnel() {
+            restartError = error
+        } else {
+            showRestartTip = false
+        }
     }
 
     /// Order-preserving parse of a flat {"host": "ip"} JSON object

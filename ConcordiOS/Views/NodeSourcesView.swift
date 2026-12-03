@@ -349,6 +349,38 @@ private struct NodeSourcesEditorView: View {
                     excludeFilter: group.excludeFilter,
                     icon: group.icon)
             }
+        // S-P3: a copied group needs its member NODE definitions,
+        // not just the member names — activation only passes
+        // CustomProxyStore().rawProxies as the built YAML's
+        // `proxies:`, so a direct-member group whose nodes live in
+        // the source subscription's `proxies:` section would
+        // otherwise be dangling (the core rejects the config on
+        // switch, while the editor shows a normal "N 个成员" row).
+        // Copy those definitions into the shared manual node
+        // library (addRawProxies dedupes by name). A member that
+        // names another group pulls that group in transitively;
+        // built-in targets (DIRECT / REJECT …) and provider
+        // nodes (a `use:` group's members) need no definition.
+        var queue = custom.groups
+        while let group = queue.popLast() {
+            for member in group.members {
+                guard !custom.groups.contains(where: { $0.name == member }),
+                      let nested = localGroups.first(where: { $0.name == member }) else { continue }
+                let copy = CustomProfileGroup(
+                    name: nested.name,
+                    type: CustomProfileGroupType(rawValue: nested.type) ?? .select,
+                    members: nested.nodeNames,
+                    useProviders: nested.useProviders,
+                    url: nested.testURL,
+                    hidden: nested.hidden,
+                    filter: nested.filter,
+                    excludeFilter: nested.excludeFilter,
+                    icon: nested.icon)
+                custom.groups.append(copy)
+                queue.append(copy)
+            }
+        }
+        copyMemberNodeDefinitions(for: custom.groups, from: profile)
         // Every `use:` name the copied groups name needs a
         // definition in the new profile, or buildConfigYAML
         // throws missingProvider at activation. Recreate each
@@ -375,6 +407,31 @@ private struct NodeSourcesEditorView: View {
         customProfileStore.updateProfile(custom)
         createdProfileID = custom.id
         showCreatedEditor = true
+    }
+
+    /// Read the source profile's `proxies:` definitions from its
+    /// YAML file (absolutePathForPreflight — the downloaded /
+    /// local file in the App Group) and copy the ones the copied
+    /// groups name as members into the manual node library, so
+    /// buildConfigYAML emits them under `proxies:`. Best-effort:
+    /// when the file cannot be read or parsed, the groups are
+    /// still copied and validate() flags the dangling members at
+    /// edit time instead of failing the copy here.
+    private func copyMemberNodeDefinitions(for groups: [CustomProfileGroup], from profile: Profile) {
+        let memberNames = Set(groups.flatMap(\.members))
+            .subtracting(groups.map(\.name))
+            .subtracting(CustomProfileGroup.reservedTargets14)
+        guard !memberNames.isEmpty,
+              let path = profileStore.absolutePathForPreflight(profile),
+              let text = try? String(contentsOfFile: path, encoding: .utf8),
+              let doc = try? YamlParser.parse(text),
+              case .object(let top) = doc else { return }
+        let definitions = (top["proxies"]?.arrayValue ?? []).filter { value in
+            guard case .object(let dict) = value,
+                  case .string(let name) = dict["name"] else { return false }
+            return memberNames.contains(name)
+        }
+        CustomProxyStore().addRawProxies(definitions)
     }
 
     /// Clipboard import is general (paste node links → local

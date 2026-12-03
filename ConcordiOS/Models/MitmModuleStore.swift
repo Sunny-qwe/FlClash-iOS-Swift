@@ -623,6 +623,14 @@ final class MitmModuleStore: ObservableObject {
         let merged = await mergedListsLive()
         var json = merged.mitmJSON
         if !merged.rules.isEmpty { json["rules"] = merged.rules }
+        // S-N8: the parser's namedPolicies — every non-built-in
+        // policy the enabled modules' rules name (ruleTarget in
+        // MitmModuleParser: built-ins return early, ${} args
+        // return nil, everything else lands in `exits`) — so
+        // the extension can emit mitm.module-policy without
+        // re-deriving them from the rule strings. Empty = key
+        // omitted: the extension then emits no module-policy.
+        if !merged.exits.isEmpty { json["exits"] = Array(merged.exits).sorted() }
         if merged.h2 { json["h2"] = true }
         // Rule providers: the overlay replaces the profile's
         // rule-providers wholesale (upstream merge.rs), so the file

@@ -99,32 +99,23 @@ struct ConfigWarningsDeck: View {
 // (LiveStatusDeck) and lib/views/dashboard/widgets/live_status.dart
 // (LiveStatusButton + the status models). One sheet, one card per
 // live status, in upstream's order: core disconnected/connecting
-// first, update ready/downloading, MITM consent, warnings, core
-// running last. Each card is a tinted hero (icon circle), title,
-// body, and action button. The 3D flip-stack animation of
-// upstream's deck is NOT reproduced — this is a plain scrollable
-// sheet with one card per status.
+// first, MITM consent, warnings, core running last. Each card is
+// a tinted hero (icon circle), title, body, and action button.
+// The 3D flip-stack animation of upstream's deck is NOT
+// reproduced — this is a plain scrollable sheet with one card
+// per status. (v0.2.249: the update entry is deleted with the
+// whole update check, per user decision 2026-12-03.)
 //
 // This replaces the split presentation (warnings pill ->
 // ConfigWarningsDeck plus the pinned pendingModulesCard):
-// warnings and MITM consent are entries here, and so is update
-// status. ConfigWarningsDeck itself is unchanged — DeveloperView
-// still uses it for the live-status preview sheet — the warnings
-// entry here wraps it in the same card frame as the other entries.
+// warnings and MITM consent are entries here. ConfigWarningsDeck
+// itself is unchanged — DeveloperView still uses it for the
+// live-status preview sheet — the warnings entry here wraps it
+// in the same card frame as the other entries.
 //
 // The restart-core confirm alert lives inside the deck: the
 // presenter passes onRestartCore (stop, wait, start) and the deck
 // asks before running it.
-
-/// What the deck needs to know about update status. Nil update
-/// (in the deck's `update` param) means no update entry at all —
-/// not new and not checking. The message is the latest commit
-/// message; the sha/date stay in AppStorage for the About page.
-struct LiveStatusUpdateInfo {
-    let isNew: Bool
-    let isChecking: Bool
-    let message: String?
-}
 
 struct LiveStatusDeck: View {
     enum CorePhase {
@@ -136,15 +127,12 @@ struct LiveStatusDeck: View {
     let corePhase: CorePhase
     let coreError: String?
     let warnings: [ConcordWarning]
-    let update: LiveStatusUpdateInfo?
     /// Names of MITM modules awaiting consent, in prompt order.
     /// Empty means no MITM entry.
     let mitmPending: [String]
     let onStartCore: () -> Void
     let onRestartCore: () -> Void
     let onReviewMitm: () -> Void
-    let onOpenReleases: () -> Void
-    let onCheckUpdate: () -> Void
 
     @State private var showRestartConfirm = false
 
@@ -152,7 +140,6 @@ struct LiveStatusDeck: View {
         ScrollView {
             VStack(spacing: 12) {
                 if corePhase != .running { coreCard }
-                if let update { updateCard(update) }
                 if !mitmPending.isEmpty { mitmCard }
                 if !warnings.isEmpty { warningsCard }
                 if corePhase == .running { coreCard }
@@ -190,31 +177,6 @@ struct LiveStatusDeck: View {
                     Text("启动核心").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-            }
-        }
-    }
-
-    /// Checking wears no action, a new version wears two buttons
-    /// — different LiveStatusCard instantiations, so @ViewBuilder
-    /// (as on coreCard above).
-    @ViewBuilder
-    private func updateCard(_ update: LiveStatusUpdateInfo) -> some View {
-        if update.isChecking {
-            LiveStatusCard(tint: .blue, icon: "arrow.down.circle", title: "正在检查更新", bodyText: "正在检查是否有新版本…") {
-                EmptyView()
-            }
-        } else {
-            LiveStatusCard(tint: .blue, icon: "arrow.down.circle.fill", title: "有新版本可用", bodyText: update.message ?? "发现新版本。") {
-                HStack(spacing: 10) {
-                    Button(action: onOpenReleases) {
-                        Text("查看发布").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Button(action: onCheckUpdate) {
-                        Text("重新检查").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                }
             }
         }
     }

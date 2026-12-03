@@ -44,6 +44,17 @@ struct ConcordiOSApp: App {
     // instance carries the scheduled run's result.
     @StateObject private var clashProviderStore = ClashProviderStore()
 
+    /// The migration report for the one-time sheet below (S-P11).
+    /// Set in init from migrateAll(); nil when there is nothing to
+    /// show (clean run, already ran, or no legacy file).
+    @State private var migrationReport: CustomProfileMigrationReport?
+    @State private var showMigrationReport = false
+    /// Signature of the report already shown once, so a retry run
+    /// that produces the same failures does not re-open the sheet
+    /// on every launch; a NEW failure / warning does.
+    @State private var migrationReportSignature = ""
+    private static let migrationReportShownKey = "ConcordiOS.customProfileMigration.v1.reportShownSignature"
+
     init() {
         // v0.2.174 (D4): launch heartbeat — the first two stages.
         LaunchHeartbeat.mark("app-init")
@@ -136,6 +147,35 @@ struct ConcordiOSApp: App {
         let migrationReport = CustomProfileMigration.migrateAll()
         UserDefaults.standard.removeObject(forKey: "ConcordiOS.customBakeMap.v1")
         LaunchHeartbeat.mark("custom-migration total=\(migrationReport.total) clean=\(migrationReport.clean) warned=\(migrationReport.warned) failed=\(migrationReport.failed) sourceMissing=\(migrationReport.sourceMissing) alreadyRan=\(migrationReport.alreadyRan)" + (migrationReport.topLevelError.map { " error=\($0)" } ?? ""))
+        // S-P11: surface the migration result in UI — a one-time
+        // sheet on the first launch after a run that failed,
+        // warned, or could not read the file at all. Clean runs,
+        // already-ran runs and missing-source runs show nothing.
+        // The sheet is shown once per distinct outcome (signature
+        // = counts + top-level error + failed item names); a retry
+        // that fails the same way does not re-open it, a new
+        // failure does. The signature is recorded when the sheet
+        // is dismissed (see body).
+        let interesting = migrationReport.failed > 0
+            || migrationReport.warned > 0
+            || migrationReport.topLevelError != nil
+        if interesting {
+            let signature = [
+                "\(migrationReport.total)",
+                "\(migrationReport.clean)",
+                "\(migrationReport.warned)",
+                "\(migrationReport.failed)",
+                migrationReport.topLevelError ?? "",
+                migrationReport.items
+                    .filter { $0.status == .failed }
+                    .map(\.sourceName).joined(separator: ","),
+            ].joined(separator: "|")
+            _migrationReportSignature = State(initialValue: signature)
+            if UserDefaults.standard.string(forKey: Self.migrationReportShownKey) != signature {
+                _migrationReport = State(initialValue: migrationReport)
+                _showMigrationReport = State(initialValue: true)
+            }
+        }
     }
 
     var body: some Scene {
@@ -166,6 +206,19 @@ struct ConcordiOSApp: App {
                 .environment(\.font, fontStore.rootFont)
                 .onOpenURL { url in
                     Task { await handleOpenURL(url) }
+                }
+                // S-P11: the one-time migration report sheet. The
+                // shown-signature is recorded on dismiss, so this
+                // outcome is not shown again on the next launch.
+                .sheet(isPresented: $showMigrationReport) {
+                    if let migrationReport {
+                        CustomProfileMigrationReportView(report: migrationReport)
+                            .onDisappear {
+                                UserDefaults.standard.set(
+                                    migrationReportSignature,
+                                    forKey: Self.migrationReportShownKey)
+                            }
+                    }
                 }
         }
     }

@@ -597,6 +597,27 @@ struct CustomProfileRule: Codable, Equatable, Identifiable {
         return line
     }
 
+    /// The rule line with the target replaced (S-N8): the
+    /// build step renders a custom-exit rule through this after
+    /// ExitTargetResolver resolves its target. SUB-RULE rules
+    /// keep their sub-rule name (it is not an outbound).
+    func yamlLine(withTarget target: String) -> String {
+        var copy = self
+        copy.target = target
+        return copy.yamlLine
+    }
+
+    /// The rule line with a custom-exit target resolved (S-N8;
+    /// upstream task.dart exitTargetResolver). Only rules with
+    /// `customExit` set, a non-empty target, and an action whose
+    /// real target is an outbound are rewritten — SUB-RULE rules
+    /// (real target = a sub-rule name) and plain rules pass
+    /// through unchanged.
+    func resolvedYamlLine(resolveExit: (String) -> String) -> String {
+        guard customExit, action != .subRule, !target.isEmpty else { return yamlLine }
+        return yamlLine(withTarget: resolveExit(target))
+    }
+
     private var isRegexPayload: Bool {
         action == .domainRegex || action == .processNameRegex || action == .processPathRegex
     }

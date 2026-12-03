@@ -247,7 +247,7 @@ struct UpstreamInputDialog: View {
                     }
                 }
                 HStack(spacing: 12) {
-                    Button("取消") {
+                    Button("common.cancel".l10n) {
                         UpstreamHaptics.tap()
                         onCancel()
                     }
@@ -257,7 +257,7 @@ struct UpstreamInputDialog: View {
                     .padding(.vertical, 12)
                     .background(ConcordTheme.softFill, in: Capsule())
                     .buttonStyle(UpstreamTintButtonStyle())
-                    Button("提交") { submit() }
+                    Button("common.submit".l10n) { submit() }
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -304,7 +304,7 @@ struct UpstreamErrorBanner: View {
                         .foregroundStyle(.red)
                 }
                 .buttonStyle(UpstreamTintButtonStyle())
-                .accessibilityLabel("关闭")
+                .accessibilityLabel("common.close".l10n)
             }
         }
         .padding(.horizontal, 16)
@@ -480,13 +480,15 @@ struct SettingsView: View {
     }
 
     // 启动与后台 (upstream general.dart _startupItems):
-    // 自动运行 + 按需运行 + 退出时最小化 (minimizeOnExit —
-    // upstream has no platform gate for it). The other two
+    // 自动运行 + 按需运行. The other two
     // upstream rows, exclude(hidden) / showNotificationStopAction,
     // are gated `if (system.isAndroid)` in general.dart and do
     // nothing on iOS; v0.2.245 user decision ("没用的直接去掉"):
-    // not added at all. minimizeOnExit is a stored preference
-    // only on iOS (no minimize-on-exit behaviour exists here).
+    // not added at all. 退出时最小化 (minimizeOnExit) was removed
+    // in v0.2.249 (S-N6): iOS has no minimize-to-tray behaviour,
+    // nothing ever read the preference, and the backup writer
+    // hardcoded it to true — the row, the stored field and the
+    // backup line are all gone.
     private var startupSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             UpstreamCardSection(header: "settings.section.startup".l10n) {
@@ -498,10 +500,8 @@ struct SettingsView: View {
                     GeneralNavRowContent(title: "settings.ondemand".l10n)
                 }
                 .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
-                UpstreamDivider(leading: 16)
-                UpstreamToggleRow(title: "settings.minimizeOnExit".l10n, isOn: $settingsStore.minimizeOnExit)
             }
-            Text("自动运行会在打开应用时启动代理。")
+            Text("settings.autorunHint".l10n)
                 .font(.footnote)
                 .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 .padding(.horizontal, 16)
@@ -516,7 +516,7 @@ struct SettingsView: View {
     // section yet). Behaviour/default unchanged.
     private var requestSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            UpstreamCardSection(header: "请求") {
+            UpstreamCardSection(header: "settings.section.request".l10n) {
                 NavigationLink {
                     UserAgentsView().modifier(FullScreenDragBack())
                 } label: {
@@ -529,7 +529,7 @@ struct SettingsView: View {
                 UpstreamDivider(leading: 16)
                 UpstreamToggleRow(title: "settings.checkCertificate".l10n, isOn: $settingsStore.checkCertificate)
             }
-            Text("关闭证书校验后，订阅和备份可能遭中间人攻击。")
+            Text("settings.checkCertHint".l10n)
                 .font(.footnote)
                 .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 .padding(.horizontal, 16)
@@ -550,7 +550,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             UpstreamCardSection(header: "settings.section.inbound".l10n) {
                 Button { showPortForm = true } label: {
-                    GeneralNavRowContent(title: "端口", subtitle: "\(settingsStore.mixedPort)", showChevron: false)
+                    GeneralNavRowContent(title: "settings.port.title".l10n, subtitle: "\(settingsStore.mixedPort)", showChevron: false)
                 }
                 .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
                 UpstreamDivider(leading: 16)
@@ -562,16 +562,16 @@ struct SettingsView: View {
                 // the CORS toggle only while it is on.
                 // v0.2.234: label "开启外部控制器"→"外部控制器"
                 // (upstream externalController).
-                UpstreamToggleRow(title: "外部控制器", isOn: externalControllerBinding)
+                UpstreamToggleRow(title: "settings.externalController".l10n, isOn: externalControllerBinding)
                 if settingsStore.externalControllerEnabled {
                     UpstreamDivider(leading: 16)
                     HStack(spacing: 16) {
-                        Text("外部控制器密钥")
+                        Text("settings.externalControllerSecret".l10n)
                             .font(.body)
                             .foregroundStyle(Color(.label))
                         // Upstream ExternalControllerSecretItem is
                         // a plain ConfigTextItem, not obscured.
-                        TextField("外部控制器密钥", text: $settingsStore.externalControllerSecret)
+                        TextField("settings.externalControllerSecret".l10n, text: $settingsStore.externalControllerSecret)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .font(.body)
@@ -585,7 +585,7 @@ struct SettingsView: View {
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                     UpstreamDivider(leading: 16)
-                    UpstreamToggleRow(title: "允许跨域访问", isOn: $settingsStore.externalControllerCors)
+                    UpstreamToggleRow(title: "settings.externalControllerCors".l10n, isOn: $settingsStore.externalControllerCors)
                 }
                 UpstreamDivider(leading: 16)
                 // general.dart:119-186 AuthenticationItem:
@@ -595,10 +595,10 @@ struct SettingsView: View {
                 if settingsStore.authEnabled {
                     UpstreamDivider(leading: 16)
                     HStack(spacing: 16) {
-                        Text("账号")
+                        Text("settings.authUsername".l10n)
                             .font(.body)
                             .foregroundStyle(Color(.label))
-                        TextField("账号", text: $settingsStore.authUsername)
+                        TextField("settings.authUsername".l10n, text: $settingsStore.authUsername)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .font(.body)
@@ -613,12 +613,12 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                     UpstreamDivider(leading: 16)
                     HStack(spacing: 16) {
-                        Text("密码")
+                        Text("settings.authPassword".l10n)
                             .font(.body)
                             .foregroundStyle(Color(.label))
                         // Upstream AuthenticationPasswordItem is
                         // a plain ConfigTextItem, not obscured.
-                        TextField("密码", text: $settingsStore.authPassword)
+                        TextField("settings.authPassword".l10n, text: $settingsStore.authPassword)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .font(.body)
@@ -639,7 +639,7 @@ struct SettingsView: View {
             // general.dart joins with '\n'). The old port
             // explainer that lived here moves nowhere — the
             // port form sheet keeps its own validation help.
-            Text("外部控制器监听 9090 端口。" + (settingsStore.externalControllerEnabled ? "\n允许网页面板从其他网址连接。" : ""))
+            Text("settings.externalController.hint.base".l10n + (settingsStore.externalControllerEnabled ? "\n" + "settings.externalController.hint.cors".l10n : ""))
                 .font(.footnote)
                 .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 .padding(.horizontal, 16)
@@ -696,7 +696,7 @@ struct SettingsView: View {
                 // 始终查找进程 is a TOGGLE (on = always, off =
                 // strict). A stored "off" reads as off → strict on
                 // the next save; the core default is strict.
-                UpstreamToggleRow(title: "始终查找进程", isOn: Binding(
+                UpstreamToggleRow(title: "settings.findProcess".l10n, isOn: Binding(
                     get: { settingsStore.findProcessModeSetting == "always" },
                     set: { newValue in
                         settingsStore.findProcessModeSetting = newValue ? "always" : "strict"
@@ -752,7 +752,7 @@ struct SettingsView: View {
             // generalOverrideDesc (l10n_zh:2932). The old
             // 追加系统 DNS explainer is deleted — upstream
             // has no note for it on this page.
-            Text("添加的项覆写所有配置的对应设置。")
+            Text("settings.override.hint".l10n)
                 .font(.footnote)
                 .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 .padding(.horizontal, 16)
@@ -772,11 +772,13 @@ struct SettingsView: View {
             UpstreamCardSection(header: "settings.section.logs".l10n) {
                 // v0.2.68: the 日志捕获 toggle is back (deleted in
                 // v0.2.40). When it is OFF the Tools → 日志 row is
-                // hidden (ToolsView gates on openLogs); logging
-                // itself is still collected by LogStore either way.
+                // hidden (ToolsView gates on openLogs) AND LogStore
+                // stops collecting (v0.2.249 S-P18: refresh() returns
+                // early and drops retained entries — the old
+                // behaviour collected either way).
                 UpstreamToggleRow(title: "settings.openLogs".l10n, isOn: $settingsStore.openLogs)
             }
-            Text("关闭日志捕获会隐藏日志入口。")
+            Text("settings.openLogs.hint".l10n)
                 .font(.footnote)
                 .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 .padding(.horizontal, 16)
@@ -786,13 +788,15 @@ struct SettingsView: View {
     // 配置 — REMOVED in v0.2.245 (upstream parity): upstream has
     // NTP / 嗅探 per-profile only (custom.dart). The per-profile
     // overrides stay reachable in the profile editor
-    // (CustomSubscriptionEditorView NTP / 嗅探 sections); the
-    // global ntp.json / sniffer.json pages (NtpSettingsView /
-    // SnifferSettingsView) lose their only entry point — the
-    // overlays persist with stored values, and the global
-    // 流量嗅探 master toggle has no UI after this (frozen at its
-    // stored default; per-profile sniffer is the upstream way to
-    // control it now).
+    // (CustomSubscriptionEditorView NTP / 嗅探 sections). v0.2.249
+    // (S-N2/S-N3): the global ntp.json / sniffer.json pages
+    // (NtpSettingsView / SnifferSettingsView) are deleted outright
+    // — upstream has no global editor — and the global 流量嗅探
+    // master gate is removed (SnifferStore.effectiveEnable is the
+    // page state only), so no value can lock forever. The stored
+    // global ntp.json / sniffer.json files keep merging with their
+    // last-saved values until a future cleanup deletes them; only
+    // per-profile overrides can change sniffer/NTP now.
 
     // 图标源 — REMOVED in v0.2.245 (upstream parity): the iBL3ND
     // JSON link + 导入 has no upstream counterpart (zero matches
@@ -804,11 +808,14 @@ struct SettingsView: View {
     // 进阶配置 (Tools → 进阶配置 → 附加规则) + ExtendConfigView;
     // MITM settings stay reachable from 进阶配置 (MITM card).
     // Orphaned by this removal (no other entry point — see the
-    // v0.2.245 report): RulesView (rules-in-force viewer),
-    // ShortcutsView (in-app explainer page; AppIntents +
-    // concord:// handling unaffected), MitmCaptureListView
+    // v0.2.245 report). v0.2.249 (S-N1) resolved them: RulesView
+    // (rules-in-force viewer) and MitmCaptureListView
     // (all-connections capture list; per-connection MitmView
-    // survives from Requests).
+    // survives from Requests) are deleted — upstream has neither
+    // page; ShortcutsView (in-app explainer page; AppIntents +
+    // concord:// handling unaffected) is restored from Tools →
+    // 其他 instead, because it documents working iOS
+    // functionality.
     // v0.2.219 fixup 4: the body below used to hold all ten
     // sections inline (now six, after v0.2.245 removed four); the
     // compiler could not type-check
@@ -874,7 +881,6 @@ struct SettingsView: View {
     private var settingsBodySaveWatchers2: some View {
         settingsBodySaveWatchers1
         .onChange(of: settingsStore.autoRun) { _, _ in settingsStore.save() }
-        .onChange(of: settingsStore.minimizeOnExit) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.autoCloseConnections) { _, value in
             profileStore.autoCloseConnections = value
             settingsStore.save()
@@ -883,7 +889,6 @@ struct SettingsView: View {
             profileStore.checkCertificate = value
             settingsStore.save()
         }
-        .onChange(of: settingsStore.autoCheckUpdate) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.openLogs) { _, _ in settingsStore.save() }
     }
 
@@ -972,7 +977,7 @@ private struct PortFormSheet: View {
     private var fieldTexts: [String] { [mixedText, httpText, socksText, redirText] }
     /// Upstream labels (l10n_zh: mixedPort / port / socksPort /
     /// redirPort) — the old "混合" came from the wrong key.
-    private var fieldLabels: [String] { ["混合端口", "端口", "Socks端口", "Redir端口"] }
+    private var fieldLabels: [String] { ["settings.port.mixedPort".l10n, "settings.port.title".l10n, "settings.port.socksPort".l10n, "settings.port.redirPort".l10n] }
     private var fieldAllowDisabled: [Bool] { [false, true, true, true] }
 
     /// One field's validation problem (upstream _PortFormState
@@ -984,13 +989,13 @@ private struct PortFormSheet: View {
     private func fieldIssue(index: Int) -> String? {
         let label = fieldLabels[index]
         let trimmed = fieldTexts[index].trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty { return "\(label)不能为空" }
-        guard let value = Int(trimmed) else { return "\(label)必须为数字" }
+        if trimmed.isEmpty { return String(format: "settings.port.empty".l10n, label) }
+        guard let value = Int(trimmed) else { return String(format: "settings.port.notNumber".l10n, label) }
         if fieldAllowDisabled[index] && value == 0 { return nil }
-        if value < 1024 || value > 49151 { return "\(label) 必须在 1024 到 49151 之间" }
+        if value < 1024 || value > 49151 { return String(format: "settings.port.range".l10n, label) }
         for other in fieldTexts.indices where other != index {
             if Int(fieldTexts[other].trimmingCharacters(in: .whitespaces)) == value {
-                return "请输入不同的端口"
+                return "settings.port.clash".l10n
             }
         }
         return nil
@@ -1062,13 +1067,13 @@ private struct PortFormSheet: View {
                 .padding(.bottom, 16)
             }
             .background(ConcordTheme.pageBackground)
-            .navigationTitle("端口")
+            .navigationTitle("settings.port.title".l10n)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     // v0.2.234: × white circle (swell-only —
                     // Part 3: top-bar icon buttons are swell).
-                    UpstreamWhiteCircleBarButton(systemName: "xmark", label: "取消") {
+                    UpstreamWhiteCircleBarButton(systemName: "xmark", label: "common.cancel".l10n) {
                         dismiss()
                     }
                 }
@@ -1078,15 +1083,15 @@ private struct PortFormSheet: View {
                     // reversed mechanism). Always tappable — an
                     // invalid tap just stays open (the top
                     // banner already shows the first issue).
-                    UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "保存") {
+                    UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "common.save".l10n) {
                         guard issue == nil else { return }
                         commit()
                         dismiss()
                     }
                 }
             }
-            .alert("提示", isPresented: $showResetConfirm) {
-                Button("重置", role: .destructive) {
+            .alert("common.notice".l10n, isPresented: $showResetConfirm) {
+                Button("settings.port.reset".l10n, role: .destructive) {
                     mixedText = "7890"
                     httpText = "0"
                     socksText = "0"
@@ -1095,10 +1100,10 @@ private struct PortFormSheet: View {
                     commit()
                     dismiss()
                 }
-                Button("取消", role: .cancel) {}
+                Button("common.cancel".l10n, role: .cancel) {}
             } message: {
                 // Upstream resetTip.
-                Text("确定要重置吗？")
+                Text("settings.port.resetConfirm".l10n)
             }
         }
         .formSheetChrome()
@@ -1113,7 +1118,7 @@ private struct PortFormSheet: View {
                 .font(.body)
                 .foregroundStyle(Color(.label))
             Spacer()
-            TextField("必填", text: text)
+            TextField("settings.port.required".l10n, text: text)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
                 .font(.body)
