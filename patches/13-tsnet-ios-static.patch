@@ -1,5 +1,19 @@
+From a3919b1873e1a795618d414066980e1637a9f3d7 Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Thu, 3 Dec 2026 11:57:21 +0000
+Subject: [PATCH] 13-tsnet-ios-static.patch
+
+---
+ crates/tsnet/Cargo.toml         |  8 +++--
+ crates/tsnet/build.rs           | 37 +++++++++++++++++++++
+ crates/tsnet/src/lib.rs         | 31 ++++++++++++++++--
+ crates/tsnet/src/static_link.rs | 58 +++++++++++++++++++++++++++++++++
+ 4 files changed, 130 insertions(+), 4 deletions(-)
+ create mode 100644 crates/tsnet/build.rs
+ create mode 100644 crates/tsnet/src/static_link.rs
+
 diff --git a/crates/tsnet/Cargo.toml b/crates/tsnet/Cargo.toml
-index 967a7d6..0542709 100644
+index 967a7d6e..05427098 100644
 --- a/crates/tsnet/Cargo.toml
 +++ b/crates/tsnet/Cargo.toml
 @@ -16,11 +16,15 @@ test-support = ["dep:tempfile"]
@@ -22,7 +36,7 @@ index 967a7d6..0542709 100644
  [target.'cfg(unix)'.dependencies]
 diff --git a/crates/tsnet/build.rs b/crates/tsnet/build.rs
 new file mode 100644
-index 0000000..bd26416
+index 00000000..bd26416a
 --- /dev/null
 +++ b/crates/tsnet/build.rs
 @@ -0,0 +1,37 @@
@@ -64,7 +78,7 @@ index 0000000..bd26416
 +    println!("cargo:rustc-link-arg=Security");
 +}
 diff --git a/crates/tsnet/src/lib.rs b/crates/tsnet/src/lib.rs
-index f81280a..ca4fc64 100644
+index f81280a6..ca4fc640 100644
 --- a/crates/tsnet/src/lib.rs
 +++ b/crates/tsnet/src/lib.rs
 @@ -10,6 +10,7 @@
@@ -170,7 +184,7 @@ index f81280a..ca4fc64 100644
      bind: impl FnOnce(&L) -> Result<T, LoadError>,
 diff --git a/crates/tsnet/src/static_link.rs b/crates/tsnet/src/static_link.rs
 new file mode 100644
-index 0000000..4366a65
+index 00000000..4366a651
 --- /dev/null
 +++ b/crates/tsnet/src/static_link.rs
 @@ -0,0 +1,58 @@
@@ -232,3 +246,6 @@ index 0000000..4366a65
 +        }),
 +    }
 +}
+-- 
+2.43.0
+

@@ -1,29 +1,34 @@
-From 1adc8f50318675b3d611d5414b46053f426fdb92 Mon Sep 17 00:00:00 2001
+From 4a9b461c09109be6429894a10817ece55b4e6d91 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 02:12:03 +0000
+Date: Thu, 3 Dec 2026 12:00:39 +0000
 Subject: [PATCH] 11 zombie lock timeout
 
 ---
- crates/api/src/control/config.rs      |  1 +
- crates/api/src/control/lifecycle.rs   |  5 +++
- crates/api/tests/behaviour.rs         |  2 +-
- crates/engine/src/engine.rs           | 19 +++++++-
- crates/engine/src/engine/reconcile.rs | 37 ++++++++++++++--
- crates/engine/src/engine/tun.rs       |  6 +++
- crates/engine/src/engine/update.rs    | 23 +++++++++-
- crates/engine/src/engine/views.rs     | 62 ++++++++++++++++++++++++---
- crates/engine/tests/e2e.rs            |  6 +--
- crates/engine/tests/state_changes.rs  | 14 ++++--
- crates/proto/src/types/config.rs      |  4 ++
- crates/rpc/tests/rpc.rs               |  5 ++-
- schema/api.json                       |  9 +++-
- 13 files changed, 171 insertions(+), 22 deletions(-)
+ crates/api/src/control/config.rs         |  1 +
+ crates/api/src/control/lifecycle.rs      |  5 ++
+ crates/api/src/control/tests.rs          |  2 +-
+ crates/api/tests/behaviour.rs            |  2 +-
+ crates/api/tests/lifetime.rs             |  2 +-
+ crates/engine/src/engine.rs              | 11 +++-
+ crates/engine/src/engine/commit_tests.rs |  2 +-
+ crates/engine/src/engine/lifecycle.rs    | 10 ++++
+ crates/engine/src/engine/reconcile.rs    | 69 +++++++++++++++++++-----
+ crates/engine/src/engine/tests.rs        |  4 +-
+ crates/engine/src/engine/tun.rs          |  6 +++
+ crates/engine/src/engine/update.rs       | 26 ++++++++-
+ crates/engine/src/engine/views.rs        | 62 ++++++++++++++++++---
+ crates/engine/tests/e2e.rs               |  6 +--
+ crates/engine/tests/state_changes.rs     | 14 +++--
+ crates/proto/src/types/config.rs         |  4 ++
+ crates/rpc/tests/rpc.rs                  |  5 +-
+ schema/api.json                          |  9 +++-
+ 18 files changed, 201 insertions(+), 39 deletions(-)
 
 diff --git a/crates/api/src/control/config.rs b/crates/api/src/control/config.rs
-index 890361f7..af8f8ad5 100644
+index 93c2d0a1..678414bd 100644
 --- a/crates/api/src/control/config.rs
 +++ b/crates/api/src/control/config.rs
-@@ -282,6 +282,7 @@ impl Control {
+@@ -308,6 +308,7 @@ impl Control {
          self.engine
              .general()
              .await
@@ -32,10 +37,10 @@ index 890361f7..af8f8ad5 100644
              .ok_or_else(|| ApiError::conflict("initialized", "config.apply has not run"))
      }
 diff --git a/crates/api/src/control/lifecycle.rs b/crates/api/src/control/lifecycle.rs
-index 462bd2b1..306c0676 100644
+index c43f1f2d..0bc19c53 100644
 --- a/crates/api/src/control/lifecycle.rs
 +++ b/crates/api/src/control/lifecycle.rs
-@@ -65,6 +65,11 @@ impl Control {
+@@ -58,6 +58,11 @@ impl Control {
      pub(super) async fn core_stats(&self, _params: Empty) -> Result<CoreStats, ApiError> {
          Ok(CoreStats {
              rss: self.engine.memory_stats().rss,
@@ -47,8 +52,21 @@ index 462bd2b1..306c0676 100644
          })
      }
  
+diff --git a/crates/api/src/control/tests.rs b/crates/api/src/control/tests.rs
+index 15af03d5..0e236fda 100644
+--- a/crates/api/src/control/tests.rs
++++ b/crates/api/src/control/tests.rs
+@@ -114,7 +114,7 @@ async fn a_patch_the_engine_refuses_leaves_the_log_level() {
+         .expect_err("no mode is called sideways");
+     assert_eq!(control.bus.gate().level(), level);
+     assert!(
+-        !control.engine.general().await.unwrap().allow_lan,
++        !control.engine.general().await.unwrap().unwrap().allow_lan,
+         "the valid half of a refused patch took effect"
+     );
+ 
 diff --git a/crates/api/tests/behaviour.rs b/crates/api/tests/behaviour.rs
-index f7cb11da..5c330bdd 100644
+index cdb1e1d5..53f1c3d8 100644
 --- a/crates/api/tests/behaviour.rs
 +++ b/crates/api/tests/behaviour.rs
 @@ -213,7 +213,7 @@ async fn config_general_is_not_fell_back_before_first_apply_or_after_valid_apply
@@ -60,52 +78,90 @@ index f7cb11da..5c330bdd 100644
  
      rig.write_config("mixed-port: 7890\nrules:\n  - MATCH,DIRECT\n");
      rig.apply().await.unwrap();
+diff --git a/crates/api/tests/lifetime.rs b/crates/api/tests/lifetime.rs
+index 3d0a497a..534ff207 100644
+--- a/crates/api/tests/lifetime.rs
++++ b/crates/api/tests/lifetime.rs
+@@ -103,7 +103,7 @@ async fn a_reload_that_read_its_profile_before_a_restart_is_refused_in_the_next_
+         "the profile read in the last lifetime was written before its lifetime was checked"
+     );
+     assert!(
+-        engine.general().await.is_none(),
++        engine.general().await.unwrap().is_none(),
+         "the profile read in the last lifetime was applied in the next"
+     );
+     control.shutdown().await;
 diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
-index 86d2cbef..1b0e0124 100644
+index fac3875c..20b5c5a3 100644
 --- a/crates/engine/src/engine.rs
 +++ b/crates/engine/src/engine.rs
 @@ -2,7 +2,7 @@ use std::collections::BTreeMap;
  use std::net::SocketAddr;
  use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
- use std::sync::{Arc, Mutex as StdMutex, Weak};
+ use std::sync::{Arc, Mutex as StdMutex};
 -use std::time::Duration;
 +use std::time::{Duration, Instant};
  
  use arc_swap::{ArcSwap, ArcSwapOption};
- use concord_common::mesh::MeshClaims;
-@@ -422,6 +422,10 @@ impl Engine {
-             return Err(Failure::core(NOT_INITIALIZED));
-         }
-         let state = self.state.clone().lock_owned().await;
-+        // The guard moves into the commit task below, so it is held until
-+        // that task finishes; time it here, since a slow apply starves
-+        // every `config.*` read (the zombie).
+ use concord_common::mesh::{MeshClaims, MeshControl};
+@@ -468,6 +468,9 @@ impl Engine {
+         #[cfg(test)]
+         self.test_hooks.pause_after_ticket().await;
+         let state = self.admitted(ticket).await?;
++        // The guard moves into the commit task below, so it is held until that task
++        // finishes; time it here, since a slow apply starves every `config.*` read.
 +        let state_held_since = Instant::now();
          let (home, mitm_term) = self.snapshot_setup_target()?;
-         let loaded = apply::load_profile_checked(&self.shared, &home, request.base, |section| {
-             self.mitm.resolve_limits(section)
-@@ -526,6 +530,12 @@ impl Engine {
-         done_rx
-             .await
-             .map_err(|_| Failure::core("config apply commit task aborted"))??;
+         let selections = Arc::new(SelectionStore::new());
+         let standalone = self.profile_controller.load(Ordering::Relaxed);
+@@ -557,6 +560,12 @@ impl Engine {
+             committed
+         })
+         .await?;
 +        let held = state_held_since.elapsed();
 +        if held > Duration::from_secs(5) {
 +            tracing::warn!(
-+                "setup_as held engine.state for {held:?} (slow profile apply?); config.general waits behind it"
++                "setup held engine.state for {held:?}; a slow apply can starve config.general"
 +            );
 +        }
          match rejected {
              Some(err) => Err(Failure::config_rejected(err)),
-             None => Ok(()),
-@@ -697,6 +707,7 @@ impl Engine {
-         };
+             None => Ok(returned),
+diff --git a/crates/engine/src/engine/commit_tests.rs b/crates/engine/src/engine/commit_tests.rs
+index 10224c16..1288683b 100644
+--- a/crates/engine/src/engine/commit_tests.rs
++++ b/crates/engine/src/engine/commit_tests.rs
+@@ -105,7 +105,7 @@ async fn a_setup_queued_before_a_restart_is_refused_after_it() {
+         "{applied:?}"
+     );
+     assert!(
+-        engine.general().await.is_none(),
++        engine.general().await.unwrap().is_none(),
+         "the queued setup applied in the next lifetime"
+     );
+     engine.shutdown().await;
+diff --git a/crates/engine/src/engine/lifecycle.rs b/crates/engine/src/engine/lifecycle.rs
+index b10c24c7..54d27233 100644
+--- a/crates/engine/src/engine/lifecycle.rs
++++ b/crates/engine/src/engine/lifecycle.rs
+@@ -1,5 +1,6 @@
+ use std::sync::Arc;
+ use std::sync::atomic::Ordering;
++use std::time::{Duration, Instant};
+ 
+ use concord_common::Tasks;
+ use concord_common::sync::lock;
+@@ -138,6 +139,9 @@ impl Engine {
+     async fn teardown(&self, shutdown_guard: ShutdownGuard) {
          self.watchdog.seal_discard();
          let mut state = self.state.lock().await;
++        // The state lock is held for the whole teardown; time it, since a slow
++        // listener/TUN stop starves every `config.*` read (the zombie).
 +        let state_held_since = Instant::now();
          self.shared.mesh.halt();
          self.set_running(false);
          self.pressure.wait_drained().await;
-@@ -716,6 +727,12 @@ impl Engine {
+@@ -157,6 +161,12 @@ impl Engine {
          self.shared.mesh.drained().await;
          self.shared.geo.close();
          self.shared.rule_providers.store(None);
@@ -119,7 +175,7 @@ index 86d2cbef..1b0e0124 100644
              applied.stop.cancel();
          }
 diff --git a/crates/engine/src/engine/reconcile.rs b/crates/engine/src/engine/reconcile.rs
-index 467475a9..ca4f0ca4 100644
+index e152434c..bbdbc028 100644
 --- a/crates/engine/src/engine/reconcile.rs
 +++ b/crates/engine/src/engine/reconcile.rs
 @@ -1,6 +1,6 @@
@@ -130,30 +186,46 @@ index 467475a9..ca4f0ca4 100644
  
  use concord_common::BoxStream;
  use concord_common::sync::lock;
-@@ -138,7 +138,17 @@ impl Engine {
+@@ -155,13 +155,25 @@ impl Engine {
+     }
  
-     pub async fn start_listeners(&self) {
-         let state = self.state.lock().await;
-+        // Same bound as update_as: the lock is held across the listener
-+        // and DNS reconciles, so a reconcile that never returns would
-+        // hold `state` forever and starve every `config.*` read.
+     pub async fn start_listeners_with(self: &Arc<Self>, ticket: LifeTicket) -> Result<(), Failure> {
++        // The guard `admitted` returns is held across the hand-over work below, so a
++        // reconcile that never returns would hold `state` forever and starve every
++        // `config.*` read; time it here, since a slow start starves them (the zombie).
 +        let state_held_since = Instant::now();
-         self.start_listeners_under(&state).await;
+         let state = self.admitted(ticket).await?;
+         let engine = Arc::clone(self);
+-        self.hand_over(async move {
+-            engine.start_admitted(&state).await;
+-            Ok(())
+-        })
+-        .await
++        let started = self
++            .hand_over(async move {
++                engine.start_admitted(&state).await;
++                Ok(())
++            })
++            .await;
 +        let held = state_held_since.elapsed();
 +        if held > Duration::from_secs(5) {
 +            tracing::warn!(
 +                "start_listeners held engine.state for {held:?}; a slow listener/TUN reconcile can starve config.general"
 +            );
 +        }
++        started
      }
  
-     pub(super) async fn start_listeners_under(&self, state: &Option<Applied>) {
-@@ -155,8 +165,22 @@ impl Engine {
-                     .mesh
-                     .reconcile(concord_mesh::ReconcileGoal::Clear);
+     pub(super) async fn start_admitted(&self, state: &Option<Applied>) {
+@@ -180,8 +192,25 @@ impl Engine {
+                     .reconcile(concord_mesh::ReconcileGoal::Clear)
+                     .await;
              }
 -            self.reconcile_listeners(applied).await;
 -            self.sync_dns_server(applied).await;
++            // 30 s is a generous bound for a slow-but-legit reconcile
++            // (listener / TUN start); on expiry the reconcile is dropped,
++            // the lock is released, and the next apply/patch reconciles.
 +            if tokio::time::timeout(Duration::from_secs(30), self.reconcile_listeners(applied))
 +                .await
 +                .is_err()
@@ -173,23 +245,64 @@ index 467475a9..ca4f0ca4 100644
              self.sync_watchdog(applied);
          }
          self.reset_resolver_connections();
-@@ -165,7 +189,14 @@ impl Engine {
+@@ -201,16 +230,28 @@ impl Engine {
+     }
  
-     pub async fn stop_listeners(&self) {
-         let _state = self.state.lock().await;
+     pub async fn stop_listeners_with(self: &Arc<Self>, ticket: LifeTicket) -> Result<(), Failure> {
++        // The guard `admitted` returns is held across the hand-over work below, so a
++        // stop that never returns would hold `state` forever and starve every
++        // `config.*` read; time it here, since a slow stop starves them (the zombie).
 +        let state_held_since = Instant::now();
-         self.stop_listeners_under().await;
+         let state = self.admitted(ticket).await?;
+         #[cfg(test)]
+         self.test_hooks.pause_after_admit().await;
+         let engine = Arc::clone(self);
+-        self.hand_over(async move {
+-            engine.stop_admitted().await;
+-            drop(state);
+-            Ok(())
+-        })
+-        .await
++        let stopped = self
++            .hand_over(async move {
++                engine.stop_admitted().await;
++                drop(state);
++                Ok(())
++            })
++            .await;
 +        let held = state_held_since.elapsed();
 +        if held > Duration::from_secs(5) {
 +            tracing::warn!(
 +                "stop_listeners held engine.state for {held:?}; a slow listener/TUN stop can starve config.general"
 +            );
 +        }
++        stopped
      }
  
      /// The caller holds `state`.
+diff --git a/crates/engine/src/engine/tests.rs b/crates/engine/src/engine/tests.rs
+index 7ba2bf7e..adf42387 100644
+--- a/crates/engine/src/engine/tests.rs
++++ b/crates/engine/src/engine/tests.rs
+@@ -418,7 +418,7 @@ async fn a_core_that_owns_its_profile_keeps_running_the_one_a_rejected_profile_w
+         "{rejected:?}"
+     );
+     assert_eq!(
+-        engine.general().await.unwrap().mixed_port,
++        engine.general().await.unwrap().unwrap().mixed_port,
+         port,
+         "the rejected profile replaced the running one"
+     );
+@@ -1250,6 +1250,6 @@ async fn an_empty_profile_file_changes_nothing() {
+         })
+         .await;
+     assert!(matches!(refused, Err(Failure::Config(_))), "{refused:?}");
+-    assert_eq!(engine.general().await.unwrap().mixed_port, port);
++    assert_eq!(engine.general().await.unwrap().unwrap().mixed_port, port);
+     engine.shutdown().await;
+ }
 diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
-index c370580f..9c1897f8 100644
+index e415d6d8..d186ec72 100644
 --- a/crates/engine/src/engine/tun.rs
 +++ b/crates/engine/src/engine/tun.rs
 @@ -24,6 +24,12 @@ pub(crate) struct TunSlot {
@@ -206,7 +319,7 @@ index c370580f..9c1897f8 100644
          self.runner
              .as_ref()
 diff --git a/crates/engine/src/engine/update.rs b/crates/engine/src/engine/update.rs
-index e5f9a701..01e2b141 100644
+index 61001f24..d87cb678 100644
 --- a/crates/engine/src/engine/update.rs
 +++ b/crates/engine/src/engine/update.rs
 @@ -1,6 +1,7 @@
@@ -217,25 +330,39 @@ index e5f9a701..01e2b141 100644
  
  use concord_common::sync::lock;
  use concord_common::{
-@@ -281,6 +282,13 @@ impl Engine {
-     /// Returns the change it made, or the last change when it made none.
-     pub async fn update_as(&self, origin: Origin, request: UpdateRequest) -> Result<u64, Failure> {
-         let mut state = self.state.lock().await;
-+        // The lock is held across the listener reconcile below, so time
-+        // both: a reconcile that never returns would otherwise hold
-+        // `state` forever and starve every `config.*` read (the zombie).
+@@ -271,11 +272,15 @@ impl Engine {
+         if state.is_none() {
+             return Err(Failure::core("config is not applied"));
+         }
++        // The guard `admitted` returns is held across the hand-over work below, so a
++        // reconcile that never returns would hold `state` forever and starve every
++        // `config.*` read; time it here, since a slow update starves them (the zombie).
++        let state_held_since = Instant::now();
+         let lan = LanPatch::of(&request)?;
+         let engine = Arc::clone(self);
+         self.hand_over(async move {
+             Ok(engine
+-                .commit_update(state, origin, request, lan, on_committed)
++                .commit_update(state, state_held_since, origin, request, lan, on_committed)
+                 .await)
+         })
+         .await
+@@ -284,6 +289,7 @@ impl Engine {
+     async fn commit_update(
+         &self,
+         mut state: tokio::sync::OwnedMutexGuard<Option<Applied>>,
++        state_held_since: Instant,
+         origin: Origin,
+         request: UpdateRequest,
+         lan: LanPatch,
+@@ -355,7 +361,17 @@ impl Engine {
+         self.sync_watchdog(applied);
+         #[cfg(test)]
+         self.test_hooks.pause_after_sync_watchdog().await;
+-        self.reconcile_listeners(applied).await;
 +        // 30 s is a generous bound for a slow-but-legit reconcile
 +        // (listener / TUN start); on expiry the reconcile is dropped,
 +        // the lock is released, and the next apply/patch reconciles.
-+        let state_held_since = Instant::now();
-         let Some(applied) = state.as_mut() else {
-             return Err(Failure::core("config is not applied"));
-         };
-@@ -355,7 +363,14 @@ impl Engine {
-             self.apply_options(options);
-         }
-         self.sync_watchdog(applied);
--        self.reconcile_listeners(applied).await;
 +        if tokio::time::timeout(Duration::from_secs(30), self.reconcile_listeners(applied))
 +            .await
 +            .is_err()
@@ -244,31 +371,31 @@ index e5f9a701..01e2b141 100644
 +                "update_as: reconcile_listeners timed out after 30s while holding engine.state; releasing the lock — listeners will be reconciled on the next apply/patch"
 +            );
 +        }
-         let general = &mut applied.general;
-         let mut urls = (**self.shared.geo.urls.load()).clone();
-         for (kind, link) in request.geox_url {
-@@ -385,6 +400,12 @@ impl Engine {
+         if tun_on && self.tun_fault().is_some() {
+             applied.tun.enable = false;
+         }
+@@ -388,6 +404,12 @@ impl Engine {
              self.route.moved();
          }
          let change = before.change_to(&Settled::of(applied, &self.shared.geo.urls.load()));
 +        let held = state_held_since.elapsed();
 +        if held > Duration::from_secs(5) {
 +            tracing::warn!(
-+                "update_as held engine.state for {held:?}; a slow reconcile can starve config.general"
++                "update_as held engine.state for {held:?}; a slow listener/TUN reconcile can starve config.general"
 +            );
 +        }
          let mut seq = self.intent.lock().await;
          if !change.is_empty() {
              self.publish_change(&mut seq, origin, Change::General(change));
 diff --git a/crates/engine/src/engine/views.rs b/crates/engine/src/engine/views.rs
-index 2c846670..c86f51d8 100644
+index 97f3caf2..7163c985 100644
 --- a/crates/engine/src/engine/views.rs
 +++ b/crates/engine/src/engine/views.rs
 @@ -1,10 +1,13 @@
 +use std::time::Duration;
 +
  use concord_common::sync::lock;
- use concord_common::{LogLevel, RouteStamp, RouteView};
+ use concord_common::{RouteStamp, RouteView};
  use concord_config::general::ControllerCors;
 -use concord_tun::Congestion;
 +use concord_tun::{Congestion, StatsSnapshot};
@@ -300,7 +427,7 @@ index 2c846670..c86f51d8 100644
      pub fn capabilities(&self) -> Capabilities {
          let config = apply::capabilities();
          Capabilities {
-@@ -66,13 +83,44 @@ impl Engine {
+@@ -58,13 +75,44 @@ impl Engine {
              .unwrap_or_default()
      }
  
@@ -350,7 +477,7 @@ index 2c846670..c86f51d8 100644
              seq,
              port: general.port,
              socks_port: general.socks_port,
-@@ -121,7 +169,7 @@ impl Engine {
+@@ -113,7 +161,7 @@ impl Engine {
                  .map(|outbounds| outbounds.selections())
                  .unwrap_or_default(),
              fell_back: applied.fell_back,
@@ -360,7 +487,7 @@ index 2c846670..c86f51d8 100644
  
      pub fn rules(&self) -> Vec<RuleView> {
 diff --git a/crates/engine/tests/e2e.rs b/crates/engine/tests/e2e.rs
-index 1465d7ae..30de9661 100644
+index d9afd9a3..e7631652 100644
 --- a/crates/engine/tests/e2e.rs
 +++ b/crates/engine/tests/e2e.rs
 @@ -569,7 +569,7 @@ async fn the_selected_map_is_honoured_when_a_config_applies() {
@@ -391,7 +518,7 @@ index 1465d7ae..30de9661 100644
      assert_eq!(general.bind_address, "192.0.2.1");
      rig.engine.shutdown().await;
 diff --git a/crates/engine/tests/state_changes.rs b/crates/engine/tests/state_changes.rs
-index 99537d0f..e0395673 100644
+index 1db0b453..6813c5b7 100644
 --- a/crates/engine/tests/state_changes.rs
 +++ b/crates/engine/tests/state_changes.rs
 @@ -163,7 +163,7 @@ async fn changes_carry_their_origin_and_are_numbered_in_the_order_they_took_effe
@@ -468,10 +595,10 @@ index 02c33f0b..cf5e41e2 100644
  
      async fn core_init(&self, params: CoreInitParams) -> Result<Empty, ApiError> {
 diff --git a/schema/api.json b/schema/api.json
-index 24c89680..69ac886c 100644
+index 26ca881b..bc12d9bc 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -1207,10 +1207,17 @@
+@@ -1269,10 +1269,17 @@
            "type": "integer",
            "format": "uint64",
            "minimum": 0
@@ -490,3 +617,6 @@ index 24c89680..69ac886c 100644
        ]
      },
      "Capabilities": {
+-- 
+2.43.0
+

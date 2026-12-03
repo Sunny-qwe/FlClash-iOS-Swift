@@ -1,6 +1,6 @@
-From 967ea119ad2947ae87fe656149b0f7e1c17dc2ee Mon Sep 17 00:00:00 2001
+From 96ed12aa9d097923d495f6d7b0bb3d5325bea5f7 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 02:11:26 +0000
+Date: Thu, 3 Dec 2026 11:58:07 +0000
 Subject: [PATCH] 02 packet channel
 
 ---
@@ -23,7 +23,7 @@ Subject: [PATCH] 02 packet channel
  create mode 100644 crates/tun/src/channel.rs
 
 diff --git a/crates/api/Cargo.toml b/crates/api/Cargo.toml
-index 4a191e9d..28549991 100644
+index cc439a6a..f20155f2 100644
 --- a/crates/api/Cargo.toml
 +++ b/crates/api/Cargo.toml
 @@ -19,6 +19,7 @@ debug = []
@@ -109,7 +109,7 @@ index 00000000..185103c4
 +    }
 +}
 diff --git a/crates/api/src/control.rs b/crates/api/src/control.rs
-index fe3461fe..a0fffec2 100644
+index 65ebacba..4eb98cc1 100644
 --- a/crates/api/src/control.rs
 +++ b/crates/api/src/control.rs
 @@ -16,6 +16,7 @@ use crate::stream::Subscription;
@@ -120,23 +120,23 @@ index fe3461fe..a0fffec2 100644
  
  mod config;
  mod lifecycle;
-@@ -62,6 +63,7 @@ pub struct Control {
-     reloading: AsyncMutex<()>,
+@@ -65,6 +66,7 @@ pub struct Control {
+     profile_source: Mutex<Option<PathBuf>>,
      #[cfg(unix)]
      fds: AdoptedFds,
 +    channels: PacketChannels,
  }
  
  fn data_error(failure: Failure) -> ApiError {
-@@ -94,6 +96,7 @@ impl Control {
-             reloading: AsyncMutex::new(()),
-             #[cfg(unix)]
-             fds: AdoptedFds::default(),
-+            channels: PacketChannels::default(),
+@@ -115,6 +117,7 @@ impl Control {
+                 profile_source: Mutex::new(None),
+                 #[cfg(unix)]
+                 fds: AdoptedFds::default(),
++                channels: PacketChannels::default(),
+             }
          })
      }
- 
-@@ -153,6 +156,11 @@ impl Control {
+@@ -175,6 +178,11 @@ impl Control {
          &self.fds
      }
  
@@ -147,7 +147,7 @@ index fe3461fe..a0fffec2 100644
 +
      pub async fn shutdown(&self) {
          self.engine.shutdown().await;
-         self.configured.store(false, Ordering::SeqCst);
+     }
 diff --git a/crates/api/src/control/tun.rs b/crates/api/src/control/tun.rs
 index a5b93f5f..60676011 100644
 --- a/crates/api/src/control/tun.rs
@@ -209,7 +209,7 @@ index 5b41ec57..69f4e786 100644
  pub use concord_engine::{ControllerCors, RuleView};
  pub use control::{Control, ControlOptions, ControllerSettings, Reload, valid_status_ranges};
 diff --git a/crates/engine/src/engine/tun.rs b/crates/engine/src/engine/tun.rs
-index 8ac55ba8..c370580f 100644
+index 7493fa38..e415d6d8 100644
 --- a/crates/engine/src/engine/tun.rs
 +++ b/crates/engine/src/engine/tun.rs
 @@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
@@ -231,7 +231,7 @@ index 8ac55ba8..c370580f 100644
 +    /// `start_inherited_tun`, but there is no descriptor to adopt or close.
 +    #[cfg(unix)]
 +    pub async fn start_channel_tun(
-+        &self,
++        self: &Arc<Self>,
 +        device: ChannelDevice,
 +        tun: InheritedTun,
 +    ) -> Result<(), TunStartError> {
@@ -252,12 +252,12 @@ index 8ac55ba8..c370580f 100644
 +            self.reset_resolver_connections();
 +            self.route.reset(self.is_running());
 +        } else {
-+            self.start_listeners_under(&state).await;
++            self.start_admitted(&state).await;
 +        }
 +        Ok(())
 +    }
 +
-     pub async fn stop_vpn_tun(&self) {
+     pub async fn stop_vpn_tun(self: &Arc<Self>) {
          let _state = self.state.lock().await;
          self.tun.lock().await.close().await;
 diff --git a/crates/ffi/src/abi.rs b/crates/ffi/src/abi.rs
@@ -381,10 +381,10 @@ index fdaabde4..4c87a42b 100644
  pub use callback::{Deliver, Release};
  pub use hub::{Hub, Receiver, hub, install, set_notice};
 diff --git a/crates/proto/src/types/live.rs b/crates/proto/src/types/live.rs
-index 8cd62e6a..a779df48 100644
+index 7f5bdb92..4cce93fd 100644
 --- a/crates/proto/src/types/live.rs
 +++ b/crates/proto/src/types/live.rs
-@@ -418,8 +418,8 @@ pub enum EngineState {
+@@ -419,8 +419,8 @@ pub enum EngineState {
      Failed,
  }
  
@@ -395,7 +395,7 @@ index 8cd62e6a..a779df48 100644
  #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
  #[serde(tag = "kind", rename_all = "snake_case")]
  pub enum TunSource {
-@@ -430,6 +430,14 @@ pub enum TunSource {
+@@ -431,6 +431,14 @@ pub enum TunSource {
      Inherited {
          handle: u64,
      },
@@ -623,7 +623,7 @@ index bdfc0df4..317fdcf3 100644
  pub use dns::{DnsHijack, DnsMatcher, DnsRuleError};
  pub use options::{IdRange, Prefix, TunOptions};
 diff --git a/crates/tun/src/runner.rs b/crates/tun/src/runner.rs
-index 24236082..7651b6b1 100644
+index ccc647e8..5351bf65 100644
 --- a/crates/tun/src/runner.rs
 +++ b/crates/tun/src/runner.rs
 @@ -8,6 +8,7 @@ use tokio::sync::oneshot;
@@ -692,10 +692,10 @@ index 24236082..7651b6b1 100644
      bring_up(options, device, keeper, platform, deps, dns).await
  }
 diff --git a/schema/api.json b/schema/api.json
-index ce71b79b..24c89680 100644
+index 0c9c18de..26ca881b 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -4653,9 +4653,28 @@
+@@ -4694,9 +4694,28 @@
              "kind",
              "handle"
            ]
@@ -723,5 +723,8 @@ index ce71b79b..24c89680 100644
 -      "description": "A device the core creates itself, or a descriptor the host opened and\nregistered beforehand."
 +      "description": "A device the core creates itself, a descriptor the host opened and\nregistered beforehand, or a packet channel the host feeds."
      },
-     "RouteCheckParams": {
+     "MeshParams": {
        "type": "object",
+-- 
+2.43.0
+

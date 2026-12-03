@@ -1,28 +1,42 @@
+From 21843b30311896f4b655c4ed2b7bdf23bcc0d725 Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Thu, 3 Dec 2026 12:00:51 +0000
+Subject: [PATCH] 14-memory-release.patch
+
+---
+ crates/api/src/control/lifecycle.rs | 14 ++++++++++++++
+ crates/engine/src/oom/host.rs       |  3 +++
+ schema/api.json                     | 11 +++++++++++
+ 3 files changed, 28 insertions(+)
+
 diff --git a/crates/api/src/control/lifecycle.rs b/crates/api/src/control/lifecycle.rs
-index 306c0676..b8ebc566 100644
+index 0bc19c53..f232bfc3 100644
 --- a/crates/api/src/control/lifecycle.rs
 +++ b/crates/api/src/control/lifecycle.rs
-@@ -145,4 +145,15 @@ impl Control {
-         self.refresh();
+@@ -144,4 +144,18 @@ impl Control {
+             .map_err(core_error)?;
          Ok(Empty {})
      }
 +
-+    /// Drops the applied config, the DNS cache, the geo mappings and
-+    /// the connection table, so a host that no longer needs this
-+    /// engine gets its memory back. Unlike engine.stop (listeners
-+    /// only), the applied state is released; the next use re-boots
-+    /// through core.init + config.apply + engine.start.
++    /// Release the engine's memory while the app keeps running: stop the
++    /// listeners (as `engine.stop` does) and then drop the applied config
++    /// itself, so the DNS cache, the MITM capture store and the rule-set
++    /// files are freed. The next `engine.start` reloads the config from
++    /// disk, so the app never needs to restart. iOS-only: the extension
++    /// asks for this after the VPN connects (the extension keeps its own
++    /// core) and after five minutes idle in the background, so the app's
++    /// in-app core does not hold ~55 MB while the VPN is off.
 +    pub(super) async fn engine_shutdown(&self, _params: Empty) -> Result<Empty, ApiError> {
 +        self.require_initialized()?;
-+        self.shutdown().await;
++        self.engine.shutdown().await;
 +        Ok(Empty {})
 +    }
  }
 diff --git a/crates/engine/src/oom/host.rs b/crates/engine/src/oom/host.rs
-index 87505b53..d98fbc7f 100644
+index 0cf7d5ae..178e8c4e 100644
 --- a/crates/engine/src/oom/host.rs
 +++ b/crates/engine/src/oom/host.rs
-@@ -216,6 +216,9 @@ impl Drop for Engine {
+@@ -279,6 +279,9 @@ impl Drop for Engine {
  impl Engine {
      pub fn release_memory(&self) {
          self.reset_outbound_sessions();
@@ -32,20 +46,8 @@ index 87505b53..d98fbc7f 100644
          concord_platform::release_free_memory();
      }
  
-diff --git a/crates/proto/src/registry.rs b/crates/proto/src/registry.rs
-index 3fd4db3f..76229619 100644
---- a/crates/proto/src/registry.rs
-+++ b/crates/proto/src/registry.rs
-@@ -181,6 +181,7 @@ macro_rules! with_methods {
- 
-             { kind: unary, fun: engine_start, name: "engine.start", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
-             { kind: unary, fun: engine_stop, name: "engine.stop", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
-+            { kind: unary, fun: engine_shutdown, name: "engine.shutdown", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
-             { kind: unary, fun: tun_start, name: "tun.start", exec: Serial, params: $crate::types::TunStartParams, result: $crate::types::Empty, event: (), policy: None, cap: None }
-             { kind: unary, fun: tun_stop, name: "tun.stop", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
- 
 diff --git a/schema/api.json b/schema/api.json
-index 69ac886c..81ddd79c 100644
+index bc12d9bc..6c0b7e7d 100644
 --- a/schema/api.json
 +++ b/schema/api.json
 @@ -667,6 +667,17 @@
@@ -66,3 +68,6 @@ index 69ac886c..81ddd79c 100644
      {
        "name": "tun.start",
        "kind": "unary",
+-- 
+2.43.0
+

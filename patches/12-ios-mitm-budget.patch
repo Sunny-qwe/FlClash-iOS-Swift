@@ -1,5 +1,15 @@
+From b93eb26cbf94bd1da34d3d566d3f7d290bfa1b59 Mon Sep 17 00:00:00 2001
+From: rebase <rebase@local>
+Date: Thu, 3 Dec 2026 11:57:20 +0000
+Subject: [PATCH] 12-ios-mitm-budget.patch
+
+---
+ crates/mitm/src/facade.rs |  3 ++-
+ crates/mitm/src/limits.rs | 53 +++++++++++++++++++++++++++++++++++++--
+ 2 files changed, 53 insertions(+), 3 deletions(-)
+
 diff --git a/crates/mitm/src/facade.rs b/crates/mitm/src/facade.rs
-index 0326dc8f..fe3e6522 100644
+index 862199b6..61e88c79 100644
 --- a/crates/mitm/src/facade.rs
 +++ b/crates/mitm/src/facade.rs
 @@ -131,7 +131,8 @@ pub struct MitmEnv {
@@ -117,3 +127,6 @@ index 386b5ae8..8e4dd770 100644
      #[test]
      fn capture_residual_uses_effective_overrides_and_rejects_invalid_or_insufficient_budget() {
          for budget in [None, Some(ANDROID_MEMORY_BUDGET)] {
+-- 
+2.43.0
+

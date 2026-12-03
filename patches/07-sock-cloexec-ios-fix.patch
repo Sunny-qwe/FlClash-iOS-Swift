@@ -1,6 +1,6 @@
-From 8a43b514544288236e6bd8873d900d61880e0c5e Mon Sep 17 00:00:00 2001
+From d0456f56ba1272f47a3e0cfe10fef12eb3df6ad6 Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:08:52 +0000
+Date: Thu, 3 Dec 2026 11:57:17 +0000
 Subject: [PATCH] ios: sock cloexec fix
 
 ---

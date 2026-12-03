@@ -1,6 +1,6 @@
-From 48478f3efe5bbefc9c7995fb38eb760b23b1fd02 Mon Sep 17 00:00:00 2001
+From b2f3dee1de763a92127884e163bd9278a148c8de Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:07:49 +0000
+Date: Thu, 3 Dec 2026 11:57:16 +0000
 Subject: [PATCH] ios: add bins/ios staticlib crate
 
 ---
@@ -39,7 +39,7 @@ index 6db8193b..8f7d5483 100644
      "xtask",
 diff --git a/bins/ios/Cargo.toml b/bins/ios/Cargo.toml
 new file mode 100644
-index 00000000..aeec34c8
+index 00000000..886c94ad
 --- /dev/null
 +++ b/bins/ios/Cargo.toml
 @@ -0,0 +1,38 @@
@@ -83,7 +83,7 @@ index 00000000..aeec34c8
 +workspace = true
 diff --git a/bins/ios/README.md b/bins/ios/README.md
 new file mode 100644
-index 00000000..af20f837
+index 00000000..f0460ce0
 --- /dev/null
 +++ b/bins/ios/README.md
 @@ -0,0 +1,50 @@

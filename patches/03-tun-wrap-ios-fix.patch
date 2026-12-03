@@ -1,6 +1,6 @@
-From 7044c7f66ef457cfce6f91de67790254659c3d94 Mon Sep 17 00:00:00 2001
+From b78dafb1129ec22c01a4ed04b25403f250a133fe Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:08:15 +0000
+Date: Thu, 3 Dec 2026 11:57:16 +0000
 Subject: [PATCH] ios: tun wrap fix
 
 ---
@@ -8,10 +8,10 @@ Subject: [PATCH] ios: tun wrap fix
  1 file changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/crates/tun/src/device/mod.rs b/crates/tun/src/device/mod.rs
-index f8c58efc..1d9484ab 100644
+index cdaf3105..8bfa871a 100644
 --- a/crates/tun/src/device/mod.rs
 +++ b/crates/tun/src/device/mod.rs
-@@ -351,9 +351,16 @@ impl TunDevice {
+@@ -360,9 +360,16 @@ impl TunDevice {
      }
  
      fn wrap(inner: tun_rs::AsyncDevice) -> Self {

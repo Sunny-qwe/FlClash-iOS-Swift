@@ -1,8 +1,8 @@
-From 86fc09ca7df788699dcc27aeca37b396eadaba01 Mon Sep 17 00:00:00 2001
+From 8e692a942bb6367522607f8bdea04f765ab8307f Mon Sep 17 00:00:00 2001
 From: rebase <rebase@local>
-Date: Wed, 2 Dec 2026 08:08:32 +0000
-Subject: [PATCH] ios: vendor nix 0.31.3 with macOS-only utun/kern-control
- gates
+Date: Thu, 3 Dec 2026 11:57:16 +0000
+Subject: [PATCH] ios: vendor nix 0.31.3 with macOS-only
+ utun/kern-control
 
 ---
  Cargo.toml                                    |    7 +-
@@ -287,10 +287,10 @@ index 8f7d5483..cc96c4e2 100644
  
  rustls = { path = "vendor/rustls" }
 diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
-index 57e7b515..4a1cb4fc 100644
+index ec2a206d..c3ca764b 100644
 --- a/vendor/PATCHES.md
 +++ b/vendor/PATCHES.md
-@@ -51,6 +51,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
+@@ -52,6 +52,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
  | mio | Avoid double `Arc::forget` on immediate `NamedPipe` continuation writes | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
  | mio | Pass `&mut [MaybeUninit<u8>]` spare capacity to `NamedPipe` `read_overlapped` | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
  | mio | Nanosecond timed waits through `epoll_pwait2` on Linux | None | PR to tokio-rs/mio |
@@ -298,7 +298,7 @@ index 57e7b515..4a1cb4fc 100644
  | quinn | `MAX_TRANSMIT_DATAGRAMS` 80 (`MAX_TRANSMIT_SEGMENTS` stays at upstream's 10) | n0-computer/noq#636 (noq) | Propose raising the driver pass limit to quinn-rs/quinn with the bulk-upload yield and context-switch measurement |
  | quinn | Stamp each received batch with its own read time | None; quinn `main` `8fe66c3` passes one `now` | PR with `crates/proxy/tests/quinn_recv_time.rs` as the regression |
  | quinn | Lease receive scratch for a socket poll instead of an endpoint lifetime | None | Propose to quinn-rs/quinn with the endpoint sharing regression and receive-buffer lease contracts |
-@@ -293,6 +294,18 @@ wire order byte-for-byte). `test-h2` skips only known intentional divergences an
+@@ -302,6 +303,18 @@ wire order byte-for-byte). `test-h2` skips only known intentional divergences an
    `buf.set_len(transferred)` on completion (`Ok` and `ERROR_MORE_DATA`). Contract:
    `mio::sys::windows::named_pipe::concord_tests::read_overlapped_fills_maybe_uninit_spare_capacity_and_sets_len_on_completion`.
  
