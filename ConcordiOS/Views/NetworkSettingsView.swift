@@ -147,10 +147,14 @@ struct NetworkSettingsView: View {
                 // number row, B-50) / TCP 拥塞控制 (options) /
                 // 绕过私有路由地址 toggle / 路由地址 (list edit
                 // page, B-48) / 排除路由地址 (list edit page, B-48).
-                // The iOS-only extension rows (enable / stack / DNS
-                // server) moved to the "TUN 基础" card below — they
-                // have no other UI, so removing them from the page
-                // would strand the switches.
+                // v0.2.246: the iOS-only extension rows (enable /
+                // stack / DNS server) have no card anywhere — the
+                // "TUN 基础" card the old comment named does not
+                // exist, and tunEnabled / tunStack have no UI and
+                // no runtime read (frozen at stored defaults).
+                // Pre-existing orphan from the v0.2.233 选项-card
+                // removal; flagged in the 246 report, not re-homed
+                // in this round.
                 UpstreamCardSection(header: "虚拟网卡") {
                     // v0.2.233: the MTU value is a subtitle under
                     // the title, no chevron (upstream network.dart
@@ -204,6 +208,11 @@ struct NetworkSettingsView: View {
                                 }
                             }
                             .pickerStyle(.menu)
+                            // v0.2.246: default text color (upstream
+                            // shows the value in default dark text;
+                            // the menu picker's accent-blue value was
+                            // the same diff as General's 延迟测试超时).
+                            .tint(Color(.label))
                             // Silent gate (tun.dart:30-35): when the core
                             // reports no congestion controller, the
                             // option is unavailable rather than offering
@@ -361,52 +370,82 @@ private struct NetworkRouteListPage: View {
     @State private var editingIndex: Int?
     @State private var editText = ""
     @State private var editError: String?
+    @State private var showQuickEdit = false
 
     var body: some View {
-        List {
+        Group {
             if items.isEmpty {
-                ContentUnavailableView(
-                    "暂无地址",
-                    systemImage: "list.bullet",
-                    description: Text("点右上角 ⊕ 添加一条。")
-                )
-            }
-            ForEach(items.indices, id: \.self) { index in
-                Button {
-                    editingIndex = index
-                    editText = items[index]
-                    editError = nil
-                } label: {
-                    Text(items[index])
-                        .font(.system(.body, design: .monospaced))
+                // v0.2.246: upstream empty state
+                // (list_edit_view.dart NullStatus: label noData
+                // "暂无数据", illustration data, no description) —
+                // same shape as HostsView's empty state
+                // (illustration + 暂无数据).
+                VStack(spacing: 12) {
+                    RouteEmptyIllustration()
+                    Text("暂无数据")
+                        .font(.headline)
                         .foregroundStyle(Color(.label))
-                        // v0.2.234 (a): the label spans the row so
-                        // the ink covers it, like the MTU button.
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
-            }
-            .onDelete { offsets in
-                items.remove(atOffsets: offsets)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(ConcordTheme.pageBackground)
+            } else {
+                List {
+                    ForEach(items.indices, id: \.self) { index in
+                        Button {
+                            editingIndex = index
+                            editText = items[index]
+                            editError = nil
+                        } label: {
+                            Text(items[index])
+                                .font(.system(.body, design: .monospaced))
+                                .foregroundStyle(Color(.label))
+                                // v0.2.234 (a): the label spans the row so
+                                // the ink covers it, like the MTU button.
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+                    }
+                    .onDelete { offsets in
+                        items.remove(atOffsets: offsets)
+                    }
+                }
+                .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
+                .contentMargins(.top, 16)
+                .scrollContentBackground(.hidden)
+                .background(ConcordTheme.pageBackground)
+                .listStyle(.insetGrouped)
             }
         }
-        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
-        .contentMargins(.top, 16)
-        .scrollContentBackground(.hidden)
-        .background(ConcordTheme.pageBackground)
-        .listStyle(.insetGrouped)
         .upstreamNavBar(title: title)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.198: tonal pill via tonal: true (painted
-                // inside the label by the component).
-                // User request, IMG_1509.
-                UpstreamBarButton(systemName: "plus", label: "添加", tonal: true) {
-                    addText = ""
-                    addError = nil
-                    showAddDialog = true
+                // v0.2.246: bare icon (upstream ListEditorAddAction:
+                // a bare addCircle icon opening a menu with 添加 +
+                // 快速编辑). The v0.2.198 tonal pill (user request
+                // IMG_1509) painted a white circle; removed per the
+                // upstream-parity directive — no tonal:, no
+                // whiteCircle: (both default false).
+                UpstreamBarButtonMenu(systemName: "plus", label: "添加") {
+                    Button {
+                        UpstreamHaptics.tap()
+                        addText = ""
+                        addError = nil
+                        showAddDialog = true
+                    } label: {
+                        Label("添加", systemImage: "plus")
+                    }
+                    Button {
+                        UpstreamHaptics.tap()
+                        showQuickEdit = true
+                    } label: {
+                        Label("快速编辑", systemImage: "square.and.pencil")
+                    }
                 }
             }
+        }
+        .sheet(isPresented: $showQuickEdit) {
+            RouteQuickEditSheet(items: $items)
+                .formSheetChrome()
         }
         .alert("添加", isPresented: $showAddDialog) {
             TextField(placeholder, text: $addText)
@@ -468,6 +507,119 @@ private struct NetworkRouteListPage: View {
         editError = nil
         items[index] = value
         editingIndex = nil
+    }
+}
+
+// MARK: - Route quick edit (v0.2.246, upstream list_edit_view.dart
+// showQuickEdit: one entry per line in a text editor)
+
+/// Batch-edits the route list as text, one CIDR per line
+/// (same shape as HostsQuickEditSheet; each line validated
+/// with isValidCIDR, duplicate lines dropped silently).
+private struct RouteQuickEditSheet: View {
+    @Binding var items: [String]
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var phase: QuickEditPhase = .loading
+    @State private var parseError: String?
+
+    private enum QuickEditPhase { case loading, content }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                if phase == .loading {
+                    ZStack {
+                        ConcordTheme.pageBackground
+                        ThreeShapeLoadingIndicator()
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 24) {
+                        if let parseError {
+                            UpstreamErrorBanner(message: parseError)
+                        }
+                        TextEditor(text: $text)
+                            .font(.system(.body, design: .monospaced))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .scrollContentBackground(.hidden)
+                            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 16)
+                }
+            }
+            .background(ConcordTheme.pageBackground)
+            .navigationTitle("快速编辑")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    UpstreamWhiteCircleBarButton(systemName: "xmark", label: "取消") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "保存") {
+                        commit()
+                    }
+                }
+            }
+            .task {
+                text = items.joined(separator: "\n")
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { phase = .content }
+            }
+        }
+    }
+
+    private func commit() {
+        guard phase == .content else { return }
+        var out: [String] = []
+        let lines = text.components(separatedBy: "\n")
+        for (offset, rawLine) in lines.enumerated() {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            let number = offset + 1
+            guard NetworkSettingsView.isValidCIDR(line) else {
+                parseError = "第 \(number) 行：格式不对，应为 a.b.c.d/n 或 IPv6 地址/n"
+                return
+            }
+            if out.contains(line) { continue }
+            out.append(line)
+        }
+        items = out
+        dismiss()
+    }
+}
+
+// MARK: - Empty state illustration (upstream NullStatus, data)
+
+/// Route illustration for the empty state: 160pt rounded
+/// square, accent 15% fill, network glyph, four accent
+/// decorations. Same shape as HostsEmptyIllustration.
+private struct RouteEmptyIllustration: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 32, style: .continuous)
+                .fill(ConcordTheme.accent.opacity(0.15))
+                .frame(width: 160, height: 160)
+            Image(systemName: "network")
+                .font(.system(size: 64, weight: .semibold))
+                .foregroundStyle(ConcordTheme.accent)
+            decoration(Text("+").font(.system(size: 20, weight: .bold)), offset: CGPoint(x: -96, y: -88))
+            decoration(Circle().stroke(ConcordTheme.accent, lineWidth: 3).frame(width: 22, height: 22), offset: CGPoint(x: 96, y: -40))
+            decoration(Text("~").font(.system(size: 22, weight: .bold)), offset: CGPoint(x: 88, y: -96))
+            decoration(Circle().fill(ConcordTheme.accent).frame(width: 10, height: 10), offset: CGPoint(x: -92, y: 88))
+        }
+        .frame(width: 220, height: 220)
+    }
+
+    private func decoration<V: View>(_ content: V, offset: CGPoint) -> some View {
+        content
+            .foregroundStyle(ConcordTheme.accent)
+            .offset(x: offset.x, y: offset.y)
     }
 }
 
