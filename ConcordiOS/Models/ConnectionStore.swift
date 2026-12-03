@@ -516,7 +516,14 @@ final class ConnectionStore: ObservableObject {
     var displayedConnections: [LiveConnection] {
         let (parsed, terms) = parsedSearch()
         let liveIds = Set(connections.map(\.id))
-        var rows = (connections + recentConnections)
+        // v0.2.244 (duplicate rows, video 94): one id, one row.
+        // The merge evicts resurrected ids from the recent list,
+        // but the display must never render the same id twice
+        // even if the two arrays ever overlap again — live comes
+        // first in the concatenation, so it wins the dedup.
+        var seenIds = Set<UInt64>()
+        let merged = (connections + recentConnections).filter { seenIds.insert($0.id).inserted }
+        var rows = merged
             .filter { matchesQuery($0, parsed: parsed, terms: terms) }
             .filter { matchesFacets($0) }
             .filter { matchesStatus($0, liveIds: liveIds) }
@@ -872,6 +879,21 @@ final class ConnectionStore: ObservableObject {
                 nextRecent = Array(nextRecent.prefix(200))
             }
         }
+        // v0.2.244 (duplicate rows, video 94): a connection that
+        // is live again is not recent. The `ended` loop and the
+        // finished diff both guard against ADDING a live id, but
+        // neither removes a stale copy: a connection that drops
+        // out of one snapshot (transient gap / source flip) is
+        // recorded in recent, and when it reappears live the next
+        // poll the stale copy stays — displayedConnections then
+        // renders the same id twice (the video's identical meituan
+        // pair: same start, same bytes), and duplicate ids in the
+        // row ForEach also break the LazyVStack's bookkeeping,
+        // leaving the blank stretch at the end of the list. Live
+        // wins; the recent copy goes. Removal keeps the sort order
+        // and the cap, and recentConnectionsHaveChanged still
+        // gates the publish.
+        nextRecent.removeAll { liveIds.contains($0.id) }
         return (next: next, previousBytes: nextPreviousBytes, recent: nextRecent)
     }
 
