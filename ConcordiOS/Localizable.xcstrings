@@ -2333,6 +2333,22 @@
         }
       }
     },
+    "settings.minimizeOnExit": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出时最小化"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimize on exit"
+          }
+        }
+      }
+    },
     "settings.ondemand": {
       "localizations": {
         "zh-Hans": {

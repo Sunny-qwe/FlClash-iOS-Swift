@@ -509,16 +509,15 @@ struct OpaqueNavBarBackgroundModifier: ViewModifier {
     }
 }
 
-/// Circular icon-only back button (upstream AppBarActionButton):
-/// 44pt circle on the card surface, no shadow (IMG_1406 shows none).
+/// Bare-arrow icon-only back button (upstream AppBarActionButton):
+/// 44pt tap target, no circle, no shadow — upstream's AppBar back
+/// is a bare IconButton. v0.2.245: the white circle is removed
+/// (the 2026-11-28 "circular" order is superseded by the
+/// 2026-12-02 white-circles-go directive; the General page video
+/// shows Flutter's bare arrow).
 /// v0.2.239 (M3/R4): the glyph is a LEFT ARROW with a shaft
 /// (`arrow.left`, ~17pt semibold), not the custom-drawn chevron
-/// (8pt wide, 15pt tall, 2.2pt stroke) — the video (reaudit-v1
-/// frame_06/10, reaudit-v2 frame_05, reaudit-v3 frame_07 enlarged)
-/// shows a barred ← inside the white circle, and the re-audit
-/// confirms "除 R4 字形外一致" (everything else already matches).
-/// This keeps the white circle (the 2026-11-28 "circular" order
-/// stands); only the glyph changes to the video's arrow.
+/// (8pt wide, 15pt tall, 2.2pt stroke).
 /// Dismiss pops the NavigationStack path / sheet.
 struct UpstreamBackButton: View {
     @Environment(\.dismiss) private var dismiss
@@ -538,7 +537,6 @@ struct UpstreamBackButton: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Color(.label))
                 .frame(width: 44, height: 44)
-                .background(ConcordTheme.cardBackground, in: Circle())
         }
         // v0.2.216 C3: upstream's back button is an AppBarActionButton
         // (IconButton state layer + ElasticPress), so swell + tint.

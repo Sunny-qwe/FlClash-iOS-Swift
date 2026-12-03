@@ -694,14 +694,14 @@ private struct ScriptEditorView: View {
         .background(ConcordTheme.pageBackground)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
-                // v0.2.159: the upstream circular icon-only back
-                // button (same custom-drawn "<" on a 44pt card
-                // circle as UpstreamBackButton, no shadow), but
-                // with this editor's unsaved-changes guard:
-                // upstream _handleEditorPop asks before
-                // discarding, so the plain dismiss in
-                // UpstreamBackButton would lose the guard — the
-                // button is restyled, not removed.
+                // v0.2.159: the upstream bare-arrow icon-only back
+                // button (same custom-drawn "<" as
+                // UpstreamBackButton, no circle, no shadow — the
+                // white circle was removed in v0.2.245), but with
+                // this editor's unsaved-changes guard: upstream
+                // _handleEditorPop asks before discarding, so the
+                // plain dismiss in UpstreamBackButton would lose
+                // the guard — the button is restyled, not removed.
                 Button {
                     if isDirty {
                         showUnsavedConfirm = true
@@ -720,7 +720,6 @@ private struct ScriptEditorView: View {
                     .stroke(Color(.label), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
                     .frame(width: 8, height: 15)
                     .frame(width: 44, height: 44)
-                    .background(ConcordTheme.cardBackground, in: Circle())
                 }
                 .buttonStyle(UpstreamInkButtonStyle())
             }

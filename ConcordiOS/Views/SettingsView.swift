@@ -70,55 +70,18 @@ struct UpstreamPickerRow<Value: Hashable, Options: View>: View {
                 Picker("", selection: $selection) { options() }
                     .pickerStyle(.menu)
                     .labelsHidden()
+                    // v0.2.245: upstream ConfigOptionsItem shows the
+                    // value in default text, not accent — a menu
+                    // picker's label follows the page tint (accent)
+                    // otherwise, so pin this picker's tint to the
+                    // label colour.
+                    .tint(Color(.label))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         }
         .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
-    }
-}
-
-/// One 56pt upstream stepper row: 17pt title, 15pt grey value
-/// subtitle, − / + stepper.
-/// v0.2.234 (press audit): the native Stepper's −/+ fire a haptic
-/// on each tap (onIncrement/onDecrement); the control itself keeps
-/// its system press highlight (a ButtonStyle cannot reach the
-/// Stepper's internal buttons, so no Tint is applied).
-struct UpstreamStepperRow: View {
-    let title: String
-    var valueText: String
-    @Binding var value: Int
-    let range: ClosedRange<Int>
-    var step: Int = 1
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body)
-                    .foregroundStyle(Color(.label))
-                Text(valueText)
-                    .font(.subheadline)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-            }
-            Spacer()
-            Stepper("", onIncrement: {
-                if value + step <= range.upperBound {
-                    value += step
-                    UpstreamHaptics.tap()
-                }
-            }, onDecrement: {
-                if value - step >= range.lowerBound {
-                    value -= step
-                    UpstreamHaptics.tap()
-                }
-            })
-            .labelsHidden()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
     }
 }
 
@@ -422,20 +385,17 @@ struct GeneralNavRowContent: View {
 // are: 通用、TUN、DNS、MITM、网络、提供方、资源、关于. DNS queries and
 // Resources are sub-pages here, matching FlClash's moreFull/more modes.
 //
-// v0.2.159: upstream FlClash general.dart order + wording
-// (启动与后台 / 请求 / 入站 / 出站 / 连接 / 核心 / 日志与诊断,
-// then the kept 配置 / 图标源 / 更多工具 sections). Sections and
-// entries removed here are all duplicates of Tools landing rows or
-// Advanced pages — see the per-page table in
-// scratch/v0.2.159/reports/settings-cluster.md.
+// v0.2.159: upstream FlClash general.dart order + wording.
+// v0.2.245: exactly upstream's 6 sections now (启动与后台 /
+// 请求 / 入站 / 连接 / 核心 / 日志与诊断) — 出站 / 配置 /
+// 图标源 / 更多工具 removed (see the per-section notes below;
+// the per-page table in scratch/v0.2.159/reports/
+// settings-cluster.md predates this and still lists the old
+// kept sections).
 
 struct SettingsView: View {
     @EnvironmentObject private var settingsStore: SettingsStore
     @EnvironmentObject private var profileStore: ProfileStore
-    // User-imported group icon pack (Settings → 图标源). A shared
-    // singleton, not an environment object: the Proxies page reads
-    // it through its icon leaf views only, never at page level.
-    @ObservedObject private var iconPack = IconPackStore.shared
     /// Cached 主机映射 summary ("无" / "N 条"): hosts.json is
     /// read + parsed once here (and refreshed on appear) instead
     /// of on every body evaluation.
@@ -475,19 +435,6 @@ struct SettingsView: View {
     }
 
     private var hostsSummary: String { hostsSummaryCache }
-
-    /// Keep-alive display: 0 = the core default. Idle defaults to
-    /// 15 s (Go's defaultTCPKeepAliveIdle, which concord inherits
-    /// when keep-alive-idle is unset); the interval default could
-    /// not be verified from the core code in this tree, so 0 shows
-    /// "默认" rather than a guessed number.
-    private var keepAliveIdleText: String {
-        settingsStore.keepAliveIdle == 0 ? "settings.keepalive.idleDefault".l10n : String(format: "common.seconds".l10n, "\(settingsStore.keepAliveIdle)")
-    }
-
-    private var keepAliveIntervalText: String {
-        settingsStore.keepAliveInterval == 0 ? "common.default".l10n : String(format: "common.seconds".l10n, "\(settingsStore.keepAliveInterval)")
-    }
 
     /// B-02 (general.dart:303-321, same logic as
     /// GeneralAuthView): enabling the controller with an empty
@@ -533,10 +480,13 @@ struct SettingsView: View {
     }
 
     // 启动与后台 (upstream general.dart _startupItems):
-    // 自动运行 + 按需运行。上游另三行 minimizeOnExit /
-    // exclude(hidden) / showNotificationStopAction 是
-    // Android/桌面专属，iOS 没有底层实现，v0.2.219
-    // 用户决定：直接删掉，不留置灰摆设。
+    // 自动运行 + 按需运行 + 退出时最小化 (minimizeOnExit —
+    // upstream has no platform gate for it). The other two
+    // upstream rows, exclude(hidden) / showNotificationStopAction,
+    // are gated `if (system.isAndroid)` in general.dart and do
+    // nothing on iOS; v0.2.245 user decision ("没用的直接去掉"):
+    // not added at all. minimizeOnExit is a stored preference
+    // only on iOS (no minimize-on-exit behaviour exists here).
     private var startupSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             UpstreamCardSection(header: "settings.section.startup".l10n) {
@@ -548,6 +498,8 @@ struct SettingsView: View {
                     GeneralNavRowContent(title: "settings.ondemand".l10n)
                 }
                 .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
+                UpstreamDivider(leading: 16)
+                UpstreamToggleRow(title: "settings.minimizeOnExit".l10n, isOn: $settingsStore.minimizeOnExit)
             }
             Text("自动运行会在打开应用时启动代理。")
                 .font(.footnote)
@@ -694,33 +646,14 @@ struct SettingsView: View {
         }
     }
 
-    // 出站 — KEPT functional (restyle only): upstream
-    // has keep-alive in desktop-only outboundItems
-    // (network.dart:396-425) and IPv6 in the
-    // Android-only VpnSections, but the three
-    // keep-alive keys + IPv6 are real core behaviour
-    // with no other UI in our app, so they stay here.
-    private var outboundSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            UpstreamCardSection(header: "settings.section.outbound".l10n) {
-                UpstreamToggleRow(title: "settings.disableKeepAlive".l10n, isOn: $settingsStore.disableKeepAlive)
-                UpstreamDivider(leading: 16)
-                // TCP 保活（核心 keep-alive-idle / interval /
-                // disable-keep-alive；0 = 核心默认）。经
-                // general-overlay.json 下发，下次启动 VPN 或切换出站
-                // 模式时生效。
-                UpstreamStepperRow(title: "settings.keepalive.idleLabel".l10n, valueText: keepAliveIdleText, value: $settingsStore.keepAliveIdle, range: 0...3600, step: 15)
-                UpstreamDivider(leading: 16)
-                UpstreamStepperRow(title: "settings.keepalive.intervalLabel".l10n, valueText: keepAliveIntervalText, value: $settingsStore.keepAliveInterval, range: 0...3600, step: 15)
-                UpstreamDivider(leading: 16)
-                UpstreamToggleRow(title: "IPv6", isOn: $settingsStore.ipv6)
-            }
-            Text("保活空闲 / 间隔为 0 表示用核心默认（空闲 15 秒）。改动在下次启动 VPN 时生效；切换出站模式时也会立即应用。")
-                .font(.footnote)
-                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                .padding(.horizontal, 16)
-        }
-    }
+    // 出站 — REMOVED in v0.2.245 (upstream parity): upstream has
+    // no 出站 section on any platform (keep-alive UI lives in
+    // desktop-only outboundItems, IPv6 is one of the 4 内核
+    // override keys). The core fields + bake logic stay
+    // (SettingsStore keepAliveIdle / keepAliveInterval /
+    // disableKeepAlive / ipv6 — values frozen at stored defaults,
+    // still written to general-overlay.json); IPv6 stays settable
+    // via 内核 → 添加覆写项. Only this section's UI is gone.
 
     // 连接 (upstream _connectionItems,
     // general.dart:330-352) — v0.2.219 去重核实：本页
@@ -850,153 +783,35 @@ struct SettingsView: View {
         }
     }
 
-    // 配置 — KEPT (restyle only): the only entry to the
-    // global NTP / 嗅探 pages. Upstream has NTP/Sniffer
-    // per-profile only, but our global pages are the
-    // only UI for those settings.
-    private var configSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            UpstreamCardSection(header: "settings.section.config".l10n) {
-                NavigationLink {
-                    NtpSettingsView().modifier(FullScreenDragBack())
-                } label: {
-                    GeneralNavRowContent(title: "NTP")
-                }
-                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
-                UpstreamDivider(leading: 16)
-                NavigationLink {
-                    SnifferSettingsView().modifier(FullScreenDragBack())
-                } label: {
-                    GeneralNavRowContent(title: "settings.sniff".l10n)
-                }
-                .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
-            }
-            Text("settings.sniff.hint".l10n)
-                .font(.footnote)
-                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                .padding(.horizontal, 16)
-        }
-    }
+    // 配置 — REMOVED in v0.2.245 (upstream parity): upstream has
+    // NTP / 嗅探 per-profile only (custom.dart). The per-profile
+    // overrides stay reachable in the profile editor
+    // (CustomSubscriptionEditorView NTP / 嗅探 sections); the
+    // global ntp.json / sniffer.json pages (NtpSettingsView /
+    // SnifferSettingsView) lose their only entry point — the
+    // overlays persist with stored values, and the global
+    // 流量嗅探 master toggle has no UI after this (frozen at its
+    // stored default; per-profile sniffer is the upstream way to
+    // control it now).
 
-    // 图标源 — KEPT (restyle only): NOT a duplicate of
-    // Advanced → 图标集. Evidence: IconPackStore is the
-    // single app-wide name→URL pack that ProxiesView /
-    // Dashboard actually resolve group icons from
-    // (IconPackStore.shared.iconURL); IconSetStore
-    // manages multiple imported packs + a picker whose
-    // selectedPack has no consumer outside IconSetsView.
-    // Removing this section would orphan the live pack.
-    private var iconSourceSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            UpstreamCardSection(header: "settings.section.iconSource".l10n) {
-                HStack(spacing: 16) {
-                    UpstreamRowIcon(systemName: "link")
-                    TextField("settings.iconSource.urlPlaceholder".l10n, text: $iconPack.urlText)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.body)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                UpstreamDivider(leading: 16)
-                HStack(spacing: 16) {
-                    Button(iconPack.iconCount > 0 ? "common.update".l10n : "common.import".l10n) {
-                        Task { await iconPack.importPack() }
-                    }
-                    // P2-9 (v0.2.218): Tint. The foreground is
-                    // set explicitly: a custom ButtonStyle does
-                    // not inherit the default accent text colour.
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .foregroundStyle(ConcordTheme.accent)
-                    .disabled(iconPack.isImporting || iconPack.urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Spacer()
-                    if iconPack.isImporting {
-                        ProgressView()
-                    } else if iconPack.iconCount > 0 {
-                        Button("common.delete".l10n, role: .destructive) {
-                            iconPack.clearPack()
-                        }
-                        // P2-9 (v0.2.218): Tint; the red is set
-                        // explicitly, as a custom ButtonStyle
-                        // does not honour the destructive role.
-                        .buttonStyle(UpstreamTintButtonStyle())
-                        .foregroundStyle(.red)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                if let name = iconPack.packName, iconPack.iconCount > 0 {
-                    UpstreamDivider(leading: 16)
-                    iconPackValueRow(title: "settings.iconPack.name".l10n, value: name)
-                    UpstreamDivider(leading: 16)
-                    iconPackValueRow(title: "settings.iconPack.count".l10n, value: String(format: "common.count.items".l10n, "\(iconPack.iconCount)"))
-                    if let date = iconPack.fetchedAt {
-                        UpstreamDivider(leading: 16)
-                        iconPackValueRow(title: "settings.iconPack.updated".l10n, value: date.formatted(date: .abbreviated, time: .shortened))
-                    }
-                }
-            }
-            if iconPack.packName == nil || iconPack.iconCount == 0 {
-                Text("settings.iconSource.hint".l10n)
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .padding(.horizontal, 16)
-            }
-            if let error = iconPack.errorMessage {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 16)
-            } else if let notice = iconPack.noticeMessage {
-                Text(notice)
-                    .font(.footnote)
-                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                    .padding(.horizontal, 16)
-            }
-        }
-    }
-
-    // 更多工具 — KEPT (restyle only): without this
-    // section the three pages are unreachable. Upstream
-    // has no such section in Settings, and none of these
-    // three pages has an upstream standalone entry:
-    // RulesView is the global rules-in-force viewer
-    // (upstream shows rules in force only inside the
-    // profile editor / connections); ShortcutsView is
-    // iOS-only (concord:// URL actions); the MITM
-    // capture list upstream lives in the
-    // Connections/Requests HTTP segment (same mitm.query
-    // feed as MitmCaptureListView).
-    private var moreToolsSection: some View {
-        UpstreamCardSection(header: "更多工具") {
-            NavigationLink {
-                RulesView().modifier(FullScreenDragBack())
-            } label: {
-                GeneralNavRowContent(title: "规则")
-            }
-            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
-            UpstreamDivider(leading: 16)
-            NavigationLink {
-                ShortcutsView().modifier(FullScreenDragBack())
-            } label: {
-                GeneralNavRowContent(title: "快捷指令")
-            }
-            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
-            UpstreamDivider(leading: 16)
-            NavigationLink {
-                MitmCaptureListView().modifier(FullScreenDragBack())
-            } label: {
-                GeneralNavRowContent(title: "MITM 拦截记录")
-            }
-            .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24, revealDelay: .milliseconds(150)))
-        }
-    }
-
+    // 图标源 — REMOVED in v0.2.245 (upstream parity): the iBL3ND
+    // JSON link + 导入 has no upstream counterpart (zero matches
+    // in upstream lib/). IconPackStore stays — the live pack keeps
+    // resolving group icons (IconPackStore.shared.iconURL);
+    // only this section's UI is gone.
+    // 更多工具 — REMOVED in v0.2.245 (upstream parity): upstream
+    // has no such section. 附加规则 stays reachable from
+    // 进阶配置 (Tools → 进阶配置 → 附加规则) + ExtendConfigView;
+    // MITM settings stay reachable from 进阶配置 (MITM card).
+    // Orphaned by this removal (no other entry point — see the
+    // v0.2.245 report): RulesView (rules-in-force viewer),
+    // ShortcutsView (in-app explainer page; AppIntents +
+    // concord:// handling unaffected), MitmCaptureListView
+    // (all-connections capture list; per-connection MitmView
+    // survives from Requests).
     // v0.2.219 fixup 4: the body below used to hold all ten
-    // sections inline; the compiler could not type-check
+    // sections inline (now six, after v0.2.245 removed four); the
+    // compiler could not type-check
     // that one expression in reasonable time, so each
     // section is a separate computed property now.
     // v0.2.219 fixup 5: the ScrollView is its own property so
@@ -1012,19 +827,11 @@ struct SettingsView: View {
 
             AnyView(inboundSection)
 
-            AnyView(outboundSection)
-
             AnyView(connectionSection)
 
             AnyView(coreSection)
 
             AnyView(logsSection)
-
-            AnyView(configSection)
-
-            AnyView(iconSourceSection)
-
-            AnyView(moreToolsSection)
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
@@ -1067,6 +874,7 @@ struct SettingsView: View {
     private var settingsBodySaveWatchers2: some View {
         settingsBodySaveWatchers1
         .onChange(of: settingsStore.autoRun) { _, _ in settingsStore.save() }
+        .onChange(of: settingsStore.minimizeOnExit) { _, _ in settingsStore.save() }
         .onChange(of: settingsStore.autoCloseConnections) { _, value in
             profileStore.autoCloseConnections = value
             settingsStore.save()
@@ -1088,8 +896,9 @@ struct SettingsView: View {
         // off / in sample mode. Not listed here on purpose:
         // delayTestTimeout (live-read per test), onlyStatisticsProxy
         // (traffic.json is file-watched), keep-alive idle/interval
-        // (steppers — a reload per tap would spam; they apply at
-        // the next start / next apply, like before).
+        // (v0.2.245: the steppers are gone — upstream has no such
+        // UI; the stored values still apply at the next start /
+        // next apply via general-overlay.json).
         .onChange(of: settingsStore.authEnabled) { _, _ in Task { await settingsStore.applyGeneralToCore() } }
         .onChange(of: settingsStore.appendSystemDns) { _, _ in Task { await settingsStore.applyGeneralToCore() } }
         .onChange(of: settingsStore.findProcessModeSetting) { _, _ in Task { await settingsStore.applyGeneralToCore() } }
@@ -1111,23 +920,6 @@ struct SettingsView: View {
                 }
             )
         }
-    }
-
-    /// One pack-info value row inside the 图标源 card: 17pt title,
-    /// 11pt semibold grey trailing value.
-    private func iconPackValueRow(title: String, value: String) -> some View {
-        HStack(spacing: 16) {
-            Text(title)
-                .font(.body)
-                .foregroundStyle(Color(.label))
-            Spacer()
-            Text(value)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
     }
 }
 
