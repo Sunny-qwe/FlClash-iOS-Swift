@@ -1526,19 +1526,32 @@ struct MitmOptionsView: View {
         }
         // FlClash mitm.dart:53-73: re-check trust when the app
         // comes back from iOS Settings (the user may just have
-        // installed / trusted the CA there). Only re-runs when a CA
-        // is present and the tunnel is running: the auto-check stays
+        // installed / trusted the CA there). The auto-check stays
         // tunnel-gated on purpose (a VPN-off check would boot the
         // in-app core on every foreground). Either way a failed
         // check must NOT overwrite a good result with "无法检测".
+        // v0.2.250: the certificate itself is only read on page
+        // entry, so a page opened while the core was down kept
+        // showing "生成证书" after the VPN came up (2026-12-04)
+        // — re-read it here when none is known, then re-check
+        // trust on the result. The mitmAvailable gate is dropped
+        // for that branch: it defaults false and a failed first
+        // refresh leaves it false, which would block the re-read
+        // forever.
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active,
                   !isCheckingTrust,
-                  settingsStore.mitmAvailable,
-                  settingsStore.mitmCertificate != nil,
                   settingsStore.client.mode == .live,
                   TunnelManager.shared.isRunning else { return }
-            Task { await checkTrust() }
+            Task {
+                if settingsStore.mitmCertificate == nil {
+                    await settingsStore.refreshMitmStatus()
+                    guard settingsStore.mitmCertificate != nil else { return }
+                    await checkTrust()
+                } else if settingsStore.mitmAvailable {
+                    await checkTrust()
+                }
+            }
         }
         .alert("重新生成证书", isPresented: $showRegenerateConfirm) {
             Button("重新生成", role: .destructive) {
@@ -1978,9 +1991,10 @@ struct MitmOptionsView: View {
 // keeps it in the Advanced Config MITM section).
 //
 // The confirm reads the live CA first: mitmCertificate is only
-// populated when a MITM page refreshed it, and generating over an
-// installed-but-unread CA would destroy it (ensureMitmCertificate
-// deletes the old CA before regenerating).
+// populated when a MITM page refreshed it, and regenerating over
+// an installed-but-unread CA would replace it (v0.2.250: a failed
+// generate no longer deletes anything, so the old CA survives —
+// but a successful one still replaces it in both homes).
 struct MitmEnableToggle: View {
     @EnvironmentObject private var settingsStore: SettingsStore
     @EnvironmentObject private var client: ConcordClient

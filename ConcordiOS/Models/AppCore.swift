@@ -2055,36 +2055,50 @@ final class AppCore {
         return false
     }
 
-    /// Deletes the old CA files from BOTH core homes — this core's
-    /// home and the App Group container (the tunnel core's home) —
-    /// before a regenerate (FlClash fork ac90aebb). The core
-    /// overwrites the generating home on its own, so the deletion
-    /// matters for the OTHER home: without it, a VPN-off
-    /// regenerate would leave the tunnel's old CA in place and
-    /// syncGeneratedCAToTunnel (fill only MISSING, never
-    /// overwrite) would refuse to replace it, so the next VPN
-    /// start would use the old CA while the user installed and
-    /// trusted the new one — and vice versa for a VPN-on
-    /// regenerate, where the app home would keep the stale CA for
-    /// VPN-off trust checks. Never throws; check `failures`.
-    static func deleteOldCAFiles() -> OldCADeletion {
+    /// A core home holding CA files: the in-app core's own
+    /// container, or the App Group container the tunnel core
+    /// reads. v0.2.250: the generate paths delete only the
+    /// OTHER home (the generating core overwrites its own) and
+    /// only AFTER a successful generate — deleting both homes
+    /// first left no CA anywhere when generation failed.
+    enum CAHome {
+        case app
+        case tunnel
+    }
+
+    /// Deletes the old CA files from the given core home(s) —
+    /// this core's home and/or the App Group container (the
+    /// tunnel core's home) — before a regenerate (FlClash fork
+    /// ac90aebb). The core overwrites the generating home on
+    /// its own, so the deletion matters for the OTHER home:
+    /// without it, a VPN-off regenerate would leave the
+    /// tunnel's old CA in place and syncGeneratedCAToTunnel
+    /// (fill only MISSING, never overwrite) would refuse to
+    /// replace it, so the next VPN start would use the old CA
+    /// while the user installed and trusted the new one — and
+    /// vice versa for a VPN-on regenerate, where the app home
+    /// would keep the stale CA for VPN-off trust checks. Never
+    /// throws; check `failures`. Default is both homes (the
+    /// explicit delete action); the generate paths pass only
+    /// the other home, after the new CA exists.
+    static func deleteOldCAFiles(from homes: [CAHome] = [.app, .tunnel]) -> OldCADeletion {
         var result = OldCADeletion()
-        let homes: [(label: String, url: URL?)] = [
-            ("应用内", try? appHomeDirectory()),
-            ("隧道", FileManager.default.containerURL(
+        let all: [(home: CAHome, label: String, url: URL?)] = [
+            (.app, "应用内", try? appHomeDirectory()),
+            (.tunnel, "隧道", FileManager.default.containerURL(
                 forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID)),
         ]
-        for (label, home) in homes {
-            guard let home else {
+        for (home, label, url) in all where homes.contains(home) {
+            guard let url else {
                 result.failures.append("\(label)核心目录不可用，旧 CA 未能删除")
                 continue
             }
-            let dir = home.appendingPathComponent(caDirectoryName, isDirectory: true)
+            let dir = url.appendingPathComponent(caDirectoryName, isDirectory: true)
             for name in staleCAFileNames {
-                let url = dir.appendingPathComponent(name)
-                guard FileManager.default.fileExists(atPath: url.path) else { continue }
+                let file = dir.appendingPathComponent(name)
+                guard FileManager.default.fileExists(atPath: file.path) else { continue }
                 do {
-                    try FileManager.default.removeItem(at: url)
+                    try FileManager.default.removeItem(at: file)
                     result.deleted.append("\(label) \(name)")
                 } catch {
                     result.failures.append("\(label) \(name)：\(error.localizedDescription)")
@@ -2094,19 +2108,19 @@ final class AppCore {
         return result
     }
 
-    /// What syncing a freshly generated CA into the tunnel home did.
-    /// `.synced` is the only outcome where the tunnel will use this
-    /// CA; the other two mean the tunnel keeps (or may generate) a
-    /// different CA, and the caller must say so in the status
-    /// message instead of claiming full success.
+    /// What syncing a freshly generated CA into the other core
+    /// home did. `.synced` is the only outcome where the other
+    /// home will use this CA; the other two mean it keeps (or
+    /// may generate) a different CA, and the caller must say so
+    /// in the status message instead of claiming full success.
     enum GeneratedCASync {
-        /// The tunnel home now holds a complete copy of this CA
-        /// (the listed files were copied).
+        /// The destination home now holds a complete copy of
+        /// this CA (the listed files were copied).
         case synced([String])
-        /// The tunnel home already held both CA files, so nothing
-        /// was copied and the tunnel keeps its own CA.
-        case tunnelAlreadyHadCA
-        /// This core's home holds no CA files to copy.
+        /// The destination home already held both CA files, so
+        /// nothing was copied and it keeps its own CA.
+        case destinationAlreadyHadCA
+        /// The source home holds no CA files to copy.
         case nothingToSync
     }
 
@@ -2125,10 +2139,32 @@ final class AppCore {
         }
         let copied = try Self.fillMissingCAFiles(from: appHome, to: groupHome)
         if copied.isEmpty {
-            return Self.caFilesPresent(in: groupHome) ? .tunnelAlreadyHadCA : .nothingToSync
+            return Self.caFilesPresent(in: groupHome) ? .destinationAlreadyHadCA : .nothingToSync
         }
         guard Self.caFilesPresent(in: groupHome) else {
             throw AppCoreError.caSyncFailed("隧道里的 CA 文件仍不完整")
+        }
+        return .synced(copied)
+    }
+
+    /// The reverse of syncGeneratedCAToTunnel: copies the tunnel
+    /// core's freshly generated CA (a VPN-on regenerate) into
+    /// this core's home, so VPN-off trust checks read the SAME
+    /// CA the tunnel uses instead of the stale one the app home
+    /// kept. Same contract: throws when a container is
+    /// unavailable or the copy leaves the app CA incomplete.
+    func syncGeneratedCAToApp() throws -> GeneratedCASync {
+        let appHome = try homeDirectory()
+        guard let groupHome = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID) else {
+            throw AppCoreError.caSyncFailed("App Group 容器不可用")
+        }
+        let copied = try Self.fillMissingCAFiles(from: groupHome, to: appHome)
+        if copied.isEmpty {
+            return Self.caFilesPresent(in: appHome) ? .destinationAlreadyHadCA : .nothingToSync
+        }
+        guard Self.caFilesPresent(in: appHome) else {
+            throw AppCoreError.caSyncFailed("应用内的 CA 文件仍不完整")
         }
         return .synced(copied)
     }

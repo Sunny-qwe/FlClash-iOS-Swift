@@ -1595,18 +1595,19 @@ final class SettingsStore: ObservableObject {
             await generateMitmCertificate()
             return mitmStatusMessage?.hasPrefix("CA 已生成") == true
         }
-        var deletion: AppCore.OldCADeletion?
         do {
             try await AppCore.shared.ensureStarted()
-            // Fork ac90aebb: delete the old CA from BOTH homes
-            // before regenerating. AFTER ensureStarted on purpose:
-            // its healCAFiles would copy a surviving old CA from
-            // one home back into a just-cleaned other home. The
-            // core overwrites this home on its own; the deletion is
-            // what lets the sync below fill the tunnel home with
-            // the fresh CA instead of leaving the old one there.
-            let result = AppCore.deleteOldCAFiles()
-            deletion = result
+            // v0.2.250: generate FIRST, delete after. The old
+            // order deleted the old CA from BOTH homes before
+            // generating, so a failed generate left no CA
+            // anywhere — the installed CA vanished from both
+            // homes (2026-12-04: C80B2C3D gone, card stuck on
+            // "生成证书"). The core overwrites this home on its
+            // own; only the TUNNEL home's old files are deleted,
+            // after the fresh CA exists, so the sync below can
+            // fill it with the fresh CA instead of leaving the
+            // old one there. A failed generate now deletes
+            // nothing and the old CA stays usable.
             let cert = try await AppCore.shared.mitmGenerateCertificate()
             mitmCertificate = cert.certificate
             if let info = cert.certificate {
@@ -1632,11 +1633,12 @@ final class SettingsStore: ObservableObject {
                 // exists, but the message must NOT claim the tunnel
                 // will use it.
                 var message = "CA 已生成：\(info.subject)，指纹 \(info.fingerprint)"
+                let deletion = AppCore.deleteOldCAFiles(from: [.tunnel])
                 do {
                     switch try AppCore.shared.syncGeneratedCAToTunnel() {
                     case .synced:
                         message += "，已同步到隧道"
-                    case .tunnelAlreadyHadCA:
+                    case .destinationAlreadyHadCA:
                         message += "。注意：隧道里已有另一份 CA，未覆盖——下次启动 VPN 时隧道仍会使用旧 CA；如需隧道使用新 CA，请在 VPN 开启时重新生成一次"
                     case .nothingToSync:
                         message += "。注意：本机找不到刚生成的 CA 文件，未能同步到隧道——下次启动 VPN 时隧道可能会生成另一份 CA，请在 VPN 开启时重新生成一次"
@@ -1644,8 +1646,8 @@ final class SettingsStore: ObservableObject {
                 } catch {
                     message += "。注意：CA 未能同步到隧道（\(error.localizedDescription)）——下次启动 VPN 时隧道可能会生成另一份 CA，请在 VPN 开启时重新生成一次"
                 }
-                if let deletion, deletion.hasFailures {
-                    message += "。注意：旧 CA 文件未能完全删除（\(deletion.failures.joined(separator: "；"))），隧道或应用内可能仍留有旧 CA，请重试或检查后重新生成"
+                if deletion.hasFailures {
+                    message += "。注意：旧 CA 文件未能完全删除（\(deletion.failures.joined(separator: "；"))），隧道可能仍留有旧 CA，请重试或检查后重新生成"
                 }
                 mitmStatusMessage = message
                 save()
@@ -1661,11 +1663,7 @@ final class SettingsStore: ObservableObject {
                 await generateMitmCertificate()
                 return mitmStatusMessage?.hasPrefix("CA 已生成") == true
             }
-            var message = "生成 CA 失败：\(error.localizedDescription)"
-            if let deletion, !deletion.deleted.isEmpty {
-                message += "（旧 CA 文件已先删除，重新生成一次即可恢复）"
-            }
-            mitmStatusMessage = message
+            mitmStatusMessage = "生成 CA 失败：\(error.localizedDescription)"
             return false
         }
     }
@@ -1702,17 +1700,17 @@ final class SettingsStore: ObservableObject {
 
     @MainActor
     func generateMitmCertificate() async {
-        // Fork ac90aebb: delete the old CA from BOTH homes before
-        // regenerating — the tunnel core overwrites its own home,
-        // but the app home would otherwise keep the stale CA for
-        // VPN-off trust checks (healCAFiles never overwrites an
-        // existing CA), and the next ensureStarted would then keep
-        // loading the old one. Live mode only: sample mode has no
-        // real core homes, and must not touch the real CA files.
-        // Deletion failures are reported in the status message,
-        // never silently passed; if generation then fails after
-        // files were already deleted, say so too.
-        let deletion = client.mode == .live ? AppCore.deleteOldCAFiles() : nil
+        // v0.2.250: generate FIRST, delete after — same hole as
+        // ensureMitmCertificate (deleting the old CA from BOTH
+        // homes before generating left no CA anywhere when
+        // generation failed). The tunnel core overwrites its own
+        // home; only the APP home's old files are deleted, after
+        // the fresh CA exists, and the fresh CA is synced back
+        // there so VPN-off trust checks read the same CA. Live
+        // mode only: sample mode has no real core homes, and
+        // must not touch the real CA files. Deletion failures
+        // are reported in the status message, never silently
+        // passed; a failed generate now deletes nothing.
         do {
             let cert = try await client.mitmGenerateCertificate()
             mitmCertificate = cert.certificate
@@ -1722,8 +1720,23 @@ final class SettingsStore: ObservableObject {
                 // check says otherwise (see ensureMitmCertificate).
                 mitmCaTrustReady = false
                 var message = "CA 已生成：\(info.subject)，指纹 \(info.fingerprint)"
-                if let deletion, deletion.hasFailures {
-                    message += "。注意：旧 CA 文件未能完全删除（\(deletion.failures.joined(separator: "；"))），请重试或检查后重新生成"
+                if client.mode == .live {
+                    let deletion = AppCore.deleteOldCAFiles(from: [.app])
+                    do {
+                        switch try AppCore.shared.syncGeneratedCAToApp() {
+                        case .synced:
+                            message += "，已同步到应用内"
+                        case .destinationAlreadyHadCA:
+                            message += "。注意：应用内已有另一份 CA，未覆盖——VPN 关闭后信任检测可能仍读旧 CA；如需统一，请在 VPN 关闭时重新生成一次"
+                        case .nothingToSync:
+                            message += "。注意：本机找不到刚生成的 CA 文件，未能同步到应用内——VPN 关闭后信任检测可能读不到 CA，请在 VPN 关闭时重新生成一次"
+                        }
+                    } catch {
+                        message += "。注意：CA 未能同步到应用内（\(error.localizedDescription)）——VPN 关闭后信任检测可能读不到 CA，请在 VPN 关闭时重新生成一次"
+                    }
+                    if deletion.hasFailures {
+                        message += "。注意：旧 CA 文件未能完全删除（\(deletion.failures.joined(separator: "；"))），应用内可能仍留有旧 CA，请重试或检查后重新生成"
+                    }
                 }
                 mitmStatusMessage = message
                 save()
@@ -1731,11 +1744,7 @@ final class SettingsStore: ObservableObject {
                 mitmStatusMessage = "生成后仍无 CA 证书返回"
             }
         } catch {
-            var message = "生成 CA 失败：\(error.localizedDescription)"
-            if let deletion, !deletion.deleted.isEmpty {
-                message += "（旧 CA 文件已先删除，重新生成一次即可恢复）"
-            }
-            mitmStatusMessage = message
+            mitmStatusMessage = "生成 CA 失败：\(error.localizedDescription)"
         }
     }
 

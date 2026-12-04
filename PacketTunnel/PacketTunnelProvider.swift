@@ -2959,19 +2959,38 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func overlayRules() -> [String]? {
         var rules: [String] = []
         if let modules = moduleRules() {
-            rules.append(contentsOf: modules)
+            // v0.2.250: resolve module-rule targets against
+            // exit-targets.json (ProfileStore writes it on every
+            // profile activation). The 249 comment claimed module
+            // rules "pass through untouched — their policies
+            // resolve via mitm.module-policy ... the host never
+            // rewrites module rule lines", but module-policy only
+            // maps the core's OWN module application; these lines
+            // travel as TOP-LEVEL rules, and the core validates a
+            // top-level target as a group name. An unmapped name
+            // (blockAds' PROXY: no such group in the active
+            // profile) made the core reject the WHOLE config
+            // (2026-12-04, rules[424] [DOMAIN,bsbsb.top,PROXY]).
+            // Same resolver as the added rules + module-policy
+            // (upstream exitTargetResolver): the user map, else
+            // the group itself, else the MATCH fallback, else
+            // DIRECT. Missing file = byte-identical pass-through.
+            if let exitTargets = readExitTargets() {
+                rules.append(contentsOf: modules.map {
+                    Self.resolvedModuleRuleLine($0, targets: exitTargets.targets,
+                                                outboundNames: exitTargets.outboundNames,
+                                                fallback: exitTargets.fallback)
+                })
+            } else {
+                rules.append(contentsOf: modules)
+            }
         }
         if let added = readSharedJSONArray(name: addedRulesFileName) {
             // S-N8: resolve exit targets in the user's added rules
             // against exit-targets.json (ProfileStore writes it on
             // every profile activation). Only a line whose target
-            // names an exit in the map is rewritten; module rules
-            // above pass through untouched — their policies resolve
-            // via mitm.module-policy in mergedMitmOverlay(),
-            // exactly like upstream (task.dart: the core maps
-            // module policies; the host never rewrites module rule
-            // lines). Empty / missing file = every line
-            // byte-identical.
+            // names an exit in the map is rewritten. Empty /
+            // missing file = every line byte-identical.
             if let exitTargets = readExitTargets(), !exitTargets.targets.isEmpty {
                 rules.append(contentsOf: added.map {
                     Self.resolvedAddedRuleLine($0, targets: exitTargets.targets,
@@ -3175,6 +3194,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         guard !targets.isEmpty,
               let target = targetOfAddedRuleLine(line),
               targets[target] != nil else { return line }
+        return addedRuleLine(line, withTarget: resolveExit(target, targets: targets,
+                                                           outboundNames: outboundNames, fallback: fallback))
+    }
+
+    /// Resolve one module rule line against the active
+    /// profile's map. Unlike resolvedAddedRuleLine (the user's
+    /// own lines: only a target the user mapped is rewritten),
+    /// a module rule's target is a name the HOST must map (core
+    /// policy_of: "a name the host maps") — so every
+    /// non-built-in target resolves: the user map, else the
+    /// group itself, else the MATCH fallback, else DIRECT.
+    /// Built-ins, SUB-RULE and unparseable lines pass through
+    /// unchanged. The resolver is the same upstream
+    /// exitTargetResolver the added rules and module-policy
+    /// use; the only difference is the gate (see above).
+    private static func resolvedModuleRuleLine(_ line: String, targets: [String: String],
+                                               outboundNames: Set<String>, fallback: String?) -> String {
+        guard let target = targetOfAddedRuleLine(line),
+              !exitBuiltinTargets.contains(target) else { return line }
         return addedRuleLine(line, withTarget: resolveExit(target, targets: targets,
                                                            outboundNames: outboundNames, fallback: fallback))
     }
