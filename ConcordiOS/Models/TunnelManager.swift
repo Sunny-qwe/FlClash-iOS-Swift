@@ -582,6 +582,14 @@ final class TunnelManager: ObservableObject {
         // shutdown(), not an engine.shutdown RPC — no such
         // method exists in the core registry.)
         await AppCore.shared.shutdown()
+        // v0.2.251: mirror the app-home CA into the tunnel home
+        // BEFORE the extension core boots and reads its CA — the
+        // app home is the source of truth, so a newer app-home CA
+        // (e.g. one generated while the VPN was off) overwrites
+        // the tunnel's stale one. Best-effort: a failed mirror
+        // changes nothing, and the tunnel reports the core's own
+        // error if its CA is still missing.
+        _ = AppCore.mirrorCAFiles()
         if manager.connection.status == .disconnecting {
             try await waitForStableStatus(manager: manager)
         }

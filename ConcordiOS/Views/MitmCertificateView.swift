@@ -1,6 +1,7 @@
 import SwiftUI
 import Security
 import UniformTypeIdentifiers
+import UIKit
 
 // MARK: - MITM options (FlClash: mitm.dart MitmOptionsView, "选项")
 // TWO sections, as upstream has them (v0.2.234): the certificate
@@ -155,28 +156,15 @@ private struct MitmTrustResult {
 /// issued at all (e.g. the in-app core fails to boot) — callers
 /// keep their previous result instead of overwriting a good one
 /// with "无法检测". Callers guard live mode / CA presence first.
-private func mitmTrustCheckResult(settingsStore: SettingsStore) async -> MitmTrustResult? {
+///
+/// v0.2.251, MuYu-faithful pin: the leaf ALWAYS comes from the
+/// in-app core (bare MITM session), VPN on or off — never the
+/// tunnel core — so the verdict cannot flip with the tunnel state.
+private func mitmTrustCheckResult() async -> MitmTrustResult? {
     do {
-        let leafPem: String
-        if TunnelManager.shared.isRunning {
-            leafPem = try await settingsStore.client
-                .mitmIssueCertificate(host: MitmTrustResult.checkHost).pem
-        } else {
-            // VPN off: issue the leaf from the in-app core.
-            do {
-                try await AppCore.shared.ensureStarted()
-                leafPem = try await AppCore.shared
-                    .mitmIssueCertificate(host: MitmTrustResult.checkHost).pem
-            } catch {
-                if case AppCoreError.tunnelRunning = error {
-                    // The tunnel started mid-check: use it.
-                    leafPem = try await settingsStore.client
-                        .mitmIssueCertificate(host: MitmTrustResult.checkHost).pem
-                } else {
-                    return nil
-                }
-            }
-        }
+        try await AppCore.shared.ensureMitmSession()
+        let leafPem = try await AppCore.shared
+            .mitmIssueCertificate(host: MitmTrustResult.checkHost).pem
         guard let leafData = mitmDerData(fromPEM: leafPem),
               let leaf = SecCertificateCreateWithData(nil, leafData as CFData) else {
             return MitmTrustResult(
@@ -1438,6 +1426,10 @@ struct MitmOptionsView: View {
     @State private var isCheckingTrust = false
     @State private var showRegenerateConfirm = false
     @State private var showOldCertAlert = false
+    /// The remove-certificate explainer (v0.2.251): the app cannot
+    /// delete a system profile, so 移除证书 only explains where to
+    /// remove it in Settings.
+    @State private var showRemoveCAAlert = false
     @State private var caExportMessage: String?
     @State private var showCAExportAlert = false
     @State private var isInstallingProfile = false
@@ -1568,6 +1560,11 @@ struct MitmOptionsView: View {
         } message: {
             Text("旧 CA 还留在 iPhone「设置 → 通用 → VPN 与设备管理」里，请先删掉旧的，再安装并完全信任新的 CA，否则 HTTPS 解密会失败。")
         }
+        .alert("移除证书", isPresented: $showRemoveCAAlert) {
+            Button("好", role: .cancel) { UpstreamHaptics.tap() }
+        } message: {
+            Text("应用不能删除系统里的证书描述文件。请到 iPhone「设置 → 通用 → VPN 与设备管理」里删掉 FlClash 描述文件；需要全新证书时，点「重新生成证书」。")
+        }
         .alert("导出证书", isPresented: $showCAExportAlert) {
             Button("好", role: .cancel) { UpstreamHaptics.tap() }
         } message: {
@@ -1581,7 +1578,7 @@ struct MitmOptionsView: View {
         .alert("安装失败", isPresented: $showInstallErrorAlert) {
             Button("好", role: .cancel) { UpstreamHaptics.tap() }
         } message: {
-            Text(installErrorMessage ?? "打不开安装页面。")
+            Text(installErrorMessage ?? "打不开分享面板。")
         }
         .alert("重启失败", isPresented: Binding(
             get: { restartError != nil },
@@ -1849,13 +1846,13 @@ struct MitmOptionsView: View {
     /// live core, or a failed issuance means "cannot check", not
     /// "untrusted" — those are reported separately.
     ///
-    /// Tunnel off: the leaf is issued by the in-app core
-    /// (AppCore.mitmIssueCertificate, audit B38) — the manual check
-    /// works with the VPN off. The scenePhase auto-check above
-    /// stays tunnel-gated on purpose: booting the in-app core on
-    /// every foreground just to check trust would be slow. A failed
-    /// VPN-off check never overwrites a previous good ("已受信任")
-    /// result.
+    /// v0.2.251: the leaf ALWAYS comes from the in-app core (bare
+    /// MITM session) — the manual check works with the VPN on or
+    /// off, and the verdict never flips with the tunnel state.
+    /// The scenePhase auto-check above stays tunnel-gated on
+    /// purpose: booting the in-app core on every foreground just
+    /// to check trust would be slow. A failed VPN-off check never
+    /// overwrites a previous good ("已受信任") result.
     private func checkTrust() async {
         // v0.2.145: the trust outcome is also the decrypt-tls gate
         // (SettingsStore mitmCaTrustReady, upstream _record): the
@@ -1878,7 +1875,7 @@ struct MitmOptionsView: View {
         isCheckingTrust = true
         defer { isCheckingTrust = false }
         // A failed check never overwrites a previous good result.
-        if let checked = await mitmTrustCheckResult(settingsStore: settingsStore) {
+        if let checked = await mitmTrustCheckResult() {
             trustResult = checked
         } else if trustResult?.isReady != true {
             trustResult = MitmTrustResult(
@@ -1916,26 +1913,58 @@ struct MitmOptionsView: View {
         showOldCertAlert = true
     }
 
-    /// System install flow: build a .mobileconfig with the CA and
-    /// hand it to iOS, which prompts the user to install the
-    /// profile. A success here only means iOS accepted the open —
-    /// the app cannot observe whether the user finished installing,
-    /// so nothing is claimed; the trust check re-runs when the app
-    /// comes back from Settings. A failure is reported with the
-    /// PEM-export fallback.
+    /// MuYu shareMitmCertificate (v0.2.251): share the .crt file
+    /// so the user saves it to Files and taps it to install the
+    /// profile, then fully trusts it in Settings — the
+    /// .mobileconfig install is gone. Sharing only hands the file
+    /// to iOS; the app cannot observe whether the user finished
+    /// installing, so nothing is claimed; the trust check re-runs
+    /// when the app comes back from Settings. A failure is
+    /// reported with the PEM-export fallback.
     private func installProfile() {
         guard let pem = settingsStore.mitmCertificate?.pem else { return }
-        isInstallingProfile = true
-        MobileConfigInstaller.install(caPEM: pem) { result in
-            isInstallingProfile = false
-            switch result {
-            case .success:
-                break
-            case .failure(let error):
-                installErrorMessage = "打不开安装页面：\(error.localizedDescription)。可以长按证书行，选择「导出证书」把证书发到电脑上安装。"
-                showInstallErrorAlert = true
-            }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FlClash CA.crt")
+        do {
+            try pem.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            installErrorMessage = "准备证书文件失败：\(error.localizedDescription)。可以长按证书行，选择「导出证书」。"
+            showInstallErrorAlert = true
+            return
         }
+        isInstallingProfile = true
+        let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        activity.completionWithItemsHandler = { _, _, _, _ in
+            isInstallingProfile = false
+        }
+        guard let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })
+                ?? UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).first,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+                ?? scene.windows.first?.rootViewController else {
+            isInstallingProfile = false
+            installErrorMessage = "打不开分享面板。可以长按证书行，选择「导出证书」把证书存到「文件」再安装。"
+            showInstallErrorAlert = true
+            return
+        }
+        // iPad needs a popover anchor; the app is iPhone-first but
+        // the target family includes iPad, and an unanchored share
+        // sheet crashes there. Present from the topmost controller
+        // (not the root): a modal already up would make a
+        // root-present fail silently and leave the busy bar stuck.
+        var presenter = root
+        while let presented = presenter.presentedViewController {
+            presenter = presented
+        }
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(activity, animated: true)
     }
 
     /// Upstream _export (mitm.dart:233): writes the PEM file to
@@ -1955,31 +1984,15 @@ struct MitmOptionsView: View {
         }
     }
 
-    /// Deletes the CA (upstream mitm.dart:125-150 _remove). The
-    /// core has no remove-CA RPC, so this deletes the CA files
-    /// from both homes (the proven AppCore.deleteOldCAFiles path)
-    /// and clears the stored fingerprint / certificate state.
-    /// No refreshMitmStatus here on purpose: the core caches the
-    /// CA in memory (authority.current), so a refresh would report
-    /// the deleted CA as still present until the core restarts.
-    /// The files are gone; the next tunnel / app restart reports
-    /// no CA, and a running tunnel keeps using the in-memory old
-    /// CA until it restarts — the message says so.
+    /// Removes the CA (upstream mitm.dart:125-150 _remove) — on iOS
+    /// this is a no-op for the files (v0.2.251, MuYu remove(): an
+    /// app cannot remove a user certificate). The CA files stay in
+    /// both homes and the stored state is left alone; the user
+    /// removes the profile in iOS Settings instead. A fresh CA is
+    /// made with 重新生成证书, which overwrites the app home and
+    /// mirrors to the tunnel home.
     private func deleteCA() {
-        let deletion = AppCore.deleteOldCAFiles()
-        settingsStore.mitmCertificate = nil
-        settingsStore.mitmCaFingerprint = ""
-        settingsStore.mitmCaTrustReady = false
-        settingsStore.mitmIssuedPem = nil
-        settingsStore.save()
-        trustResult = nil
-        if deletion.hasFailures {
-            settingsStore.mitmStatusMessage = "CA 证书删除失败：\(deletion.failures.joined(separator: "；"))，请重试"
-        } else if deletion.deleted.isEmpty {
-            settingsStore.mitmStatusMessage = "本机没有可删除的 CA 证书文件"
-        } else {
-            settingsStore.mitmStatusMessage = "CA 证书已删除。正在运行的隧道仍会使用内存中的旧 CA，直到重启；重启后请先生成新 CA，并在「设置 → 通用 → VPN 与设备管理」里删掉旧描述文件、重新安装并完全信任新 CA，否则 HTTPS 解密会失败。"
-        }
+        showRemoveCAAlert = true
     }
 }
 
@@ -1992,9 +2005,9 @@ struct MitmOptionsView: View {
 //
 // The confirm reads the live CA first: mitmCertificate is only
 // populated when a MITM page refreshed it, and regenerating over
-// an installed-but-unread CA would replace it (v0.2.250: a failed
-// generate no longer deletes anything, so the old CA survives —
-// but a successful one still replaces it in both homes).
+// an installed-but-unread CA would replace it (v0.2.251: a failed
+// generate changes nothing on disk, but a successful one replaces
+// it in the app home and mirrors to the tunnel home).
 struct MitmEnableToggle: View {
     @EnvironmentObject private var settingsStore: SettingsStore
     @EnvironmentObject private var client: ConcordClient

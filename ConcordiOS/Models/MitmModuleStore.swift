@@ -597,6 +597,12 @@ final class MitmModuleStore: ObservableObject {
     func refreshModuleFiles() async {
         await writeMergedFile()
         sweepResources()
+        // v0.2.251: module changes are one of MuYu's sync points
+        // (syncIOSSharedFiles runs after module changes) — mirror
+        // the app-home CA into the tunnel home too, so the next
+        // VPN start loads the same CA the certificate page shows.
+        // Best-effort; a failed mirror changes nothing.
+        _ = AppCore.mirrorCAFiles()
         if let onModulesChanged {
             applyMessage = await onModulesChanged()
         }

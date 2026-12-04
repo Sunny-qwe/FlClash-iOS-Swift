@@ -81,10 +81,6 @@ enum AppCoreError: LocalizedError {
     /// this description, so both surfaces name the missing
     /// provider/rule AND say the whole config was refused.
     case configApplyFailed(String)
-    /// The CA generated in-app could not be copied into the App
-    /// Group container (the tunnel core's home), so the tunnel may
-    /// generate a different CA at the next VPN start.
-    case caSyncFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -104,8 +100,6 @@ enum AppCoreError: LocalizedError {
             return "GeoIP 数据库下载失败：\(message)（测速需要 geoip.metadb，核心自带的下载在当前网络下同样失败；请检查网络后重试）"
         case .configApplyFailed(let message):
             return "核心拒绝了当前配置，测速无法进行：\(message)（整个配置未生效——缺失的提供方或规则集会让核心拒绝全部配置，请检查订阅内容）"
-        case .caSyncFailed(let message):
-            return "CA 同步到隧道失败：\(message)"
         }
     }
 }
@@ -821,14 +815,16 @@ final class AppCore {
             }
             await stop()
         }
-        // Heal a one-sided CA before the core boots and reads its CA
-        // from disk: if the tunnel generated a CA, this core loads
-        // that one instead of creating a divergent one on first MITM
-        // use; if this core generated one earlier and the tunnel
-        // never got it, the next VPN start finds it. Never overwrites
-        // an existing CA on either side, and never fails the boot
-        // (best-effort).
-        Self.healCAFiles(appHome: home, groupHome: groupHome)
+        // Mirror the app-home CA into the tunnel home before the
+        // core boots and reads its CA from disk (v0.2.251, MuYu
+        // _syncFile: app home is the source of truth — a newer
+        // app-home CA overwrites the tunnel's stale one, a
+        // missing app-home CA deletes the tunnel's copy, and a
+        // newer tunnel CA is left alone). Best-effort, never
+        // fails the boot: the tunnel start / generate mirrors
+        // again, and the tunnel reports the core's own error if
+        // its CA is still missing.
+        _ = Self.mirrorCAFiles()
         // Pre-seed the geo databases (GeoSeed) BEFORE the core boots:
         // config.apply compiles the profile's GEOIP,CN,DIRECT rule,
         // and a missing geoip.metadb makes the core download it over
@@ -1866,25 +1862,98 @@ final class AppCore {
         }
     }
 
+    /// Opens a bare app-core session (hello + init, NO
+    /// config.apply / engine.start) for MITM CA operations
+    /// (v0.2.251, MuYu-faithful pin): the CA lives in the app
+    /// home, and every MITM call — read, generate, leaf issue —
+    /// goes through this core, VPN on or off. Unlike
+    /// ensureValidationSession there is NO tunnel-running guard:
+    /// a bare session binds no ports, applies no config and
+    /// starts no engine or TUN, so it can run alongside the
+    /// tunnel core (which lives in the extension process and
+    /// reads a different home) — the same shape as MuYu's
+    /// config-less, listener-less app core. A session that is
+    /// already up is reused (a full ensureStarted boot answers
+    /// mitm.* from the same app home); the session stays up
+    /// afterwards (the next ensureStarted sees the signature
+    /// mismatch and restarts it on the full config). Throws
+    /// when the core cannot start or hello/init fail.
+    @MainActor
+    func ensureMitmSession() async throws {
+        if session != 0 { return }
+        let home = try homeDirectory()
+        let context = Unmanaged.passRetained(self).toOpaque()
+        do {
+            if !Self.coreStarted {
+                guard concord_ios_start() == 0 else {
+                    throw AppCoreError.coreStartFailed
+                }
+                Self.coreStarted = true
+            }
+            let sessionID = concord_ios_open_session(
+                Self.deliverCallback, context, Self.releaseCallback)
+            guard sessionID != 0 else {
+                throw AppCoreError.sessionFailed
+            }
+            session = sessionID
+            _ = try await sendRequest(method: "core.hello", params: [
+                "protocol": ["min": 1, "max": 1],
+                "client": ["name": "concord-ios", "version": "0.2.0"],
+            ], resultType: EmptyResult.self, timeoutSeconds: 60)
+            _ = try await sendRequest(method: "core.init", params: [
+                "home": home.path,
+            ], resultType: EmptyResult.self, timeoutSeconds: 60)
+        } catch {
+            let hadSession = session != 0
+            tearDown()
+            if !hadSession {
+                Unmanaged<AppCore>.fromOpaque(context).release()
+            }
+            throw error
+        }
+    }
+
     // MARK: MITM CA (v0.2.35 Item C)
 
+    /// Reads the in-app core's MITM CA (mitm.certificate) — the
+    /// pinned read for the certificate page (v0.2.251): the CA is
+    /// always the app home's, VPN on or off, so the card never
+    /// shows the tunnel core's different CA. The caller opens
+    /// the MITM session first (ensureMitmSession); a nil
+    /// certificate means this core has no CA yet.
+    func mitmCertificate() async throws -> ConcordMitmCertificate {
+        try await sendRequest(method: "mitm.certificate", params: [:], resultType: ConcordMitmCertificate.self, timeoutSeconds: 60)
+    }
+
+    /// Reads core.capabilities (features.mitm) from the in-app
+    /// core — the pinned capabilities read for refreshMitmStatus
+    /// (v0.2.251): the same static capability the tunnel core
+    /// reports, asked of the core that owns the CA. The caller
+    /// opens the MITM session first (ensureMitmSession).
+    func coreCapabilities() async throws -> ConcordCapabilities {
+        try await sendRequest(method: "core.capabilities", params: [:], resultType: ConcordCapabilities.self, timeoutSeconds: 60)
+    }
+
     /// Generates the MITM CA via the in-app core
-    /// (mitm.generateCertificate). The core must already be started
-    /// (ensureStarted); used by MitmCertificateView when the VPN is
-    /// off, so CA generation no longer needs the tunnel. Returns
-    /// the certificate info the core reports — a nil certificate
-    /// means the core answered without one, and the caller must not
-    /// report success in that case.
+    /// (mitm.generateCertificate) — the ONLY generate path
+    /// (v0.2.251, MuYu-faithful pin): the CA is always generated
+    /// into the app home, VPN on or off, and mirrored to the
+    /// tunnel home afterwards. The core must already be started
+    /// (ensureMitmSession). Returns the certificate info the core
+    /// reports — a nil certificate means the core answered
+    /// without one, and the caller must not report success in
+    /// that case.
     func mitmGenerateCertificate() async throws -> ConcordMitmCertificate {
         try await sendRequest(method: "mitm.generateCertificate", params: [:], resultType: ConcordMitmCertificate.self, timeoutSeconds: 60)
     }
 
     /// Issues a leaf certificate for one host via the in-app core
-    /// (mitm.issueCertificate) — the AppCore side of audit B38:
-    /// MitmCertificateView's trust check uses this when the VPN is
-    /// off, instead of reporting that no such wrapper exists. Same
-    /// shape as mitmGenerateCertificate; the core must already be
-    /// started (ensureStarted).
+    /// (mitm.issueCertificate) — the AppCore side of audit B38
+    /// and the ONLY leaf source for the trust check (v0.2.251):
+    /// MitmCertificateView's trust check always uses this, VPN on
+    /// or off, so the verdict never flips with the tunnel state.
+    /// Same shape as mitmGenerateCertificate; the core must
+    /// already be started (ensureMitmSession).
     func mitmIssueCertificate(host: String) async throws -> ConcordMitmPem {
         try await sendRequest(method: "mitm.issueCertificate", params: ["host": host], resultType: ConcordMitmPem.self, timeoutSeconds: 60)
     }
@@ -1978,27 +2047,32 @@ final class AppCore {
         _ = try await sendRequest(method: "provider.healthCheck", params: ["name": name], resultType: EmptyResult.self, timeoutSeconds: 60)
     }
 
-    // MARK: - MITM CA sync (v0.2.35 Item C follow-up)
+    // MARK: - MITM CA mirror (v0.2.251, MuYu-faithful)
     //
     // The CA lives as files in the core home (<home>/mitm/ca.crt +
     // ca.key; upstream crates/mitm/src/ca.rs: AUTHORITY_DIR "mitm",
     // CERT_FILE_NAME "ca.crt", KEY_FILE_NAME "ca.key", key written
     // 0600). The in-app core's home (Library/Application
     // Support/ConcordAppCore) and the extension core's home (the App
-    // Group container root) are DIFFERENT homes, so a CA generated
-    // VPN-off by this core is invisible to the tunnel core: at the
-    // next VPN start the tunnel core would find no CA and generate a
-    // DIFFERENT one, which would not match the CA the user installed
-    // and trusted in Settings — MITM would silently break. So after
-    // a VPN-off generation the CA files are copied into the App Group
-    // container (syncGeneratedCAToTunnel, called by
-    // MitmCertificateView), and ensureStarted heals a one-sided CA
-    // the same way. The rule in both directions: fill only MISSING
-    // files, NEVER overwrite an existing CA on either side — if both
-    // sides already have a CA (even if they differ) both are left
-    // alone; there is no safe way to guess which one the user
-    // installed and trusted, so the caller must say so honestly
-    // instead of claiming the tunnel will use the new CA.
+    // Group container root) are DIFFERENT homes, but there is only
+    // ONE CA: every MITM operation (read / generate / leaf issue)
+    // goes through the in-app core (ensureMitmSession +
+    // mitmCertificate / mitmGenerateCertificate /
+    // mitmIssueCertificate below), so the CA is always generated
+    // into the app home. mirrorCAFiles then mirrors it into the
+    // App Group container, so the tunnel core loads the SAME CA
+    // instead of generating a different one the user never
+    // installed or trusted. MuYu's _syncFile rule, exactly
+    // (WWW-MuYu-Love/FlClash lib/common/path.dart:40-57), per
+    // file: source missing + target exists -> DELETE target;
+    // target missing -> copy; both exist -> copy when the source
+    // size differs OR the source mtime is newer. The app home is
+    // the source of truth; the tunnel home never wins. The mirror
+    // runs at the top of ensureStarted, before every tunnel start,
+    // after a generate, and after MITM module changes. The
+    // extension core caches its CA after first load, so a mid-run
+    // file change only takes effect on the next tunnel start —
+    // that matches MuYu and is accepted.
 
     /// The CA file names inside <home>/mitm (see the section
     /// comment). Copied key first, then cert — upstream
@@ -2008,28 +2082,6 @@ final class AppCore {
     private static let caCertFileName = "ca.crt"
     private static let caKeyFileName = "ca.key"
     private static let caFileNames = [caKeyFileName, caCertFileName]
-
-    /// The stale CA file names the FlClash fork deletes before
-    /// regenerating (WWW-MuYu-Love/FlClash ac90aebb): the cert and
-    /// key, plus their .bak variants. The pinned core itself never
-    /// writes .bak files — generate_ca (crates/mitm/src/ca.rs)
-    /// writes ca.key then ca.crt atomically and replaces any
-    /// existing pair — but deleting the .bak names too costs
-    /// nothing and matches the fork.
-    private static let staleCAFileNames = caFileNames + ["ca.crt.bak", "ca.key.bak"]
-
-    /// What deleting the old CA files before a regenerate did.
-    /// Non-throwing by design: a deletion failure must not abort
-    /// the regenerate (the core overwrites the generating home on
-    /// its own), but the caller must report it in the status
-    /// message instead of claiming a clean regenerate.
-    struct OldCADeletion {
-        /// "应用内 ca.crt" style names of files actually removed.
-        var deleted: [String] = []
-        /// Human-readable failures, e.g. "隧道 ca.key：权限不足".
-        var failures: [String] = []
-        var hasFailures: Bool { !failures.isEmpty }
-    }
 
     /// Whether a CA certificate file exists in EITHER core home
     /// (this core's home or the App Group container). v0.2.145:
@@ -2055,188 +2107,135 @@ final class AppCore {
         return false
     }
 
-    /// A core home holding CA files: the in-app core's own
-    /// container, or the App Group container the tunnel core
-    /// reads. v0.2.250: the generate paths delete only the
-    /// OTHER home (the generating core overwrites its own) and
-    /// only AFTER a successful generate — deleting both homes
-    /// first left no CA anywhere when generation failed.
-    enum CAHome {
-        case app
-        case tunnel
-    }
-
-    /// Deletes the old CA files from the given core home(s) —
-    /// this core's home and/or the App Group container (the
-    /// tunnel core's home) — before a regenerate (FlClash fork
-    /// ac90aebb). The core overwrites the generating home on
-    /// its own, so the deletion matters for the OTHER home:
-    /// without it, a VPN-off regenerate would leave the
-    /// tunnel's old CA in place and syncGeneratedCAToTunnel
-    /// (fill only MISSING, never overwrite) would refuse to
-    /// replace it, so the next VPN start would use the old CA
-    /// while the user installed and trusted the new one — and
-    /// vice versa for a VPN-on regenerate, where the app home
-    /// would keep the stale CA for VPN-off trust checks. Never
-    /// throws; check `failures`. Default is both homes (the
-    /// explicit delete action); the generate paths pass only
-    /// the other home, after the new CA exists.
-    static func deleteOldCAFiles(from homes: [CAHome] = [.app, .tunnel]) -> OldCADeletion {
-        var result = OldCADeletion()
-        let all: [(home: CAHome, label: String, url: URL?)] = [
-            (.app, "应用内", try? appHomeDirectory()),
-            (.tunnel, "隧道", FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID)),
-        ]
-        for (home, label, url) in all where homes.contains(home) {
-            guard let url else {
-                result.failures.append("\(label)核心目录不可用，旧 CA 未能删除")
-                continue
-            }
-            let dir = url.appendingPathComponent(caDirectoryName, isDirectory: true)
-            for name in staleCAFileNames {
-                let file = dir.appendingPathComponent(name)
-                guard FileManager.default.fileExists(atPath: file.path) else { continue }
-                do {
-                    try FileManager.default.removeItem(at: file)
-                    result.deleted.append("\(label) \(name)")
-                } catch {
-                    result.failures.append("\(label) \(name)：\(error.localizedDescription)")
-                }
-            }
-        }
-        return result
-    }
-
-    /// What syncing a freshly generated CA into the other core
-    /// home did. `.synced` is the only outcome where the other
-    /// home will use this CA; the other two mean it keeps (or
-    /// may generate) a different CA, and the caller must say so
-    /// in the status message instead of claiming full success.
-    enum GeneratedCASync {
-        /// The destination home now holds a complete copy of
-        /// this CA (the listed files were copied).
-        case synced([String])
-        /// The destination home already held both CA files, so
-        /// nothing was copied and it keeps its own CA.
-        case destinationAlreadyHadCA
-        /// The source home holds no CA files to copy.
-        case nothingToSync
-    }
-
-    /// Copies this core's freshly generated CA into the App Group
-    /// container (the tunnel core's home), so the next VPN start
-    /// loads the SAME CA the user is about to install and trust
-    /// instead of generating a different one. Throws when the App
-    /// Group container is unavailable or the copy fails / leaves
-    /// the tunnel CA incomplete — the caller must report that
-    /// honestly and must NOT claim full success.
-    func syncGeneratedCAToTunnel() throws -> GeneratedCASync {
-        let appHome = try homeDirectory()
-        guard let groupHome = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID) else {
-            throw AppCoreError.caSyncFailed("App Group 容器不可用")
-        }
-        let copied = try Self.fillMissingCAFiles(from: appHome, to: groupHome)
-        if copied.isEmpty {
-            return Self.caFilesPresent(in: groupHome) ? .destinationAlreadyHadCA : .nothingToSync
-        }
-        guard Self.caFilesPresent(in: groupHome) else {
-            throw AppCoreError.caSyncFailed("隧道里的 CA 文件仍不完整")
-        }
-        return .synced(copied)
-    }
-
-    /// The reverse of syncGeneratedCAToTunnel: copies the tunnel
-    /// core's freshly generated CA (a VPN-on regenerate) into
-    /// this core's home, so VPN-off trust checks read the SAME
-    /// CA the tunnel uses instead of the stale one the app home
-    /// kept. Same contract: throws when a container is
-    /// unavailable or the copy leaves the app CA incomplete.
-    func syncGeneratedCAToApp() throws -> GeneratedCASync {
-        let appHome = try homeDirectory()
-        guard let groupHome = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID) else {
-            throw AppCoreError.caSyncFailed("App Group 容器不可用")
-        }
-        let copied = try Self.fillMissingCAFiles(from: groupHome, to: appHome)
-        if copied.isEmpty {
-            return Self.caFilesPresent(in: appHome) ? .destinationAlreadyHadCA : .nothingToSync
-        }
-        guard Self.caFilesPresent(in: appHome) else {
-            throw AppCoreError.caSyncFailed("应用内的 CA 文件仍不完整")
-        }
-        return .synced(copied)
-    }
-
-    /// Best-effort, never throws: fills a missing CA on either side
-    /// from the other side, so a CA generated by one core is visible
-    /// to the other. Called at the top of ensureStarted, before the
-    /// core boots and reads its CA from disk. Never overwrites an
-    /// existing CA on either side (see the section comment); a
-    /// failure here must never fail the boot — the next VPN start /
-    /// generation retries it, and the tunnel reports the core's own
-    /// error if its CA is still missing.
-    static func healCAFiles(appHome: URL, groupHome: URL?) {
-        guard let groupHome else { return }
-        try? fillMissingCAFiles(from: appHome, to: groupHome)
-        try? fillMissingCAFiles(from: groupHome, to: appHome)
-    }
-
-    /// True when both CA files exist in `home`.
-    private static func caFilesPresent(in home: URL) -> Bool {
-        caFileNames.allSatisfy { name in
-            FileManager.default.fileExists(atPath: home
-                .appendingPathComponent(caDirectoryName, isDirectory: true)
-                .appendingPathComponent(name).path)
-        }
-    }
-
-    /// Copies each CA file present in `sourceHome` but missing in
-    /// `destHome`. Per file, never overwriting: an existing file in
-    /// the destination — even a different CA — is left alone.
-    /// Returns the names copied.
-    @discardableResult
-    private static func fillMissingCAFiles(from sourceHome: URL, to destHome: URL) throws -> [String] {
+    /// What mirroring the app-home CA into the tunnel home did
+    /// (MuYu _syncFile, one entry per CA file). Best-effort,
+    /// never throws: a failure must not fail the boot / tunnel
+    /// start / generate — the next run retries it, and the
+    /// tunnel reports the core's own error if its CA is still
+    /// missing. `.copied` / `.deleted` name the files the mirror
+    /// changed; anything else means the tunnel home already held
+    /// the same CA, and the caller must say so instead of
+    /// claiming a fresh sync.
+    struct CAMirrorOutcome {
+        /// Files copied from the app home into the tunnel home.
         var copied: [String] = []
+        /// Files deleted from the tunnel home (no source file).
+        var deleted: [String] = []
+        /// Human-readable failures, e.g. "隧道 ca.key：权限不足".
+        var failures: [String] = []
+        var hasFailures: Bool { !failures.isEmpty }
+        var changed: Bool { !copied.isEmpty || !deleted.isEmpty }
+    }
+
+    /// Mirrors the app-home CA (ca.crt + ca.key) into the App
+    /// Group container (the tunnel core's home), MuYu's _syncFile
+    /// rule per file (see the section comment). Best-effort,
+    /// never throws — a failure is recorded in the outcome for
+    /// the caller to report honestly, never claimed as success.
+    /// The homes resolve here so every caller (ensureStarted,
+    /// tunnel start, generate, module changes) uses the same
+    /// paths; an unavailable App Group container is one failure
+    /// entry, not a throw.
+    @discardableResult
+    static func mirrorCAFiles() -> CAMirrorOutcome {
+        var outcome = CAMirrorOutcome()
+        guard let appHome = try? appHomeDirectory() else {
+            outcome.failures.append("应用内核心目录不可用，CA 未能同步到隧道")
+            return outcome
+        }
+        guard let groupHome = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID) else {
+            outcome.failures.append("App Group 容器不可用，CA 未能同步到隧道")
+            return outcome
+        }
         for name in caFileNames {
-            let source = sourceHome
-                .appendingPathComponent(caDirectoryName, isDirectory: true)
-                .appendingPathComponent(name)
-            guard FileManager.default.fileExists(atPath: source.path) else { continue }
-            let destDir = destHome.appendingPathComponent(caDirectoryName, isDirectory: true)
-            let dest = destDir.appendingPathComponent(name)
-            guard !FileManager.default.fileExists(atPath: dest.path) else { continue }
+            mirrorCAFile(name, from: appHome, to: groupHome, outcome: &outcome)
+        }
+        return outcome
+    }
+
+    /// One file of the mirror (MuYu _syncFile, exactly):
+    /// source missing + target exists -> DELETE target; target
+    /// missing -> copy; both exist -> copy when the source size
+    /// differs OR the source mtime is newer. Both missing is a
+    /// no-op. A stat failure is recorded, not thrown — the file
+    /// is left alone and the next run retries it.
+    private static func mirrorCAFile(_ name: String, from sourceHome: URL, to destHome: URL, outcome: inout CAMirrorOutcome) {
+        let source = sourceHome
+            .appendingPathComponent(caDirectoryName, isDirectory: true)
+            .appendingPathComponent(name)
+        let destDir = destHome.appendingPathComponent(caDirectoryName, isDirectory: true)
+        let dest = destDir.appendingPathComponent(name)
+        let sourceExists = FileManager.default.fileExists(atPath: source.path)
+        let destExists = FileManager.default.fileExists(atPath: dest.path)
+        if !sourceExists {
+            guard destExists else { return }
+            do {
+                try FileManager.default.removeItem(at: dest)
+                outcome.deleted.append(name)
+            } catch {
+                outcome.failures.append("隧道 \(name)：\(error.localizedDescription)")
+            }
+            return
+        }
+        if !destExists {
+            copyCAFile(from: source, to: dest, destDir: destDir, name: name, outcome: &outcome)
+            return
+        }
+        guard let sourceAttrs = try? FileManager.default.attributesOfItem(atPath: source.path),
+              let destAttrs = try? FileManager.default.attributesOfItem(atPath: dest.path),
+              let sourceSize = (sourceAttrs[.size] as? NSNumber)?.intValue,
+              let destSize = (destAttrs[.size] as? NSNumber)?.intValue,
+              let sourceMtime = sourceAttrs[.modificationDate] as? Date,
+              let destMtime = destAttrs[.modificationDate] as? Date else {
+            outcome.failures.append("隧道 \(name)：无法读取文件信息")
+            return
+        }
+        guard sourceSize != destSize || sourceMtime > destMtime else { return }
+        copyCAFile(from: source, to: dest, destDir: destDir, name: name, outcome: &outcome)
+    }
+
+    /// Atomic copy of one CA file into the tunnel home: temp
+    /// file + replace (or move when the destination is missing),
+    /// mirroring GeoSeed.install — a partial file must never look
+    /// like a present file (the core reads the CA on load). The
+    /// core keeps the key owner-only (0600); a copy via Data would
+    /// otherwise land 0644. Best-effort: a wrong mode must not
+    /// fail the sync, and a failed copy leaves the destination
+    /// untouched and records the failure.
+    private static func copyCAFile(from source: URL, to dest: URL, destDir: URL, name: String, outcome: inout CAMirrorOutcome) {
+        do {
             try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
-            // Atomic copy, mirroring GeoSeed.install: a partial file
-            // must never look like a present file (the core reads the
-            // CA on load).
             let temp = destDir.appendingPathComponent(".\(name).tmp-\(UUID().uuidString)")
             do {
                 try Data(contentsOf: source).write(to: temp, options: .atomic)
-                do {
-                    try FileManager.default.moveItem(at: temp, to: dest)
-                } catch {
-                    // Another writer (app + extension racing the same
-                    // App Group home) got there first: its file wins.
-                    try? FileManager.default.removeItem(at: temp)
-                    guard FileManager.default.fileExists(atPath: dest.path) else { throw error }
-                    continue
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    // Overwrite path: replaceItemAt swaps atomically
+                    // and leaves the old file in place on failure.
+                    _ = try FileManager.default.replaceItemAt(dest, withItemAt: temp)
+                } else {
+                    do {
+                        try FileManager.default.moveItem(at: temp, to: dest)
+                    } catch {
+                        // Another writer (app + extension racing the
+                        // same App Group home) got there first: its
+                        // file wins.
+                        try? FileManager.default.removeItem(at: temp)
+                        guard FileManager.default.fileExists(atPath: dest.path) else { throw error }
+                    }
                 }
             } catch {
                 try? FileManager.default.removeItem(at: temp)
                 throw error
             }
-            // The core keeps the key owner-only (0600); a copy via
-            // Data would otherwise land 0644. Best-effort: a wrong
-            // mode must not fail the sync.
             if name == caKeyFileName {
                 try? FileManager.default.setAttributes(
                     [.posixPermissions: 0o600], ofItemAtPath: dest.path)
             }
-            copied.append(name)
+            outcome.copied.append(name)
+        } catch {
+            outcome.failures.append("隧道 \(name)：\(error.localizedDescription)")
         }
-        return copied
     }
 
     // MARK: JSON-RPC plumbing (mirrors PacketTunnelProvider)
