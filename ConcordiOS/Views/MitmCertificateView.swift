@@ -190,9 +190,12 @@ private func mitmTrustCheckResult() async -> MitmTrustResult? {
                 message: "CA 未受信任：还没安装，或安装后没在「设置 → 通用 → 关于本机 → 证书信任设置」里打开完全信任")
         }
     } catch {
-        return MitmTrustResult(
-            isReady: false,
-            message: "无法检测：\(error.localizedDescription)")
+        // v0.2.252: the leaf could not be issued at all (the
+        // in-app core is unreachable) — unknown, not untrusted:
+        // return nil, as the doc comment above promises, so the
+        // caller keeps its previous result instead of
+        // overwriting a good 已信任 with 未完全信任.
+        return nil
     }
 }
 

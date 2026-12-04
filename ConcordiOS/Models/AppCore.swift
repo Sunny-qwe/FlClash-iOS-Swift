@@ -239,6 +239,15 @@ final class AppCore {
     /// True while the app-side core session is open.
     var isRunning: Bool { session != 0 }
 
+    /// True while the current session is bare — hello + init
+    /// only, no config applied, no engine, no listeners
+    /// (v0.2.252): a bare MITM / validation session holds
+    /// almost nothing, so the idle-shutdown poller must not
+    /// kill it while the tunnel runs — killing it made every
+    /// MITM RPC fail with "核心会话已关闭" (v0.2.251). False
+    /// for a full session, and whenever there is no session.
+    var isBareSession = false
+
     /// In-flight JSON-RPC requests on this core (v0.2.243):
     /// every call funnels through sendRawJSONRPC, so the count
     /// is exact. The idle-shutdown poller reads it to never stop
@@ -1052,6 +1061,10 @@ final class AppCore {
                              loadedGroupCount: loadedGroupCount, loadedNodeCount: loadedNodeCount,
                              configRefreshNote: configRefreshNote, logSubscribeNote: logSubscribeNote, dnsSubscribeNote: dnsSubscribeNote, connectionSubscribeNote: connectionSubscribeNote, eventsSubscribeNote: eventsSubscribeNote)
             loadedConfigSignature = signature
+            // v0.2.252: the session is full now (config applied
+            // + engine started) — a bare session reused above
+            // stops being bare here.
+            isBareSession = false
         } catch {
             recordBootReport(home: home, seed: appSeed, outcome: "失败：\(error.localizedDescription)", providerSeed: providerSeed, configRefreshNote: configRefreshNote, logSubscribeNote: logSubscribeNote, dnsSubscribeNote: dnsSubscribeNote, connectionSubscribeNote: connectionSubscribeNote, eventsSubscribeNote: eventsSubscribeNote)
             // Balance the passRetained above exactly once: if the
@@ -1175,6 +1188,10 @@ final class AppCore {
     private func tearDown() {
         let closingSession = session
         session = 0
+        // v0.2.252: no session, no bare session — cleared here
+        // with session = 0 (the only place session is reset),
+        // so the flag can never be true while session == 0.
+        isBareSession = false
         coreQueue.async {
             if closingSession != 0 {
                 concord_ios_close_session(closingSession)
@@ -1852,6 +1869,12 @@ final class AppCore {
             _ = try await sendRequest(method: "core.init", params: [
                 "home": home.path,
             ], resultType: EmptyResult.self, timeoutSeconds: 60)
+            // v0.2.252: hello + init succeeded — the session is
+            // bare (no config / engine / listeners). Set only
+            // here, never before the boot succeeds: a failed
+            // boot tears the session down below and must not
+            // leave a dead session marked bare.
+            isBareSession = true
         } catch {
             let hadSession = session != 0
             tearDown()
@@ -1903,6 +1926,15 @@ final class AppCore {
             _ = try await sendRequest(method: "core.init", params: [
                 "home": home.path,
             ], resultType: EmptyResult.self, timeoutSeconds: 60)
+            // v0.2.252: hello + init succeeded — the session is
+            // bare (no config / engine / listeners). Set only
+            // here, never before the boot succeeds: a failed
+            // boot tears the session down below and must not
+            // leave a dead session marked bare. The poller
+            // (TunnelManager checkAppCoreIdleShutdown) reads
+            // this flag to leave a bare session alone while
+            // the tunnel runs.
+            isBareSession = true
         } catch {
             let hadSession = session != 0
             tearDown()

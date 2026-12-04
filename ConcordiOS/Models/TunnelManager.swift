@@ -1732,7 +1732,14 @@ final class TunnelManager: ObservableObject {
         guard !isRunning else {
             appCoreRunningSince = nil
             appCoreIdleCandidateSince = nil
-            if AppCore.shared.isRunning {
+            // v0.2.252: a bare MITM / validation session (hello +
+            // init only, no config / engine / listeners) costs
+            // almost nothing and must stay up while the tunnel
+            // runs — killing it made every MITM RPC fail with
+            // "核心会话已关闭" (v0.2.251: the poller killed the
+            // bare session within 30 s of opening). A full
+            // session is still shut down here, as before.
+            if AppCore.shared.isRunning && !AppCore.shared.isBareSession {
                 await AppCore.shared.shutdown()
             }
             return
