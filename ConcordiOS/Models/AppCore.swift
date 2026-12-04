@@ -242,10 +242,12 @@ final class AppCore {
     /// True while the current session is bare — hello + init
     /// only, no config applied, no engine, no listeners
     /// (v0.2.252): a bare MITM / validation session holds
-    /// almost nothing, so the idle-shutdown poller must not
-    /// kill it while the tunnel runs — killing it made every
-    /// MITM RPC fail with "核心会话已关闭" (v0.2.251). False
-    /// for a full session, and whenever there is no session.
+    /// almost nothing, so no shutdown path may kill it — not
+    /// the idle-shutdown poller, not the .connected branch,
+    /// not the VPN-off idle shutdown (v0.2.253). Killing it
+    /// made every MITM RPC fail with "核心会话已关闭"
+    /// (v0.2.251). False for a full session, and whenever
+    /// there is no session.
     var isBareSession = false
 
     /// In-flight JSON-RPC requests on this core (v0.2.243):

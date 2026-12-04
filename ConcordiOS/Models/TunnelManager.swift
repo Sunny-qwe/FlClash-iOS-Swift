@@ -307,7 +307,18 @@ final class TunnelManager: ObservableObject {
             // (v0.2.249: the release is the session close in
             // shutdown(), not an engine.shutdown RPC — no such
             // method exists in the core registry.)
-            await AppCore.shared.shutdown()
+            // v0.2.253, MuYu-faithful: MuYu has nothing that
+            // kills the app core while the tunnel runs. A bare
+            // MITM / validation session (hello + init only, no
+            // config / engine / listeners) costs almost nothing
+            // and must stay up — this unconditional shutdown
+            // killed it on every connect, so every MITM RPC
+            // after that failed "核心会话已关闭" (v0.2.252
+            // guarded only the 30 s poller). A full session is
+            // still shut down here, as before.
+            if AppCore.shared.isRunning && !AppCore.shared.isBareSession {
+                await AppCore.shared.shutdown()
+            }
             // v0.2.101 (Issue 1): re-run the zombie probe on
             // every connect, not only after startTunnel() — an
             // On-Demand reconnect boots a fresh extension core
@@ -1745,6 +1756,17 @@ final class TunnelManager: ObservableObject {
             return
         }
         guard AppCore.shared.isRunning else {
+            appCoreRunningSince = nil
+            appCoreIdleCandidateSince = nil
+            return
+        }
+        // v0.2.253: a bare MITM / validation session is never
+        // idle-shut down either — it holds almost nothing (no
+        // config / engine / listeners) and exists only to serve
+        // MITM RPCs, so stopping it buys nothing but a re-boot
+        // on the next use. MuYu never idle-shuts its app core.
+        // Full sessions still shut down after 5 min idle below.
+        if AppCore.shared.isBareSession {
             appCoreRunningSince = nil
             appCoreIdleCandidateSince = nil
             return

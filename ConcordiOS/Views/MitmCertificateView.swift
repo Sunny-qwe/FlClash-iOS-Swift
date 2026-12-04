@@ -1776,6 +1776,17 @@ struct MitmOptionsView: View {
                                 Text(trustStatusText)
                                     .font(.subheadline)
                                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                // v0.2.253, MuYu-style: a failed
+                                // check shows its error text instead
+                                // of collapsing into "未完全信任" —
+                                // the message is the only on-device
+                                // trace of why the check failed.
+                                if let message = trustResult?.message,
+                                   message.hasPrefix("无法检测") {
+                                    Text(message)
+                                        .font(.footnote)
+                                        .foregroundStyle(Color.red)
+                                }
                             }
                             Spacer()
                         }
@@ -1857,12 +1868,17 @@ struct MitmOptionsView: View {
     /// to check trust would be slow. A failed VPN-off check never
     /// overwrites a previous good ("已受信任") result.
     private func checkTrust() async {
-        // v0.2.145: the trust outcome is also the decrypt-tls gate
-        // (SettingsStore mitmCaTrustReady, upstream _record): the
-        // flag follows the FINAL trustResult on every exit — a
-        // failed check never overwrites a previous good result, so
-        // a nil re-check leaves a ready flag alone.
-        defer { settingsStore.mitmCaTrustReady = trustResult?.isReady == true }
+        // v0.2.253, MuYu _record semantics (MuYu
+        // lib/providers/mitm.dart:138): the recorded verdict
+        // (mitmCaTrustReady — the decrypt-tls gate, SettingsStore
+        // mitm.json trusted-fingerprint) follows ONLY a check that
+        // actually ran. A check that errored (the leaf could not be
+        // issued — mitmTrustCheckResult returns nil) never reaches
+        // _record in MuYu, so it must not touch the saved verdict
+        // here either: a transient core failure cannot wipe a saved
+        // 已信任. "No CA at all" IS a verdict (MuYu notGenerated →
+        // record null), so it clears the record. Sample mode has no
+        // real core, so no check can run there either.
         guard settingsStore.client.mode == .live else {
             trustResult = MitmTrustResult(
                 isReady: false,
@@ -1873,14 +1889,19 @@ struct MitmOptionsView: View {
             trustResult = MitmTrustResult(
                 isReady: false,
                 message: "无法检测：尚未生成 CA 证书")
+            settingsStore.mitmCaTrustReady = false
             return
         }
         isCheckingTrust = true
         defer { isCheckingTrust = false }
-        // A failed check never overwrites a previous good result.
         if let checked = await mitmTrustCheckResult() {
             trustResult = checked
-        } else if trustResult?.isReady != true {
+            settingsStore.mitmCaTrustReady = checked.isReady
+        } else {
+            // The check errored (in-app core unreachable): show
+            // the error on the page, keep the saved verdict —
+            // display and record are separate, as in MuYu
+            // (AsyncError on the page, _record untouched).
             trustResult = MitmTrustResult(
                 isReady: false,
                 message: "无法检测：应用内核心签发叶证书失败")
