@@ -51,6 +51,95 @@ struct ClashProvider: Codable, Equatable, Identifiable {
     }
 }
 
+// RULESET_STORAGE_BEGIN
+// Foundation-only production persistence; tests use temporary URLs, never App Group data.
+enum RulesetContentStorage {
+    static let maxDownloadBytes = 2 * 1024 * 1024
+
+    static func validateDownload(_ data: Data, statusCode: Int, contentType: String?) throws {
+        guard (200...299).contains(statusCode) else {
+            throw failure("下载失败：HTTP \(statusCode)")
+        }
+        guard !data.isEmpty, data.count <= maxDownloadBytes else {
+            throw failure("规则集为空或超过 2 MB")
+        }
+        // Inspect only an ASCII projection of the prefix. Never decode/re-encode
+        // the saved payload, and do not lose HTML detection at a UTF-8 boundary.
+        let prefix = String(bytes: data.prefix(512).map { $0 < 128 ? $0 : 32 }, encoding: .ascii)?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let mime = contentType?.lowercased() ?? ""
+        guard !mime.contains("text/html"), !mime.contains("application/xhtml+xml"),
+              !prefix.hasPrefix("<!doctype html"), !prefix.hasPrefix("<html") else {
+            throw failure("下载结果是网页，不是规则集")
+        }
+    }
+
+    static func readIndex<Record: Decodable>(at url: URL, as type: [Record].Type) throws -> [Record] {
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch {
+            // fileExists() cannot distinguish absence from permission/read errors.
+            let nsError = error as NSError
+            guard nsError.domain == NSCocoaErrorDomain, nsError.code == NSFileReadNoSuchFileError else { throw error }
+            return []
+        }
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    static func save<Record: Codable & Identifiable>(_ data: Data, record: Record,
+            indexURL: URL, contentURL: URL, lock: NSRecursiveLock) throws -> [Record] {
+        lock.lock()
+        defer { lock.unlock() }
+        var next = try readIndex(at: indexURL, as: [Record].self)
+        if let index = next.firstIndex(where: { $0.id == record.id }) { next[index] = record }
+        else { next.append(record) }
+        let encoded = try JSONEncoder().encode(next)
+        try write(data, encodedIndex: encoded, indexURL: indexURL, contentURL: contentURL)
+        return next
+    }
+
+    static func updateIfPresent<Record: Codable & Identifiable>(_ data: Data, id: Record.ID,
+            indexURL: URL, lock: NSRecursiveLock, contentURL: (Record) throws -> URL,
+            update: (inout Record) -> Void) throws -> [Record]? {
+        lock.lock()
+        defer { lock.unlock() }
+        var next = try readIndex(at: indexURL, as: [Record].self)
+        // Existence and both writes share the SAME lock. No deleted record fallback.
+        guard let index = next.firstIndex(where: { $0.id == id }) else { return nil }
+        update(&next[index])
+        let encoded = try JSONEncoder().encode(next)
+        try write(data, encodedIndex: encoded, indexURL: indexURL, contentURL: contentURL(next[index]))
+        return next
+    }
+
+    static func write(_ data: Data, encodedIndex: Data, indexURL: URL, contentURL: URL) throws {
+        guard !data.isEmpty else { throw failure("规则集文件为空") }
+        let previousContent: Data?
+        do { previousContent = try Data(contentsOf: contentURL) }
+        catch {
+            let nsError = error as NSError
+            guard nsError.domain == NSCocoaErrorDomain, nsError.code == NSFileReadNoSuchFileError else { throw error }
+            previousContent = nil
+        }
+        try FileManager.default.createDirectory(at: contentURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: contentURL, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(at: indexURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try encodedIndex.write(to: indexURL, options: .atomic)
+        } catch {
+            // Preserve the original index-write error; rollback is best effort.
+            if let previousContent { try? previousContent.write(to: contentURL, options: .atomic) }
+            else { try? FileManager.default.removeItem(at: contentURL) }
+            throw error
+        }
+    }
+
+    private static func failure(_ message: String) -> NSError {
+        NSError(domain: "ConcordiOS", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+}
+// RULESET_STORAGE_END
+
 /// JSON store for ClashProvider records + their downloaded
 /// content files. Same persistence pattern as
 /// CustomSubscriptionStore (ConfigStore.sharedFileURL + atomic
@@ -73,7 +162,6 @@ final class ClashProviderStore: ObservableObject {
 
     private static let fileName = "clash-providers.json"
     private static let contentDirectoryName = "clash-providers"
-    private static let maxDownloadBytes = 2 * 1024 * 1024
     /// Serialises the load → mutate → save windows (v0.2.157,
     /// B1 final re-audit residual): writers are separate ad-hoc
     /// instances, so the lock must be static to be shared. It
@@ -149,16 +237,6 @@ final class ClashProviderStore: ObservableObject {
         }
     }
 
-    /// Writes downloaded bytes as the record's content file.
-    private func writeContent(_ data: Data, for provider: ClashProvider) throws {
-        guard let url = Self.contentFileURL(for: provider) else {
-            throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "App Group 容器不可用"])
-        }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
-    }
-
     /// Persists local/imported content as original bytes and a real library record.
     /// Unlike the legacy update()/save() API this throws on metadata I/O failure.
     /// Shares the download lock so an import cannot clobber a concurrent updater's
@@ -167,40 +245,17 @@ final class ClashProviderStore: ObservableObject {
         guard !data.isEmpty else {
             throw NSError(domain: "ConcordiOS", code: 1, userInfo: [NSLocalizedDescriptionKey: "规则集文件为空"])
         }
-        Self.ioLock.lock()
-        defer { Self.ioLock.unlock() }
-        load()
         guard let indexURL = fileURL, let contentURL = Self.contentFileURL(for: provider) else {
             throw NSError(domain: "ConcordiOS", code: 1, userInfo: [NSLocalizedDescriptionKey: "App Group 容器不可用"])
         }
-        var next = providers
-        if let index = next.firstIndex(where: { $0.id == provider.id }) { next[index] = provider }
-        else { next.append(provider) }
-        let encoded = try JSONEncoder().encode(next)
-        let existed = FileManager.default.fileExists(atPath: contentURL.path)
-        let previousContent: Data?
-        if existed { previousContent = try Data(contentsOf: contentURL) }
-        else { previousContent = nil }
-        try writeContent(data, for: provider)
-        do {
-            try FileManager.default.createDirectory(at: indexURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoded.write(to: indexURL, options: .atomic)
-        } catch {
-            // Best-effort rollback retains the old source if the index cannot save.
-            // The original write error always reaches the editor/import sheet.
-            if let previousContent { try? previousContent.write(to: contentURL, options: .atomic) }
-            else { try? FileManager.default.removeItem(at: contentURL) }
-            throw error
-        }
-        providers = next
+        providers = try RulesetContentStorage.save(data, record: provider,
+            indexURL: indexURL, contentURL: contentURL, lock: Self.ioLock)
     }
 
-    /// Downloads a provider URL's content (HTTP non-2xx, non-UTF-8
-    /// is NOT required — rule files are bytes; only the 2 MB cap
-    /// and the 30 s timeout apply) and stores it as the record's
-    /// content file. Returns the record with updatedAt set. Throws
-    /// with a Chinese message on failure; the record itself is
-    /// untouched on failure.
+    /// Downloads a provider URL's original bytes, rejecting HTTP errors, empty
+    /// content, HTML and payloads over 2 MB (30 s timeout). Non-UTF-8 binary
+    /// content is valid. Returns the record with updatedAt set and propagates
+    /// strict index-read / atomic-save failures.
     func downloadContent(for provider: ClashProvider) async throws -> ClashProvider {
         let data = try await Self.downloadBytes(for: provider)
         // v0.2.157, B1 re-audit hole 1: refresh from disk after
@@ -215,12 +270,13 @@ final class ClashProviderStore: ObservableObject {
         // writers; no await runs under the lock.
         Self.ioLock.lock()
         defer { Self.ioLock.unlock() }
-        load()
-        let current = providers.first(where: { $0.id == provider.id }) ?? provider
-        try writeContent(data, for: current)
-        var updated = current
+        guard let indexURL = fileURL else {
+            throw NSError(domain: "ConcordiOS", code: 1, userInfo: [NSLocalizedDescriptionKey: "App Group 容器不可用"])
+        }
+        providers = try RulesetContentStorage.readIndex(at: indexURL, as: [ClashProvider].self)
+        var updated = providers.first(where: { $0.id == provider.id }) ?? provider
         updated.updatedAt = Date()
-        update(updated)
+        try saveContent(data, for: updated)
         return updated
     }
 
@@ -247,15 +303,19 @@ final class ClashProviderStore: ObservableObject {
     @MainActor
     func downloadContentIfStillExists(for provider: ClashProvider) async throws -> ClashProvider? {
         let data = try await Self.downloadBytes(for: provider)
-        Self.ioLock.lock()
-        defer { Self.ioLock.unlock() }
-        load()
-        guard let current = providers.first(where: { $0.id == provider.id }) else { return nil }
-        try writeContent(data, for: current)
-        var updated = current
-        updated.updatedAt = Date()
-        update(updated)
-        return updated
+        guard let indexURL = fileURL else {
+            throw NSError(domain: "ConcordiOS", code: 1, userInfo: [NSLocalizedDescriptionKey: "App Group 容器不可用"])
+        }
+        let next: [ClashProvider]? = try RulesetContentStorage.updateIfPresent(data, id: provider.id,
+            indexURL: indexURL, lock: Self.ioLock, contentURL: { current in
+                guard let url = Self.contentFileURL(for: current) else {
+                    throw NSError(domain: "ConcordiOS", code: 1, userInfo: [NSLocalizedDescriptionKey: "App Group 容器不可用"])
+                }
+                return url
+            }, update: { $0.updatedAt = Date() })
+        guard let next else { return nil }
+        providers = next
+        return next.first { $0.id == provider.id }
     }
 
     /// The network half of downloadContent, shared by both
@@ -270,14 +330,9 @@ final class ClashProviderStore: ObservableObject {
         var request = URLRequest(url: url, timeoutInterval: 30)
         request.setValue("ConcordiOS", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw NSError(domain: "ConcordiOS", code: http.statusCode, userInfo: [
-                NSLocalizedDescriptionKey: "规则提供方「\(provider.label)」下载失败：HTTP \(http.statusCode)"])
-        }
-        guard data.count <= Self.maxDownloadBytes else {
-            throw NSError(domain: "ConcordiOS", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "规则提供方「\(provider.label)」文件过大（超过 2MB），无法下载"])
-        }
+        try RulesetContentStorage.validateDownload(data,
+            statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0,
+            contentType: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"))
         return data
     }
 

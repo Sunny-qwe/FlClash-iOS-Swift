@@ -57,7 +57,7 @@ class RulesetsSourceTests(unittest.TestCase):
             self.assertNotIn(legacy, self.section)
 
     def test_real_record_and_core_inventory_both_remain(self):
-        for contract in ("clashProviderStore.providers", "ruleStore.ruleProviders", "RulesetLibraryItem(record:", "downloadContent(for:", "updateProviderThrowing", "requestDelete", ".onMove", "selectedIDs", "savedOrder"):
+        for contract in ("clashProviderStore.providers", "ruleStore.ruleProviders", "RulesetLibraryItem(record:", "downloadContentIfStillExists(for:", "updateProviderThrowing", "requestDelete", ".onMove", "selectedIDs", "savedOrder"):
             self.assertIn(contract, self.section)
         self.assertIn('Core', self.section)
         self.assertNotIn("ConcordProviderInfo(", self.section, "Library rows must not fabricate core providers")
@@ -74,8 +74,9 @@ class RulesetsSourceTests(unittest.TestCase):
         for contract in (".presentationDetents([.medium, .large])", ".presentationDragIndicator(.visible)", "@FocusState", "focus = .url", 'Text("每行一个URL")', 'TextField("可选"', 'TextField("必填"', "invalidURL ? Color.red", "UpstreamErrorBanner(message: error)", "failedURLs.map", "result.failedURLs", "RulesetImportValidation.urls"):
             self.assertIn(contract, self.section)
         self.assertIn('timeoutInterval: 30', self.section)
-        self.assertIn('(200...299).contains(http.statusCode)', self.section)
-        self.assertIn('contains("text/html")', self.section)
+        self.assertIn('RulesetContentStorage.validateDownload(data,', self.section)
+        self.assertIn('(200...299).contains(statusCode)', self.store)
+        self.assertIn('contains("text/html")', self.store)
 
     def test_original_file_bytes_and_security_scope(self):
         for contract in ("startAccessingSecurityScopedResource()", "stopAccessingSecurityScopedResource()", "let data = try Data(contentsOf: url)", "bytes: data", "try store.saveContent(bytes, for: record)"):
@@ -83,8 +84,10 @@ class RulesetsSourceTests(unittest.TestCase):
         self.assertNotIn("String(decoding:", self.section, "Binary rule files must never be lossy-decoded")
         self.assertIn("func saveContent(_ data: Data, for provider: ClashProvider) throws", self.store)
         self.assertIn("let encoded = try JSONEncoder().encode(next)", self.store)
-        self.assertIn("try encoded.write(to: indexURL, options: .atomic)", self.store)
-        self.assertIn("try writeContent(data, for: provider)", self.store)
+        self.assertIn("try encodedIndex.write(to: indexURL, options: .atomic)", self.store)
+        self.assertIn("try RulesetContentStorage.save(data, record: provider", self.store)
+        self.assertIn("try readIndex(at: indexURL, as: [Record].self)", self.store)
+        self.assertIn("nsError.code == NSFileReadNoSuchFileError", self.store)
         self.assertIn("previousContent", self.store)
         self.assertIn("Self.ioLock.lock()", self.store)
 
@@ -102,6 +105,18 @@ class RulesetsSourceTests(unittest.TestCase):
                          "fd289b310901ef252a24c2fe6f4823e58bb8ceca6ed494d038a003c596ee4cc1")
         self.assertEqual(hashlib.sha256(self.source.split(end, 1)[1].encode()).hexdigest(),
                          "061cd36512aabd7086e595a9d21a9dbc5ba38839c8697488a9d89d13fc834211")
+
+    def test_strict_storage_and_reference_boundaries(self):
+        storage = marked(self.store, "// RULESET_STORAGE_BEGIN", "// RULESET_STORAGE_END")
+        references = marked(self.source, "// RULESET_REFERENCE_MUTATION_BEGIN", "// RULESET_REFERENCE_MUTATION_END")
+        self.assertIn("lock.lock()", storage)
+        self.assertIn("defer { lock.unlock() }", storage)
+        self.assertIn("guard let index = next.firstIndex", storage)
+        self.assertIn("RulesetContentStorage.updateIfPresent(data", self.store)
+        self.assertIn("custom.subRules[subIndex].rules[ruleIndex].ruleProvider = newName", references)
+        self.assertIn("let existing = before.validate()", references)
+        self.assertIn("return after.validate().filter", references)
+        self.assertIn("RulesetReferenceMutation.newValidationIssues(before: custom, after: proposed)", self.section)
 
     def test_production_validation_block_exists(self):
         block = marked(self.source, "// RULESET_VALIDATION_BEGIN", "// RULESET_VALIDATION_END")
@@ -141,7 +156,101 @@ print("Production Swift URL/batch/name validation passed")
 '''
 
 
+SWIFT_STORAGE_CHECKS = r'''
+struct DiskRecord: Codable, Identifiable, Equatable {
+    var id: UUID
+    var label: String
+}
+func runStorageChecks() throws {
+    let fm = FileManager.default
+    let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    let index = root.appendingPathComponent("index.json")
+    let content = root.appendingPathComponent("content/rules")
+    let lock = NSRecursiveLock()
+    let binary = Data([0x28, 0xb5, 0x2f, 0xfd, 0, 0xff, 0x80])
+    let first = DiskRecord(id: UUID(), label: "original")
+    _ = try RulesetContentStorage.save(binary, record: first, indexURL: index, contentURL: content, lock: lock)
+    check(try Data(contentsOf: content) == binary, "binary bytes unchanged")
+    let snapshot = try Data(contentsOf: index)
+    check(try RulesetContentStorage.readIndex(at: index, as: [DiskRecord].self) == [first], "first create and strict roundtrip")
+    check(rejects { _ = try RulesetContentStorage.save(Data(), record: first, indexURL: index, contentURL: content, lock: lock) }, "empty save rejected")
+    check(try Data(contentsOf: index) == snapshot, "empty save preserves index")
+    let malformed = Data("not JSON".utf8)
+    try malformed.write(to: index)
+    check(rejects { _ = try RulesetContentStorage.save(Data("new".utf8), record: first, indexURL: index, contentURL: content, lock: lock) }, "corrupt index throws")
+    check(try Data(contentsOf: index) == malformed, "corrupt index not overwritten")
+    check(try Data(contentsOf: content) == binary, "corrupt index leaves content unchanged")
+    try snapshot.write(to: index)
+    let directory = root.appendingPathComponent("unreadable-index")
+    try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+    check(rejects { _ = try RulesetContentStorage.readIndex(at: directory, as: [DiskRecord].self) }, "directory/read error is not first-create")
+    check(rejects { try RulesetContentStorage.write(Data("new".utf8), encodedIndex: snapshot, indexURL: directory, contentURL: content) }, "index write error propagates")
+    check(try Data(contentsOf: content) == binary, "index failure restores previous bytes")
+    let newContent = root.appendingPathComponent("content/new")
+    check(rejects { try RulesetContentStorage.write(binary, encodedIndex: snapshot, indexURL: directory, contentURL: newContent) }, "new content index write error")
+    check(!fm.fileExists(atPath: newContent.path), "index failure removes orphan content")
+    // Models the post-download window AFTER another writer has deleted the ID.
+    let absent: [DiskRecord]? = try RulesetContentStorage.updateIfPresent(binary, id: UUID(), indexURL: index, lock: lock,
+        contentURL: { (_: DiskRecord) in fatalError("deleted ID must not resolve or write content") }, update: { $0.label = "resurrected" })
+    check(absent == nil, "deleted ID remains deleted")
+    check(try Data(contentsOf: index) == snapshot, "no resurrection index write")
+    let updated: [DiskRecord]? = try RulesetContentStorage.updateIfPresent(binary, id: first.id, indexURL: index, lock: lock,
+        contentURL: { _ in content }, update: { $0.label += "-fresh" })
+    check(updated?.first?.label == "original-fresh", "mutation starts from fresh disk record")
+    check(try Data(contentsOf: content) == binary, "binary update preserves bytes")
+    for (bytes, status, mime) in [(Data(), 200, "text/plain"), (Data("<html>login</html>".utf8), 200, "application/octet-stream"),
+                                (Data("rules".utf8), 200, "TEXT/HTML; charset=utf-8"), (binary, 500, "application/octet-stream"),
+                                (Data(repeating: 1, count: 2 * 1024 * 1024 + 1), 200, "application/octet-stream")] {
+        check(rejects { try RulesetContentStorage.validateDownload(bytes, statusCode: status, contentType: mime) }, "invalid remote payload rejected")
+    }
+    try RulesetContentStorage.validateDownload(binary, statusCode: 200, contentType: "application/octet-stream")
+    let bomHTML = Data([0xef, 0xbb, 0xbf]) + Data("  <!DOCTYPE html>".utf8)
+    check(rejects { try RulesetContentStorage.validateDownload(bomHTML, statusCode: 200, contentType: nil) }, "BOM HTML rejected")
+    let recordID = UUID()
+    var profile = CustomProfile(name: "rename", ruleProviders: [CustomProfileProviderRef(name: "A", kind: .file, linkedClashProviderId: recordID)],
+        rules: [CustomProfileRule(action: .ruleSet, ruleProvider: "A")],
+        subRules: [CustomProfileSubRule(name: "one", rules: [CustomProfileRule(action: .ruleSet, ruleProvider: "A", noResolve: true)]),
+                   CustomProfileSubRule(name: "two", rules: [CustomProfileRule(action: .ruleSet, ruleProvider: "A")])])
+    profile.overrides.dns.nameserverPolicy = ["rule-set:A": "https://dns.test"]
+    profile.overrides.dns.proxyServerNameserverPolicy = ["rule-set:A,other": "https://dns.test"]
+    check(profile.validate().isEmpty, "real model starts valid")
+    let renamed = RulesetReferenceMutation.renamed(profile, recordID: recordID, oldLabel: "A", newName: "B")!
+    check(renamed.ruleProviders.first?.name == "B" && renamed.rules.first?.ruleProvider == "B", "provider and top-level rule renamed")
+    check(renamed.subRules.allSatisfy { $0.rules.allSatisfy { $0.ruleProvider == "B" } }, "ALL sub-rules renamed")
+    check(renamed.subRules[0].rules[0].noResolve, "rule options retained")
+    check(renamed.overrides.dns.nameserverPolicy?["rule-set:B"] != nil, "DNS policy renamed")
+    check(renamed.overrides.dns.proxyServerNameserverPolicy?["rule-set:B,other"] != nil, "proxy DNS policy renamed")
+    check(RulesetReferenceMutation.newValidationIssues(before: profile, after: renamed).isEmpty, "real validation accepts complete rename")
+    var broken = renamed
+    broken.subRules[0].rules[0].ruleProvider = "A"
+    check(!RulesetReferenceMutation.newValidationIssues(before: profile, after: broken).isEmpty, "real validator catches omitted sub-rule mutation")
+    profile.rules.append(CustomProfileRule(content: "example.test", target: "unrelated-missing-target"))
+    let withOldIssue = RulesetReferenceMutation.renamed(profile, recordID: recordID, oldLabel: "A", newName: "B")!
+    check(!profile.validate().isEmpty && RulesetReferenceMutation.newValidationIssues(before: profile, after: withOldIssue).isEmpty, "unrelated existing error does not block rename")
+    print("Production storage/download/rename regression checks passed")
+}
+try runStorageChecks()
+'''
+
+
 class ProductionSwiftTests(unittest.TestCase):
+    def test_production_storage_and_reference_mutation(self):
+        if SOURCE_ONLY:
+            self.skipTest("--source-only: Swift execution explicitly disabled")
+        compiler = shutil.which("swiftc")
+        if not compiler:
+            self.fail("swiftc is required; use --source-only to explicitly skip production Swift checks")
+        storage = marked(STORE.read_text(), "// RULESET_STORAGE_BEGIN", "// RULESET_STORAGE_END")
+        references = marked(SETTINGS.read_text(), "// RULESET_REFERENCE_MUTATION_BEGIN", "// RULESET_REFERENCE_MUTATION_END")
+        validation = marked(SETTINGS.read_text(), "// RULESET_VALIDATION_BEGIN", "// RULESET_VALIDATION_END")
+        model = (ROOT / "ConcordiOS/Models/CustomProfile.swift").read_text()
+        with tempfile.TemporaryDirectory(prefix="rulesets-storage-") as directory:
+            source = Path(directory) / "main.swift"
+            executable = Path(directory) / "storage-checks"
+            source.write_text(model + "\n" + storage + "\n" + references + "\n" + validation + "\n" + SWIFT_CHECKS + "\n" + SWIFT_STORAGE_CHECKS)
+            subprocess.run([compiler, str(source), "-o", str(executable)], check=True, timeout=180)
+            subprocess.run([str(executable), directory], check=True, timeout=30)
+
     def test_production_url_batch_name(self):
         if SOURCE_ONLY:
             self.skipTest("--source-only: Swift execution explicitly disabled")

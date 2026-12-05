@@ -1591,15 +1591,9 @@ struct ProvidersView: View {
                 var request = URLRequest(url: url, timeoutInterval: 30)
                 request.setValue("ConcordiOS", forHTTPHeaderField: "User-Agent")
                 let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                    throw RulesetLibraryError.message("下载失败：HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
-                }
-                guard !data.isEmpty, data.count <= 2 * 1024 * 1024 else { throw RulesetLibraryError.message("规则集为空或超过 2 MB") }
-                let prefix = String(data: data.prefix(256), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-                guard !(http.value(forHTTPHeaderField: "Content-Type")?.lowercased().contains("text/html") ?? false),
-                      !prefix.hasPrefix("<!doctype html"), !prefix.hasPrefix("<html") else {
-                    throw RulesetLibraryError.message("下载结果是网页，不是规则集")
-                }
+                try RulesetContentStorage.validateDownload(data,
+                    statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0,
+                    contentType: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"))
                 // Re-import/retry the same URL updates its real record, never creates
                 // duplicate rows after a successful disk save + failed live apply.
                 let existing = clashProviderStore.providers.first { $0.url == url.absoluteString }
@@ -1628,9 +1622,9 @@ struct ProvidersView: View {
         for item in selected {
             if let record = item.record, !record.url.isEmpty {
                 do {
-                    _ = try await clashProviderStore.downloadContent(for: record)
+                    guard let updated = try await clashProviderStore.downloadContentIfStillExists(for: record) else { continue }
                     profileStore.lastError = nil
-                    await profileStore.reapplyActiveForRuleProviderRecord(id: record.id, label: record.label)
+                    await profileStore.reapplyActiveForRuleProviderRecord(id: updated.id, label: updated.label)
                     if let error = profileStore.lastError { errors.append("\(item.name)：\(error)") }
                 } catch { errors.append("\(item.name)：\(error.localizedDescription)") }
             } else if let provider = item.provider {
@@ -2066,21 +2060,25 @@ private enum RulesetRecordReferences {
                     }
                 }
             }
+            if let proposed = RulesetReferenceMutation.renamed(custom, recordID: record.id, oldLabel: record.label, newName: newName),
+               let issue = RulesetReferenceMutation.newValidationIssues(before: custom, after: proposed).first {
+                return "配置「\(custom.name)」重命名校验失败：\(issue.message)"
+            }
         }
         return nil
     }
 
     static func rename(recordID: UUID, oldLabel: String, newName: String) throws {
-        for var custom in CustomProfileStore.shared.profiles {
-            let localNames = custom.ruleProviders.filter { $0.linkedClashProviderId == recordID }.map(\.name)
-            guard Set(localNames).count <= 1, let localName = localNames.first else { continue }
-            for index in custom.ruleProviders.indices where custom.ruleProviders[index].name == localName {
-                custom.ruleProviders[index].name = newName
+        var planned: [CustomProfile] = []
+        for custom in CustomProfileStore.shared.profiles {
+            guard let proposed = RulesetReferenceMutation.renamed(custom, recordID: recordID, oldLabel: oldLabel, newName: newName) else { continue }
+            if let issue = RulesetReferenceMutation.newValidationIssues(before: custom, after: proposed).first {
+                throw RulesetLibraryError.message("配置「\(custom.name)」重命名校验失败：\(issue.message)")
             }
-            renameReferences(in: &custom, oldName: localName, newName: newName)
-            if oldLabel != localName, !custom.ruleProviders.contains(where: { $0.name == oldLabel }) {
-                renameReferences(in: &custom, oldName: oldLabel, newName: newName)
-            }
+            planned.append(proposed)
+        }
+        // Validate ALL proposed profiles before the first profile write.
+        for custom in planned {
             CustomProfileStore.shared.updateProfile(custom)
             guard CustomProfileStore().profile(id: custom.id) == CustomProfileStore.shared.profile(id: custom.id) else {
                 throw RulesetLibraryError.message("规则集已保存，但配置「\(custom.name)」的重命名引用未能写入磁盘")
@@ -2088,9 +2086,44 @@ private enum RulesetRecordReferences {
         }
     }
 
+    private static func renamedList(_ text: String, oldName: String, newName: String) -> String {
+        RulesetReferenceMutation.renamedList(text, oldName: oldName, newName: newName)
+    }
+}
+
+// RULESET_REFERENCE_MUTATION_BEGIN
+// Uses the real Foundation model and its validate() API; no Store/App Group access.
+private enum RulesetReferenceMutation {
+    static func renamed(_ original: CustomProfile, recordID: UUID, oldLabel: String, newName: String) -> CustomProfile? {
+        let localNames = original.ruleProviders.filter { $0.linkedClashProviderId == recordID }.map(\.name)
+        guard Set(localNames).count <= 1, let localName = localNames.first else { return nil }
+        var custom = original
+        for index in custom.ruleProviders.indices where custom.ruleProviders[index].name == localName {
+            custom.ruleProviders[index].name = newName
+        }
+        renameReferences(in: &custom, oldName: localName, newName: newName)
+        if oldLabel != localName, !custom.ruleProviders.contains(where: { $0.name == oldLabel }) {
+            renameReferences(in: &custom, oldName: oldLabel, newName: newName)
+        }
+        return custom
+    }
+
+    static func newValidationIssues(before: CustomProfile, after: CustomProfile) -> [CustomProfileIssue] {
+        // Unrelated pre-existing problems must not prevent a safe rename.
+        let existing = before.validate()
+        return after.validate().filter { !existing.contains($0) }
+    }
+
     private static func renameReferences(in custom: inout CustomProfile, oldName: String, newName: String) {
         for index in custom.rules.indices where custom.rules[index].action == .ruleSet && custom.rules[index].ruleProvider == oldName {
             custom.rules[index].ruleProvider = newName
+        }
+        for subIndex in custom.subRules.indices {
+            for ruleIndex in custom.subRules[subIndex].rules.indices
+            where custom.subRules[subIndex].rules[ruleIndex].action == .ruleSet
+                && custom.subRules[subIndex].rules[ruleIndex].ruleProvider == oldName {
+                custom.subRules[subIndex].rules[ruleIndex].ruleProvider = newName
+            }
         }
         if let policy = custom.overrides.dns.nameserverPolicy {
             custom.overrides.dns.nameserverPolicy = Dictionary(policy.map { (renamedList($0.key, oldName: oldName, newName: newName), $0.value) }, uniquingKeysWith: { first, _ in first })
@@ -2100,7 +2133,7 @@ private enum RulesetRecordReferences {
         }
     }
 
-    private static func renamedList(_ text: String, oldName: String, newName: String) -> String {
+    static func renamedList(_ text: String, oldName: String, newName: String) -> String {
         guard text.lowercased().hasPrefix("rule-set:") else { return text }
         let prefix = String(text.prefix("rule-set:".count))
         let parts = text.dropFirst("rule-set:".count).split(separator: ",", omittingEmptySubsequences: false).map { part -> String in
@@ -2110,6 +2143,8 @@ private enum RulesetRecordReferences {
         return prefix + parts.joined(separator: ",")
     }
 }
+
+// RULESET_REFERENCE_MUTATION_END
 
 // MARK: - Resources (FlClash: ResourcesView, lib/views/resources.dart)
 //
