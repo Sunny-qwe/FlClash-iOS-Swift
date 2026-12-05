@@ -39,8 +39,10 @@ jobs:
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
 
-      - name: Verify unified-delay RPC encoding
-        run: python3 tools/test_unified_delay.py
+      - name: Verify unified-delay and DNS presentation rules
+        run: |
+          python3 tools/test_unified_delay.py
+          python3 tools/test_dns_override_presentation.py
 
       - name: Install Rust targets for iOS
         run: |
@@ -188,9 +190,11 @@ jobs:
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
 
-      - name: Verify unified-delay RPC encoding
+      - name: Verify unified-delay and DNS presentation rules
         if: steps.check.outputs.has_secrets == 'true'
-        run: python3 tools/test_unified_delay.py
+        run: |
+          python3 tools/test_unified_delay.py
+          python3 tools/test_dns_override_presentation.py
 
       - name: Install Rust targets for iOS
         if: steps.check.outputs.has_secrets == 'true'

@@ -1115,11 +1115,19 @@ private struct OverrideAddSheet: View {
 
 // MARK: - One enabled key's editor row
 
-private struct OverrideKeyRow: View {
+struct OverrideKeyRow: View {
     let section: OverrideSection
     @Binding var scope: String?
     let spec: OverrideKeySpec
     @ObservedObject private var store = OverrideStore.shared
+
+    // Reused by the standalone DNS page; persistence and every value
+    // editor remain owned by this existing row / OverrideStore.
+    init(section: OverrideSection, scope: Binding<String?>, spec: OverrideKeySpec) {
+        self.section = section
+        self._scope = scope
+        self.spec = spec
+    }
 
     private var value: JSONValue? {
         store.state(scope: scope, section: section)[spec.key]

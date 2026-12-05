@@ -1,130 +1,363 @@
 import SwiftUI
 
-// MARK: - DNS settings (FlClash: Tools -> 进阶配置 -> DNS)
-//
-// v0.2.247 (Package E): this page is now upstream's GLOBAL DnsView
-// (concord-flutter lib/views/config/dns.dart:128-155) — the patch
-// override list ONLY. The old full DNS editor (options / Fake-IP /
-// Nameserver / Fallback过滤 sections, every setting as an
-// always-visible row) is deleted: upstream has no global full DNS
-// editor, and the audit's #1 delete-extras item was this page.
-//
-// COMPONENT DECISION (evidenced correction to the brief): the page
-// does NOT use InlineProfileOverrideSection (OverrideView.swift
-// :1025). That component is the PER-PROFILE picker: it renders
-// Section("按订阅覆盖") + a subscription Picker, and with no
-// subscription picked it shows only a prompt — no DNS settings at
-// all. Upstream's global DnsView has NO picker: it is the patch
-// list (PatchOverrideTarget, override.dart:57-101; the per-profile
-// DnsView.profile is the separate ProfileOverrideTarget,
-// override.dart:103-165). So this page embeds OverrideSectionEditor
-// with scope nil (the global patch state) directly. The
-// InlineProfileOverrideSection component itself is NOT deleted —
-// Package C relocates it to the custom profile's DNS row for §7
-// (per-profile, full 31 keys).
-//
-// KEYS: the global add sheet offers only the 15 upstream
-// normalProfileKeys (lib/enum/enum.dart:287-303,
-// OverrideStore.dnsGlobalKeys) — see OverrideSectionEditor
-// .remainingSpecs. The other 16 keys are per-profile only (§7).
-//
-// NO QUICK EDIT on this page (deliberate, upstream): the global
-// _DnsOverrideSpec does NOT mix in OverrideQuickEdit, only the
-// per-profile _ProfileDnsOverrideSpec does (dns.dart:145-160 vs
-// :247-262); override.dart:546 shows the ✎ button only when
-// `spec is OverrideQuickEdit`. The task brief's
-// showToolbarQuickEdit: true is therefore NOT followed here —
-// upstream is the authority, and a ✎ on the global page would be
-// a feature upstream's global page doesn't have. Quick edit stays
-// available from the generic Override hub (whole-scope ✎) and
-// from the per-profile DNS page (Package C). Add (+) is in the
-// top bar only (showInlineAddRow: false) — upstream's independent
-// OverrideView pages add from the top bar (override.dart:545).
-//
-// BASE vs PATCH (item 5 verdict, traced, no migration needed):
-// the user's EXISTING global DNS settings keep applying as an
-// uneditable base. SettingsStore.save() -> saveSharedFiles()
-// (SettingsStore.swift:719, :921) rewrites dns.json from the
-// frozen dns* values on every settings save (autosave,
-// :415-417), and the extension merges dns.json as the overlay's
-// "dns" base (PacketTunnelProvider.buildApplyOverlay :2818,
-// effectiveDnsWithModules :3019-3040). The global patch merges
-// OVER that base key-by-key (deepMerge), and the active profile's
-// overrides win over global (effectiveOverrides :3175-3190).
-// Nothing is silently dropped: deleting the editor UI removes
-// only the editing surface, not the values, the dns.json writer,
-// or the merge. The 15 patch keys are now the only global
-// editing surface — exactly upstream's shape. (One consequence
-// to know: `enable` is NOT among the 15, so a user whose frozen
-// base has DNS disabled cannot re-enable it from this page;
-// per-profile DNS (§7, full 31 keys incl. enable) can. The
-// listen-routing-mark @AppStorage value, if previously set, also
-// keeps flowing into dns.json via SettingsStore.saveSharedFiles
-// but is no longer editable here.)
-//
-// The page stays a List: OverrideSectionEditor emits SwiftUI
-// Sections, which only render inside a List/Form.
+// MARK: - Global DNS overrides (Tools → 进阶配置 → DNS)
+// Presentation only: the shared store, DNS base overlay, per-profile
+// precedence and the existing value editors are deliberately unchanged.
+// The empty page and add sheet follow the user's second reference video.
+
+enum DnsOverridePresentation {
+    struct Category: Identifiable {
+        let title: String
+        let keys: [String]
+        var id: String { title }
+    }
+
+    // Explicit order, not Set / dictionary order; only these 15 keys may
+    // be added globally. Previously saved per-profile-only keys stay editable.
+    static let categories: [Category] = [
+        Category(title: "选项", keys: [
+            "listen", "use-hosts", "use-system-hosts", "ipv6",
+            "respect-rules", "prefer-h3", "cache-algorithm", "enhanced-mode",
+        ]),
+        Category(title: "Fake-IP", keys: ["fake-ip-filter", "fake-ip-filter-mode"]),
+        Category(title: "Nameserver", keys: [
+            "default-nameserver", "nameserver", "fallback",
+            "proxy-server-nameserver", "direct-nameserver",
+        ]),
+    ]
+
+    static let description = "添加的项覆写 URL 和文件配置的 DNS。"
+
+    static var specs: [OverrideKeySpec] {
+        OverrideStore.specs(for: .dns).map { spec in
+            let labels = [
+                "listen": "监听", "use-hosts": "使用Hosts",
+                "use-system-hosts": "使用系统Hosts", "respect-rules": "遵守规则",
+                "prefer-h3": "Prefer H3", "enhanced-mode": "DNS模式",
+                "fake-ip-filter": "Fake-IP过滤", "fake-ip-filter-mode": "Fake-IP过滤模式",
+                "default-nameserver": "Default Nameserver", "nameserver": "Nameserver",
+                "fallback": "Fallback", "proxy-server-nameserver": "Proxy Server Nameserver",
+                "direct-nameserver": "Direct Nameserver",
+            ]
+            // Change display strings only; never alter keys, defaults or choices.
+            return OverrideKeySpec(
+                key: spec.key, label: labels[spec.key] ?? spec.label,
+                kind: spec.kind, defaultValue: spec.defaultValue,
+                options: spec.options, optionLabels: spec.optionLabels,
+                min: spec.min, max: spec.max,
+                description: spec.key == "respect-rules"
+                    ? "遵守规则需配置 Proxy Server Nameserver。" : spec.description
+            )
+        }
+    }
+
+    static func availableSpecs(excluding enabledKeys: Set<String>, query: String = "") -> [OverrideKeySpec] {
+        specs.filter {
+            OverrideStore.dnsGlobalKeys.contains($0.key)
+                && !enabledKeys.contains($0.key)
+                && matches($0, query: query)
+        }
+    }
+
+    static func visibleApplyMessage(_ message: String?) -> String? {
+        guard let message else { return nil }
+        let successMessages: Set<String> = [
+            "示例模式：覆盖已保存在本地，切换到实时核心并重启 VPN 后生效",
+            "覆盖已保存，下次启动 VPN 时生效",
+            "覆盖已应用（立即生效）",
+            "已保存，下次启动 VPN 时生效（MTU 与拥塞控制）；VPN 运行时不立即应用——重载配置会关闭运行中的隧道。",
+        ]
+        // Unknown messages remain visible, including future kinds of failure.
+        return successMessages.contains(message) ? nil : message
+    }
+
+    static func matches(_ spec: OverrideKeySpec, query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+        let originalLabel = OverrideStore.specs(for: .dns).first { $0.key == spec.key }?.label ?? ""
+        return [spec.label, spec.key, originalLabel, spec.description ?? ""]
+            .contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+}
 
 struct DnsSettingsView: View {
     @ObservedObject private var overrideStore = OverrideStore.shared
+    @State private var showAddSheet = false
 
-    /// Upstream ListFooter (override.dart:618-625): the patch
-    /// target's description, shown under the list once at least
-    /// one key is set. When nothing is set the empty state
-    /// already carries the same text, so the footer is hidden
-    /// then (upstream shows NullStatus instead of the list).
-    private var hasGlobalDnsOverrides: Bool {
-        !overrideStore.state(scope: nil, section: .dns).isEmpty
+    private var enabledKeys: Set<String> {
+        Set(overrideStore.state(scope: nil, section: .dns).keys)
     }
 
-    @ViewBuilder
-    private var descriptionFooterSection: some View {
-        Section {
-            Text("添加的项覆写 URL 和文件配置的 DNS。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
+    private var remainingSpecs: [OverrideKeySpec] {
+        DnsOverridePresentation.availableSpecs(excluding: enabledKeys)
     }
 
-    @ViewBuilder
-    private var applyMessageSection: some View {
-        // B-23: no save button upstream (real-time apply); the
-        // apply message line is kept so failures stay visible.
-        // Sourced from the override store now: edits persist live
-        // via setValue→save, and leaving the page applies them
-        // (OverrideStore.applyOverrides — B-135 pattern, same as
-        // the generic OverrideView hub).
-        if let message = overrideStore.applyMessage {
-            Section {
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
+    // Keep saved legacy keys visible/removable without offering them in Add.
+    private var enabledCategories: [DnsOverridePresentation.Category] {
+        let categories = DnsOverridePresentation.categories
+        let knownKeys = Set(categories.flatMap(\.keys))
+        let legacy = enabledKeys.subtracting(knownKeys).sorted()
+        return legacy.isEmpty ? categories : categories + [.init(title: "其他", keys: legacy)]
     }
 
     var body: some View {
-        List {
-            // The global patch editor: scope nil = global patch
-            // state (PatchOverrideTarget). No quick edit — see
-            // the header comment (upstream global DnsView has
-            // none); no inline add row — upstream's independent
-            // OverrideView pages add from the top bar ⊕ only.
-            OverrideSectionEditor(section: .dns, scope: .constant(nil), showToolbarAdd: true, showToolbarQuickEdit: false, showInlineAddRow: false)
-            if hasGlobalDnsOverrides {
-                descriptionFooterSection
+        ZStack {
+            ConcordTheme.pageBackground.ignoresSafeArea()
+            if enabledKeys.isEmpty {
+                emptyState
+            } else {
+                overrideList
             }
-            applyMessageSection
         }
-        // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
-        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
-        .contentMargins(.top, 16)
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(ConcordTheme.pageBackground)
+        .font(.body)
         .upstreamNavBar(title: "DNS")
+        .sheet(isPresented: $showAddSheet) {
+            DnsOverrideAddSheet()
+                .formSheetChrome()
+                .presentationBackground(ConcordTheme.pageBackground)
+        }
+        // Success is deliberately silent, as in the video. Do not erase the
+        // shared status or suppress errors just to obtain an empty screen.
+        .safeAreaInset(edge: .bottom) {
+            if let message = DnsOverridePresentation.visibleApplyMessage(overrideStore.applyMessage) {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(ConcordTheme.pageBackground)
+                    .accessibilityIdentifier("dns.applyError")
+            }
+        }
         .onDisappear {
             Task { await overrideStore.applyOverrides() }
         }
+    }
+
+    private var emptyState: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 0) {
+                    DnsEmptyIllustration()
+                        .padding(.bottom, 32)
+                    Text("暂无覆写项")
+                        .font(.body.weight(.semibold))
+                        .padding(.bottom, 8)
+                    Text(DnsOverridePresentation.description)
+                        .font(.subheadline)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        .multilineTextAlignment(.center)
+                    addButton
+                        .padding(.top, 28)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: geometry.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .accessibilityIdentifier("dns.emptyState")
+    }
+
+    private var addButton: some View {
+        Button {
+            showAddSheet = true
+        } label: {
+            Label("添加覆写项", systemImage: "plus.circle")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color(.label))
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .background(ConcordTheme.cardBackground, in: Capsule())
+        }
+        .buttonStyle(UpstreamSwellButtonStyle(longestSide: 140))
+        .accessibilityIdentifier("dns.addOverride")
+    }
+
+    private var overrideList: some View {
+        List {
+            ForEach(enabledCategories) { category in
+                let keys = category.keys.filter { enabledKeys.contains($0) }
+                if !keys.isEmpty {
+                    Section(category.title) {
+                        ForEach(keys, id: \.self) { key in
+                            if let spec = DnsOverridePresentation.specs.first(where: { $0.key == key }) {
+                                OverrideKeyRow(section: .dns, scope: .constant(nil), spec: spec)
+                            }
+                        }
+                    }
+                }
+            }
+            if !remainingSpecs.isEmpty {
+                Section {
+                    addButton
+                        .frame(maxWidth: .infinity)
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+            Section {
+                Text(DnsOverridePresentation.description)
+                    .font(.footnote)
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+            }
+            .listRowBackground(Color.clear)
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.top, 16)
+        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
+    }
+}
+
+// MARK: - DNS illustration and add sheet
+
+private struct DnsEmptyIllustration: View {
+    var body: some View {
+        ZStack {
+            Cookie12Shape()
+                .fill(ConcordTheme.accent.opacity(0.15))
+                .frame(width: 120, height: 120)
+            VStack(spacing: 5) {
+                serverUnit
+                serverUnit
+            }
+            Text("∿")
+                .font(.system(size: 40, weight: .bold))
+                .foregroundStyle(ConcordTheme.accent.opacity(0.45))
+                .rotationEffect(.degrees(-20))
+                .offset(x: -65, y: -65)
+            Image(systemName: "plus")
+                .font(.system(size: 17, weight: .bold))
+                .rotationEffect(.degrees(20))
+                .offset(x: -73, y: 35)
+            Circle()
+                .frame(width: 6, height: 6)
+                .offset(x: 80, y: 31)
+            Circle()
+                .frame(width: 10, height: 10)
+                .offset(x: 70, y: 59)
+        }
+        .foregroundStyle(ConcordTheme.accent)
+        .frame(width: 180, height: 160)
+        .accessibilityHidden(true)
+    }
+
+    private var serverUnit: some View {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .frame(width: 54, height: 25)
+            .overlay(alignment: .leading) {
+                Circle()
+                    .fill(ConcordTheme.cardBackground.opacity(0.65))
+                    .frame(width: 7, height: 7)
+                    .padding(.leading, 10)
+            }
+    }
+}
+
+private struct DnsOverrideAddSheet: View {
+    @ObservedObject private var store = OverrideStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var searchText = ""
+
+    private var remainingSpecs: [OverrideKeySpec] {
+        let enabledKeys = Set(store.state(scope: nil, section: .dns).keys)
+        return DnsOverridePresentation.availableSpecs(excluding: enabledKeys)
+    }
+
+    private func visibleSpecs(in category: DnsOverridePresentation.Category) -> [OverrideKeySpec] {
+        category.keys.compactMap { key in
+            remainingSpecs.first {
+                $0.key == key && DnsOverridePresentation.matches($0, query: searchText)
+            }
+        }
+    }
+
+    private var hasSearchResults: Bool {
+        remainingSpecs.contains { DnsOverridePresentation.matches($0, query: searchText) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                LazyVStack(spacing: 32) {
+                    if !hasSearchResults {
+                        ContentUnavailableView.search(text: searchText)
+                            .padding(.top, 24)
+                    }
+                    ForEach(DnsOverridePresentation.categories) { category in
+                        let specs = visibleSpecs(in: category)
+                        if !specs.isEmpty {
+                            UpstreamCardSection(header: category.title) {
+                                ForEach(Array(specs.enumerated()), id: \.element.key) { index, spec in
+                                    if index > 0 { UpstreamDivider(leading: 16) }
+                                    addRow(spec)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .font(.body)
+        .background(ConcordTheme.pageBackground)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            DockedSearchBar(text: $searchText)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(ConcordTheme.pageBackground.opacity(0.95))
+        }
+        .presentationContentInteraction(.resizes)
+        .accessibilityIdentifier("dns.addSheet")
+    }
+
+    private var header: some View {
+        ZStack {
+            Text("添加覆写项")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            HStack {
+                UpstreamWhiteCircleBarButton(systemName: "xmark", label: "关闭") {
+                    dismiss()
+                }
+                .accessibilityIdentifier("dns.closeAddSheet")
+                Spacer()
+            }
+        }
+        .frame(minHeight: 48)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private func addRow(_ spec: OverrideKeySpec) -> some View {
+        Button {
+            // Selection removes only this row; keep the sheet open for more.
+            // Searching to one result must NOT dismiss while other keys remain.
+            let isLastKey = remainingSpecs.count == 1
+            store.addKey(scope: nil, section: .dns, key: spec.key)
+            if isLastKey { dismiss() }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(spec.label)
+                    .foregroundStyle(Color(.label))
+                if let description = spec.description {
+                    Text(description)
+                        .font(.subheadline)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, spec.description == nil ? 0 : 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
+        .accessibilityIdentifier("dns.add.\(spec.key)")
     }
 }
