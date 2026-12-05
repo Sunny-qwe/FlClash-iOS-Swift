@@ -1,0 +1,172 @@
+{
+  "title": "FlClash iOS Swift真实功能完整性审计",
+  "baseline": {
+    "repository": "Sunny-qwe/FlClash-iOS-Swift",
+    "remote_sha": "6d869c1190874144263c1af27f21f2a2ac7118b6",
+    "local_head": "5c1a04a05a6cbc3d197cc9b7577eda7cf25eeefa",
+    "blob_mismatches": 0,
+    "frozen_text_files": 157
+  },
+  "upstreams": {
+    "FlClash": "concord-net/FlClash@deba70d80d2af509171f9c6465de9d14719f0399",
+    "reference_core": "concord-net/concord@39f7d9d71ba7b26a62f0ae9fda3763f50ea75355",
+    "embedded_core": "Vialibrex/concord@9c417da522cd7931714fc1e86205816c9cd49002 + patches/01-14",
+    "rpc_counts": {
+      "reference": 80,
+      "embedded": 77
+    },
+    "new_reference_methods": [
+      "usage.take",
+      "usage.ack",
+      "usage.stop"
+    ]
+  },
+  "verdict": "不是纯UI壳；有真实FFI/RPC/utun与持久化，但跨层合同存在明确缺陷，不能宣称完整可用；不计算完成百分比。",
+  "risks": [
+    {
+      "id": "H1",
+      "severity": "高",
+      "finding": "provider及逐配置设置在config.apply投影丢失",
+      "evidence": [
+        "P crates/config/src/merge.rs:11,126-176",
+        "P crates/api/src/control/config.rs:110-130",
+        "U PacketTunnel/PacketTunnelProvider.swift:1209-1233,2822-2879",
+        "U ConcordiOS/Models/AppCore.swift:985-1017",
+        "U ConcordiOS/Models/CustomProfileStore.swift:894-935,975-998"
+      ],
+      "reproduction": "比较纯proxy-provider/use配置在原YAML、AppCore与隧道effective config/provider.list的差异；规则provider隧道路径存在module合并补救，不能泛称全部必丢",
+      "state": "基线未解决"
+    },
+    {
+      "id": "H2",
+      "severity": "高",
+      "finding": "实时overlay/options注入envelope顶层而非params",
+      "evidence": [
+        "U ConcordiOS/Models/ConcordClient.swift:1906-1911",
+        "U PacketTunnel/PacketTunnelProvider.swift:1633-1650,1737-1750",
+        "P crates/rpc/src/envelope.rs:8-15"
+      ],
+      "reproduction": "VPN运行时改规则/DNS/MITM抓包开关，录制去敏请求结构并读回effective config；RPC成功不足以证明新overlay生效",
+      "state": "基线未解决"
+    },
+    {
+      "id": "H3",
+      "severity": "高",
+      "finding": "inherited utun热重载恢复分支被channelHandle门槛跳过",
+      "evidence": [
+        "U PacketTunnel/PacketTunnelProvider.swift:220,1431-1446,2532-2546,2634-2639,2677-2684",
+        "P crates/engine/src/engine/tun.rs:78-103"
+      ],
+      "reproduction": "持续TCP/UDP期间热改ipv6/fake-ip-range/tun，核对真实收发、tun状态与fd；静态确认分支/类型错，不宣称每次必断流",
+      "state": "基线未解决"
+    },
+    {
+      "id": "H4",
+      "severity": "高",
+      "finding": "扩展脚本和逐订阅规则没有统一进入持续构建",
+      "evidence": [
+        "U ConcordiOS/Views/ExtendConfigView.swift:432-456",
+        "U ConcordiOS/Models/ProfileStore.swift:1382-1422,3141-3158,3507-3512",
+        "U ConcordiOS/Models/ExtendConfigStore.swift:287-345",
+        "F lib/providers/actions/setup.dart:594-611"
+      ],
+      "reproduction": "脚本/规则手动应用后更新订阅、切配置、重启App，比较保存设置与effective config",
+      "state": "基线未解决"
+    },
+    {
+      "id": "H5",
+      "severity": "中高",
+      "finding": "规则烘焙顺序及flow YAML拼接错误",
+      "evidence": [
+        "U ConcordiOS/Models/ExtendConfigStore.swift:158-172,189-250,255-260"
+      ],
+      "reproduction": "以既有MATCH和rules:[]为基底追加规则；[MATCH,DIRECT]被YAML解析成两个元素",
+      "state": "基线未解决"
+    },
+    {
+      "id": "H6",
+      "severity": "中",
+      "finding": "手动DNS查询qtype发整数，核心要求字符串",
+      "evidence": [
+        "U ConcordiOS/Models/ConcordClient.swift:2445-2447",
+        "U ConcordiOS/Models/AppCore.swift:2034-2037",
+        "P crates/proto/src/types/live.rs:279-284"
+      ],
+      "reproduction": "VPN开/关手动查A/AAAA；实际schema拒绝1/28而接受A/AAAA",
+      "state": "基线未解决"
+    },
+    {
+      "id": "H7",
+      "severity": "中",
+      "finding": "共享snake_case编码器仍影响部分camelCase DTO且networkUpdate无消费者",
+      "evidence": [
+        "U ConcordiOS/Models/ConcordClient.swift:1971-1977,2257-2259,2305-2307",
+        "P crates/proto/src/types/mod.rs:1-10",
+        "P crates/proto/src/types/live.rs:349-355"
+      ],
+      "reproduction": "recording transport检查profileId/dnsServers/interfaceChanged；config.patch专用plain编码已修，不列为同错",
+      "state": "基线未解决"
+    }
+  ],
+  "provider_side_load": {
+    "method": "provider.sideLoad",
+    "is_registration_api": false,
+    "ruleSet.sideLoad_exists": false,
+    "evidence": [
+      "P crates/engine/src/engine/providers.rs:89-120",
+      "C crates/engine/src/engine/providers.rs:116-147"
+    ],
+    "new_ui_requirement": "本地ClashProviderStore record+content先持久化，再由配置引用并注册；未注册的新name不能靠sideLoad创建。"
+  },
+  "coverage": {
+    "matrix_rows": 58,
+    "status_vocabulary": [
+      "接线完整但未真机",
+      "部分",
+      "仅界面",
+      "未实现",
+      "平台不适用",
+      "无法判定"
+    ],
+    "domains": [
+      "配置/订阅/覆写",
+      "代理协议/组/provider",
+      "规则/规则集/脚本/筛选/图标集",
+      "DNS/hosts/sniffer/NTP/TUN/network/unified-delay",
+      "VPN生命周期/测速/流量/连接/日志/事件",
+      "Geo/计划/本地及WebDAV备份",
+      "MITM模块/脚本/证书/抓包",
+      "快捷指令/URL/扫码/系统权限"
+    ],
+    "full_matrix_in_report": true
+  },
+  "tests": {
+    "baseline_blobs": "PASS",
+    "existing_source_only": [
+      "DNS presentation:PASS",
+      "Added rules presentation:PASS",
+      "Scripts presentation:PASS"
+    ],
+    "audit_contracts": {
+      "passed": 10,
+      "kind": "源码断言+实际pinned schema+Python结构夹具，未执行Swift/Rust核心"
+    },
+    "prior_ci": {
+      "run": 47542694399,
+      "head_sha": "6d869c1190874144263c1af27f21f2a2ac7118b6",
+      "conclusion": "success",
+      "triggered_by_audit": false
+    }
+  },
+  "not_verified": [
+    "本轮Swift/Rust编译执行",
+    "签名/NetworkExtension授权",
+    "真机VPN/utun/IPv6/DNS泄漏/协议互通",
+    "MITM实际解密及CA安装",
+    "后台锁屏长稳与内存压力",
+    "完整备份恢复往返与WebDAV服务器"
+  ],
+  "production_files_changed_by_audit": false,
+  "remote_write_actions": false,
+  "ui_branch_separation": "后续ProvidersView新建/URL/batch/本地records链在另一UI分支，未纳入基线，也不视为解决H1-H7。"
+}

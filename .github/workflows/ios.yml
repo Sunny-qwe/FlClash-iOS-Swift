@@ -39,12 +39,15 @@ jobs:
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
 
-      - name: Verify unified-delay and DNS, rules, and scripts presentation
+      - name: Verify production logic and video presentation regressions
         run: |
           python3 tools/test_unified_delay.py
           python3 tools/test_dns_override_presentation.py
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
+          python3 tools/test_library_editor.py
+          python3 tools/test_custom_proxies_video.py
+          python3 tools/test_rulesets_video.py
 
       - name: Install Rust targets for iOS
         run: |
@@ -192,13 +195,16 @@ jobs:
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
 
-      - name: Verify unified-delay and DNS, rules, and scripts presentation
+      - name: Verify production logic and video presentation regressions
         if: steps.check.outputs.has_secrets == 'true'
         run: |
           python3 tools/test_unified_delay.py
           python3 tools/test_dns_override_presentation.py
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
+          python3 tools/test_library_editor.py
+          python3 tools/test_custom_proxies_video.py
+          python3 tools/test_rulesets_video.py
 
       - name: Install Rust targets for iOS
         if: steps.check.outputs.has_secrets == 'true'

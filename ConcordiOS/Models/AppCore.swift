@@ -2075,6 +2075,17 @@ final class AppCore {
         return try await sendRequest(method: "convert.decodeLinks", params: params, resultType: ConcordDecodedLinks.self).results
     }
 
+    /// Validates form/import definitions without starting an engine or TUN.
+    /// The caller opens ensureValidationSession() when the VPN is stopped.
+    func validateProxies(proxies: [JSONValue]) async throws -> [ConcordIssue] {
+        struct ValidateProxiesParams: Encodable { let proxies: [JSONValue] }
+        let data = try JSONEncoder().encode(ValidateProxiesParams(proxies: proxies))
+        guard let params = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AppCoreError.rpcFailed("代理校验参数编码失败（validate.proxies）")
+        }
+        return try await sendRequest(method: "validate.proxies", params: params, resultType: ConcordIssueList.self).issues
+    }
+
     /// Runs one health-check probe round for a proxy provider
     /// on the in-app core (provider.healthCheck, v0.2.189, G36).
     func providerHealthCheck(name: String) async throws {

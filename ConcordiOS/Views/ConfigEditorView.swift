@@ -1319,6 +1319,11 @@ struct YamlEditorView: UIViewRepresentable {
     /// ⋯ menu. Defaults are upstream's (standard 16, wrap on).
     var fontSize: CGFloat = 16
     var lineWrap: Bool = true
+    /// Library editors match the compact video layout without changing
+    /// the existing profile YAML editor's default geometry.
+    var compactLayout: Bool = false
+    var isEditable: Bool = true
+    var effectiveGutterWidth: CGFloat { compactLayout ? 44 : Self.gutterWidth }
     /// Theme changes re-invoke updateUIView so the editor background
     /// follows the page background (upstream editor.dart: the editor
     /// sits on colorScheme.surface, one surface for the whole page).
@@ -1350,10 +1355,11 @@ struct YamlEditorView: UIViewRepresentable {
         textView.smartDashesType = .no
         textView.smartInsertDeleteType = .no
         textView.spellCheckingType = .no
+        textView.isEditable = isEditable
         // Upstream editor.dart: the editor sits on
         // colorScheme.surface — one surface for the whole page, no
         // grey text box. pageBackground is the same idea here.
-        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        textView.backgroundColor = UIColor(compactLayout ? ConcordTheme.sheetBackground : ConcordTheme.pageBackground)
         // v0.2.66: bottom inset clears the floating tab bar so the last YAML lines
         // are not hidden behind it on pushed pages.
         // v0.2.219: left 60pt leaves room for the line-number +
@@ -1362,7 +1368,9 @@ struct YamlEditorView: UIViewRepresentable {
         // right 16pt is upstream's innerPadding (editor.dart:
         // _innerPadding right 16); lineFragmentPadding 0 so the
         // text starts exactly at the inset.
-        textView.textContainerInset = UIEdgeInsets(top: 8, left: 60, bottom: 8 + ConcordTheme.pushedPageClearance, right: 16)
+        textView.textContainerInset = compactLayout
+            ? UIEdgeInsets(top: 4, left: 50, bottom: 8, right: 8)
+            : UIEdgeInsets(top: 8, left: 60, bottom: 8 + ConcordTheme.pushedPageClearance, right: 16)
         textView.textContainer.lineFragmentPadding = 0
         textView.delegate = context.coordinator
         textView.attributedText = YamlHighlighter.highlighted(text, fontSize: fontSize, colorScheme: colorScheme)
@@ -1380,7 +1388,7 @@ struct YamlEditorView: UIViewRepresentable {
         // height (Coordinator.syncGutter).
         let gutter = YamlGutterView()
         gutter.coordinator = context.coordinator
-        gutter.frame = CGRect(x: 0, y: 0, width: YamlEditorView.gutterWidth, height: textView.contentSize.height)
+        gutter.frame = CGRect(x: 0, y: 0, width: effectiveGutterWidth, height: textView.contentSize.height)
         textView.addSubview(gutter)
         context.coordinator.gutterView = gutter
         let gutterTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.gutterTapped(_:)))
@@ -1414,9 +1422,11 @@ struct YamlEditorView: UIViewRepresentable {
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
+        context.coordinator.parent = self
+        textView.isEditable = isEditable
         // Theme switch (accent / light-dark): re-apply the page
         // background so the editor keeps blending with the page.
-        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        textView.backgroundColor = UIColor(compactLayout ? ConcordTheme.sheetBackground : ConcordTheme.pageBackground)
         // v0.2.219: a light/dark switch also re-highlights — the
         // atom-one palette is per-scheme.
         if context.coordinator.lastColorScheme != colorScheme {
@@ -1575,17 +1585,26 @@ struct YamlEditorView: UIViewRepresentable {
             unfoldAll(in: textView)
             let current = textView.text ?? ""
             guard let swiftRange = Range(range, in: current) else { return }
+            let removed = String(current[swiftRange])
+            guard removed != replacement else { return }
             var newText = current
             newText.replaceSubrange(swiftRange, with: replacement)
             isApplying = true
             parent.text = newText
             lastAppliedText = newText
-            displayText = newText
+            displayText = computeDisplay(fullText: newText)
             textView.attributedText = YamlHighlighter.highlighted(newText, fontSize: parent.fontSize, colorScheme: parent.colorScheme)
             let newCaret = NSRange(location: range.location + (replacement as NSString).length, length: 0)
             textView.selectedRange = newCaret
             parent.selectedRange = newCaret
             isApplying = false
+            let inverseRange = NSRange(location: range.location, length: (replacement as NSString).length)
+            textView.undoManager?.registerUndo(withTarget: self) { [weak textView] coordinator in
+                guard let textView else { return }
+                coordinator.replace(range: inverseRange, with: removed, in: textView)
+            }
+            syncGutter(in: textView)
+            refreshUndoState(textView)
         }
 
         /// v0.2.208 (auto-format): re-indent the whole document
@@ -1890,6 +1909,11 @@ struct YamlEditorView: UIViewRepresentable {
                 rows.append((line: dLine, y: y, height: max(fragment.layoutFragmentFrame.height, 1), foldable: YamlFold.isFoldableHeader(fullLine: fullLine, in: parent.text), folded: foldedHeaders.contains(fullLine)))
                 return true
             }
+            if parent.compactLayout && (textView.text ?? "").isEmpty {
+                // TextKit may not materialize the extra fragment until the
+                // first keystroke. A new empty document still has line 1.
+                return [(line: 0, y: topInset, height: textView.font?.lineHeight ?? 20, foldable: false, folded: false)]
+            }
             return rows
         }
 
@@ -1992,6 +2016,7 @@ private final class YamlGutterView: UIView {
     override func draw(_ rect: CGRect) {
         guard let coordinator, let textView = coordinator.textView else { return }
         let rows = coordinator.gutterRows(in: textView)
+        let compactShift: CGFloat = coordinator.parent.compactLayout ? 8 : 0
         let numberFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         let numberColor = UIColor.secondaryLabel
         let paragraph = NSMutableParagraphStyle()
@@ -1999,11 +2024,11 @@ private final class YamlGutterView: UIView {
         let attrs: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: numberColor, .paragraphStyle: paragraph]
         for row in rows {
             let number = "\(row.line + 1)" as NSString
-            let numberRect = CGRect(x: 8, y: row.y + (row.height - 12) / 2, width: 26, height: 12)
+            let numberRect = CGRect(x: 8 - compactShift, y: row.y + (row.height - 12) / 2, width: 26, height: 12)
             number.draw(in: numberRect, withAttributes: attrs)
             // Fold chevron: ⌄ expanded, > collapsed.
             if row.foldable {
-                let center = CGPoint(x: 45, y: row.y + row.height / 2)
+                let center = CGPoint(x: 45 - compactShift, y: row.y + row.height / 2)
                 let path = UIBezierPath()
                 if row.folded {
                     path.move(to: CGPoint(x: center.x - 3, y: center.y - 5))
@@ -2034,8 +2059,8 @@ private final class YamlGutterView: UIView {
                 lastY = other.y + other.height / 2
             }
             guard let lastY else { continue }
-            guidePath.move(to: CGPoint(x: 51, y: row.y + row.height))
-            guidePath.addLine(to: CGPoint(x: 51, y: lastY))
+            guidePath.move(to: CGPoint(x: 51 - compactShift, y: row.y + row.height))
+            guidePath.addLine(to: CGPoint(x: 51 - compactShift, y: lastY))
         }
         guidePath.stroke()
     }

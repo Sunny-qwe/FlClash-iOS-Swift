@@ -62,6 +62,45 @@ extension View {
 // proxy is validated against the core (validate.proxies) before
 // it is saved. Subscription updates re-apply them (ProfileStore).
 
+// MARK: - Proxy-page-only video chrome (not shared form-sheet chrome)
+
+private enum ProxyVideoStyle {
+    static var background: Color {
+        ThemeStore.shared.isDark ? ConcordTheme.pageBackground : Color(red: 238 / 255, green: 236 / 255, blue: 239 / 255)
+    }
+    static var card: Color { ConcordTheme.sheetBackground }
+    static var errorBackground: Color {
+        ThemeStore.shared.isDark ? Color.red.opacity(0.22) : Color(red: 255 / 255, green: 217 / 255, blue: 213 / 255)
+    }
+}
+
+private enum ProxyFormLinkError: LocalizedError {
+    case message(String)
+    var errorDescription: String? { if case .message(let text) = self { return text }; return nil }
+}
+
+/// Vector artwork, local to Tools → advanced proxies. It does not depend on
+/// new assets/project entries and remains crisp with Dynamic Type/display scale.
+private struct ProxyGlobeIllustration: View {
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.blue.opacity(0.14)).frame(width: 124, height: 124)
+            Image(systemName: "globe")
+                .font(.system(size: 55, weight: .semibold))
+                .foregroundStyle(Color(red: 0, green: 0.49, blue: 1))
+            Circle().fill(Color.blue).frame(width: 8, height: 8).offset(x: -72, y: -48)
+            RoundedRectangle(cornerRadius: 6).fill(Color.blue.opacity(0.4))
+                .frame(width: 19, height: 19).rotationEffect(.degrees(20)).offset(x: 65, y: -61)
+            Path { path in
+                path.move(to: CGPoint(x: 6, y: 151))
+                path.addCurve(to: CGPoint(x: 32, y: 151), control1: CGPoint(x: 15, y: 127), control2: CGPoint(x: 24, y: 175))
+            }
+            .stroke(Color.blue.opacity(0.4), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        }
+        .frame(width: 164, height: 164)
+    }
+}
+
 struct CustomProxiesView: View {
     @EnvironmentObject private var profileStore: ProfileStore
     @EnvironmentObject private var client: ConcordClient
@@ -113,299 +152,113 @@ struct CustomProxiesView: View {
         definition.objectValue?["name"]?.stringValue ?? ""
     }
 
+    private var hasNodes: Bool { !store.proxies.isEmpty || !store.rawProxies.isEmpty }
+    private var visibleSelectionIDs: Set<String> {
+        Set(visibleProxies.map(\.id) + visibleRawIndices.map { "raw:\($0)" })
+    }
+
     var body: some View {
-        // v0.2.165 (B): the docked search pill lives in this
-        // ZStack.
         ZStack(alignment: .bottom) {
-        List {
-            Section {
-                Text("自定义节点会写进当前配置的 proxies: 段，之后可以在代理组里选用。订阅更新后会自动重新写回。保存前先用核心校验节点是否可用。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                // v0.2.219 (B): List-row buttons take the Ink
-                // style like every other row button in the app
-                // (FontPickerView, EditProfileView); the default
-                // style was the only feedback here.
-                Button {
-                    let created = customStore.addProfile(name: "profiles.new.defaultName".l10n)
-                    createdProfileID = created.id
-                    showCreatedEditor = true
-                } label: {
-                    Label("完整自定义配置编辑器（分组 / 拨号器 / 提供方 / 规则）", systemImage: "doc.badge.gearshape")
-                        .font(.footnote)
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
+            ProxyVideoStyle.background.ignoresSafeArea()
+            if hasNodes {
+                proxyList
+            } else {
+                emptyState
             }
-            Section(header: Text("自定义代理（\(store.proxies.count) 个）").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                if !searchText.isEmpty && visibleProxies.isEmpty {
-                    Text("没有匹配的代理")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(visibleProxies) { proxy in
-                    Button {
-                        if isSelecting {
-                            // v0.2.192 (C-64): in multi-select mode
-                            // a row tap toggles the row.
-                            if selectedProxyIDs.contains(proxy.id) {
-                                selectedProxyIDs.remove(proxy.id)
-                            } else {
-                                selectedProxyIDs.insert(proxy.id)
-                            }
-                        } else {
-                            importWarnings = []
-                            editing = proxy
-                        }
-                    } label: {
-                        HStack {
-                            if isSelecting {
-                                Image(systemName: selectedProxyIDs.contains(proxy.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(selectedProxyIDs.contains(proxy.id) ? ConcordTheme.accent : .secondary)
-                                    // v0.2.234: 150ms easeOut check
-                                    // animation + 48pt tap area (the
-                                    // row tap itself already has Ink
-                                    // + haptics from the row Button).
-                                    .frame(minWidth: 48, minHeight: 48)
-                                    .animation(.easeOut(duration: 0.15), value: selectedProxyIDs.contains(proxy.id))
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(proxy.name)
-                                // Upstream _NodeItem (custom_proxies.dart):
-                                // subtitle is the proxy type only.
-                                Text(proxy.type)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                    }
-                    .buttonStyle(UpstreamInkButtonStyle())
-                    // v0.2.189 (G36): copy the node's share link —
-                    // the core encodes it as its standard URI
-                    // (ss://, vmess://, …).
-                    .contextMenu {
-                        Button("复制分享链接") {
-                            UpstreamHaptics.tap()
-                            Task { await copyShareLinks(for: [proxy]) }
-                        }
-                    }
-                }
-                .onDelete { offsets in
-                    // Offsets are positions in the visible
-                    // (possibly filtered) list — delete by id,
-                    // not by position in store.proxies.
-                    let ids = Set(offsets.map { visibleProxies[$0].id })
-                    store.proxies.removeAll { ids.contains($0.id) }
-                    store.save()
-                    Task { await bakeIntoProfile() }
-                }
-                Button {
-                    importWarnings = []
-                    editing = CustomProxy()
-                } label: {
-                    Label("添加代理", systemImage: "plus")
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
-                // v0.2.189 (G36): bulk share links — all custom
-                // nodes, one link per line on the clipboard.
-                Button {
-                    Task { await copyShareLinks(for: store.proxies) }
-                } label: {
-                    Label("复制全部分享链接", systemImage: "link")
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
-                .disabled(store.proxies.isEmpty)
-                // OpenVPN import (v0.2.155): parses a .ovpn file
-                // or an openvpn:// link into a prefilled form —
-                // never a silent save (see OpenVPNImport).
-                Button {
-                    showOpenVPNImportSheet = true
-                } label: {
-                    Label("导入 OpenVPN 链接", systemImage: "link")
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
-                Button {
-                    FileImportPresenter.shared.present { url in
-                        handleOvpnPickedFile(.success([url]))
-                    }
-                } label: {
-                    Label("导入 .ovpn 文件", systemImage: "doc.badge.plus")
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
-            }
-            // "添加到本地"的节点 (rawProxies): the full definition
-            // as the core wrote it — ws-opts / grpc-opts /
-            // reality-opts / flow / alpn included. They used to be
-            // invisible here and undeletable anywhere; now they are
-            // listed with edit + delete. Edit only touches
-            // name / server / port (the form cannot express the
-            // rest, so the remaining keys are kept verbatim).
-            Section(header: Text("本地添加的节点（\(store.rawProxies.count) 个）").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                if store.rawProxies.isEmpty {
-                    Text("还没有通过「添加到本地」加入的节点。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if !searchText.isEmpty && visibleRawIndices.isEmpty && !store.rawProxies.isEmpty {
-                    Text("没有匹配的节点")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(visibleRawIndices, id: \.self) { index in
-                    let definition = store.rawProxies[index]
-                    Button {
-                        editingRawItem = RawProxyEditItem(index: index)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(definition.objectValue?["name"]?.stringValue ?? "—")
-                                // Ours-only row (no upstream counterpart):
-                                // keep type · server:port — the type
-                                // alone does not identify a raw node.
-                                Text("\(definition.objectValue?["type"]?.stringValue ?? "—") · \(definition.objectValue?["server"]?.stringValue ?? "—"):\(rawPortText(definition))")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                    }
-                    .buttonStyle(UpstreamInkButtonStyle())
-                }
-                .onDelete { offsets in
-                    // Offsets are positions in the visible
-                    // (possibly filtered) index list — translate
-                    // back to rawProxies indices before deleting.
-                    deleteRawProxies(at: IndexSet(offsets.map { visibleRawIndices[$0] }))
-                }
-            }
-            if let message {
-                Section {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            DockedSearchBar(text: $searchText, prompt: "搜索")
+                .padding(.horizontal, 16)
+                .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
         }
-        // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
-        // v0.2.165 (B): 64 for the docked search pill (16 + 48).
-        .contentMargins(.bottom, ConcordTheme.dockedSearchContentInset)
-        .contentMargins(.top, 16)
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(ConcordTheme.pageBackground)
+        .upstreamNavBar(title: "代理")
         .toolbar {
-            // v0.2.192 (C-64, upstream custom_proxies.dart:471-486):
-            // in multi-select mode the top bar is delete + select-all;
-            // otherwise it is the ⊕ menu (C-63).
             if isSelecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消选择") { selectedProxyIDs.removeAll() }
+                        .buttonStyle(UpstreamTintButtonStyle())
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showDeleteSelectedConfirm = true } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 16))
-                            .foregroundStyle(.red)
+                        Image(systemName: "trash").foregroundStyle(.red)
                             .frame(width: 44, height: 44)
-                            .accessibilityLabel("删除所选")
                     }
-                    // v0.2.234: upstream's top-bar delete is an
-                    // IconButton — swell-only, not Tint. (A Tint->
-                    // swell mechanism fix, not the G0-3 question.)
+                    .accessibilityLabel("删除所选")
                     .buttonStyle(UpstreamSwellButtonStyle())
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamBarButton(systemName: "checkmark.square", label: "全选") {
-                        let visible = Set(visibleProxies.map { $0.id })
-                        selectedProxyIDs = selectedProxyIDs.isSuperset(of: visible) ? selectedProxyIDs.subtracting(visible) : selectedProxyIDs.union(visible)
+                    Button {
+                        let visible = visibleSelectionIDs
+                        selectedProxyIDs = selectedProxyIDs.isSuperset(of: visible)
+                            ? selectedProxyIDs.subtracting(visible) : selectedProxyIDs.union(visible)
+                    } label: {
+                        Image(systemName: "checkmark.square").frame(width: 44, height: 44)
                     }
+                    .accessibilityLabel("全选可见代理")
+                    .buttonStyle(UpstreamSwellButtonStyle())
                 }
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
-                    // v0.2.198: tonal pill via tonal: true (painted
-                    // inside the label by the component — a background
-                    // on the Menu container does not render in a
-                    // toolbar, which is why the v0.2.196 pill never
-                    // showed on-device). User request, IMG_1509.
-                    UpstreamBarButtonMenu(systemName: "plus", label: "添加", tonal: true) {
-                        Button {
-                            UpstreamHaptics.tap()
-                            importWarnings = []
-                            editing = CustomProxy()
-                        } label: {
-                            Label("添加代理", systemImage: "plus")
-                        }
-                        // v0.2.192 (C-63, upstream
-                        // custom_proxies.dart:289-333 _handleQuickEdit):
-                        // batch share-link text edit.
-                        Button {
-                            UpstreamHaptics.tap()
-                            Task { await openQuickEdit() }
-                        } label: {
+                    Menu {
+                        Button { addProxy() } label: { Label("添加", systemImage: "plus") }
+                        Button { Task { await openQuickEdit() } } label: {
                             Label("快速编辑", systemImage: "square.and.pencil")
                         }
-                        Button {
-                            UpstreamHaptics.tap()
-                            showOpenVPNImportSheet = true
-                        } label: {
-                            Label("导入 OpenVPN 链接", systemImage: "link")
+                        // The video menu stays two rows. Less frequent, existing
+                        // functionality remains reachable in its secondary menu.
+                        if hasNodes {
+                            Menu { auxiliaryActions } label: { Label("更多", systemImage: "ellipsis") }
                         }
-                        Button {
-                            UpstreamHaptics.tap()
-                            FileImportPresenter.shared.present { url in
-                                handleOvpnPickedFile(.success([url]))
-                            }
-                        } label: {
-                            Label("导入 .ovpn 文件", systemImage: "doc.badge.plus")
-                        }
+                    } label: {
+                        Image(systemName: "plus.circle")
+                            .font(.system(size: 21, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .background(ProxyVideoStyle.card, in: Circle())
                     }
+                    .accessibilityLabel("添加代理菜单")
                 }
             }
         }
-        .upstreamNavBar(title: "代理")
         .onDisappear { selectedProxyIDs.removeAll() }
         .alert("删除所选的 \(selectedProxyIDs.count) 个代理？", isPresented: $showDeleteSelectedConfirm) {
             Button("删除", role: .destructive) {
-                UpstreamHaptics.tap()
                 let ids = selectedProxyIDs
                 store.proxies.removeAll { ids.contains($0.id) }
+                let rawIndices = store.rawProxies.indices.filter { ids.contains("raw:\($0)") }
+                store.rawProxies.remove(atOffsets: IndexSet(rawIndices))
                 store.save()
                 selectedProxyIDs.removeAll()
                 Task { await bakeIntoProfile() }
             }
-            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
+            Button("取消", role: .cancel) {}
         }
-        .sheet(isPresented: $showQuickEdit) {
-            ProxyQuickEditSheetView(text: quickEditText) { edited in
-                await applyQuickEdit(edited)
+        .fullScreenCover(isPresented: $showQuickEdit) {
+            NavigationStack {
+                LibraryTextEditorPage(initialName: "代理", initialText: quickEditText,
+                                      requiresName: false, nameEditable: false) { _, edited in
+                    await applyQuickEdit(edited)
+                }
             }
-            .formSheetChrome()
         }
         .sheet(item: $editing) { proxy in
-            CustomProxyFormView(proxy: proxy, isNew: !store.proxies.contains(where: { $0.id == proxy.id }), importWarnings: importWarnings) { saved in
-                // The form only dismisses when this returns true:
-                // a failed core validation keeps the sheet open so
-                // the user can fix the node instead of re-typing
-                // it (v0.2.151 B2 — pasted PEM blocks are long).
+            CustomProxyFormView(proxy: proxy,
+                                isNew: !store.proxies.contains(where: { $0.id == proxy.id }),
+                                importWarnings: importWarnings,
+                                onDecodeLink: decodeFormLink) { saved in
                 await saveProxy(saved)
             }
-            .formSheetChrome()
+            .presentationDetents([.fraction(0.5625), .fraction(0.9)])
+            .presentationBackground(ProxyVideoStyle.background)
+            .presentationCornerRadius(38)
+            .presentationDragIndicator(.visible)
         }
-        // OpenVPN link import (v0.2.155): on success the parsed
-        // node opens in the form prefilled, with its warnings.
         .sheet(isPresented: $showOpenVPNImportSheet) {
-            OpenVPNImportSheetView { result in
-                openImported(result)
-            }
-            .formSheetChrome()
+            OpenVPNImportSheetView { result in openImported(result) }
+                .formSheetChrome()
         }
-        // .ovpn file import (v0.2.155): same prefilled-form flow
-        // as the link import. v0.2.186: picked through
-        // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
-        // orphans its coordinator here, so the pick never fires.
-        // Raw ("添加到本地") edit: ours-only, stays a sheet, but
-        // single-item (the old Bool + index + if-let could show a
-        // stale/blank form for a deleted row).
         .sheet(item: $editingRawItem) { item in
             if store.rawProxies.indices.contains(item.index) {
                 RawProxyEditView(definition: store.rawProxies[item.index]) { saved in
+                    guard store.rawProxies.indices.contains(item.index) else { return }
                     store.rawProxies[item.index] = saved
                     store.save()
                     Task { await bakeIntoProfile() }
@@ -420,10 +273,220 @@ struct CustomProxiesView: View {
                 CustomProfileView(profileID: createdProfileID, isNew: true).concordNavBarBackground()
             }
         }
-        DockedSearchBar(text: $searchText, prompt: "搜索节点名称")
-            .padding(.horizontal, 16)
-            .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
+        .overlay(alignment: .top) {
+            if let message {
+                HStack(alignment: .top) {
+                    Text(message).font(.footnote)
+                    Spacer(minLength: 8)
+                    Button { self.message = nil } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("关闭提示")
+                }
+                .padding(14)
+                .background(ProxyVideoStyle.card, in: RoundedRectangle(cornerRadius: 20))
+                .padding(16)
+            }
         }
+    }
+
+    @ViewBuilder private var auxiliaryActions: some View {
+        Button {
+            let created = customStore.addProfile(name: "profiles.new.defaultName".l10n)
+            createdProfileID = created.id
+            showCreatedEditor = true
+        } label: { Label("完整自定义配置编辑器", systemImage: "doc.badge.gearshape") }
+        Button { Task { await copyShareLinks(for: store.proxies) } } label: {
+            Label("复制全部分享链接", systemImage: "link")
+        }.disabled(store.proxies.isEmpty)
+        Button { showOpenVPNImportSheet = true } label: {
+            Label("导入 OpenVPN 链接", systemImage: "link")
+        }
+        Button {
+            FileImportPresenter.shared.present { url in handleOvpnPickedFile(.success([url])) }
+        } label: { Label("导入 .ovpn 文件", systemImage: "doc.badge.plus") }
+        if hasNodes {
+            Button { selectedProxyIDs = visibleSelectionIDs } label: {
+                Label("选择代理", systemImage: "checkmark.circle")
+            }.disabled(visibleSelectionIDs.isEmpty)
+        }
+    }
+
+    private func addProxy() {
+        UpstreamHaptics.tap()
+        importWarnings = []
+        editing = CustomProxy()
+    }
+
+    private func toggleSelection(_ id: String) {
+        if selectedProxyIDs.contains(id) { selectedProxyIDs.remove(id) }
+        else { selectedProxyIDs.insert(id) }
+    }
+
+    private var emptyState: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                ProxyGlobeIllustration().frame(width: 164, height: 164)
+                    .accessibilityHidden(true)
+                Text("暂无代理")
+                    .font(.system(size: 17, weight: .semibold))
+                    .padding(.top, 13)
+                Button { addProxy() } label: {
+                    Label("添加", systemImage: "plus.circle")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 17).frame(height: 44)
+                        .background(ProxyVideoStyle.card, in: Capsule())
+                }
+                .buttonStyle(UpstreamSwellButtonStyle())
+                .padding(.top, 24)
+                .contextMenu { auxiliaryActions }
+                .accessibilityHint("长按可打开完整配置编辑器与导入菜单")
+            }
+            .frame(maxWidth: .infinity)
+            .position(x: geometry.size.width / 2, y: (geometry.size.height - 64) * 0.44)
+        }
+    }
+
+    private var proxyList: some View {
+        List {
+            if !store.proxies.isEmpty {
+                Section {
+                    ForEach(visibleProxies) { proxy in
+                        Button {
+                            if isSelecting { toggleSelection(proxy.id) }
+                            else { importWarnings = []; editing = proxy }
+                        } label: {
+                            HStack(spacing: 12) {
+                                selectionMark(proxy.id)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(proxy.name).foregroundStyle(.primary)
+                                    Text(proxy.type).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .frame(minHeight: 48)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(UpstreamInkButtonStyle())
+                        .contextMenu {
+                            Button("编辑") { importWarnings = []; editing = proxy }
+                            Button("选择") { toggleSelection(proxy.id) }
+                            Button("复制分享链接") { Task { await copyShareLinks(for: [proxy]) } }
+                        }
+                    }
+                    .onDelete { offsets in
+                        let ids = Set(offsets.map { visibleProxies[$0].id })
+                        store.proxies.removeAll { ids.contains($0.id) }
+                        selectedProxyIDs.removeAll()
+                        store.save()
+                        Task { await bakeIntoProfile() }
+                    }
+                } header: {
+                    if !store.rawProxies.isEmpty { Text("自定义代理") }
+                }
+                .listRowBackground(ProxyVideoStyle.card)
+            }
+            // Raw definitions are real user data, NOT subscription decoration.
+            // Keep every row visible and route edit/delete/selection to its
+            // unfiltered index; no video-driven filtering or sample nodes.
+            if !store.rawProxies.isEmpty {
+                Section {
+                    ForEach(visibleRawIndices, id: \.self) { index in
+                        let definition = store.rawProxies[index]
+                        Button {
+                            if isSelecting { toggleSelection("raw:\(index)") }
+                            else { editingRawItem = RawProxyEditItem(index: index) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                selectionMark("raw:\(index)")
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(rawProxyName(definition).isEmpty ? "—" : rawProxyName(definition))
+                                        .foregroundStyle(.primary)
+                                    Text("\(definition.objectValue?["type"]?.stringValue ?? "—") · \(definition.objectValue?["server"]?.stringValue ?? "—"):\(rawPortText(definition))")
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }.frame(minHeight: 48).contentShape(Rectangle())
+                        }
+                        .buttonStyle(UpstreamInkButtonStyle())
+                        .contextMenu {
+                            Button("编辑") { editingRawItem = RawProxyEditItem(index: index) }
+                            Button("选择") { toggleSelection("raw:\(index)") }
+                            Button("复制分享链接") { Task { await copyRawShareLink(definition) } }
+                            Button("删除", role: .destructive) {
+                                deleteRawProxies(at: IndexSet(integer: index))
+                            }
+                        }
+                    }
+                    .onDelete { offsets in
+                        deleteRawProxies(at: IndexSet(offsets.map { visibleRawIndices[$0] }))
+                    }
+                } header: { Text("本地添加的节点（\(store.rawProxies.count) 个）") }
+                .listRowBackground(ProxyVideoStyle.card)
+            }
+            if visibleProxies.isEmpty && visibleRawIndices.isEmpty {
+                Text("没有匹配的代理").foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.top, 16)
+        .contentMargins(.bottom, ConcordTheme.dockedSearchContentInset)
+    }
+
+    @ViewBuilder private func selectionMark(_ id: String) -> some View {
+        if isSelecting {
+            Image(systemName: selectedProxyIDs.contains(id) ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(selectedProxyIDs.contains(id) ? ConcordTheme.accent : .secondary)
+                .frame(minWidth: 32, minHeight: 44)
+        }
+    }
+
+    private func copyRawShareLink(_ definition: JSONValue) async {
+        do {
+            let links: [String]
+            if TunnelManager.shared.isRunning || client.mode == .sample {
+                links = try await client.convertEncodeLinks(proxies: [definition])
+            } else {
+                try await AppCore.shared.ensureStarted()
+                links = try await AppCore.shared.convertEncodeLinks(proxies: [definition])
+            }
+            guard !links.isEmpty else { message = "该节点没有可分享的链接"; return }
+            UIPasteboard.general.string = links.joined(separator: "\n")
+            message = "分享链接已复制"
+        } catch { message = "生成分享链接失败：\(error.localizedDescription)" }
+    }
+
+    /// The small form dialog decodes exactly one link without persisting it.
+    /// A node with unrepresentable keys is rejected here (the batch editor
+    /// retains such definitions on its raw track); never truncate options.
+    private func decodeFormLink(_ link: String, id: String) async throws -> CustomProxy {
+        let lines = link.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard lines.count == 1 else { throw ProxyFormLinkError.message("请输入一条代理分享链接") }
+        let results = try await decodeLinksForEditing(lines)
+        let definitions = results.flatMap { $0 }
+        guard results.count == 1, definitions.count == 1 else { throw ProxyFormLinkError.message("无法解析该代理分享链接") }
+        guard let decoded = Self.proxyFromDefinition(definitions[0], id: id), CustomProxy.types.contains(decoded.type) else {
+            throw ProxyFormLinkError.message("该链接包含表单无法表达的参数，请使用主页面的快速编辑，参数将原样保留。")
+        }
+        return decoded
+    }
+
+    @MainActor private func decodeLinksForEditing(_ lines: [String]) async throws -> [[JSONValue]] {
+        if client.mode == .sample || TunnelManager.shared.isRunning {
+            return try await client.convertDecodeLinks(lines: lines)
+        }
+        try await AppCore.shared.ensureValidationSession()
+        return try await AppCore.shared.convertDecodeLinks(lines: lines)
+    }
+
+    @MainActor private func validateProxiesForEditing(_ proxies: [JSONValue]) async throws -> [ConcordIssue] {
+        if client.mode == .sample || TunnelManager.shared.isRunning {
+            return try await profileStore.client.validateProxies(proxies: proxies)
+        }
+        try await AppCore.shared.ensureValidationSession()
+        return try await AppCore.shared.validateProxies(proxies: proxies)
     }
 
     private func rawPortText(_ definition: JSONValue) -> String {
@@ -437,6 +500,7 @@ struct CustomProxiesView: View {
     /// the store, persisted, and re-baked out of the profile.
     private func deleteRawProxies(at offsets: IndexSet) {
         store.rawProxies.remove(atOffsets: offsets)
+        selectedProxyIDs.removeAll()
         store.save()
         editingRawItem = nil
         Task { await bakeIntoProfile() }
@@ -500,25 +564,30 @@ struct CustomProxiesView: View {
     /// nil on success, or the failure message: the form stays
     /// open and shows it so the user can fix the node.
     private func saveProxy(_ proxy: CustomProxy) async -> String? {
-        // Validate against the core before saving.
-        do {
-            let issues = try await profileStore.client.validateProxies(proxies: [proxyJSONValue(proxy)])
-            if !issues.isEmpty {
-                message = "节点校验未通过：\(issues[0].message)"
-                return message
-            }
-        } catch {
-            message = "校验失败（核心未连接）：\(error.localizedDescription)"
-            return message
+        // Keep local feedback AND ask the core, even for an empty form.
+        // Missing-name must not mask the real cipher/password/port/server error.
+        var errors: [String] = []
+        if let missing = proxy.missingRequiredField() {
+            errors.append(missing == "名称" ? "名称为空" : "请先填写\(missing)。")
         }
+        if store.proxies.contains(where: { $0.id != proxy.id && $0.name == proxy.name })
+            || store.rawProxies.contains(where: { rawProxyName($0) == proxy.name }) {
+            errors.append("存在同名节点「\(proxy.name)」")
+        }
+        do {
+            let issues = try await validateProxiesForEditing([proxyJSONValue(proxy)])
+            errors += issues.map { "内核无法解析该代理：\($0.message)" }
+        } catch {
+            errors.append("校验失败（核心未连接）：\(error.localizedDescription)")
+        }
+        guard errors.isEmpty else { return errors.map { "• \($0)" }.joined(separator: "\n") }
         if let index = store.proxies.firstIndex(where: { $0.id == proxy.id }) {
             store.proxies[index] = proxy
         } else {
             store.proxies.append(proxy)
         }
         store.save()
-        await bakeIntoProfile()
-        return nil
+        return await bakeIntoProfile()
     }
 
     /// Copies share links for the given custom proxies
@@ -555,7 +624,8 @@ struct CustomProxiesView: View {
     /// per line.
     private func openQuickEdit() async {
         guard !store.proxies.isEmpty else {
-            message = "没有可编辑的代理"
+            quickEditText = ""
+            showQuickEdit = true
             return
         }
         do {
@@ -590,23 +660,19 @@ struct CustomProxiesView: View {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         guard !lines.isEmpty else { return "请先粘贴至少一行分享链接" }
-        // Decoding runs in the tunnel core (ProfileStore.decodeLinks
-        // guards the same way); there is no AppCore decode path.
-        if client.mode == .live, !TunnelManager.shared.isRunning {
-            return "需先启动 VPN：链接解析由扩展内的核心执行"
-        }
         let results: [[JSONValue]]
         do {
-            results = try await client.convertDecodeLinks(lines: lines)
+            results = try await decodeLinksForEditing(lines)
         } catch {
             return "解析链接失败：\(error.localizedDescription)"
         }
+        guard results.count == lines.count else { return "核心返回的链接解析结果不完整，请重试" }
         for (index, decoded) in results.enumerated() where decoded.isEmpty {
             return "第 \(index + 1) 行不是有效的分享链接"
         }
         let definitions = results.flatMap { $0 }
         do {
-            let issues = try await profileStore.client.validateProxies(proxies: definitions)
+            let issues = try await validateProxiesForEditing(definitions)
             if let first = issues.first {
                 return "节点校验未通过：\(first.message)"
             }
@@ -638,15 +704,19 @@ struct CustomProxiesView: View {
             }
         }
         store.proxies = converted
+        // Replacing a same-named raw node with an expressible form node
+        // must not leave two proxies of that name in the baked profile.
+        let convertedNames = Set(converted.map(\.name))
+        store.rawProxies.removeAll { convertedNames.contains(rawProxyName($0)) }
         for definition in rawDefinitions {
             let name = definition.objectValue?["name"]?.stringValue ?? ""
             store.rawProxies.removeAll { $0.objectValue?["name"]?.stringValue == name }
             store.rawProxies.append(definition)
         }
         store.save()
-        await bakeIntoProfile()
+        if let issue = await bakeIntoProfile() { return issue }
         if !rawDefinitions.isEmpty {
-            message = "已应用；\(rawDefinitions.count) 个节点含表单无法表达的字段，已原样保留在「本地添加的节点」里。"
+            message = (message ?? "已保存") + "；\(rawDefinitions.count) 个节点含表单无法表达的字段，已原样保留在「本地添加的节点」里。"
         }
         return nil
     }
@@ -689,12 +759,32 @@ struct CustomProxiesView: View {
         guard let dict = FlClashJSON.any(definition) as? [String: Any],
               Set(dict.keys).isSubset(of: quickEditFormKeys) else { return nil }
         let proxyType = FlClashJSON.string(dict["type"]) ?? "ss"
+        guard CustomProxy.types.contains(proxyType) else { return nil }
+        // Top-level recognition alone is not lossless: plugin/transport
+        // blocks can contain additional parameters the form cannot edit.
+        let nestedKeys: [String: Set<String>] = [
+            "plugin-opts": ["mode", "host", "path", "tls"],
+            "reality-opts": ["public-key", "short-id", "support-x25519mlkem768"],
+            "ws-opts": ["path", "headers", "max-early-data", "early-data-header-name"],
+            "grpc-opts": ["grpc-service-name"], "h2-opts": ["host", "path"],
+            "http-opts": ["method", "path"], "xhttp-opts": ["host", "path"],
+            "obfs-opts": ["mode", "host"],
+        ]
+        for (key, supported) in nestedKeys where dict[key] != nil {
+            guard let nested = dict[key] as? [String: Any], Set(nested.keys).isSubset(of: supported) else { return nil }
+        }
+        var wsHost = ""
+        if let ws = dict["ws-opts"] as? [String: Any], let rawHeaders = ws["headers"] {
+            guard let headers = rawHeaders as? [String: Any],
+                  headers.values.allSatisfy({ $0 is String }),
+                  let host = ProxyFormLogic.webSocketHost(from: headers.compactMapValues { $0 as? String }) else { return nil }
+            wsHost = host
+        }
         let isHy2 = proxyType == "hysteria2"
         let isHy1 = proxyType == "hysteria"
         let isSsr = proxyType == "ssr"
         let tlsTypes: Set<String> = ["vmess", "vless", "trojan", "hysteria2", "tuic", "hysteria", "anytls"]
         let wsOpts = FlClashJSON.dict(dict["ws-opts"]) ?? [:]
-        let wsHeaders = FlClashJSON.stringMap(wsOpts["headers"])
         let grpcOpts = FlClashJSON.dict(dict["grpc-opts"]) ?? [:]
         let h2Opts = FlClashJSON.dict(dict["h2-opts"]) ?? [:]
         let httpOpts = FlClashJSON.dict(dict["http-opts"]) ?? [:]
@@ -782,7 +872,7 @@ struct CustomProxiesView: View {
             realityShortId: FlClashJSON.string(realityOpts["short-id"]) ?? "",
             realityMlkem: FlClashJSON.bool(realityOpts["support-x25519mlkem768"]) ?? false,
             wsPath: FlClashJSON.string(wsOpts["path"]) ?? "",
-            wsHost: wsHeaders["Host"] ?? "",
+            wsHost: wsHost,
             wsMaxEarlyData: FlClashJSON.int(wsOpts["max-early-data"]),
             wsEarlyDataHeaderName: FlClashJSON.string(wsOpts["early-data-header-name"]) ?? "",
             httpMethod: FlClashJSON.string(httpOpts["method"]) ?? "",
@@ -830,18 +920,20 @@ struct CustomProxiesView: View {
             anytlsDisableReuse: FlClashJSON.bool(dict["disable-reuse"]) ?? false)
     }
 
-    /// Write the current custom proxies into the active profile's
-    /// YAML and re-apply live when the tunnel runs.
-    private func bakeIntoProfile() async {
+    /// Write the current custom proxies into the active profile's YAML.
+    /// saveActiveProfileYAML already performs live apply; do not apply twice,
+    /// or overwrite a failed validation with a subsequent success message.
+    @discardableResult
+    private func bakeIntoProfile() async -> String? {
         guard var text = profileStore.activeProfileYAML() else {
-            message = "没有可写入的当前配置（先导入一个订阅）"
-            return
+            let issue = "节点已保存到本地库，但没有可写入的当前配置（先导入一个订阅）"
+            message = issue
+            return issue
         }
         text = CustomProxyStore.bakeCurrent(into: text)
-        message = await profileStore.saveActiveProfileYAML(text)
-        if let live = await profileStore.reapplyActive() {
-            message = (message ?? "") + " " + live
-        }
+        let outcome = await profileStore.saveActiveProfileYAML(text)
+        message = outcome
+        return ProxyFormLogic.profileSaveIssue(outcome)
     }
 
     /// The proxy as a JSON value, for validate.proxies. Per-type
@@ -1116,68 +1208,8 @@ struct CustomProxiesView: View {
     }
 }
 
-/// Batch share-link text editor (v0.2.192, C-63 — upstream
-/// _handleQuickEdit / showQuickEdit, custom_proxies.dart:289-333):
-/// one link per line. Save decodes + validates + replaces the
-/// list; an error message keeps the sheet open so the text can
-/// be fixed instead of losing the edit.
-private struct ProxyQuickEditSheetView: View {
-    @State private var text: String
-    var onSave: (String) async -> String?
-    @Environment(\.dismiss) private var dismiss
-    @State private var errorMessage: String?
-    @State private var isSaving = false
-
-    init(text: String, onSave: @escaping (String) async -> String?) {
-        _text = State(initialValue: text)
-        self.onSave = onSave
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 8) {
-                TextEditor(text: $text)
-                    .font(.system(.footnote, design: .monospaced))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                if let errorMessage {
-                    Text(errorMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-                Text("每行一条分享链接；删除一行即删除该节点，改名即新建节点。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(16)
-            .navigationTitle("快速编辑")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    // v0.2.219 (B): toolbar text button — Tint
-                    // (v0.2.218 P2-6 precedent).
-                    Button("取消") { dismiss() }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") {
-                        Task {
-                            isSaving = true
-                            defer { isSaving = false }
-                            if let error = await onSave(text) {
-                                errorMessage = error
-                            } else {
-                                dismiss()
-                            }
-                        }
-                    }
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .disabled(isSaving)
-                }
-            }
-        }
-    }
-}
+// Batch editing is presented by LibraryTextEditorPage; decoding, validation,
+// raw preservation and persistence remain in CustomProxiesView above.
 
 // MARK: - OpenVPN import (.ovpn file + openvpn:// link, v0.2.155)
 
@@ -1887,6 +1919,216 @@ private struct OpenVPNImportSheetView: View {
     }
 }
 
+// PROXY_FORM_LOGIC_BEGIN — pure production logic, extracted by regression tests.
+private enum ProxyFormLogic {
+    /// Only known complete-success outcomes may dismiss an editor. A message
+    /// saying "saved, but not applied" must remain visible with its draft.
+    static func profileSaveIssue(_ outcome: String) -> String? {
+        switch outcome {
+        case "已保存并立即应用到核心", "已保存，下次启动 VPN 时生效": return nil
+        default: return outcome
+        }
+    }
+
+    /// Only one case-insensitive Host is expressible in the WS form.
+    /// Unknown headers or competing case variants must stay on the raw track.
+    static func webSocketHost(from headers: [String: String]) -> String? {
+        guard headers.count <= 1,
+              headers.keys.allSatisfy({ $0.lowercased() == "host" }) else { return nil }
+        return headers.first?.value ?? ""
+    }
+
+    static let ssCiphers = ["aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305", "none"]
+    static let tlsOptionIDs: Set<String> = ["alpn", "skipCertVerify", "fingerprint", "clientFingerprint", "ssClientFingerprint", "certificate", "privateKey", "nameCertVerify", "realityPublicKey", "realityShortId", "realityMlkem"]
+    static let connectionOptionIDs: Set<String> = ["tfo", "mptcp", "interfaceName", "routingMark", "ipVersion", "dialerProxy"]
+    static func activeOptions(for proxy: CustomProxy) -> Set<String> {
+        var ids = Set<String>()
+        if proxy.tfo != false { ids.insert("tfo") }
+        if proxy.mptcp != false { ids.insert("mptcp") }
+        if proxy.interfaceName != "" { ids.insert("interfaceName") }
+        if proxy.routingMark != nil { ids.insert("routingMark") }
+        if proxy.ipVersion != "" { ids.insert("ipVersion") }
+        if proxy.dialerProxy != "" { ids.insert("dialerProxy") }
+        if proxy.plugin != "" || proxy.pluginMode != "" || proxy.pluginHost != "" || proxy.pluginPath != "" || proxy.pluginTls != false { ids.insert("plugin") }
+        if !proxy.alpn.isEmpty { ids.insert("alpn") }
+        if proxy.skipCertVerify != false { ids.insert("skipCertVerify") }
+        if proxy.fingerprint != "" { ids.insert("fingerprint") }
+        if proxy.clientFingerprint != "" { ids.insert("clientFingerprint") }
+        if proxy.certificate != "" { ids.insert("certificate") }
+        if proxy.privateKey != "" { ids.insert("privateKey") }
+        if proxy.nameCertVerify != "" { ids.insert("nameCertVerify") }
+        if proxy.realityPublicKey != "" { ids.insert("realityPublicKey") }
+        if proxy.realityShortId != "" { ids.insert("realityShortId") }
+        if proxy.realityMlkem != false { ids.insert("realityMlkem") }
+        if proxy.udpOverTcp != false { ids.insert("udpOverTcp") }
+        if proxy.ssClientFingerprint != "" { ids.insert("ssClientFingerprint") }
+        if proxy.snellReuse != false { ids.insert("snellReuse") }
+        if proxy.wgMtu != nil { ids.insert("wgMtu") }
+        if !proxy.wgDns.isEmpty { ids.insert("wgDns") }
+        if proxy.wgPersistentKeepalive != nil { ids.insert("wgPersistentKeepalive") }
+        if proxy.wgRefreshServerIpInterval != nil { ids.insert("wgRefreshServerIpInterval") }
+        if proxy.wgRemoteDnsResolve != false { ids.insert("wgRemoteDnsResolve") }
+        if proxy.mieruMultiplexing != "" { ids.insert("mieruMultiplexing") }
+        if proxy.mieruHandshakeMode != "" { ids.insert("mieruHandshakeMode") }
+        if proxy.mieruTrafficPattern != "" { ids.insert("mieruTrafficPattern") }
+        if !proxy.sshHostKey.isEmpty { ids.insert("sshHostKey") }
+        if !proxy.sshHostKeyAlgorithms.isEmpty { ids.insert("sshHostKeyAlgorithms") }
+        if !proxy.sqQuicVersions.isEmpty { ids.insert("sqQuicVersions") }
+        if proxy.sqUp != "" { ids.insert("sqUp") }
+        if proxy.sqDown != "" { ids.insert("sqDown") }
+        if proxy.sqUdpOverStream != false { ids.insert("sqUdpOverStream") }
+        if proxy.tuicIp != "" { ids.insert("tuicIp") }
+        if proxy.congestionController != "" { ids.insert("congestionController") }
+        if proxy.httpHeaders != "" { ids.insert("httpHeaders") }
+        return ids
+    }
+
+    static func removingOption(_ id: String, from proxy: CustomProxy) -> CustomProxy {
+        var result = proxy
+        switch id {
+        case "tfo":
+            result.tfo = false
+        case "mptcp":
+            result.mptcp = false
+        case "interfaceName":
+            result.interfaceName = ""
+        case "routingMark":
+            result.routingMark = nil
+        case "ipVersion":
+            result.ipVersion = ""
+        case "dialerProxy":
+            result.dialerProxy = ""
+        case "plugin":
+            result.plugin = ""
+            result.pluginMode = ""
+            result.pluginHost = ""
+            result.pluginPath = ""
+            result.pluginTls = false
+        case "alpn":
+            result.alpn = []
+        case "skipCertVerify":
+            result.skipCertVerify = false
+        case "fingerprint":
+            result.fingerprint = ""
+        case "clientFingerprint":
+            result.clientFingerprint = ""
+        case "certificate":
+            result.certificate = ""
+        case "privateKey":
+            result.privateKey = ""
+        case "nameCertVerify":
+            result.nameCertVerify = ""
+        case "realityPublicKey":
+            result.realityPublicKey = ""
+        case "realityShortId":
+            result.realityShortId = ""
+        case "realityMlkem":
+            result.realityMlkem = false
+        case "udpOverTcp":
+            result.udpOverTcp = false
+        case "ssClientFingerprint":
+            result.ssClientFingerprint = ""
+        case "snellReuse":
+            result.snellReuse = false
+        case "wgMtu":
+            result.wgMtu = nil
+        case "wgDns":
+            result.wgDns = []
+        case "wgPersistentKeepalive":
+            result.wgPersistentKeepalive = nil
+        case "wgRefreshServerIpInterval":
+            result.wgRefreshServerIpInterval = nil
+        case "wgRemoteDnsResolve":
+            result.wgRemoteDnsResolve = false
+        case "mieruMultiplexing":
+            result.mieruMultiplexing = ""
+        case "mieruHandshakeMode":
+            result.mieruHandshakeMode = ""
+        case "mieruTrafficPattern":
+            result.mieruTrafficPattern = ""
+        case "sshHostKey":
+            result.sshHostKey = []
+        case "sshHostKeyAlgorithms":
+            result.sshHostKeyAlgorithms = []
+        case "sqQuicVersions":
+            result.sqQuicVersions = []
+        case "sqUp":
+            result.sqUp = ""
+        case "sqDown":
+            result.sqDown = ""
+        case "sqUdpOverStream":
+            result.sqUdpOverStream = false
+        case "tuicIp":
+            result.tuicIp = ""
+        case "congestionController":
+            result.congestionController = ""
+        case "httpHeaders":
+            result.httpHeaders = ""
+        default: break
+        }
+        return result
+    }
+}
+// PROXY_FORM_LOGIC_END
+
+/// Small share-link dialog inside the add/edit form; this is deliberately not
+/// the page-level batch editor. Decode fills the form; only ✓ persists it.
+private struct ProxyShareLinkDialog: View {
+    var onCancel: () -> Void
+    var onImport: (String) async -> String?
+    @State private var link = ""
+    @State private var error: String?
+    @State private var importing = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.25).ignoresSafeArea()
+                .onTapGesture { if !importing { onCancel() } }
+            VStack(spacing: 20) {
+                Text("快速编辑").font(.system(size: 17))
+                ZStack(alignment: .topLeading) {
+                    if link.isEmpty {
+                        Text("vless://...").foregroundStyle(.secondary)
+                            .padding(.horizontal, 12).padding(.top, 12).allowsHitTesting(false)
+                    }
+                    TextEditor(text: $link).scrollContentBackground(.hidden)
+                        .padding(6).focused($focused)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityLabel("代理分享链接")
+                }
+                .frame(height: 92)
+                .background(ProxyVideoStyle.background, in: RoundedRectangle(cornerRadius: 22))
+                .overlay(RoundedRectangle(cornerRadius: 22).stroke(ConcordTheme.accent, lineWidth: 2))
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button {
+                    guard !importing else { return }
+                    Task {
+                        importing = true
+                        defer { importing = false }
+                        error = await onImport(link)
+                    }
+                } label: {
+                    Group {
+                        if importing { ProgressView().tint(.white) }
+                        else { Text("确定").fontWeight(.semibold) }
+                    }.frame(maxWidth: .infinity).frame(height: 48)
+                        .foregroundStyle(.white).background(ConcordTheme.accent, in: Capsule())
+                }.buttonStyle(UpstreamSwellButtonStyle()).disabled(importing)
+            }
+            .padding(18).frame(maxWidth: 320)
+            .background(ProxyVideoStyle.card, in: RoundedRectangle(cornerRadius: 32))
+            .padding(.horizontal, 28)
+        }
+        .task { focused = true }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { if !importing { onCancel() } }
+    }
+}
+
 // MARK: - Proxy form
 
 struct CustomProxyFormView: View {
@@ -1907,13 +2149,20 @@ struct CustomProxyFormView: View {
     /// Validates + saves; nil = saved (dismiss), otherwise the
     /// failure message to show in the form (stay open).
     let onSave: (CustomProxy) async -> String?
+    let onDecodeLink: (String, String) async throws -> CustomProxy
+    @State private var showLinkDialog = false
+    @State private var showOptionsPage = false
+    @State private var passwordVisible = false
+    @State private var isSaving = false
 
-    init(proxy: CustomProxy, isNew: Bool = false, importWarnings: [String] = [], onSave: @escaping (CustomProxy) async -> String?) {
+    init(proxy: CustomProxy, isNew: Bool = false, importWarnings: [String] = [], onDecodeLink: @escaping (String, String) async throws -> CustomProxy, onSave: @escaping (CustomProxy) async -> String?) {
         _proxy = State(initialValue: proxy)
         self.original = proxy
         self.isNew = isNew
         self.importWarnings = importWarnings
         self.onSave = onSave
+        self.onDecodeLink = onDecodeLink
+        _shownOptions = State(initialValue: ProxyFormLogic.activeOptions(for: proxy))
     }
 
     private var isDirty: Bool { proxy != original }
@@ -1922,10 +2171,6 @@ struct CustomProxyFormView: View {
     /// node. Reset when the type changes (withType clears the
     /// values, so a stale shown option would edit nothing).
     @State private var shownOptions: Set<String> = []
-    /// v0.2.234 (d): press-down state for the "添加选项" Menu
-    /// label — a Menu takes no ButtonStyle, so the Tint visual
-    /// + haptic are driven by this flag (see optionsSection).
-    @State private var addOptionsPressed = false
 
     /// Port field label: hysteria / hysteria2 / mieru accept a
     /// port list / range instead of a single port.
@@ -1953,208 +2198,385 @@ struct CustomProxyFormView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let saveError {
-                    Section {
-                        Text(saveError)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    }
-                }
-                // v0.2.155: what the .ovpn / link import could
-                // not map cleanly (missing CA, file-referenced
-                // certificates, auth-user-pass without
-                // credentials, ignored directives) — the user
-                // completes it here; save-time validate.proxies
-                // enforces the core's requirements.
-                if !importWarnings.isEmpty {
-                    Section(header: Text("导入提示").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                        ForEach(Array(importWarnings.enumerated()), id: \.offset) { _, warning in
-                            Text(warning)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        Text("请检查上面这些提示再保存。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Section(header: Text("基本").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                    TextField("名称", text: $proxy.name)
-                    Picker("类型", selection: $proxy.type) {
-                        ForEach(CustomProxy.types, id: \.self) { type in
-                            Text(type).tag(type)
-                        }
-                    }
-                    .onChange(of: proxy.type) { _, newType in
-                        // v0.2.234 (e): in a Form the native row
-                        // highlight exists, so Pickers get haptics
-                        // on selection change only.
-                        UpstreamHaptics.tap()
-                        // G29: switching type clears values the new
-                        // type does not read and fills its defaults
-                        // (vmess cipher=auto, mieru transport=TCP).
-                        proxy = proxy.withType(newType)
-                        shownOptions.removeAll()
-                    }
-                    if proxy.type != "direct" && proxy.type != "reject" {
-                        TextField("服务器", text: $proxy.server)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        TextField(portLabel, value: $proxy.port, format: .number)
-                            .keyboardType(.numberPad)
-                        // G26: node-level dialer-proxy (CommonOpts)
-                        // — a proxy/group name (or DIRECT) this
-                        // node dials through.
-                        TextField("前置代理（节点/分组名，或 DIRECT）", text: $proxy.dialerProxy)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                    } else {
-                        Text("直连 / 拒绝节点无需服务器与端口。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                authSection
-                if proxy.type == "openvpn" {
-                    Section(header: Text("证书").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                        Text("CA 证书（必填，PEM 文本）")
-                        TextEditor(text: $proxy.ovpnCa)
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(minHeight: 110)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Text("客户端证书（与密钥一起填才生效）")
-                        TextEditor(text: $proxy.ovpnCert)
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(minHeight: 110)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Text("客户端密钥")
-                        TextEditor(text: $proxy.ovpnKey)
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(minHeight: 110)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Text("tls-auth（三选一，可不填）")
-                        TextEditor(text: $proxy.ovpnTlsAuth)
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(minHeight: 64)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Text("tls-crypt（三选一，可不填）")
-                        TextEditor(text: $proxy.ovpnTlsCrypt)
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(minHeight: 64)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Text("tls-crypt-v2（三选一，可不填）")
-                        TextEditor(text: $proxy.ovpnTlsCryptV2)
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(minHeight: 64)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Picker("密钥方向", selection: $proxy.ovpnKeyDirection) {
-                            Text("不设置").tag("")
-                            Text("0").tag("0")
-                            Text("1").tag("1")
-                        }
-                        .onChange(of: proxy.ovpnKeyDirection) { _, _ in UpstreamHaptics.tap() }
-                        Text("tls-auth 和 tls-crypt 不能同时填；tls-crypt-v2 不能和前两者同时填。保存前会用核心校验，不合要求会报错。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    Section(header: Text("加密").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                        Picker("协议", selection: $proxy.ovpnProto) {
-                            Text("UDP").tag("udp")
-                            Text("TCP").tag("tcp")
-                        }
-                        .onChange(of: proxy.ovpnProto) { _, _ in UpstreamHaptics.tap() }
-                        Picker("加密方式", selection: $proxy.cipher) {
-                            Text("默认（AES-128-GCM）").tag("")
-                            ForEach(CustomProxy.openvpnCiphers, id: \.self) { cipher in
-                                Text(cipher).tag(cipher)
-                            }
-                        }
-                        .onChange(of: proxy.cipher) { _, _ in UpstreamHaptics.tap() }
-                        TextField("data-ciphers，多个用逗号隔开", text: $proxy.ovpnDataCiphers)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        Picker("备用加密", selection: $proxy.ovpnDataCiphersFallback) {
-                            Text("不设置").tag("")
-                            ForEach(CustomProxy.openvpnCiphers, id: \.self) { cipher in
-                                Text(cipher).tag(cipher)
-                            }
-                        }
-                        .onChange(of: proxy.ovpnDataCiphersFallback) { _, _ in UpstreamHaptics.tap() }
-                        Picker("认证摘要", selection: $proxy.ovpnAuth) {
-                            Text("默认（SHA256）").tag("")
-                            ForEach(CustomProxy.openvpnAuths, id: \.self) { auth in
-                                Text(auth).tag(auth)
-                            }
-                        }
-                        .onChange(of: proxy.ovpnAuth) { _, _ in UpstreamHaptics.tap() }
-                        Toggle("comp-lzo", isOn: $proxy.ovpnCompLzo)
-                            .toggleStyle(UpstreamToggleStyle())
-                    }
-                    Section(header: Text("高级").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                        TextField("ping（秒，0 = 不设置）", value: $proxy.ovpnPing, format: .number)
-                            .keyboardType(.numberPad)
-                        TextField("ping-restart（秒，0 = 不设置）", value: $proxy.ovpnPingRestart, format: .number)
-                            .keyboardType(.numberPad)
-                        TextField("tran-window（秒，0 = 不设置）", value: $proxy.ovpnTranWindow, format: .number)
-                            .keyboardType(.numberPad)
-                        TextField("handshake-timeout（秒，0 = 不设置）", value: $proxy.ovpnHandshakeTimeout, format: .number)
-                            .keyboardType(.numberPad)
-                        TextField("MTU（0 = 默认）", value: $proxy.ovpnMtu, format: .number)
-                            .keyboardType(.numberPad)
-                        Toggle("remote-dns-resolve", isOn: $proxy.ovpnRemoteDnsResolve)
-                            .toggleStyle(UpstreamToggleStyle())
-                        TextField("DNS，多个用逗号隔开", text: $proxy.ovpnDns)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                    }
-                }
-                if proxy.type != "openvpn" && proxy.type != "direct" && proxy.type != "reject" {
-                    transportSection
-                }
-                optionsSection
+            Group {
+                if proxy.type == "ss" { shadowsocksForm }
+                else { protocolForm }
             }
-            .navigationTitle(proxy.id.isEmpty || isNew ? "添加代理" : "编辑代理")
+            .background(ProxyVideoStyle.background)
+            .navigationTitle(isNew ? "添加代理" : "编辑代理")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(ProxyVideoStyle.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    // v0.2.219 (B): toolbar text button — Tint
-                    // (v0.2.218 P2-6 precedent).
-                    Button("取消") {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
                         if isDirty { showDiscardConfirm = true } else { dismiss() }
-                    }
-                    .buttonStyle(UpstreamTintButtonStyle())
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.primary).frame(width: 44, height: 44)
+                            .background(ProxyVideoStyle.card, in: Circle())
+                    }.accessibilityLabel("关闭")
+                        .buttonStyle(UpstreamSwellButtonStyle())
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        Task {
-                            // G29: per-type required fields (core
-                            // req_string / quarantine gates) — the
-                            // button stays enabled and names the
-                            // missing field instead of silently
-                            // disabling.
-                            if let missing = proxy.missingRequiredField() {
-                                saveError = "请先填写\(missing)。"
-                                return
-                            }
-                            if let error = await onSave(proxy) {
-                                saveError = error
-                            } else {
-                                dismiss()
-                            }
-                        }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 0) {
+                        Button { showLinkDialog = true } label: {
+                            Image(systemName: "square.and.pencil").frame(width: 44, height: 44)
+                        }.accessibilityLabel("快速编辑")
+                        Button { Task { await saveForm() } } label: {
+                            if isSaving { ProgressView().frame(width: 44, height: 44) }
+                            else { Image(systemName: "checkmark").frame(width: 44, height: 44) }
+                        }.accessibilityLabel("保存代理")
                     }
-                    .buttonStyle(UpstreamTintButtonStyle())
+                    .font(.system(size: 18, weight: .medium)).foregroundStyle(.primary)
+                    .background(ProxyVideoStyle.card, in: Capsule())
+                    .buttonStyle(UpstreamSwellButtonStyle()).disabled(isSaving)
+                }
+            }
+            .navigationDestination(isPresented: $showOptionsPage) { optionsPickerPage }
+        }
+        .overlay {
+            if showLinkDialog {
+                ProxyShareLinkDialog { showLinkDialog = false } onImport: { link in
+                    do {
+                        proxy = try await onDecodeLink(link, proxy.id)
+                        shownOptions = ProxyFormLogic.activeOptions(for: proxy)
+                        saveError = nil
+                        showLinkDialog = false
+                        return nil
+                    } catch { return error.localizedDescription }
                 }
             }
         }
         .discardChangesGuard(isDirty: isDirty, showConfirm: $showDiscardConfirm) { dismiss() }
+        .interactiveDismissDisabled(isSaving || isDirty || showLinkDialog)
+    }
+
+    @MainActor private func saveForm() async {
+        guard !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
+        // onSave always asks validate.proxies, including when the name is
+        // empty. It returns combined local/core errors without a success toast.
+        if let error = await onSave(proxy) { saveError = error }
+        else { dismiss() }
+    }
+
+    private var nameIsInvalid: Bool {
+        saveError != nil && proxy.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var errorBanner: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.circle")
+            Text(saveError ?? "").font(.system(size: 14)).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .foregroundStyle(Color(red: 0.62, green: 0.02, blue: 0.08))
+        .padding(18).background(ProxyVideoStyle.errorBackground, in: RoundedRectangle(cornerRadius: 24))
+        .accessibilityLabel("保存失败：\(saveError ?? "")")
+    }
+
+    private var portBinding: Binding<String> {
+        Binding(get: { proxy.port == 0 ? "" : String(proxy.port) },
+                set: { proxy.port = Int($0) ?? 0 })
+    }
+
+    private var shadowsocksForm: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 32) {
+                    if saveError != nil { errorBanner }
+                    if !importWarnings.isEmpty {
+                        Text(importWarnings.joined(separator: "\n")).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    videoSection("基础信息") {
+                        videoCard {
+                            entryRow("名称", placeholder: "名称", text: $proxy.name)
+                                .background(nameIsInvalid ? ProxyVideoStyle.errorBackground : .clear)
+                            rowDivider
+                            NavigationLink { typePickerPage } label: {
+                                disclosureRow("代理类型", value: proxy.type)
+                            }
+                            rowDivider
+                            entryRow("服务器", placeholder: "必填", text: $proxy.server)
+                            rowDivider
+                            HStack {
+                                Text("端口")
+                                TextField("必填", text: portBinding).keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                            }.padding(.horizontal, 16).frame(minHeight: 56)
+                            rowDivider
+                            NavigationLink { cipherPickerPage } label: {
+                                disclosureRow("加密方式", value: proxy.cipher.isEmpty ? "必填" : proxy.cipher)
+                            }
+                            rowDivider
+                            Toggle("UDP", isOn: $proxy.udp).toggleStyle(UpstreamToggleStyle())
+                                .padding(.horizontal, 16).frame(minHeight: 56)
+                        }
+                    }
+                    videoSection("认证") { videoCard { passwordRow } }
+                    videoSection("选项") {
+                        videoCard {
+                            ForEach(Array(shownOptions).sorted(), id: \.self) { id in
+                                optionEditor(id).padding(16)
+                                rowDivider
+                            }
+                            if !offeredOptionsList.isEmpty { addSettingsButton }
+                        }
+                    }
+                }
+                .font(.system(size: 17)).padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 28)
+                .id("formTop")
+            }
+            .onChange(of: saveError) { _, value in
+                if value != nil { withAnimation { reader.scrollTo("formTop", anchor: .top) } }
+            }
+        }
+    }
+
+    private func videoSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(ConcordTheme.onSurfaceVariant).padding(.horizontal, 16)
+            content()
+        }
+    }
+
+    private func videoCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0, content: content)
+            .background(ProxyVideoStyle.card)
+            .clipShape(RoundedRectangle(cornerRadius: 28))
+    }
+
+    private var rowDivider: some View { Divider().padding(.horizontal, 16) }
+
+    private func entryRow(_ title: String, placeholder: String, text: Binding<String>) -> some View {
+        HStack {
+            Text(title).fixedSize()
+            TextField(placeholder, text: text).multilineTextAlignment(.trailing)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }.padding(.horizontal, 16).frame(minHeight: 56)
+    }
+
+    private func disclosureRow(_ title: String, value: String) -> some View {
+        HStack(spacing: 7) {
+            Text(title).foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Text(value).foregroundStyle(.secondary).lineLimit(1)
+            Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(.secondary)
+        }.padding(.horizontal, 16).frame(minHeight: 56).contentShape(Rectangle())
+    }
+
+    private var passwordRow: some View {
+        HStack(spacing: 10) {
+            Text("密码")
+            Group {
+                if passwordVisible { TextField("必填", text: $proxy.password) }
+                else { SecureField("必填", text: $proxy.password) }
+            }.multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button { passwordVisible.toggle() } label: {
+                Image(systemName: passwordVisible ? "eye.slash" : "eye")
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant).frame(width: 28, height: 44)
+            }.buttonStyle(.plain).accessibilityLabel(passwordVisible ? "隐藏密码" : "显示密码")
+        }.padding(.horizontal, 16).frame(minHeight: 56)
+    }
+
+    private func selectProxyType(_ type: String) {
+        guard type != proxy.type else { return }
+        UpstreamHaptics.tap()
+        // Run synchronously before SwiftUI swaps the SS/non-SS subtree.
+        proxy = proxy.withType(type)
+        shownOptions = ProxyFormLogic.activeOptions(for: proxy)
+    }
+
+    private var proxyTypeBinding: Binding<String> {
+        Binding(get: { proxy.type }, set: { selectProxyType($0) })
+    }
+
+    private var typePickerPage: some View {
+        List(CustomProxy.types, id: \.self) { type in
+            Button {
+                selectProxyType(type)
+            } label: {
+                HStack { Text(type); Spacer(); if proxy.type == type { Image(systemName: "checkmark") } }
+            }.foregroundStyle(.primary)
+        }.navigationTitle("代理类型").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var cipherPickerPage: some View {
+        List {
+            Section {
+                TextField("自定义加密方式", text: $proxy.cipher)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            ForEach(ProxyFormLogic.ssCiphers, id: \.self) { cipher in
+                Button { proxy.cipher = cipher } label: {
+                    HStack { Text(cipher); Spacer(); if proxy.cipher == cipher { Image(systemName: "checkmark") } }
+                }.foregroundStyle(.primary)
+            }
+        }.navigationTitle("加密方式").navigationBarTitleDisplayMode(.inline)
+    }
+
+    // The full non-ss form is retained, including all OpenVPN PEM,
+    // protocol-specific auth/transport fields and advanced options.
+    private var protocolForm: some View {
+        Form {
+            if saveError != nil {
+                Section { errorBanner }.listRowBackground(Color.clear)
+            }
+            // v0.2.155: what the .ovpn / link import could
+            // not map cleanly (missing CA, file-referenced
+            // certificates, auth-user-pass without
+            // credentials, ignored directives) — the user
+            // completes it here; save-time validate.proxies
+            // enforces the core's requirements.
+            if !importWarnings.isEmpty {
+                Section(header: Text("导入提示").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+                    ForEach(Array(importWarnings.enumerated()), id: \.offset) { _, warning in
+                        Text(warning)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("请检查上面这些提示再保存。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section(header: Text("基础信息").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+                entryRow("名称", placeholder: "名称", text: $proxy.name)
+                        .listRowBackground(nameIsInvalid ? ProxyVideoStyle.errorBackground : ProxyVideoStyle.card)
+                Picker("代理类型", selection: proxyTypeBinding) {
+                    ForEach(CustomProxy.types, id: \.self) { type in
+                        Text(type).tag(type)
+                    }
+                }
+                if proxy.type != "direct" && proxy.type != "reject" {
+                    TextField("服务器", text: $proxy.server)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    TextField(portLabel, value: $proxy.port, format: .number)
+                        .keyboardType(.numberPad)
+                    // G26: node-level dialer-proxy (CommonOpts)
+                    // — a proxy/group name (or DIRECT) this
+                    // node dials through.
+                    TextField("前置代理（节点/分组名，或 DIRECT）", text: $proxy.dialerProxy)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                } else {
+                    Text("直连 / 拒绝节点无需服务器与端口。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            authSection
+            if proxy.type == "openvpn" {
+                Section(header: Text("证书").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+                    Text("CA 证书（必填，PEM 文本）")
+                    TextEditor(text: $proxy.ovpnCa)
+                        .font(.system(.footnote, design: .monospaced))
+                        .frame(minHeight: 110)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Text("客户端证书（与密钥一起填才生效）")
+                    TextEditor(text: $proxy.ovpnCert)
+                        .font(.system(.footnote, design: .monospaced))
+                        .frame(minHeight: 110)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Text("客户端密钥")
+                    TextEditor(text: $proxy.ovpnKey)
+                        .font(.system(.footnote, design: .monospaced))
+                        .frame(minHeight: 110)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Text("tls-auth（三选一，可不填）")
+                    TextEditor(text: $proxy.ovpnTlsAuth)
+                        .font(.system(.footnote, design: .monospaced))
+                        .frame(minHeight: 64)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Text("tls-crypt（三选一，可不填）")
+                    TextEditor(text: $proxy.ovpnTlsCrypt)
+                        .font(.system(.footnote, design: .monospaced))
+                        .frame(minHeight: 64)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Text("tls-crypt-v2（三选一，可不填）")
+                    TextEditor(text: $proxy.ovpnTlsCryptV2)
+                        .font(.system(.footnote, design: .monospaced))
+                        .frame(minHeight: 64)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Picker("密钥方向", selection: $proxy.ovpnKeyDirection) {
+                        Text("不设置").tag("")
+                        Text("0").tag("0")
+                        Text("1").tag("1")
+                    }
+                    .onChange(of: proxy.ovpnKeyDirection) { _, _ in UpstreamHaptics.tap() }
+                    Text("tls-auth 和 tls-crypt 不能同时填；tls-crypt-v2 不能和前两者同时填。保存前会用核心校验，不合要求会报错。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Section(header: Text("加密").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+                    Picker("协议", selection: $proxy.ovpnProto) {
+                        Text("UDP").tag("udp")
+                        Text("TCP").tag("tcp")
+                    }
+                    .onChange(of: proxy.ovpnProto) { _, _ in UpstreamHaptics.tap() }
+                    Picker("加密方式", selection: $proxy.cipher) {
+                        Text("默认（AES-128-GCM）").tag("")
+                        ForEach(CustomProxy.openvpnCiphers, id: \.self) { cipher in
+                            Text(cipher).tag(cipher)
+                        }
+                    }
+                    .onChange(of: proxy.cipher) { _, _ in UpstreamHaptics.tap() }
+                    TextField("data-ciphers，多个用逗号隔开", text: $proxy.ovpnDataCiphers)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Picker("备用加密", selection: $proxy.ovpnDataCiphersFallback) {
+                        Text("不设置").tag("")
+                        ForEach(CustomProxy.openvpnCiphers, id: \.self) { cipher in
+                            Text(cipher).tag(cipher)
+                        }
+                    }
+                    .onChange(of: proxy.ovpnDataCiphersFallback) { _, _ in UpstreamHaptics.tap() }
+                    Picker("认证摘要", selection: $proxy.ovpnAuth) {
+                        Text("默认（SHA256）").tag("")
+                        ForEach(CustomProxy.openvpnAuths, id: \.self) { auth in
+                            Text(auth).tag(auth)
+                        }
+                    }
+                    .onChange(of: proxy.ovpnAuth) { _, _ in UpstreamHaptics.tap() }
+                    Toggle("comp-lzo", isOn: $proxy.ovpnCompLzo)
+                        .toggleStyle(UpstreamToggleStyle())
+                }
+                Section(header: Text("高级").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+                    TextField("ping（秒，0 = 不设置）", value: $proxy.ovpnPing, format: .number)
+                        .keyboardType(.numberPad)
+                    TextField("ping-restart（秒，0 = 不设置）", value: $proxy.ovpnPingRestart, format: .number)
+                        .keyboardType(.numberPad)
+                    TextField("tran-window（秒，0 = 不设置）", value: $proxy.ovpnTranWindow, format: .number)
+                        .keyboardType(.numberPad)
+                    TextField("handshake-timeout（秒，0 = 不设置）", value: $proxy.ovpnHandshakeTimeout, format: .number)
+                        .keyboardType(.numberPad)
+                    TextField("MTU（0 = 默认）", value: $proxy.ovpnMtu, format: .number)
+                        .keyboardType(.numberPad)
+                    Toggle("remote-dns-resolve", isOn: $proxy.ovpnRemoteDnsResolve)
+                        .toggleStyle(UpstreamToggleStyle())
+                    TextField("DNS，多个用逗号隔开", text: $proxy.ovpnDns)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                }
+            }
+            if proxy.type != "openvpn" && proxy.type != "direct" && proxy.type != "reject" {
+                transportSection
+            }
+            optionsSection
+        }
+        .scrollContentBackground(.hidden)
+        .background(ProxyVideoStyle.background)
+        .environment(\.defaultMinListRowHeight, 52)
+        .listSectionSpacing(28)
     }
 
     // MARK: - G27/G28/G29 section builders
@@ -2535,18 +2957,19 @@ struct CustomProxyFormView: View {
     private var offeredOptionsList: [ProxyOption] {
         let t = proxy.type
         var options: [ProxyOption] = [
-            ProxyOption(id: "tfo", title: "TCP Fast Open (tfo)"),
+            ProxyOption(id: "tfo", title: "TCP Fast Open"),
             ProxyOption(id: "mptcp", title: "MPTCP"),
-            ProxyOption(id: "interfaceName", title: "出口网卡 (interface-name)"),
-            ProxyOption(id: "routingMark", title: "路由标记 (routing-mark)"),
-            ProxyOption(id: "ipVersion", title: "IP 版本 (ip-version)"),
+            ProxyOption(id: "interfaceName", title: "网卡名称"),
+            ProxyOption(id: "routingMark", title: "路由标记"),
+            ProxyOption(id: "ipVersion", title: "IP 版本"),
+            ProxyOption(id: "dialerProxy", title: "前置代理"),
         ]
         if ["vmess", "vless", "trojan", "hysteria2", "tuic", "hysteria", "anytls"].contains(t) {
             options += [
                 ProxyOption(id: "alpn", title: "ALPN"),
                 ProxyOption(id: "skipCertVerify", title: "跳过证书校验"),
                 ProxyOption(id: "fingerprint", title: "TLS 指纹 (fingerprint)"),
-                ProxyOption(id: "clientFingerprint", title: "客户端指纹 (client-fingerprint)"),
+                ProxyOption(id: "clientFingerprint", title: "客户端指纹"),
                 ProxyOption(id: "certificate", title: "证书 (certificate)"),
                 ProxyOption(id: "privateKey", title: "私钥 (private-key)"),
                 ProxyOption(id: "nameCertVerify", title: "证书名校验 (name-cert-verify)"),
@@ -2573,14 +2996,15 @@ struct CustomProxyFormView: View {
         }
         if t == "ss" {
             options += [
+                ProxyOption(id: "plugin", title: "插件"),
                 ProxyOption(id: "udpOverTcp", title: "UDP over TCP"),
-                ProxyOption(id: "ssClientFingerprint", title: "客户端指纹 (client-fingerprint)"),
+                ProxyOption(id: "ssClientFingerprint", title: "客户端指纹"),
             ]
         }
         if t == "snell" {
             options += [
                 ProxyOption(id: "snellReuse", title: "复用连接 (reuse)"),
-                ProxyOption(id: "clientFingerprint", title: "客户端指纹 (client-fingerprint)"),
+                ProxyOption(id: "clientFingerprint", title: "客户端指纹"),
             ]
         }
         if t == "wireguard" {
@@ -2629,47 +3053,69 @@ struct CustomProxyFormView: View {
     @ViewBuilder
     private var optionsSection: some View {
         if proxy.type != "direct" && proxy.type != "reject" && proxy.type != "openvpn" {
-            Section(header: Text("添加选项").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                ForEach(Array(shownOptions).sorted(), id: \.self) { id in
-                    optionEditor(id)
-                }
-                if !offeredOptionsList.isEmpty {
-                    Menu("添加选项") {
-                        ForEach(offeredOptionsList) { option in
-                            Button(option.title) {
-                                UpstreamHaptics.tap()
-                                shownOptions.insert(option.id)
-                            }
-                        }
+            Section(header: Text("选项").font(.subheadline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
+                ForEach(Array(shownOptions).sorted(), id: \.self) { id in optionEditor(id) }
+                if !offeredOptionsList.isEmpty { addSettingsButton }
+            }
+        }
+    }
+
+    private var addSettingsButton: some View {
+        Button { showOptionsPage = true } label: {
+            HStack(spacing: 16) {
+                Image(systemName: "plus.circle").foregroundStyle(ConcordTheme.onSurfaceVariant)
+                Text("添加设置项").foregroundStyle(ConcordTheme.accent)
+                Spacer()
+            }.padding(.horizontal, 22).frame(minHeight: 56).contentShape(Rectangle())
+        }.buttonStyle(UpstreamInkButtonStyle())
+    }
+
+    private var optionsPickerPage: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button { showOptionsPage = false } label: {
+                    Image(systemName: "arrow.left").foregroundStyle(.primary)
+                        .frame(width: 44, height: 44).background(ProxyVideoStyle.card, in: Circle())
+                }.accessibilityLabel("返回添加代理")
+                Spacer()
+                Text("添加设置项").font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }.padding(.horizontal, 16).padding(.bottom, 14)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 32) {
+                    optionsGroup("TLS", ids: ProxyFormLogic.tlsOptionIDs)
+                    optionsGroup("其他", ids: nil)
+                    optionsGroup("连接", ids: ProxyFormLogic.connectionOptionIDs)
+                }.padding(.horizontal, 16).padding(.bottom, 24)
+            }
+        }
+        .background(ProxyVideoStyle.background)
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+    }
+
+    @ViewBuilder private func optionsGroup(_ title: String, ids: Set<String>?) -> some View {
+        let options = offeredOptionsList.filter { option in
+            if let ids { return ids.contains(option.id) }
+            return !ProxyFormLogic.tlsOptionIDs.contains(option.id)
+                && !ProxyFormLogic.connectionOptionIDs.contains(option.id)
+        }
+        if !options.isEmpty {
+            videoSection(title) {
+                videoCard {
+                    ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
+                        if index > 0 { rowDivider }
+                        Button {
+                            UpstreamHaptics.tap()
+                            shownOptions.insert(option.id)
+                            showOptionsPage = false
+                        } label: {
+                            Text(option.title).font(.system(size: 17)).foregroundStyle(.primary)
+                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                                .padding(.horizontal, 16).contentShape(Rectangle())
+                        }.buttonStyle(UpstreamInkButtonStyle())
                     }
-                    // v0.2.234 (d): a Menu label takes no
-                    // ButtonStyle, so the Tint visual (opacity 0.75
-                    // light / white 0.2 dark, 250ms release) is
-                    // driven by a simultaneous zero-distance drag
-                    // — the UpstreamPressEffect pattern, so the Menu
-                    // still receives the tap — and the haptic fires
-                    // once on press-down.
-                    .opacity(colorScheme == .dark ? 1 : (addOptionsPressed ? 0.75 : 1))
-                    .overlay {
-                        if colorScheme == .dark {
-                            Color.white.opacity(addOptionsPressed ? 0.2 : 0)
-                        }
-                    }
-                    .animation(addOptionsPressed ? nil : .easeInOut(duration: MotionDuration.seconds(0.25)), value: addOptionsPressed)
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in
-                                guard !addOptionsPressed else { return }
-                                addOptionsPressed = true
-                                UpstreamHaptics.tap()
-                            }
-                            .onEnded { _ in addOptionsPressed = false }
-                    )
-                    .onDisappear { addOptionsPressed = false }
-                } else if shownOptions.isEmpty {
-                    Text("没有可添加的选项。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -2682,7 +3128,10 @@ struct CustomProxyFormView: View {
             // v0.2.219 (B): upstream EntryButton.remove is an
             // IconButton (custom_proxies.dart:1366) — tint; this
             // text rendering maps to a TextButton, same style.
-            Button("移除「\(title)」") { shownOptions.remove(id) }
+            Button("移除「\(title)」") {
+                proxy = ProxyFormLogic.removingOption(id, from: proxy)
+                shownOptions.remove(id)
+            }
                 .font(.footnote)
                 .foregroundStyle(.red)
                 .buttonStyle(UpstreamTintButtonStyle())
@@ -2692,6 +3141,24 @@ struct CustomProxyFormView: View {
     @ViewBuilder
     private func optionEditor(_ id: String) -> some View {
         switch id {
+        case "dialerProxy":
+            optionRow(id, title: "前置代理") {
+                TextField("前置代理（节点/分组名，或 DIRECT）", text: $proxy.dialerProxy)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+        case "plugin":
+            optionRow(id, title: "插件") {
+                Picker("插件", selection: $proxy.plugin) {
+                    Text("无").tag("")
+                    ForEach(["obfs", "v2ray-plugin", "gost-plugin", "shadow-tls", "jls"], id: \.self) { Text($0).tag($0) }
+                }
+                if !proxy.plugin.isEmpty {
+                    TextField("插件模式，如 tls / http / websocket", text: $proxy.pluginMode)
+                    TextField("插件 Host", text: $proxy.pluginHost)
+                    TextField("插件路径", text: $proxy.pluginPath)
+                    Toggle("插件 TLS", isOn: $proxy.pluginTls).toggleStyle(UpstreamToggleStyle())
+                }
+            }
         case "tfo":
             optionRow(id, title: "TCP Fast Open") {
                 Toggle("TCP Fast Open", isOn: $proxy.tfo)

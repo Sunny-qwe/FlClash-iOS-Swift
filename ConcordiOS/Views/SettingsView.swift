@@ -1140,593 +1140,974 @@ private struct PortFormSheet: View {
     }
 }
 
-// MARK: - Providers (FlClash: providers view, lib/views/config/providers.dart)
-//
-// v0.2.159: title 规则集 (upstream ruleProviders, l10n_zh:963);
-// rows per upstream providers.dart:329-348 — label + behavior chip,
-// subtitle 远程/本地, trailing last-update time. The long dynamic
-// list keeps its List structure (tap → edit/preview, long-press
-// menu, import/sideload sections); only rows/fonts/nav-bar change. Import + sideload stay
-// on the page (upstream: add menu; ours keeps the sections — the
-// paste box is the nearest equivalent of blank-create, and moving
-// them would orphan the sideload flow).
+// MARK: - Providers (rule-set library; ToolsView.advancedProviders)
 
 struct ProvidersView: View {
     @EnvironmentObject private var ruleStore: RuleStore
     @EnvironmentObject private var client: ConcordClient
     @EnvironmentObject private var profileStore: ProfileStore
-    /// The shared ClashProvider records store (v0.2.157): the
-    /// scheduled auto-update runs on this instance (ContentView
-    /// timer) and its lastAutoUpdateError is shown below.
     @EnvironmentObject private var clashProviderStore: ClashProviderStore
-    /// Custom profiles (upstream-shaped, CustomProfileStore) —
-    /// the delete confirm checks them for references to a
-    /// record, the way upstream's profilesUsing does
-    /// (providers.dart:248-262). The old CustomSubscriptionStore
-    /// is gone with the bake system.
     @ObservedObject private var customProfileStore = CustomProfileStore.shared
-    /// A ClashProvider record awaiting delete confirm.
-    @State private var pendingRuleProviderDelete: PendingRuleProviderDelete?
-    @State private var showRuleProviderDeleteAlert = false
-
-    /// A ClashProvider record awaiting delete confirm (v0.2.247:
-    /// ownership moved from the deleted confined-file system to
-    /// the record itself — see providerMenu below).
-    private struct PendingRuleProviderDelete {
-        var record: ClashProvider
-    }
-    @State private var sideLoadName = ""
-    @State private var sideLoadText = ""
-    @State private var editingProvider: ConcordProviderInfo?
-    /// Provider-detail page push (upstream providers.dart:226-250
-    /// pushes an EditorPage — no detail sheet). Local state, NOT
-    /// the shared ruleStore.providerDetail: opening Edit Provider
-    /// makes EditProviderView.task load the detail into the store,
-    /// which used to trip the old detail sheet while the edit
-    /// sheet was open (P2 cross-trigger). A Bool + stored value,
-    /// not navigationDestination(item:): ConcordProviderInfo is
-    /// not Hashable (and its model file is outside this change).
+    @AppStorage("ConcordiOS.ruleSetLibrary.order") private var savedOrder = "[]"
+    @AppStorage("ConcordiOS.ruleSetLibrary.sort") private var sortOrder = "manual"
+    @State private var editorDraft: RulesetEditorDraft?
+    @State private var showEditor = false
+    @State private var showURLImport = false
+    @State private var optionsItem: RulesetLibraryItem?
+    @State private var previewItem: RulesetLibraryItem?
+    @State private var legacyOptions: ConcordProviderInfo?
     @State private var detailProvider: ConcordProviderInfo?
     @State private var showDetailPage = false
-    /// Import from URL (FlClash providers.dart _handleImportFromUrl):
-    /// one URL per line; the provider name comes from the URL file
-    /// stem and is deduplicated against the existing names.
-    @State private var importURLs = ""
+    @State private var selectedIDs: Set<String> = []
+    @State private var isSelecting = false
+    @State private var isWorking = false
+    @State private var banner: String?
+    @State private var pendingDeletes: [RulesetLibraryItem] = []
+    @State private var showDeleteConfirmation = false
+    // A deleted record may still be present in the running core until config reapply.
+    // Hide only rows explicitly deleted here, never other real sideloads/providers.
+    @State private var removedCoreNames: Set<String> = []
+
+    private var items: [RulesetLibraryItem] {
+        let records = clashProviderStore.providers
+        var result = records.map { record in
+            RulesetLibraryItem(record: record, provider: ruleStore.ruleProviders.first {
+                $0.name == record.label || $0.path.hasSuffix("clash-providers/\(record.fileName)")
+            })
+        }
+        result += ruleStore.ruleProviders.filter { provider in
+            !removedCoreNames.contains(provider.name) && !records.contains {
+                $0.label == provider.name || provider.path.hasSuffix("clash-providers/\($0.fileName)")
+            }
+        }.map { RulesetLibraryItem(record: nil, provider: $0) }
+        switch sortOrder {
+        case "name": return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case "updated": return result.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+        default:
+            let order = (try? JSONDecoder().decode([String].self, from: Data(savedOrder.utf8))) ?? []
+            let positions = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            return result.enumerated().sorted {
+                (positions[$0.element.id] ?? (order.count + $0.offset)) < (positions[$1.element.id] ?? (order.count + $1.offset))
+            }.map(\.element)
+        }
+    }
 
     var body: some View {
-        List {
-            if client.mode == .sample {
-                HStack {
-                    SampleDataBadge()
-                    Text("providers.sampleNotice".l10n)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+        ZStack {
+            ConcordTheme.pageBackground.ignoresSafeArea()
+            if items.isEmpty {
+                GeometryReader { geometry in
+                    RulesetEmptyState()
+                        .position(x: geometry.size.width / 2, y: geometry.size.height * 0.35)
                 }
-                .listRowBackground(Color.clear)
+            } else {
+                providerList
             }
-            // v0.2.141 (C20-c1): this page is rule providers only
-            // (upstream Advanced → 提供方, advanced.dart). Proxy
-            // providers live in the profile-detail sheet
-            // (dashboard profile card → ProfileDetailSheet).
-            // B-14 (providers.dart:226-280): tap opens the editor
-            // (editable) or the preview (otherwise); all row
-            // actions live in the long-press menu — 编辑 (editable
-            // only) / 预览 (non-text only) / 同步 (remote only) /
-            // 选项 / 删除 (owned only). No swipe actions.
-            ForEach(ruleStore.ruleProviders) { provider in
-                Button {
-                    openProvider(provider)
-                } label: {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(provider.name)
-                                    .font(.body)
-                                    .foregroundStyle(Color(.label))
-                                    .lineLimit(1)
-                                if let behavior = provider.behavior {
-                                    Text(behavior)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Color(.systemGray5), in: Capsule())
-                                }
-                            }
-                            Text(provider.vehicleType.lowercased() == "http" ? "common.remote".l10n : "common.local".l10n)
-                                .font(.subheadline)
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        }
-                        Spacer()
-                        if let updated = provider.updatedAt {
-                            Text(Date(timeIntervalSince1970: TimeInterval(updated)).formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                // P2-5 (v0.2.218): a provider row is Ink, not Tint.
-                .buttonStyle(UpstreamInkButtonStyle())
-                .contextMenu {
-                    providerMenu(provider)
-                }
-            }
-            Section("providers.section.importLink".l10n) {
-                TextEditor(text: $importURLs)
-                    .frame(minHeight: 60)
-                    .font(.system(.caption, design: .monospaced))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 12))
-                Button("common.import".l10n) {
-                    Task { await importProvidersFromURLs() }
-                }
-                // v0.2.219 (P4 F): a List section row — Ink.
-                .buttonStyle(UpstreamInkButtonStyle())
-                .disabled(importURLs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Text("每行一个链接；下载到的内容按链接文件名作为提供方名称（重名时自动加后缀），通过 provider.sideLoad 存到核心。只下载文本内容，失败的链接会汇总在下面。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Section("providers.section.sideload".l10n) {
-                TextField("providers.sideload.namePlaceholder".l10n, text: $sideLoadName)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                TextEditor(text: $sideLoadText)
-                    .frame(minHeight: 100)
-                    .font(.system(.caption, design: .monospaced))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 12))
-                Button("providers.sideload.load".l10n) {
-                    Task { await ruleStore.sideLoadProvider(name: sideLoadName, data: sideLoadText) }
-                }
-                // v0.2.219 (P4 F): a List section row — Ink.
-                .buttonStyle(UpstreamInkButtonStyle())
-                .disabled(sideLoadName.trimmingCharacters(in: .whitespaces).isEmpty || sideLoadText.isEmpty)
-                // FlClash providers.dart _handleImportFromFile: pick
-                // a file, read its bytes, side-load under the file
-                // stem. Same core method as the paste box above.
-                Button("providers.importFile".l10n) {
-                    FileImportPresenter.shared.present { url in
-                        handleProviderPickedFile(.success([url]))
-                    }
-                }
-                // v0.2.219 (P4 F): a List section row — Ink.
-                .buttonStyle(UpstreamInkButtonStyle())
-                Text("把提供方文件内容（YAML / MRS / 文本）直接贴进来，核心会把它存到该名称下。只处理本地内容，不联网拉取；从文件导入时名称取文件主名。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            if let message = ruleStore.providerActionMessage {
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .listRowBackground(Color.clear)
-            }
-            if let error = ruleStore.lastError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .listRowBackground(Color.clear)
-            }
-            // v0.2.157: scheduled provider auto-update failures
-            // (same summary shape as the profile auto-update —
-            // "自动更新失败（N 个）：…" — cleared on a clean run).
-            if let error = clashProviderStore.lastAutoUpdateError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .listRowBackground(Color.clear)
+            if isWorking {
+                ProgressView().padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }
-        // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
-        .contentMargins(.top, 16)
-        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
-        .scrollContentBackground(.hidden)
-        .background(ConcordTheme.pageBackground)
-        .listStyle(.insetGrouped)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let banner {
+                UpstreamErrorBanner(message: banner) { self.banner = nil }
+                    .padding(.horizontal, 16).padding(.top, 8)
+            }
+        }
         .upstreamNavBar(title: "规则集")
         .concordNavBarBackground()
         .toolbar {
-            // B-11 (providers.dart:390-420): upstream's toolbar has
-            // a single bare addCircle; there is no refresh button
-            // (pull-to-refresh below covers refresh).
-            // v0.2.198: tonal pill via tonal: true (painted
-            // inside the label — a background on the Menu
-            // container does not render in a toolbar).
-            // User request, IMG_1509.
             ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButtonMenu(systemName: "plus", label: "添加", tonal: true) {
-                    // B-12 (providers.dart:390-420): the three menu
-                    // items are always enabled upstream. The icons
-                    // were already present (Label glyphs); the
-                    // gates on the inline import/sideload fields
-                    // are removed. "新建" still saves through the
-                    // inline sideload fields — pushing a blank
-                    // editor needs new plumbing (EditProviderView
-                    // requires a ConcordProviderInfo; no blank
-                    // provider exists), so it is NOT done here:
-                    // with empty fields it now explains that
-                    // instead of being disabled (see impl-B1.md).
-                    Button {
-                        if sideLoadName.trimmingCharacters(in: .whitespaces).isEmpty || sideLoadText.isEmpty {
-                            ruleStore.providerActionMessage = "请先在下方「侧载」区填写名称和内容，再点「新建」保存为提供方。"
-                            return
-                        }
-                        Task { await ruleStore.sideLoadProvider(name: sideLoadName, data: sideLoadText) }
-                    } label: {
-                        Label("新建", systemImage: "plus")
+                HStack(spacing: 4) {
+                    if !items.isEmpty {
+                        libraryMenu
                     }
-                    Button {
-                        Task { await importProvidersFromURLs() }
-                    } label: {
-                        Label("从链接导入", systemImage: "link")
-                    }
-                    Button {
-                        FileImportPresenter.shared.present { url in
-                            handleProviderPickedFile(.success([url]))
-                        }
-                    } label: {
-                        Label("从文件导入", systemImage: "doc.badge.plus")
+                    UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加规则集", whiteCircle: true) {
+                        Button {
+                            editorDraft = RulesetEditorDraft(item: nil, text: "")
+                            showEditor = true
+                        } label: { Label("从零开始", systemImage: "square.and.pencil") }
+                        Button { showURLImport = true } label: { Label("通过URL导入", systemImage: "icloud.and.arrow.down") }
+                        Button(action: presentFileImport) { Label("通过文件导入", systemImage: "doc.badge.arrow.up") }
                     }
                 }
             }
         }
-        .refreshable { await ruleStore.refresh() }
-        // v0.2.247: referenced-provider delete confirm (see
-        // requestDeleteRuleProvider) — the message names the
-        // profiles using the record (upstream providerInUse,
-        // l10n_zh:2783).
-        .alert("删除提供方？", isPresented: $showRuleProviderDeleteAlert) {
-            Button("common.delete".l10n, role: .destructive) {
-                // v0.2.234 (Part 3): haptics in alert-button
-                // actions, where no ButtonStyle can provide them.
-                UpstreamHaptics.tap()
-                if let pending = pendingRuleProviderDelete {
-                    deleteRuleProvider(record: pending.record)
+        .task { clashProviderStore.load() }
+        .navigationDestination(isPresented: $showEditor) {
+            if let draft = editorDraft {
+                LibraryTextEditorPage(initialName: draft.item?.name ?? "", initialText: draft.text,
+                                      nameEditable: draft.item == nil || draft.item?.record != nil) { name, text in
+                    await saveEditor(name: name, text: text, draft: draft)
                 }
-                pendingRuleProviderDelete = nil
-            }
-            Button("取消", role: .cancel) {
-                UpstreamHaptics.tap()
-                pendingRuleProviderDelete = nil
-            }
-        } message: {
-            if let pending = pendingRuleProviderDelete {
-                let users = ruleProviderUsers(record: pending.record)
-                Text(users.isEmpty ? "删除后，提供方将从配置中移除。" : "「\(pending.record.label)」仍被\(users.joined(separator: "、"))使用，删除后这些配置会异常。确定删除吗？")
-            } else {
-                Text("")
             }
         }
-        // v0.2.186: the provider file is picked through
-        // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
-        // orphans its coordinator here, so the pick never fires.
-        // handleProviderPickedFile is unchanged, see below.
-        // Provider detail is a pushed page (upstream EditorPage),
-        // not a sheet — and nothing here observes the shared
-        // ruleStore.providerDetail any more, so EditProviderView's
-        // own detail load can no longer trip a detail sheet.
         .navigationDestination(isPresented: $showDetailPage) {
-            if let detail = detailProvider {
-                ProviderDetailView(provider: detail)
-                    .concordNavBarBackground()
+            if let detailProvider { ProviderDetailView(provider: detailProvider).concordNavBarBackground() }
+        }
+        .sheet(isPresented: $showURLImport) {
+            RulesetURLImportSheet(existingNames: Set(items.map(\.name))) { urls, name, batch in
+                await importProvidersFromURLs(urls, optionalName: name, batch: batch)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(32)
+            .presentationBackground(ConcordTheme.pageBackground)
+        }
+        .sheet(item: $optionsItem) { item in
+            if let record = item.record {
+                RulesetRecordOptionsSheet(record: record) { name, behavior, format in
+                    await saveOptions(record: record, name: name, behavior: behavior, format: format)
+                }
             }
         }
-        .sheet(item: $editingProvider) { provider in
+        .sheet(item: $previewItem) { item in RulesetStoredPreview(item: item) }
+        .sheet(item: $legacyOptions, onDismiss: { clashProviderStore.load() }) { provider in
+            // Retain the original provider metadata / subscription / URL options.
             EditProviderView(provider: provider)
         }
-    }
-
-    // MARK: - B-14 row actions (providers.dart:226-280)
-
-    /// Upstream `_isEditable`: not remote and text content.
-    /// ConcordProviderInfo has no isRemote/isTextContent flags;
-    /// remote is vehicleType http, and binary (mrs) content is
-    /// the only non-text format the core reports — an
-    /// approximation, noted here rather than hidden.
-    private func isProviderEditable(_ provider: ConcordProviderInfo) -> Bool {
-        provider.vehicleType.lowercased() != "http"
-            && provider.format?.lowercased() != "mrs"
-    }
-
-    private func isProviderText(_ provider: ConcordProviderInfo) -> Bool {
-        provider.format?.lowercased() != "mrs"
-    }
-
-    /// Tap: editor when editable, preview otherwise
-    /// (providers.dart:226-250, 300-320).
-    private func openProvider(_ provider: ConcordProviderInfo) {
-        if isProviderEditable(provider) {
-            editingProvider = provider
-        } else {
-            openProviderPreview(provider)
+        .alert("删除规则集？", isPresented: $showDeleteConfirmation) {
+            Button("删除", role: .destructive) {
+                let deleting = pendingDeletes
+                pendingDeletes = []
+                Task { await deleteItems(deleting) }
+            }
+            Button("取消", role: .cancel) { pendingDeletes = [] }
+        } message: {
+            Text(deleteMessage)
         }
     }
 
-    /// Preview = the existing detail page push (ProviderDetailView).
-    private func openProviderPreview(_ provider: ConcordProviderInfo) {
-        Task {
-            await ruleStore.loadProviderDetail(provider)
-            if let detail = ruleStore.providerDetail {
-                detailProvider = detail
-                ruleStore.providerDetail = nil
-                showDetailPage = true
+    private var providerList: some View {
+        List {
+            if client.mode == .sample {
+                HStack { SampleDataBadge(); Text("providers.sampleNotice".l10n).font(.footnote).foregroundStyle(.secondary) }
+                    .listRowBackground(Color.clear)
+            }
+            ForEach(items) { item in
+                Button {
+                    if isSelecting {
+                        if !selectedIDs.insert(item.id).inserted { selectedIDs.remove(item.id) }
+                    } else { openProvider(item) }
+                } label: {
+                    HStack(spacing: 12) {
+                        if isSelecting {
+                            Image(systemName: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(ConcordTheme.accent)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(item.name).font(.body).foregroundStyle(Color(.label)).lineLimit(1)
+                                if let behavior = item.record?.behavior ?? item.provider?.behavior {
+                                    Text(behavior).font(.caption2).padding(.horizontal, 8).padding(.vertical, 3)
+                                        .background(Color(.systemGray5), in: Capsule())
+                                }
+                            }
+                            Text(item.isRemote ? "远程" : "本地").font(.subheadline).foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        }
+                        Spacer()
+                        if let updated = item.updatedAt {
+                            Text(updated.formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption2).foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+                .contextMenu { providerMenu(item) }
+                .moveDisabled(!isSelecting || sortOrder != "manual")
+            }
+            .onMove { source, destination in
+                var ids = items.map(\.id)
+                ids.move(fromOffsets: source, toOffset: destination)
+                if let data = try? JSONEncoder().encode(ids), let encoded = String(data: data, encoding: .utf8) { savedOrder = encoded }
+                sortOrder = "manual"
+            }
+            if let error = clashProviderStore.lastAutoUpdateError {
+                Text(error).font(.footnote).foregroundStyle(.red)
+            }
+        }
+        .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.top, 16)
+        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
+        .refreshable { await refreshLibrary() }
+    }
+
+    private var libraryMenu: some View {
+        UpstreamBarButtonMenu(systemName: "ellipsis", label: "规则集操作", glyphRotation: 90) {
+            Button(isSelecting ? "完成" : "多选与排序", systemImage: "checklist") {
+                isSelecting.toggle(); selectedIDs = []; if isSelecting { sortOrder = "manual" }
+            }
+            Picker("排序", selection: $sortOrder) {
+                Text("手动排序").tag("manual"); Text("名称").tag("name"); Text("更新时间").tag("updated")
+            }
+            Button("全部更新", systemImage: "arrow.clockwise") {
+                Task { await syncItems(items.filter(\.isRemote)) }
+            }
+            if isSelecting {
+                Button("全选", systemImage: "checkmark.circle") { selectedIDs = Set(items.map(\.id)) }
+                Button("更新所选", systemImage: "arrow.clockwise") {
+                    Task { await syncItems(items.filter { selectedIDs.contains($0.id) }) }
+                }
+                Button("删除所选", systemImage: "trash", role: .destructive) {
+                    requestDelete(items.filter { selectedIDs.contains($0.id) && $0.record != nil })
+                }.disabled(!items.contains { selectedIDs.contains($0.id) && $0.record != nil })
             }
         }
     }
 
-    private func syncProvider(_ provider: ConcordProviderInfo) {
-        Task {
+    @ViewBuilder private func providerMenu(_ item: RulesetLibraryItem) -> some View {
+        if !item.isBinary && !item.isRemote {
+            Button("编辑", systemImage: "square.and.pencil") { openProvider(item) }
+        }
+        Button("预览", systemImage: "eye") { openProviderPreview(item) }
+        if item.isRemote { Button("更新", systemImage: "arrow.clockwise") { Task { await syncItems([item]) } } }
+        Button("选项", systemImage: "gearshape") {
+            if item.record != nil { optionsItem = item } else { legacyOptions = item.provider }
+        }
+        if let record = item.record {
+            if !customProfileStore.profiles.isEmpty {
+                Menu("添加到配置") {
+                    ForEach(customProfileStore.profiles) { profile in
+                        Button(profile.name) { Task { await linkRecord(record, to: profile.id) } }
+                    }
+                }
+            }
+            Button("删除", systemImage: "trash", role: .destructive) { requestDelete([item]) }
+        }
+    }
+
+    @MainActor private func linkRecord(_ record: ClashProvider, to profileID: UUID) async {
+        guard var profile = customProfileStore.profile(id: profileID),
+              let current = clashProviderStore.provider(id: record.id),
+              let contentURL = ClashProviderStore.contentFileURL(for: current),
+              FileManager.default.fileExists(atPath: contentURL.path) else {
+            banner = "规则集记录或文件已不存在"; return
+        }
+        if current.format?.lowercased() == "mrs", !["domain", "ipcidr"].contains(current.behavior ?? "") {
+            banner = "MRS原始文件已保存。请先在选项中选择与原文件匹配的domain或ipcidr行为，再添加到配置"; return
+        }
+        if !profile.ruleProviders.contains(where: { $0.linkedClashProviderId == current.id }) {
+            guard !profile.ruleProviders.contains(where: { $0.name == current.label }) else {
+                banner = "配置「\(profile.name)」已有同名提供方，请先在配置中处理冲突"; return
+            }
+            profile.ruleProviders.append(CustomProfileProviderRef(name: current.label, kind: .file,
+                behavior: current.behavior, format: current.format, linkedClashProviderId: current.id))
+            customProfileStore.updateProfile(profile)
+            guard CustomProfileStore().profile(id: profileID)?.ruleProviders.contains(where: { $0.linkedClashProviderId == current.id }) == true else {
+                banner = "配置引用未能保存到磁盘"; return
+            }
+        }
+        // Linking defines the provider; it deliberately does not invent a routing
+        // rule/target or activate another profile behind the user's back.
+        profileStore.lastError = nil
+        await profileStore.reapplyActiveForRuleProviderRecord(id: current.id, label: current.label)
+        banner = profileStore.lastError.map { "引用已保存，但应用失败：\($0)" }
+        await refreshLibrary()
+    }
+
+    @MainActor private func refreshLibrary() async {
+        clashProviderStore.load()
+        await ruleStore.refresh()
+        // Initial/offline inventory failures are not an editing prerequisite.
+        // Explicit user operations below report their own real failures.
+    }
+
+    private func openProvider(_ item: RulesetLibraryItem) {
+        guard !item.isBinary, !item.isRemote else { openProviderPreview(item); return }
+        isWorking = true
+        Task { @MainActor in
+            defer { isWorking = false }
             do {
-                try await client.providerUpdate(name: provider.name)
-                await ruleStore.refresh()
+                let text = try readText(item)
+                editorDraft = RulesetEditorDraft(item: item, text: text)
+                showEditor = true
             } catch {
-                ruleStore.lastError = error.localizedDescription
+                // Older sideloads can have only a core-readable path.
+                if let provider = item.provider, TunnelManager.shared.isRunning || client.mode == .sample {
+                    ruleStore.dumpedRuleSetText = nil
+                    ruleStore.dumpedRuleSetName = nil
+                    await ruleStore.dumpRuleSet(provider)
+                    if ruleStore.dumpedRuleSetName == provider.name, let text = ruleStore.dumpedRuleSetText {
+                        editorDraft = RulesetEditorDraft(item: item, text: text)
+                        showEditor = true
+                        return
+                    }
+                }
+                banner = "读取规则集失败：\(error.localizedDescription)"
             }
         }
     }
 
-    /// Long-press menu (providers.dart:273-320): 编辑 (editable
-    /// only) / 预览 (non-text only) / 同步 (remote only) / 选项 /
-    /// 删除 (owned only). 选项 opens EditProviderView — our
-    /// provider form (name / link / rename), the equivalent of
-    /// upstream's _ProviderForm options sheet.
-    @ViewBuilder
-    private func providerMenu(_ provider: ConcordProviderInfo) -> some View {
-        if isProviderEditable(provider) {
-            Button {
-                editingProvider = provider
-            } label: {
-                Label("common.edit".l10n, systemImage: "square.and.pencil")
+    private func openProviderPreview(_ item: RulesetLibraryItem) {
+        if let provider = item.provider, TunnelManager.shared.isRunning || client.mode == .sample {
+            Task { @MainActor in
+                await ruleStore.loadProviderDetail(provider)
+                if let detail = ruleStore.providerDetail {
+                    detailProvider = detail; ruleStore.providerDetail = nil; showDetailPage = true
+                } else { previewItem = item }
             }
-        }
-        if !isProviderText(provider) {
-            Button {
-                openProviderPreview(provider)
-            } label: {
-                Label("预览", systemImage: "eye")
-            }
-        }
-        if provider.vehicleType.lowercased() == "http" {
-            Button {
-                syncProvider(provider)
-            } label: {
-                Label("common.update".l10n, systemImage: "arrow.clockwise")
-            }
-        }
-        Button {
-            editingProvider = provider
-        } label: {
-            Label("选项", systemImage: "gearshape")
-        }
-        // v0.2.247: delete, only for rows this app owns — a row
-        // backed by a ClashProvider record (record.label == row
-        // name). That replaces the deleted confined-file
-        // ownership check (ownerOfConfinedRuleProvider): the
-        // records survive the custom-subscription deletion, the
-        // confined files do not. All other rows are
-        // profile-defined / http-cache providers with no delete
-        // here: removing one would mean editing the profile file
-        // that defines it, which upstream never does (upstream's
-        // ClashProvidersView lists records only, and delProvider
-        // just deletes the record + its cached files).
-        if let record = clashProviderStore.providers.first(where: { $0.label == provider.name }) {
-            Button(role: .destructive) {
-                requestDeleteRuleProvider(record: record)
-            } label: {
-                Label("common.delete".l10n, systemImage: "trash")
-            }
-        }
+        } else { previewItem = item }
     }
 
-    /// Provider file import (v0.2.186): the old .fileImporter
-    /// handler, unchanged — only the delivery changed (see the
-    /// FileImportPresenter calls at the two trigger buttons).
+    private func readText(_ item: RulesetLibraryItem) throws -> String {
+        guard let url = item.contentURL else { throw RulesetLibraryError.message("规则集文件路径不可用") }
+        let data = try Data(contentsOf: url)
+        guard !RulesetContentFiles.isBinary(data), let text = String(data: data, encoding: .utf8) else {
+            throw RulesetLibraryError.message("二进制规则集不能作为文本编辑，请使用预览或选项")
+        }
+        return text
+    }
+
+    @MainActor private func saveEditor(name: String, text: String, draft: RulesetEditorDraft) async -> String? {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedRecord = clashProviderStore.provider(id: draft.item?.record?.id ?? draft.creationID)
+        if let issue = RulesetImportValidation.nameIssue(clean, existing: Set(items.map(\.name)), excluding: savedRecord?.label ?? draft.item?.name) { return issue }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "规则集内容不能为空" }
+        var wroteExistingFile = false
+        do {
+            if let item = draft.item, item.record == nil, let provider = item.provider {
+                // Profile-defined / historical sideload: keep its real source file and
+                // name, rather than silently converting it to an unrelated app record.
+                guard clean == provider.name, let url = item.contentURL else { return "该提供方的名称由配置定义，请在配置中重命名" }
+                try RulesetContentFiles.writeExisting(Data(text.utf8), to: url)
+                wroteExistingFile = true
+                if client.mode == .sample || TunnelManager.shared.isRunning {
+                    try await client.providerSideLoad(name: clean, data: text)
+                } else {
+                    try await AppCore.shared.ensureStarted()
+                    try await AppCore.shared.providerUpdate(name: clean)
+                }
+                await ruleStore.refresh()
+                return nil
+            }
+            let record = savedRecord ?? draft.item?.record ?? ClashProvider(id: draft.creationID, label: clean, behavior: "classical", format: RulesetContentFiles.textFormat(text))
+            return await persistRecord(record, name: clean, bytes: Data(text.utf8), loadText: true)
+        } catch { return wroteExistingFile ? "规则集文件已保存，但应用失败：\(error.localizedDescription)" : "保存规则集失败：\(error.localizedDescription)" }
+    }
+
+    /// Disk first, then the existing record/reference/config + provider.sideLoad chain.
+    /// Binary payloads NEVER pass through UTF-8 replacement decoding or a text RPC.
+    @MainActor private func persistRecord(_ original: ClashProvider, name: String, bytes: Data, loadText: Bool) async -> String? {
+        guard !bytes.isEmpty else { return "规则集文件为空" }
+        let current = clashProviderStore.provider(id: original.id) ?? original
+        if current.label != name {
+            for profile in profileStore.profiles where profile.kind != .custom {
+                guard let path = profileStore.absolutePathForPreflight(profile),
+                      let text = try? String(contentsOfFile: path, encoding: .utf8),
+                      let parsed = try? YamlParser.parse(text), case .object(let top) = parsed,
+                      case .object(let providers) = top["rule-providers"], providers[current.label] != nil else { continue }
+                return "配置「\(profile.name)」直接定义了此名称，请先在该配置中修改引用后再重命名规则集"
+            }
+        }
+        if let issue = RulesetRecordReferences.renameIssue(record: current, newName: name, records: clashProviderStore.providers) { return issue }
+        var record = original
+        let oldName = current.label
+        record.label = name
+        record.updatedAt = Date()
+        do {
+            try RulesetContentFiles.persist(bytes, record: record, store: clashProviderStore)
+            if oldName != name {
+                do {
+                    try RulesetRecordReferences.rename(recordID: record.id, oldLabel: oldName, newName: name)
+                } catch {
+                    // Keep the old record label retryable if a profile could not
+                    // persist; linked IDs allow the next attempt to heal any refs
+                    // already written before the I/O failure.
+                    try? clashProviderStore.saveContent(bytes, for: current)
+                    throw error
+                }
+                removedCoreNames.insert(oldName)
+            }
+            removedCoreNames.remove(name)
+            // Catch even an identical repeated apply failure, not just changed strings.
+            profileStore.lastError = nil
+            await profileStore.reapplyActiveForRuleProviderRecord(id: record.id, label: name)
+            let applyError = profileStore.lastError
+            var loadError: String?
+            // sideLoad updates a core provider; it is not the library's create API.
+            // New/unreferenced records are saved locally and become active when a
+            // configuration links them. Never claim an unlinked record was applied.
+            let existsInCore = ruleStore.ruleProviders.contains { $0.name == name }
+            if loadText, existsInCore, !RulesetContentFiles.isBinary(bytes), let text = String(data: bytes, encoding: .utf8),
+               client.mode == .sample || TunnelManager.shared.isRunning {
+                do { try await client.providerSideLoad(name: name, data: text) }
+                catch { loadError = error.localizedDescription }
+            }
+            await refreshLibrary()
+            if let error = applyError ?? loadError { return "规则集已保存，但应用失败：\(error)" }
+            return nil
+        } catch { return "保存规则集失败：\(error.localizedDescription)" }
+    }
+
+    @MainActor private func saveOptions(record: ClashProvider, name: String, behavior: String, format: String) async -> String? {
+        let current = clashProviderStore.provider(id: record.id) ?? record
+        if let issue = RulesetImportValidation.nameIssue(name, existing: Set(items.map(\.name)), excluding: current.label) { return issue }
+        if format == "mrs" && !["domain", "ipcidr"].contains(behavior) { return "MRS规则集请选择匹配原文件的domain或ipcidr行为" }
+        if format == "domain-set" && behavior != "domain" { return "domain-set格式需要domain行为" }
+        guard let url = ClashProviderStore.contentFileURL(for: current) else { return "App Group 容器不可用" }
+        do {
+            let bytes = try Data(contentsOf: url)
+            var updated = current
+            updated.behavior = behavior.isEmpty ? nil : behavior
+            updated.format = format.isEmpty ? nil : format
+            return await persistRecord(updated, name: name, bytes: bytes, loadText: false)
+        } catch { return "读取规则集失败：\(error.localizedDescription)" }
+    }
+
+    private func presentFileImport() {
+        FileImportPresenter.shared.present { url in handleProviderPickedFile(.success([url])) }
+    }
+
     private func handleProviderPickedFile(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
             guard let url = urls.first else { return }
             let accessing = url.startAccessingSecurityScopedResource()
+            // Read before leaving the security-scoped lifetime; keep original bytes.
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-                ruleStore.lastError = "providers.import.readFailed".l10n
-                return
-            }
-            let name = uniqueProviderName(url.deletingPathExtension().lastPathComponent)
-            Task { await ruleStore.sideLoadProvider(name: name, data: String(decoding: data, as: UTF8.self)) }
-        case .failure(let error):
-            ruleStore.lastError = "\("providers.import.pickFileFailed".l10n)\(error.localizedDescription)"
-        }
-    }
-
-    /// A provider name not already in the list (FlClash's
-    /// _uniqueLabel): the base name, or base-2, base-3, …
-    private func uniqueProviderName(_ base: String) -> String {
-        let clean = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        let stem = clean.isEmpty ? "provider" : clean
-        let existing = Set(ruleStore.providers.map(\.name))
-        guard existing.contains(stem) else { return stem }
-        var index = 2
-        while existing.contains("\(stem)-\(index)") { index += 1 }
-        return "\(stem)-\(index)"
-    }
-
-    /// Downloads each URL (one per line) and side-loads its content
-    /// under the URL file stem (FlClash providers.dart
-    /// _handleImportFromUrl). Non-2xx and HTML error pages are
-    /// reported as failures instead of being stored as providers;
-    /// one summary message covers the whole batch.
-    private func importProvidersFromURLs() async {
-        let lines = importURLs.split(separator: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        guard !lines.isEmpty else {
-            ruleStore.providerActionMessage = "providers.import.enterLinksFirst".l10n
-            return
-        }
-        var imported: [String] = []
-        var failures: [String] = []
-        for raw in lines {
-            guard let url = URL(string: raw),
-                  url.scheme?.hasPrefix("http") == true, url.host != nil else {
-                failures.append(raw)
-                continue
-            }
             do {
-                let (data, response) = try await URLSession.shared.data(from: url)
-                guard let http = response as? HTTPURLResponse,
-                      (200...299).contains(http.statusCode), !data.isEmpty else {
-                    failures.append(raw)
-                    continue
+                let data = try Data(contentsOf: url)
+                guard !data.isEmpty else { throw RulesetLibraryError.message("规则集文件为空") }
+                let name = RulesetImportValidation.uniqueName(url.deletingPathExtension().lastPathComponent, existing: Set(items.map(\.name)))
+                let binary = RulesetContentFiles.isBinary(data) || url.pathExtension.lowercased() == "mrs"
+                let format = binary ? "mrs" : RulesetContentFiles.textFormat(String(data: data, encoding: .utf8) ?? "")
+                let record = ClashProvider(label: name, behavior: binary ? nil : "classical", format: format)
+                Task { @MainActor in
+                    isWorking = true
+                    defer { isWorking = false }
+                    banner = await persistRecord(record, name: name, bytes: data, loadText: !binary)
                 }
-                if let contentType = http.value(forHTTPHeaderField: "Content-Type"),
-                   contentType.lowercased().contains("text/html") {
-                    failures.append(raw)
-                    continue
-                }
-                let name = uniqueProviderName(url.deletingPathExtension().lastPathComponent)
-                try await client.providerSideLoad(name: name, data: String(decoding: data, as: UTF8.self))
-                imported.append(name)
-            } catch {
-                failures.append(raw)
-            }
-        }
-        await ruleStore.refresh()
-        if failures.isEmpty {
-            ruleStore.providerActionMessage = "\("providers.import.imported".l10n)\(imported.joined(separator: "common.listSeparator".l10n))"
-        } else if imported.isEmpty {
-            ruleStore.lastError = "\("providers.import.failed".l10n)\(failures.joined(separator: "common.listSeparator".l10n))"
-        } else {
-            ruleStore.providerActionMessage = "\("providers.import.imported".l10n)\(imported.joined(separator: "common.listSeparator".l10n))\("providers.import.failedSuffix".l10n)\(failures.joined(separator: "common.listSeparator".l10n))"
+            } catch { banner = "读取规则集文件失败：\(error.localizedDescription)" }
+        case .failure(let error): banner = "选择规则集文件失败：\(error.localizedDescription)"
         }
     }
 
-    // MARK: - ClashProvider record delete (v0.2.247)
-    //
-    // Upstream shape (providers.dart:248-262 + clash_providers
-    // .dart delProvider/profilesUsing): the confirm lists the
-    // profiles using the record, and the delete removes the
-    // record + its cached files ONLY — it does not strip
-    // references out of any profile. A referencing profile then
-    // reports the provider missing (CustomProvidersView's
-    // "提供方不存在" invalid state) and its next activation fails
-    // loudly naming it — the same no-strip rule D applied when
-    // a URL profile linked by a custom profile is deleted
-    // (APPLY-LOG.md §2). The old behaviour (strip the RULE-SET
-    // rules + the scoped DNS/sniffer `rule-set:` references out
-    // of the owning custom subscription) died with that
-    // ownership: the record is shared now, and stripping every
-    // referrer's rules would silently delete user data across
-    // profiles. There is also no `rule-set:` reference left to
-    // strip in the new model: CustomProfileOverrides is
-    // dns/ntp/sniffer/tun only (upstream's overrides.ruleSets
-    // has no Swift equivalent), and a RULE-SET rule carries its
-    // provider in ruleProvider.
-
-    /// Profiles using a rule-provider record, by name (upstream
-    /// ClashProvidersAction.profilesUsing, clash_providers.dart:
-    /// RULE-SET rules naming the label + custom profiles whose
-    /// overrides reference it). Custom-profile half: a RULE-SET
-    /// rule whose ruleProvider is the label, or a ruleProviders
-    /// ref with that name / linked to this record. Url/file
-    /// half: the profile YAML's `rule-providers:` section
-    /// contains the label — the same name check
-    /// ProfileStore.reapplyActiveForRuleProviderRecord uses.
-    /// Names are for the confirm only (see above).
-    private func ruleProviderUsers(record: ClashProvider) -> [String] {
-        let label = record.label
-        var users: [String] = []
-        for custom in customProfileStore.profiles {
-            let usesRules = custom.rules.contains { $0.action == .ruleSet && $0.ruleProvider == label }
-            let usesRef = custom.ruleProviders.contains { $0.name == label || $0.linkedClashProviderId == record.id }
-            if usesRules || usesRef { users.append(custom.name) }
+    @MainActor private func importProvidersFromURLs(_ urls: [URL], optionalName: String, batch: Bool) async -> RulesetURLImportResult {
+        var failures: [String] = []
+        var failedURLs: [URL] = []
+        for url in urls {
+            do {
+                var request = URLRequest(url: url, timeoutInterval: 30)
+                request.setValue("ConcordiOS", forHTTPHeaderField: "User-Agent")
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    throw RulesetLibraryError.message("下载失败：HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+                }
+                guard !data.isEmpty, data.count <= 2 * 1024 * 1024 else { throw RulesetLibraryError.message("规则集为空或超过 2 MB") }
+                let prefix = String(data: data.prefix(256), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                guard !(http.value(forHTTPHeaderField: "Content-Type")?.lowercased().contains("text/html") ?? false),
+                      !prefix.hasPrefix("<!doctype html"), !prefix.hasPrefix("<html") else {
+                    throw RulesetLibraryError.message("下载结果是网页，不是规则集")
+                }
+                // Re-import/retry the same URL updates its real record, never creates
+                // duplicate rows after a successful disk save + failed live apply.
+                let existing = clashProviderStore.providers.first { $0.url == url.absoluteString }
+                let names = Set(items.map(\.name)).subtracting(existing.map { [$0.label] } ?? [])
+                let requested = !batch && !optionalName.isEmpty ? optionalName : (existing?.label ?? url.deletingPathExtension().lastPathComponent)
+                let name = RulesetImportValidation.uniqueName(requested, existing: names)
+                let binary = RulesetContentFiles.isBinary(data) || url.pathExtension.lowercased() == "mrs"
+                var record = existing ?? ClashProvider(label: name, url: url.absoluteString)
+                if record.format == nil { record.format = binary ? "mrs" : RulesetContentFiles.textFormat(String(data: data, encoding: .utf8) ?? "") }
+                if record.behavior == nil && !binary { record.behavior = "classical" }
+                if let error = await persistRecord(record, name: name, bytes: data, loadText: !binary) {
+                    throw RulesetLibraryError.message(error)
+                }
+            } catch {
+                failedURLs.append(url)
+                failures.append("\(url.lastPathComponent.isEmpty ? url.host ?? url.absoluteString : url.lastPathComponent)：\(error.localizedDescription)")
+            }
         }
+        return RulesetURLImportResult(error: failures.isEmpty ? nil : failures.joined(separator: "\n"), failedURLs: failedURLs)
+    }
+
+    @MainActor private func syncItems(_ selected: [RulesetLibraryItem]) async {
+        isWorking = true
+        defer { isWorking = false }
+        var errors: [String] = []
+        for item in selected {
+            if let record = item.record, !record.url.isEmpty {
+                do {
+                    _ = try await clashProviderStore.downloadContent(for: record)
+                    profileStore.lastError = nil
+                    await profileStore.reapplyActiveForRuleProviderRecord(id: record.id, label: record.label)
+                    if let error = profileStore.lastError { errors.append("\(item.name)：\(error)") }
+                } catch { errors.append("\(item.name)：\(error.localizedDescription)") }
+            } else if let provider = item.provider {
+                do { try await ruleStore.updateProviderThrowing(provider) }
+                catch { errors.append("\(item.name)：\(error.localizedDescription)") }
+            }
+        }
+        await refreshLibrary()
+        banner = errors.isEmpty ? nil : errors.joined(separator: "\n")
+    }
+
+    private func ruleProviderUsers(record: ClashProvider) -> [String] {
+        var users = customProfileStore.profiles.filter { custom in
+            custom.rules.contains { $0.action == .ruleSet && $0.ruleProvider == record.label }
+                || custom.ruleProviders.contains { $0.name == record.label || $0.linkedClashProviderId == record.id }
+        }.map(\.name)
         for profile in profileStore.profiles {
             guard let path = profileStore.absolutePathForPreflight(profile),
                   let text = try? String(contentsOfFile: path, encoding: .utf8),
-                  let doc = try? YamlParser.parse(text),
-                  case .object(let top) = doc,
-                  case .object(let providers) = top["rule-providers"],
-                  providers[label] != nil else { continue }
+                  let doc = try? YamlParser.parse(text), case .object(let top) = doc,
+                  case .object(let providers) = top["rule-providers"], providers[record.label] != nil else { continue }
             users.append(profile.name)
         }
         return users
     }
 
-    /// Delete: an unreferenced record goes straight away; a
-    /// referenced one asks first (upstream _handleDelete).
-    private func requestDeleteRuleProvider(record: ClashProvider) {
-        if ruleProviderUsers(record: record).isEmpty {
-            deleteRuleProvider(record: record)
-        } else {
-            pendingRuleProviderDelete = PendingRuleProviderDelete(record: record)
-            showRuleProviderDeleteAlert = true
-        }
+    private var deleteMessage: String {
+        let names = pendingDeletes.map(\.name).joined(separator: "、")
+        let users = Set(pendingDeletes.compactMap(\.record).flatMap { ruleProviderUsers(record: $0) }).sorted()
+        return users.isEmpty ? "删除「\(names)」及其本地内容？" : "「\(names)」仍被\(users.joined(separator: "、"))使用。删除后这些配置会异常，引用不会被静默移除。确定删除吗？"
     }
 
-    /// Whether the ACTIVE config references this record — the
-    /// re-apply below only runs then, so only then can it fail
-    /// (mirrors reapplyActiveForRuleProviderRecord's own
-    /// reference check, plus the RULE-SET-rule half it does not
-    /// test).
-    private func activeReferencesRuleProviderRecord(_ record: ClashProvider) -> Bool {
-        if let custom = profileStore.activeCustomProfile,
-           custom.ruleProviders.contains(where: { $0.linkedClashProviderId == record.id })
-           || custom.rules.contains(where: { $0.action == .ruleSet && $0.ruleProvider == record.label }) {
-            return true
-        }
-        guard let active = profileStore.activeProfile, active.kind != .custom,
-              let path = profileStore.absolutePathForPreflight(active),
-              let text = try? String(contentsOfFile: path, encoding: .utf8),
-              let doc = try? YamlParser.parse(text),
-              case .object(let top) = doc,
-              case .object(let providers) = top["rule-providers"],
-              providers[record.label] != nil else { return false }
-        return true
+    private func requestDelete(_ deleting: [RulesetLibraryItem]) {
+        guard !deleting.isEmpty else { return }
+        pendingDeletes = deleting
+        showDeleteConfirmation = true
     }
 
-    /// Deletes the record (+ its content file, via
-    /// ClashProviderStore.delete), then re-applies the active
-    /// profile when it references the record — the same path as
-    /// the editor's update-all (ProfileStore
-    /// .reapplyActiveForRuleProviderRecord, the v0.2.247
-    /// replacement for the deleted reapplyActiveForSubscription).
-    /// The row is refreshed afterwards; a re-apply failure
-    /// surfaces in ruleStore.lastError (only read when a
-    /// re-apply actually ran — see activeReferencesRuleProvider
-    /// Record) so the provider does not silently survive.
-    private func deleteRuleProvider(record: ClashProvider) {
-        let referencedByActive = activeReferencesRuleProviderRecord(record)
-        let priorError = profileStore.lastError
-        clashProviderStore.delete(record)
-        Task {
-            await profileStore.reapplyActiveForRuleProviderRecord(id: record.id, label: record.label)
-            // Capture the re-apply failure BEFORE refresh():
-            // refresh() clears lastError on success, which would
-            // wipe the failure message (audit g). A stale
-            // lastError from before the delete is not a re-apply
-            // failure — only a changed value counts.
-            let reapplyError: String?
-            if referencedByActive, let error = profileStore.lastError, error != priorError {
-                reapplyError = error
-            } else {
-                reapplyError = nil
+    @MainActor private func deleteItems(_ deleting: [RulesetLibraryItem]) async {
+        isWorking = true
+        defer { isWorking = false }
+        var errors: [String] = []
+        for item in deleting {
+            guard let record = item.record else { continue }
+            clashProviderStore.delete(record)
+            // The model's API is nonthrowing: verify its persisted result.
+            if ClashProviderStore().provider(id: record.id) != nil {
+                errors.append("删除「\(record.label)」失败：记录未能写入磁盘")
+                continue
             }
-            await ruleStore.refresh()
-            if let error = reapplyError {
-                if let refreshError = ruleStore.lastError {
-                    ruleStore.lastError = "删除「\(record.label)」后重新应用配置失败：\(error)；刷新列表失败：\(refreshError)"
-                } else {
-                    ruleStore.lastError = "删除「\(record.label)」后重新应用配置失败：\(error)"
+            removedCoreNames.insert(record.label)
+            if let provider = item.provider { removedCoreNames.insert(provider.name) }
+            profileStore.lastError = nil
+            await profileStore.reapplyActiveForRuleProviderRecord(id: record.id, label: record.label)
+            if let error = profileStore.lastError { errors.append("删除「\(record.label)」后重新应用配置失败：\(error)") }
+            selectedIDs.remove(item.id)
+        }
+        await refreshLibrary()
+        banner = errors.isEmpty ? nil : errors.joined(separator: "\n")
+    }
+}
+
+private struct RulesetEditorDraft {
+    let item: RulesetLibraryItem?
+    let text: String
+    let creationID = UUID()
+}
+
+private struct RulesetLibraryItem: Identifiable {
+    let record: ClashProvider?
+    let provider: ConcordProviderInfo?
+    var id: String { record.map { "record:\($0.id.uuidString)" } ?? "core:\(provider?.name ?? "")" }
+    var name: String { record?.label ?? provider?.name ?? "" }
+    var isRemote: Bool { !(record?.url ?? "").isEmpty || provider?.vehicleType.lowercased() == "http" }
+    var isBinary: Bool { (record?.format ?? provider?.format)?.lowercased() == "mrs" }
+    var updatedAt: Date? { record?.updatedAt ?? provider?.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) } }
+    var contentURL: URL? {
+        if let record { return ClashProviderStore.contentFileURL(for: record) }
+        guard let path = provider?.path, !path.isEmpty else { return nil }
+        return path.hasPrefix("/") ? URL(fileURLWithPath: path) : ConfigStore.sharedFileURL(name: path)
+    }
+}
+
+private enum RulesetLibraryError: LocalizedError {
+    case message(String)
+    var errorDescription: String? { if case .message(let message) = self { return message }; return nil }
+}
+
+private enum RulesetContentFiles {
+    static func isBinary(_ bytes: Data) -> Bool {
+        Array(bytes.prefix(4)) == [0x28, 0xb5, 0x2f, 0xfd] || bytes.contains(0) || String(data: bytes, encoding: .utf8) == nil
+    }
+    static func textFormat(_ text: String) -> String {
+        text.range(of: "(?m)^\\s*payload\\s*:", options: .regularExpression) != nil ? "yaml" : "text"
+    }
+    static func persist(_ bytes: Data, record: ClashProvider, store: ClashProviderStore) throws {
+        try store.saveContent(bytes, for: record)
+    }
+    static func writeExisting(_ bytes: Data, to url: URL) throws {
+        guard let root = ConfigStore.sharedFileURL(name: "") else {
+            throw RulesetLibraryError.message("App Group 容器不可用")
+        }
+        let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(prefix) else {
+            throw RulesetLibraryError.message("规则集文件不在共享容器内，不能覆盖此路径")
+        }
+        try bytes.write(to: url, options: .atomic)
+    }
+}
+
+// RULESET_VALIDATION_BEGIN
+// Pure Foundation production code. Tests compile this explicitly delimited block,
+// not a guessed substring ending at the first closing brace.
+private enum RulesetImportValidation {
+    struct InvalidInput: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+    static func url(_ raw: String) throws -> URL {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { throw InvalidInput(message: "URL不能为空") }
+        guard !value.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }),
+              let components = URLComponents(string: value),
+              let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil,
+              let result = components.url else { throw InvalidInput(message: "请输入有效的HTTP或HTTPS URL") }
+        if let port = components.port, !(1...65535).contains(port) { throw InvalidInput(message: "URL端口无效") }
+        return result
+    }
+    static func urls(_ text: String, batch: Bool) throws -> [URL] {
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !lines.isEmpty else { throw InvalidInput(message: batch ? "请输入URL，每行一个" : "URL不能为空") }
+        guard batch || lines.count == 1 else { throw InvalidInput(message: "多个URL请使用批量模式") }
+        var result: [URL] = []
+        var seen: Set<String> = []
+        for (index, line) in lines.enumerated() {
+            do {
+                let value = try url(line)
+                if seen.insert(value.absoluteString).inserted { result.append(value) }
+            } catch { throw InvalidInput(message: batch ? "第\(index + 1)行：\(error.localizedDescription)" : error.localizedDescription) }
+        }
+        return result
+    }
+    static func nameIssue(_ raw: String, existing: Set<String>, excluding: String? = nil) -> String? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return "请输入规则集名称" }
+        if name.count > 128 { return "名称不能超过128个字符" }
+        if name == "." || name == ".." || name.unicodeScalars.contains(where: {
+            CharacterSet.controlCharacters.contains($0) || "/\\,".unicodeScalars.contains($0)
+        }) { return "名称不能包含斜杠、逗号或控制字符" }
+        if name != excluding && existing.contains(name) { return "已存在同名规则集" }
+        return nil
+    }
+    static func uniqueName(_ raw: String, existing: Set<String>) -> String {
+        let stripped = raw.unicodeScalars.filter {
+            !CharacterSet.controlCharacters.contains($0) && !"/\\,".unicodeScalars.contains($0)
+        }.map { String($0) }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        let stem = stripped.isEmpty || stripped == "." || stripped == ".." ? "ruleset" : String(stripped.prefix(120))
+        if !existing.contains(stem) { return stem }
+        var suffix = 2
+        while existing.contains("\(stem)-\(suffix)") { suffix += 1 }
+        return "\(stem)-\(suffix)"
+    }
+}
+// RULESET_VALIDATION_END
+
+private struct RulesetURLImportResult {
+    let error: String?
+    let failedURLs: [URL]
+}
+
+private struct RulesetURLImportSheet: View {
+    let existingNames: Set<String>
+    let onImport: ([URL], String, Bool) async -> RulesetURLImportResult
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var singleURL = ""
+    @State private var batchURLs = ""
+    @State private var batch = false
+    @State private var error: String?
+    @State private var invalidURL = false
+    @State private var invalidName = false
+    @State private var importing = false
+    @FocusState private var focus: Field?
+    private enum Field { case name, url, batch }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                UpstreamBarButton(systemName: "xmark", label: "关闭", whiteCircle: true) { dismiss() }.disabled(importing)
+                Spacer(minLength: 0)
+                Text(batch ? "批量导入" : "通过URL导入").font(.headline)
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    Button(action: toggleMode) {
+                        Image(systemName: batch ? "line.3.horizontal.decrease" : "text.badge.plus")
+                            .frame(width: 40, height: 44)
+                    }.accessibilityLabel(batch ? "切换单个URL导入" : "切换批量导入")
+                    Button { Task { await submit() } } label: {
+                        Group { if importing { ProgressView() } else { Image(systemName: "checkmark") } }
+                            .frame(width: 40, height: 44)
+                    }.accessibilityLabel("导入").disabled(importing)
+                }
+                .foregroundStyle(Color(.label))
+                .background(ConcordTheme.cardBackground, in: Capsule())
+                .disabled(importing)
+            }
+            if let error {
+                UpstreamErrorBanner(message: error) { self.error = nil }
+                    .accessibilityIdentifier("rulesetImportError")
+            }
+            if batch {
+                ZStack(alignment: .topLeading) {
+                    if batchURLs.isEmpty { Text("每行一个URL").foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 14).allowsHitTesting(false) }
+                    TextEditor(text: $batchURLs)
+                        .scrollContentBackground(.hidden)
+                        .focused($focus, equals: .batch)
+                        .padding(10).frame(minHeight: 110, maxHeight: 160)
+                        .accessibilityLabel("每行一个URL")
+                        .accessibilityIdentifier("rulesetBatchURLs")
+                }
+                .background(invalidURL ? Color.red.opacity(0.14) : ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 26))
+            } else {
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        Text("名称")
+                        TextField("可选", text: $name).multilineTextAlignment(.trailing).focused($focus, equals: .name)
+                            .accessibilityLabel("名称，可选")
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 52)
+                    .background(invalidName ? Color.red.opacity(0.14) : Color.clear)
+                    Divider().padding(.horizontal, 16)
+                    HStack(spacing: 12) {
+                        Text("URL")
+                        TextField("必填", text: $singleURL).keyboardType(.URL).submitLabel(.go)
+                            .multilineTextAlignment(.trailing).focused($focus, equals: .url)
+                            .accessibilityLabel("URL，必填").accessibilityIdentifier("rulesetSingleURL")
+                            .onSubmit { Task { await submit() } }
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 52)
+                    .background(invalidURL ? Color.red.opacity(0.14) : Color.clear)
+                }
+                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 26))
+                .clipShape(RoundedRectangle(cornerRadius: 26))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16).padding(.top, 24)
+        .background(ConcordTheme.pageBackground.ignoresSafeArea())
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .interactiveDismissDisabled(importing)
+        .task { await Task.yield(); focus = .url }
+        .onChange(of: singleURL) { _, _ in invalidURL = false }
+        .onChange(of: batchURLs) { _, _ in invalidURL = false }
+        .onChange(of: name) { _, _ in invalidName = false }
+    }
+
+    private func toggleMode() {
+        if !batch && batchURLs.isEmpty { batchURLs = singleURL }
+        if batch && singleURL.isEmpty { singleURL = batchURLs.components(separatedBy: .newlines).first ?? "" }
+        batch.toggle(); error = nil; invalidURL = false; invalidName = false
+        focus = batch ? .batch : .url
+    }
+
+    @MainActor private func submit() async {
+        guard !importing else { return }
+        error = nil; invalidURL = false; invalidName = false
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !batch && !cleanName.isEmpty, let issue = RulesetImportValidation.nameIssue(cleanName, existing: existingNames) {
+            error = issue; invalidName = true; focus = .name; return
+        }
+        let urls: [URL]
+        do { urls = try RulesetImportValidation.urls(batch ? batchURLs : singleURL, batch: batch) }
+        catch { self.error = error.localizedDescription; invalidURL = true; focus = batch ? .batch : .url; return }
+        importing = true
+        let result = await onImport(urls, cleanName, batch)
+        importing = false
+        if let failure = result.error {
+            error = failure
+            if batch { batchURLs = result.failedURLs.map(\.absoluteString).joined(separator: "\n") }
+        } else { dismiss() }
+    }
+}
+
+private struct RulesetEmptyState: View {
+    private let blue = Color(red: 0, green: 0.47, blue: 1)
+    var body: some View {
+        VStack(spacing: 22) {
+            ZStack {
+                Circle().fill(blue.opacity(0.13)).frame(width: 120, height: 120)
+                RoundedRectangle(cornerRadius: 7).fill(blue.opacity(0.38))
+                    .frame(width: 18, height: 18).rotationEffect(.degrees(18)).offset(x: 63, y: -61)
+                Circle().fill(blue).frame(width: 8, height: 8).offset(x: -70, y: -47)
+                RulesetEmptyWave().stroke(blue.opacity(0.38), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .frame(width: 28, height: 14).offset(x: -60, y: 65)
+                RoundedRectangle(cornerRadius: 12).fill(blue).frame(width: 55, height: 49)
+                VStack(spacing: 5) {
+                    ForEach(0..<3) { _ in
+                        HStack(spacing: 5) {
+                            Circle().fill(Color.white.opacity(0.8)).frame(width: 5, height: 5)
+                            Capsule().fill(Color.white.opacity(0.8)).frame(width: 22, height: 4)
+                        }
+                    }
+                }
+            }
+            .frame(width: 168, height: 160)
+            .accessibilityHidden(true)
+            Text("暂无规则集").font(.system(size: 17, weight: .medium)).foregroundStyle(Color(.label))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("rulesetsEmptyState")
+    }
+}
+
+private struct RulesetEmptyWave: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: 0, y: rect.height))
+            p.addCurve(to: CGPoint(x: rect.width, y: 0), control1: CGPoint(x: rect.width * 0.24, y: -rect.height), control2: CGPoint(x: rect.width * 0.6, y: rect.height * 2))
+        }
+    }
+}
+
+private struct RulesetRecordOptionsSheet: View {
+    let record: ClashProvider
+    let onSave: (String, String, String) async -> String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var behavior = ""
+    @State private var format = ""
+    @State private var error: String?
+    @State private var saving = false
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("名称", text: $name)
+                    LabeledContent("状态", value: "已保存到规则集库")
+                    Text("保存不会自动创建路由规则。可在规则集长按菜单中选择“添加到配置”，再在配置中添加RULE-SET规则及目标。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if !record.url.isEmpty {
+                        LabeledContent("URL", value: record.url)
+                        ShareLink(item: record.url) { Label("分享链接", systemImage: "square.and.arrow.up") }
+                    }
+                    Picker("行为", selection: $behavior) {
+                        Text("自动").tag(""); Text("classical").tag("classical"); Text("domain").tag("domain"); Text("ipcidr").tag("ipcidr")
+                    }
+                    Picker("格式", selection: $format) {
+                        Text("自动").tag(""); Text("YAML").tag("yaml"); Text("文本").tag("text"); Text("MRS").tag("mrs"); Text("domain-set").tag("domain-set")
+                    }
+                }
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .scrollContentBackground(.hidden).background(ConcordTheme.pageBackground)
+            .navigationTitle("规则集选项").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        guard !saving else { return }
+                        saving = true
+                        Task { @MainActor in
+                            error = await onSave(name.trimmingCharacters(in: .whitespacesAndNewlines), behavior, format)
+                            saving = false
+                            if error == nil { dismiss() }
+                        }
+                    } label: { if saving { ProgressView() } else { Image(systemName: "checkmark") } }.disabled(saving)
+                }
+            }
+            .task { name = record.label; behavior = record.behavior ?? ""; format = record.format ?? "" }
+        }
+        .interactiveDismissDisabled(saving)
+    }
+}
+
+private struct RulesetStoredPreview: View {
+    let item: RulesetLibraryItem
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String?
+    @State private var details = ""
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(details).font(.footnote).foregroundStyle(.secondary)
+                    if let text { Text(text).font(.system(.footnote, design: .monospaced)).textSelection(.enabled) }
+                    if let url = item.contentURL { ShareLink(item: url) { Label("导出原始文件", systemImage: "square.and.arrow.up") } }
+                }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(ConcordTheme.pageBackground)
+            .navigationTitle(item.name).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .task {
+                do {
+                    guard let url = item.contentURL else { throw RulesetLibraryError.message("文件路径不可用") }
+                    let bytes = try Data(contentsOf: url)
+                    let binary = item.isBinary || RulesetContentFiles.isBinary(bytes)
+                    details = "\(binary ? "二进制规则集" : "文本规则集") · \(ByteCountFormatter.string(fromByteCount: Int64(bytes.count), countStyle: .file))"
+                    if !binary { text = String(data: bytes, encoding: .utf8) }
+                } catch { details = "读取规则集失败：\(error.localizedDescription)" }
+            }
+        }
+    }
+}
+
+// Keep record identity, linked provider refs, RULE-SET rules and both DNS policy
+// maps together on rename. A label collision must fail BEFORE any disk mutation.
+private enum RulesetRecordReferences {
+    static func renameIssue(record: ClashProvider, newName: String, records: [ClashProvider]) -> String? {
+        if let issue = RulesetImportValidation.nameIssue(newName, existing: Set(records.filter { $0.id != record.id }.map(\.label))) { return issue }
+        guard newName != record.label else { return nil }
+        for custom in CustomProfileStore.shared.profiles {
+            let localNames = custom.ruleProviders.filter { $0.linkedClashProviderId == record.id }.map(\.name)
+            guard let localName = localNames.first else { continue }
+            if Set(localNames).count > 1 { return "配置「\(custom.name)」以多个名称引用此规则集，请先统一名称" }
+            if custom.ruleProviders.contains(where: { $0.name == newName && $0.name != localName }) {
+                return "配置「\(custom.name)」已存在规则集「\(newName)」"
+            }
+            let healsOldLabel = record.label != localName && !custom.ruleProviders.contains { $0.name == record.label }
+            let oldNames = healsOldLabel ? [localName, record.label] : [localName]
+            for policy in [custom.overrides.dns.nameserverPolicy, custom.overrides.dns.proxyServerNameserverPolicy].compactMap({ $0 }) {
+                var plannedKeys: Set<String> = []
+                for key in policy.keys {
+                    var renamedKey = key
+                    for old in oldNames { renamedKey = renamedList(renamedKey, oldName: old, newName: newName) }
+                    if !plannedKeys.insert(renamedKey).inserted { return "配置「\(custom.name)」重命名后DNS策略键会冲突" }
+                    for old in oldNames {
+                        let renamed = renamedList(key, oldName: old, newName: newName)
+                        if renamed != key, policy[renamed] != nil { return "配置「\(custom.name)」的DNS策略已存在「\(renamed)」" }
+                    }
                 }
             }
         }
+        return nil
+    }
+
+    static func rename(recordID: UUID, oldLabel: String, newName: String) throws {
+        for var custom in CustomProfileStore.shared.profiles {
+            let localNames = custom.ruleProviders.filter { $0.linkedClashProviderId == recordID }.map(\.name)
+            guard Set(localNames).count <= 1, let localName = localNames.first else { continue }
+            for index in custom.ruleProviders.indices where custom.ruleProviders[index].name == localName {
+                custom.ruleProviders[index].name = newName
+            }
+            renameReferences(in: &custom, oldName: localName, newName: newName)
+            if oldLabel != localName, !custom.ruleProviders.contains(where: { $0.name == oldLabel }) {
+                renameReferences(in: &custom, oldName: oldLabel, newName: newName)
+            }
+            CustomProfileStore.shared.updateProfile(custom)
+            guard CustomProfileStore().profile(id: custom.id) == CustomProfileStore.shared.profile(id: custom.id) else {
+                throw RulesetLibraryError.message("规则集已保存，但配置「\(custom.name)」的重命名引用未能写入磁盘")
+            }
+        }
+    }
+
+    private static func renameReferences(in custom: inout CustomProfile, oldName: String, newName: String) {
+        for index in custom.rules.indices where custom.rules[index].action == .ruleSet && custom.rules[index].ruleProvider == oldName {
+            custom.rules[index].ruleProvider = newName
+        }
+        if let policy = custom.overrides.dns.nameserverPolicy {
+            custom.overrides.dns.nameserverPolicy = Dictionary(policy.map { (renamedList($0.key, oldName: oldName, newName: newName), $0.value) }, uniquingKeysWith: { first, _ in first })
+        }
+        if let policy = custom.overrides.dns.proxyServerNameserverPolicy {
+            custom.overrides.dns.proxyServerNameserverPolicy = Dictionary(policy.map { (renamedList($0.key, oldName: oldName, newName: newName), $0.value) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
+    private static func renamedList(_ text: String, oldName: String, newName: String) -> String {
+        guard text.lowercased().hasPrefix("rule-set:") else { return text }
+        let prefix = String(text.prefix("rule-set:".count))
+        let parts = text.dropFirst("rule-set:".count).split(separator: ",", omittingEmptySubsequences: false).map { part -> String in
+            guard part.trimmingCharacters(in: .whitespaces) == oldName else { return String(part) }
+            return String(part.prefix(while: { $0.isWhitespace })) + newName + String(part.reversed().prefix(while: { $0.isWhitespace }).reversed())
+        }
+        return prefix + parts.joined(separator: ",")
     }
 }
 

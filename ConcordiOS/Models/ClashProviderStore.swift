@@ -159,6 +159,42 @@ final class ClashProviderStore: ObservableObject {
         try data.write(to: url, options: .atomic)
     }
 
+    /// Persists local/imported content as original bytes and a real library record.
+    /// Unlike the legacy update()/save() API this throws on metadata I/O failure.
+    /// Shares the download lock so an import cannot clobber a concurrent updater's
+    /// records. No core RPC is needed to save while the VPN is stopped.
+    func saveContent(_ data: Data, for provider: ClashProvider) throws {
+        guard !data.isEmpty else {
+            throw NSError(domain: "ConcordiOS", code: 1, userInfo: [NSLocalizedDescriptionKey: "规则集文件为空"])
+        }
+        Self.ioLock.lock()
+        defer { Self.ioLock.unlock() }
+        load()
+        guard let indexURL = fileURL, let contentURL = Self.contentFileURL(for: provider) else {
+            throw NSError(domain: "ConcordiOS", code: 1, userInfo: [NSLocalizedDescriptionKey: "App Group 容器不可用"])
+        }
+        var next = providers
+        if let index = next.firstIndex(where: { $0.id == provider.id }) { next[index] = provider }
+        else { next.append(provider) }
+        let encoded = try JSONEncoder().encode(next)
+        let existed = FileManager.default.fileExists(atPath: contentURL.path)
+        let previousContent: Data?
+        if existed { previousContent = try Data(contentsOf: contentURL) }
+        else { previousContent = nil }
+        try writeContent(data, for: provider)
+        do {
+            try FileManager.default.createDirectory(at: indexURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try encoded.write(to: indexURL, options: .atomic)
+        } catch {
+            // Best-effort rollback retains the old source if the index cannot save.
+            // The original write error always reaches the editor/import sheet.
+            if let previousContent { try? previousContent.write(to: contentURL, options: .atomic) }
+            else { try? FileManager.default.removeItem(at: contentURL) }
+            throw error
+        }
+        providers = next
+    }
+
     /// Downloads a provider URL's content (HTTP non-2xx, non-UTF-8
     /// is NOT required — rule files are bytes; only the 2 MB cap
     /// and the 30 s timeout apply) and stores it as the record's
