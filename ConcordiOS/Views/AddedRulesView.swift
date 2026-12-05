@@ -49,46 +49,36 @@ struct AddedRulesView: View {
 
     var body: some View {
         List {
-            Section {
-                // v0.2.192 (C-59, upstream l10n_zh.dart:1818).
-                Text("在脚本之后插入，排在配置规则前面")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Section(header: rulesSectionHeader) {
-                if rulesStore.rules.isEmpty {
-                    ContentUnavailableView(
-                        "暂无规则",
-                        systemImage: "list.bullet",
-                        description: Text("点标题行的 + 添加一条规则，或用快捷操作批量添加常用规则")
-                    )
-                } else if searchText.isEmpty {
-                    ForEach(rulesStore.rules, id: \.self) { rule in
-                        ruleRow(rule)
-                    }
-                    .onDelete { offsets in
-                        rulesStore.rules.remove(atOffsets: offsets)
-                        saveRules()
-                    }
-                    .onMove { from, to in
-                        rulesStore.rules.move(fromOffsets: from, toOffset: to)
-                        saveRules()
-                    }
-                } else {
-                    if visibleRules.isEmpty {
-                        Text("没有匹配的规则")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(visibleRules, id: \.self) { rule in
-                        ruleRow(rule)
-                    }
-                    .onDelete { offsets in
-                        for index in offsets {
-                            let rule = visibleRules[index]
-                            rulesStore.rules.removeAll { $0 == rule }
+            if !rulesStore.rules.isEmpty {
+                Section {
+                    if searchText.isEmpty {
+                        ForEach(rulesStore.rules, id: \.self) { rule in
+                            ruleRow(rule)
                         }
-                        saveRules()
+                        .onDelete { offsets in
+                            rulesStore.rules.remove(atOffsets: offsets)
+                            saveRules()
+                        }
+                        .onMove { from, to in
+                            rulesStore.rules.move(fromOffsets: from, toOffset: to)
+                            saveRules()
+                        }
+                    } else {
+                        if visibleRules.isEmpty {
+                            Text("没有匹配的规则")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(visibleRules, id: \.self) { rule in
+                            ruleRow(rule)
+                        }
+                        .onDelete { offsets in
+                            for index in offsets {
+                                let rule = visibleRules[index]
+                                rulesStore.rules.removeAll { $0 == rule }
+                            }
+                            saveRules()
+                        }
                     }
                 }
             }
@@ -142,11 +132,32 @@ struct AddedRulesView: View {
         // the drag handles + delete affordance stay; tapping a row
         // still opens the edit form.
         .environment(\.editMode, .constant(.active))
-        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
+        .contentMargins(.bottom, 16)
         .contentMargins(.top, 16)
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
-        .background(ConcordTheme.pageBackground)
+        .background(ConcordTheme.pageBackground.ignoresSafeArea())
+        .overlay {
+            if rulesStore.rules.isEmpty && rulesStore.disabledRules.isEmpty && exitList.isEmpty {
+                GeometryReader { geometry in
+                    VStack(spacing: 28) {
+                        AddedRulesEmptyIllustration()
+                            .frame(width: 160, height: 150)
+                        Text("暂无规则")
+                            .font(.headline)
+                            .foregroundStyle(Color(.label))
+                    }
+                    .position(x: geometry.size.width / 2, y: geometry.size.height * 0.40)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            DockedSearchBar(text: $searchText)
+                .padding(.horizontal, 16)
+                .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
+                .padding(.top, 8)
+        }
         .overlay(alignment: .top) {
             if showRestartTip {
                 LiveApplyRestartBanner(isBusy: isRestartingVpn) {
@@ -157,25 +168,24 @@ struct AddedRulesView: View {
             }
         }
         .upstreamNavBar(title: "附加规则")
-        // v0.2.192 (C-57): no top-bar buttons — the actions live
-        // in the title row (rulesSectionHeader). Leaving the page
-        // clears the selection (upstream PopGuard, added_rules.dart:
-        // 147-154).
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { rulesToolbarActions }
+        }
         .onDisappear { selectedRules.removeAll() }
         .sheet(item: $editingRule) { draft in
-            RuleFormSheet(draft: draft, ruleProviderNames: ruleProviderNames) { saved in
+            AddedRuleVideoFormSheet(draft: draft, ruleProviderNames: ruleProviderNames) { saved in
                 saveFormRule(saved, replacing: draft.originalText)
             }
-            .formSheetChrome()
+            .addedRulesSheetChrome()
         }
         .sheet(isPresented: $showPresets) {
-            RulePresetSheetView { preset in
+            AddedRuleVideoPresetSheet { preset in
                 for rule in preset.rawRules where !rulesStore.rules.contains(rule) {
                     rulesStore.rules.append(rule)
                 }
                 saveRules()
             }
-            .formSheetChrome()
+            .addedRulesSheetChrome()
         }
         .alert("删除所选的 \(selectedRules.count) 条规则？", isPresented: $showDeleteConfirm) {
             Button("删除", role: .destructive) {
@@ -195,46 +205,19 @@ struct AddedRulesView: View {
         }
     }
 
-    /// v0.2.192 (C-57, upstream added_rules.dart:140-165): the
-    /// section's title row carries the actions — unselected:
-    /// quick-actions + add; selected: delete + select-all. All
-    /// bare icons; no "取消" button (leaving the page clears
-    /// the selection).
-    private var rulesSectionHeader: some View {
-        HStack(spacing: 16) {
-            sectionHeader("附加规则（\(rulesStore.rules.count) 条）")
-            Spacer()
+    /// Video: actions belong to the navigation bar, not a counted section.
+    private var rulesToolbarActions: some View {
+        HStack(spacing: 8) {
             if isSelecting {
-                Button { showDeleteConfirm = true } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.red)
-                }
-                .buttonStyle(UpstreamTintButtonStyle())
-                .accessibilityLabel("删除所选")
-                Button { selectAllVisible() } label: {
-                    Image(systemName: "checkmark.square")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
-                }
-                .buttonStyle(UpstreamTintButtonStyle())
-                .accessibilityLabel("全选")
+                AddedRulesCircleButton(symbol: "trash", label: "删除所选") { showDeleteConfirm = true }
+                AddedRulesCircleButton(symbol: "checkmark.square", label: "全选") { selectAllVisible() }
             } else {
-                Button { showPresets = true } label: {
-                    Image(systemName: "bolt.circle")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
+                AddedRulesCircleButton(symbol: "archivebox.fill", label: "快捷操作") { showPresets = true }
+                AddedRulesCircleButton(symbol: "plus.circle", label: "添加规则") {
+                    var draft = RuleFormDraft()
+                    draft.type = "DOMAIN"
+                    editingRule = draft
                 }
-                .buttonStyle(UpstreamTintButtonStyle())
-                .accessibilityLabel("快捷操作")
-                Button { editingRule = RuleFormDraft() } label: {
-                    Image(systemName: "plus.circle")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
-                }
-                // v0.2.216 P1-14: a ± circle button swells.
-                .buttonStyle(UpstreamSwellButtonStyle())
-                .accessibilityLabel("添加规则")
             }
         }
     }
@@ -394,6 +377,20 @@ struct AddedRulesView: View {
             }
         }
         .buttonStyle(UpstreamInkButtonStyle())
+        .contextMenu {
+            Button("编辑", systemImage: "pencil") { editingRule = RuleFormDraft(from: rule) }
+            Button("多选", systemImage: "checkmark.circle") { selectedRules.insert(rule) }
+            Button("停用", systemImage: "pause.circle") {
+                rulesStore.setRule(rule, disabled: true)
+                selectedRules.remove(rule)
+                Task { await liveApplyAfterSave() }
+            }
+            Button("删除", systemImage: "trash", role: .destructive) {
+                rulesStore.rules.removeAll { $0 == rule }
+                selectedRules.remove(rule)
+                saveRules()
+            }
+        }
     }
 
     /// Upstream RuleItem._checkInvalid target colours.
@@ -446,6 +443,7 @@ struct AddedRulesView: View {
     /// apply shows the restart tip instead of silently doing
     /// nothing. All save sites in this view go through here.
     private func saveRules() {
+        selectedRules.formIntersection(Set(rulesStore.rules))
         rulesStore.save()
         Task { await liveApplyAfterSave() }
     }
@@ -467,6 +465,428 @@ struct AddedRulesView: View {
         } else {
             showRestartTip = false
         }
+    }
+}
+
+// MARK: - Added-rules-only video presentation (shared editors below are unchanged)
+
+/// Display order only: storage, grammar, presets and RuleFormDraft defaults stay intact.
+enum AddedRulesVideoPresentation {
+    static let videoTypeOrder = [
+        "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX", "DOMAIN-WILDCARD",
+        "GEOSITE", "IP-CIDR", "IP-CIDR6", "IP-SUFFIX", "IP-ASN", "GEOIP", "SRC-GEOIP",
+        "SRC-IP-ASN", "SRC-IP-CIDR", "SRC-IP-SUFFIX", "DST-PORT", "SRC-PORT", "IN-PORT",
+        "IN-TYPE", "IN-USER", "IN-NAME", "REMATCH-NAME", "PROCESS-PATH", "PROCESS-PATH-REGEX",
+        "PROCESS-PATH-WILDCARD", "PROCESS-NAME", "PROCESS-NAME-REGEX", "PROCESS-NAME-WILDCARD",
+        "UID", "NETWORK", "DSCP", "AND", "OR", "NOT",
+    ]
+    static var ruleTypes: [String] {
+        videoTypeOrder + AddedRulesStore.ruleTypes.filter { !videoTypeOrder.contains($0) }
+    }
+    static let targets = ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "PASS-RULE", "COMPATIBLE", "GLOBAL"]
+
+    static func title(for preset: RulePreset) -> String {
+        switch preset {
+        case .blockQuic: return "屏蔽 QUIC"
+        case .blockStun: return "屏蔽 STUN"
+        case .blockDot: return "屏蔽 DNS over TLS"
+        case .blockLoopback: return "防止代理回环"
+        case .lanDirect: return "局域网直连"
+        case .systemServicesDirect: return "Apple 与 Microsoft 直连"
+        case .bittorrentDirect: return "BT 下载直连"
+        }
+    }
+
+    static func symbol(for preset: RulePreset) -> String {
+        switch preset {
+        case .blockQuic: return "nosign"
+        case .blockStun: return "eye.slash"
+        case .blockDot: return "server.rack"
+        case .blockLoopback: return "arrow.triangle.2.circlepath"
+        case .lanDirect: return "wifi"
+        case .systemServicesDirect: return "desktopcomputer"
+        case .bittorrentDirect: return "icloud.and.arrow.down"
+        }
+    }
+
+    static func submissionError(for draft: RuleFormDraft, providers: [String]) -> String? {
+        if draft.type != "MATCH" && draft.type != "FINAL" && draft.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "内容不能为空"
+        }
+        if draft.type == "RULE-SET" && !providers.isEmpty && !providers.contains(draft.content) {
+            return "规则集「\(draft.content)」不存在于当前配置的规则提供方里。"
+        }
+        return AddedRulesStore.validationError(for: draft.text)
+    }
+}
+
+private extension View {
+    func addedRulesSheetChrome() -> some View {
+        presentationDetents([.fraction(0.5625), .fraction(0.9)])
+            .presentationBackground(ConcordTheme.pageBackground)
+            .presentationCornerRadius(38)
+            .presentationDragIndicator(.visible)
+    }
+}
+
+private struct AddedRulesCircleButton: View {
+    let symbol: String
+    let label: String
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Color(.label))
+                .frame(width: 44, height: 44)
+                .background(ConcordTheme.cardBackground, in: Circle())
+        }
+        .buttonStyle(UpstreamSwellButtonStyle())
+        .accessibilityLabel(label)
+    }
+}
+
+private struct AddedRulesSheetHeader: View {
+    let title: String
+    var close: () -> Void
+    var save: (() -> Void)? = nil
+    var body: some View {
+        ZStack {
+            Text(title).font(.headline).foregroundStyle(Color(.label))
+            HStack {
+                AddedRulesCircleButton(symbol: "xmark", label: "关闭", action: close)
+                Spacer()
+                if let save {
+                    AddedRulesCircleButton(symbol: "checkmark", label: "保存", action: save)
+                }
+            }
+        }
+        .frame(height: 48)
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+}
+
+/// Vector artwork local to this page; no white card and no explanatory subtitle.
+private struct AddedRulesEmptyIllustration: View {
+    var body: some View {
+        GeometryReader { geo in
+            let scale = geo.size.width / 160
+            ZStack {
+                AddedRulesScallop().fill(ConcordTheme.accent.opacity(0.16))
+                    .frame(width: 116 * scale, height: 116 * scale)
+                RoundedRectangle(cornerRadius: 12 * scale)
+                    .fill(ConcordTheme.accent)
+                    .frame(width: 54 * scale, height: 48 * scale)
+                    .overlay {
+                        VStack(spacing: 5 * scale) {
+                            ForEach(0..<3) { _ in
+                                HStack(spacing: 5 * scale) {
+                                    Circle().frame(width: 6 * scale, height: 6 * scale)
+                                    Capsule().frame(width: 22 * scale, height: 5 * scale)
+                                }
+                            }
+                        }
+                        .foregroundStyle(.white.opacity(0.7))
+                    }
+                Image(systemName: "plus").font(.system(size: 18 * scale, weight: .heavy))
+                    .offset(x: -66 * scale, y: -54 * scale)
+                Circle().frame(width: 6 * scale, height: 6 * scale)
+                    .offset(x: -72 * scale, y: 43 * scale)
+                Circle().stroke(lineWidth: 4 * scale).frame(width: 10 * scale, height: 10 * scale)
+                    .offset(x: 69 * scale, y: 54 * scale)
+                Path { path in
+                    path.move(to: CGPoint(x: 128 * scale, y: 8 * scale))
+                    path.addCurve(to: CGPoint(x: 151 * scale, y: 13 * scale),
+                                  control1: CGPoint(x: 141 * scale, y: -8 * scale),
+                                  control2: CGPoint(x: 137 * scale, y: 32 * scale))
+                }
+                .stroke(ConcordTheme.accent.opacity(0.4), style: StrokeStyle(lineWidth: 4 * scale, lineCap: .round))
+            }
+            .foregroundStyle(ConcordTheme.accent)
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AddedRulesScallop: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            let count = 240
+            for step in 0...count {
+                let angle = CGFloat(step) / CGFloat(count) * .pi * 2
+                let radius: CGFloat = 0.47 + 0.025 * cos(angle * 12)
+                let point = CGPoint(x: rect.midX + cos(angle) * rect.width * radius,
+                                    y: rect.midY + sin(angle) * rect.height * radius)
+                if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            path.closeSubpath()
+        }
+    }
+}
+
+/// Dedicated form: do not change RuleFormSheet used by ExtendConfigView.
+private struct AddedRuleVideoFormSheet: View {
+    @State private var draft: RuleFormDraft
+    @State private var submitted = false
+    @State private var showDiscardConfirm = false
+    @State private var showAdvanced: Bool
+    @State private var customTarget: Bool
+    private let originalText: String
+    let ruleProviderNames: [String]
+    var onSave: (RuleFormDraft) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    init(draft: RuleFormDraft, ruleProviderNames: [String], onSave: @escaping (RuleFormDraft) -> Void) {
+        _draft = State(initialValue: draft)
+        _showAdvanced = State(initialValue: draft.noResolve || draft.src || draft.extendedMatching || draft.requiresResolve)
+        _customTarget = State(initialValue: !AddedRulesVideoPresentation.targets.contains(draft.target))
+        originalText = draft.text
+        self.ruleProviderNames = ruleProviderNames
+        self.onSave = onSave
+    }
+
+    private var isDirty: Bool { draft.text != originalText }
+    private var error: String? {
+        submitted ? AddedRulesVideoPresentation.submissionError(for: draft, providers: ruleProviderNames) : nil
+    }
+    private var contentIsInvalid: Bool {
+        error != nil && draft.type != "MATCH" && draft.type != "FINAL" &&
+        (draft.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+         (draft.type == "RULE-SET" && !ruleProviderNames.isEmpty && !ruleProviderNames.contains(draft.content)))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            AddedRulesSheetHeader(title: draft.originalText == nil ? "添加规则" : "编辑规则", close: {
+                if isDirty { showDiscardConfirm = true } else { dismiss() }
+            }, save: submit)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let error {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.circle")
+                            Text(error).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(Color(red: 0.6, green: 0.02, blue: 0.08))
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(errorFill, in: RoundedRectangle(cornerRadius: 24))
+                        .accessibilityIdentifier("added-rule-error")
+                        .padding(.bottom, 24)
+                    }
+                    Text("基础信息")
+                        .font(.headline)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        .padding(.leading, 16)
+                        .accessibilityHint("长按显示高级选项")
+                        .contextMenu {
+                            Button(showAdvanced ? "隐藏高级选项" : "高级选项", systemImage: "slider.horizontal.3") {
+                                showAdvanced.toggle()
+                            }
+                        }
+                    basicFields
+                    if showAdvanced && draft.type != "MATCH" && draft.type != "FINAL" {
+                        advancedFields.padding(.top, 16)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(ConcordTheme.pageBackground.ignoresSafeArea())
+        .discardChangesGuard(isDirty: isDirty, showConfirm: $showDiscardConfirm) { dismiss() }
+    }
+
+    private var errorFill: Color {
+        ThemeStore.shared.isDark ? Color.red.opacity(0.25) : Color(red: 1, green: 0.84, blue: 0.83)
+    }
+
+    private var basicFields: some View {
+        VStack(spacing: 0) {
+            Menu {
+                Picker("代理类型", selection: $draft.type) {
+                    ForEach(AddedRulesVideoPresentation.ruleTypes, id: \.self) { type in
+                        Text(type).tag(type)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                fieldLabel("代理类型", value: draft.type)
+            }
+            .menuOrder(.fixed)
+            .accessibilityIdentifier("added-rule-type")
+            if draft.type != "MATCH" && draft.type != "FINAL" {
+                UpstreamDivider(leading: 16)
+                contentField.background(contentIsInvalid ? errorFill : Color.clear)
+                UpstreamDivider(leading: 16)
+            } else {
+                UpstreamDivider(leading: 16)
+            }
+            Menu {
+                Picker("分流策略", selection: $draft.target) {
+                    ForEach(AddedRulesVideoPresentation.targets, id: \.self) { target in
+                        Text(target).tag(target)
+                    }
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Button("自定义出口") {
+                    if !customTarget { draft.target = "" }
+                    customTarget = true
+                }
+            } label: {
+                fieldLabel("分流策略", value: customTarget && !AddedRulesVideoPresentation.targets.contains(draft.target) ? "自定义出口" : draft.target)
+            }
+            .menuOrder(.fixed)
+            .accessibilityIdentifier("added-rule-target")
+            if customTarget && !AddedRulesVideoPresentation.targets.contains(draft.target) {
+                UpstreamDivider(leading: 16)
+                HStack(spacing: 12) {
+                    Text("自定义出口")
+                    TextField("分组、节点或出口名", text: $draft.target)
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+            }
+        }
+        .font(.body)
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24))
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .buttonStyle(UpstreamTintButtonStyle())
+    }
+
+    private var contentField: some View {
+        HStack(spacing: 12) {
+            Text("内容").foregroundStyle(Color(.label))
+            Spacer(minLength: 8)
+            if draft.type == "RULE-SET" && !ruleProviderNames.isEmpty {
+                Menu {
+                    Picker("内容", selection: $draft.content) {
+                        Text("选择规则集").tag("")
+                        ForEach(ruleProviderNames, id: \.self) { name in Text(name).tag(name) }
+                    }
+                } label: {
+                    Text(draft.content.isEmpty ? "选择规则集" : draft.content)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                }
+            } else {
+                TextField("输入规则内容", text: $draft.content)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                    .accessibilityIdentifier("added-rule-content")
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+    }
+
+    private func fieldLabel(_ title: String, value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title).foregroundStyle(Color(.label))
+            Spacer(minLength: 8)
+            Text(value).lineLimit(1).foregroundStyle(ConcordTheme.onSurfaceVariant)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
+    }
+
+    private var advancedFields: some View {
+        VStack(spacing: 12) {
+            Toggle("不解析域名（no-resolve）", isOn: $draft.noResolve)
+            Toggle("匹配源 IP（src）", isOn: $draft.src)
+            if ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD"].contains(draft.type) {
+                Toggle("扩展匹配（extended-matching）", isOn: $draft.extendedMatching)
+            }
+            if draft.type == "SCRIPT" {
+                Toggle("先解析域名（requires-resolve）", isOn: $draft.requiresResolve)
+            }
+            Text(draft.text).font(.system(.footnote, design: .monospaced))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(UpstreamToggleStyle())
+        .padding(16)
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private func submit() {
+        submitted = true
+        guard AddedRulesVideoPresentation.submissionError(for: draft, providers: ruleProviderNames) == nil else { return }
+        onSave(draft)
+        dismiss()
+    }
+}
+
+/// Video quick actions add immediately; the context action can add several without closing.
+private struct AddedRuleVideoPresetSheet: View {
+    var onAdd: (RulePreset) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            AddedRulesSheetHeader(title: "快捷操作", close: { dismiss() })
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(RulePreset.allCases, id: \.self) { preset in
+                        Button {
+                            onAdd(preset)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 16) {
+                                Image(systemName: AddedRulesVideoPresentation.symbol(for: preset))
+                                    .font(.system(size: 20))
+                                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                    .frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(AddedRulesVideoPresentation.title(for: preset))
+                                        .font(.body)
+                                        .foregroundStyle(Color(.label))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    ForEach(preset.rawRules, id: \.self) { rule in
+                                        Text(rule)
+                                            .font(.system(.footnote, design: .monospaced))
+                                            .foregroundStyle(ThemeStore.shared.isDark ? Color(red: 0.8, green: 0.58, blue: 0.94) : Color(red: 0.52, green: 0.17, blue: 0.64))
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(UpstreamInkButtonStyle())
+                        .contextMenu {
+                            Button("添加并继续", systemImage: "plus") { onAdd(preset) }
+                        }
+                        if preset != RulePreset.allCases.last {
+                            UpstreamDivider(leading: 56)
+                        }
+                    }
+                }
+                .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24))
+                .clipShape(RoundedRectangle(cornerRadius: 24))
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+            }
+        }
+        .background(ConcordTheme.pageBackground.ignoresSafeArea())
     }
 }
 

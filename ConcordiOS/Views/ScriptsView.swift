@@ -250,7 +250,7 @@ struct ScriptsView: View {
             // inside the label — a background on the Menu
             // container does not render in a toolbar).
             // User request, IMG_1509.
-            UpstreamBarButtonMenu(systemName: "plus", label: "添加脚本", tonal: true) {
+            UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加脚本", whiteCircle: true) {
                 Button {
                     UpstreamHaptics.tap()
                     showNewEditor = true
@@ -431,24 +431,24 @@ private struct ScriptsLoadingIndicator: View {
     @State private var bounce = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 52) {
+        HStack(alignment: .bottom, spacing: 18) {
             ForEach(0..<3) { index in
-                VStack(spacing: 12) {
+                VStack(spacing: 8) {
                     shape(for: index)
-                        .offset(y: bounce ? -30 : 0)
+                        .offset(y: bounce ? -14 : 0)
                         .animation(
                             .timingCurve(0.3, 0, 0.3, 1, duration: 1.2).repeatForever(autoreverses: true)
                             .delay(Double(index) * 0.2),
                             value: bounce
                         )
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: 2)
                         .fill(ConcordTheme.accent.opacity(0.4))
-                        .frame(width: 44, height: 6)
+                        .frame(width: 26, height: 4)
                 }
             }
         }
-        .frame(width: 160, height: 160)
-        .scaleEffect(bounce ? 1 : 0.6)
+        .frame(width: 132, height: 76)
+        .scaleEffect(bounce ? 1 : 0.82)
         .animation(.timingCurve(0.3, 0, 0.3, 1, duration: 0.24), value: bounce)
         .onAppear { bounce = true }
     }
@@ -459,40 +459,52 @@ private struct ScriptsLoadingIndicator: View {
         case 0:
             Circle()
                 .fill(ConcordTheme.accent)
-                .frame(width: 40, height: 40)
+                .frame(width: 27, height: 27)
         case 1:
             Cookie12Shape()
                 .fill(ConcordTheme.accent)
-                .frame(width: 40, height: 40)
+                .frame(width: 30, height: 30)
         default:
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(ConcordTheme.accent)
-                .frame(width: 40, height: 40)
+                .frame(width: 27, height: 27)
         }
     }
 }
 
-/// The empty-state illustration (v0.2.233, upstream
-/// EmptyIllustration): 160pt rounded square, primary 15% fill,
-/// blue `</>` glyph, 4 blue decorations (+, ring, ~, dot)
-/// entering one by one over ~900ms once `appeared` flips.
+/// The empty-state illustration: a soft-blue irregular blob with a
+/// blue code glyph and four small decorations around it.
 private struct ScriptsEmptyIllustration: View {
     var appeared: Bool
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 32, style: .continuous)
-                .fill(ConcordTheme.accent.opacity(0.15))
-                .frame(width: 160, height: 160)
+            ScriptsEmptyBlob()
+                .fill(ConcordTheme.accent.opacity(0.16))
+                .frame(width: 124, height: 124)
             Image(systemName: "chevron.left.forwardslash.chevron.right")
-                .font(.system(size: 64, weight: .semibold))
+                .font(.system(size: 54, weight: .semibold))
                 .foregroundStyle(ConcordTheme.accent)
-            decoration(Text("+").font(.system(size: 20, weight: .bold)), offset: CGPoint(x: -96, y: -88), delay: 0.15)
-            decoration(Circle().stroke(ConcordTheme.accent, lineWidth: 3).frame(width: 22, height: 22), offset: CGPoint(x: 96, y: -40), delay: 0.3)
-            decoration(Text("~").font(.system(size: 22, weight: .bold)), offset: CGPoint(x: 88, y: -96), delay: 0.45)
-            decoration(Circle().fill(ConcordTheme.accent).frame(width: 10, height: 10), offset: CGPoint(x: -92, y: 88), delay: 0.6)
+            decoration(
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(ConcordTheme.accent.opacity(0.48))
+                    .frame(width: 5, height: 17)
+                    .rotationEffect(.degrees(-10)),
+                offset: CGPoint(x: -76, y: -34), delay: 0.15)
+            decoration(
+                Circle().stroke(ConcordTheme.accent, lineWidth: 4).frame(width: 18, height: 18),
+                offset: CGPoint(x: -61, y: 64), delay: 0.3)
+            decoration(
+                Circle().fill(ConcordTheme.accent).frame(width: 10, height: 10),
+                offset: CGPoint(x: 68, y: -58), delay: 0.45)
+            decoration(
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(ConcordTheme.accent.opacity(0.48))
+                    .frame(width: 11, height: 11)
+                    .rotationEffect(.degrees(18)),
+                offset: CGPoint(x: 79, y: -20), delay: 0.6)
         }
-        .frame(width: 220, height: 220)
+        .frame(width: 190, height: 190)
     }
 
     private func decoration<V: View>(_ content: V, offset: CGPoint, delay: Double) -> some View {
@@ -502,6 +514,26 @@ private struct ScriptsEmptyIllustration: View {
             .opacity(appeared ? 1 : 0)
             .scaleEffect(appeared ? 1 : 0.5)
             .animation(.easeOut(duration: 0.3).delay(delay), value: appeared)
+    }
+}
+
+/// A subtly asymmetric, softly rounded blue blob instead of a card or square.
+private struct ScriptsEmptyBlob: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        var path = Path()
+        path.move(to: CGPoint(x: w * 0.48, y: h * 0.01))
+        path.addCurve(to: CGPoint(x: w * 0.82, y: h * 0.13), control1: CGPoint(x: w * 0.67, y: -h * 0.02), control2: CGPoint(x: w * 0.79, y: h * 0.04))
+        path.addCurve(to: CGPoint(x: w * 0.99, y: h * 0.48), control1: CGPoint(x: w * 0.91, y: h * 0.20), control2: CGPoint(x: w * 1.02, y: h * 0.34))
+        path.addCurve(to: CGPoint(x: w * 0.83, y: h * 0.84), control1: CGPoint(x: w * 0.98, y: h * 0.67), control2: CGPoint(x: w * 0.94, y: h * 0.78))
+        path.addCurve(to: CGPoint(x: w * 0.48, y: h * 0.99), control1: CGPoint(x: w * 0.72, y: h * 0.94), control2: CGPoint(x: w * 0.62, y: h * 1.02))
+        path.addCurve(to: CGPoint(x: w * 0.14, y: h * 0.84), control1: CGPoint(x: w * 0.33, y: h * 0.98), control2: CGPoint(x: w * 0.22, y: h * 0.94))
+        path.addCurve(to: CGPoint(x: w * 0.01, y: h * 0.49), control1: CGPoint(x: w * 0.05, y: h * 0.74), control2: CGPoint(x: -w * 0.01, y: h * 0.61))
+        path.addCurve(to: CGPoint(x: w * 0.16, y: h * 0.15), control1: CGPoint(x: w * 0.02, y: h * 0.35), control2: CGPoint(x: w * 0.07, y: h * 0.22))
+        path.addCurve(to: CGPoint(x: w * 0.48, y: h * 0.01), control1: CGPoint(x: w * 0.29, y: h * 0.05), control2: CGPoint(x: w * 0.39, y: h * 0.01))
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -628,6 +660,7 @@ private struct ScriptEditorView: View {
     /// the find bar, font size and wrap state for the ⋯ menu.
     @StateObject private var editorController = ScriptEditorController()
     @State private var showFind = false
+    @FocusState private var findFieldFocused: Bool
     @State private var findText = ""
     @State private var findIndex = 0
     /// Find options (v0.2.233): case-sensitive, regex, replace
@@ -658,6 +691,10 @@ private struct ScriptEditorView: View {
         _text = State(initialValue: "")
     }
 
+    private var canSave: Bool {
+        isDirty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !scriptStore.isBusy
+    }
+
     private var isDirty: Bool {
         label != originalLabel || text != originalText
     }
@@ -678,166 +715,149 @@ private struct ScriptEditorView: View {
             if showFind {
                 findBar
             }
-            List {
-                Section {
-                    ScriptPlainEditorView(text: $text, fontSize: editorFontSize.value, wraps: editorWraps, controller: editorController)
-                        .frame(minHeight: 420)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .contentMargins(.top, 40)
-            .background(ConcordTheme.pageBackground)
+            ScriptPlainEditorView(text: $text, fontSize: editorFontSize.value, wraps: editorWraps, controller: editorController)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(ConcordTheme.sheetBackground)
+                .layoutPriority(1)
         }
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)
-        .background(ConcordTheme.pageBackground)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                // v0.2.159: the upstream bare-arrow icon-only back
-                // button (same custom-drawn "<" as
-                // UpstreamBackButton, no circle, no shadow — the
-                // white circle was removed in v0.2.245), but with
-                // this editor's unsaved-changes guard: upstream
-                // _handleEditorPop asks before discarding, so the
-                // plain dismiss in UpstreamBackButton would lose
-                // the guard — the button is restyled, not removed.
-                Button {
-                    if isDirty {
-                        showUnsavedConfirm = true
-                    } else {
-                        dismiss()
-                    }
-                } label: {
-                    // Same custom-drawn "<" as
-                    // UpstreamBackButton (no shadow), with
-                    // this editor's unsaved-changes guard.
-                    Path { path in
-                        path.move(to: CGPoint(x: 8, y: 0))
-                        path.addLine(to: CGPoint(x: 0, y: 7.5))
-                        path.addLine(to: CGPoint(x: 8, y: 15))
-                    }
-                    .stroke(Color(.label), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                    .frame(width: 8, height: 15)
-                    .frame(width: 44, height: 44)
-                }
-                .buttonStyle(UpstreamInkButtonStyle())
-            }
-            ToolbarItem(placement: .principal) {
-                // v0.2.233: the title is LEFT-aligned (upstream
-                // editor.dart — the principal slot's left edge
-                // sits right after the back button), placeholder
-                // "未命名", 64-char limit.
-                TextField("未命名", text: $label)
-                    .font(.headline)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onChange(of: label) { _, newValue in
-                        if newValue.count > 64 {
-                            label = String(newValue.prefix(64))
-                        }
-                    }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "magnifyingglass", label: "查找") {
-                    showFind.toggle()
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "checkmark", label: "保存") {
-                    saveAndDismiss()
-                }
-                .disabled(!isDirty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || scriptStore.isBusy)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                editorMoreMenu
-            }
-        }
-        .confirmationDialog("提示", isPresented: $showUnsavedConfirm) {
-            Button("保存") {
-                UpstreamHaptics.tap()
-                Task {
-                    if await save() { dismiss() } else { presentSaveError() }
-                }
-            }
-            Button("不保存", role: .destructive) { UpstreamHaptics.tap(); dismiss() }
-            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
-        } message: {
-            Text("是否保存更改？")
-        }
-        .alert("提示", isPresented: $showSaveErrorAlert) {
-            Button("确定", role: .cancel) { UpstreamHaptics.tap() }
-        } message: {
-            Text(saveErrorMessage)
-        }
-        .alert("保存", isPresented: $showNameDialog) {
-            TextField("请输入脚本名称", text: $nameDialogText)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
-            Button("保存") {
-                UpstreamHaptics.tap()
-                confirmNameDialog()
-            }
-        } message: {
-            // v0.2.233: no hint text — the message shows only a
-            // validation error, when there is one.
-            if let nameDialogError {
-                Text(nameDialogError)
-            }
-        }
-        .task {
-            if let script {
-                text = scriptStore.content(of: script) ?? ""
-            } else {
-                text = MitmScriptStore.template
-            }
-            originalLabel = label
-            originalText = text
-        }
-    }
-
-    /// The ⋯ menu (upstream editor.dart:376-440): undo / redo /
-    /// font size (标准·大·超大） / auto-wrap. The sizes are the
-    /// GLOBAL editor settings (v0.2.233) — the same
-    /// EditorFontSize cases the YAML editor offers.
-    private var editorMoreMenu: some View {
-        // v0.2.219 (P4 F): the raw Menu label had no press
-        // feedback — UpstreamBarButtonMenu wraps it in
-        // UpstreamPressEffect (swell+tint), like every other
-        // top-bar ⋯ menu.
-        UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
-            Button { UpstreamHaptics.tap(); editorController.undo() } label: {
-                Label("撤销", systemImage: "arrow.uturn.backward")
-            }
-            .disabled(!editorController.canUndo)
-            Button { UpstreamHaptics.tap(); editorController.redo() } label: {
-                Label("重做", systemImage: "arrow.uturn.forward")
-            }
-            .disabled(!editorController.canRedo)
-            Menu("大小") {
-                ForEach(EditorFontSize.allCases, id: \.self) { size in
-                    Button {
-                        UpstreamHaptics.tap()
-                        fontSizeRaw = size.rawValue
-                    } label: {
-                        HStack {
-                            Text(size.label)
-                            if editorFontSize == size {
-                                Image(systemName: "checkmark")
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
+            .background(ConcordTheme.pageBackground.ignoresSafeArea())
+            .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    HStack(spacing: 12) {
+                        UpstreamBarButton(systemName: "arrow.left", label: "返回", whiteCircle: true) {
+                            if isDirty {
+                                showUnsavedConfirm = true
+                            } else {
+                                dismiss()
                             }
                         }
+                        TextField("未命名", text: $label)
+                            .font(.headline)
+                            .foregroundStyle(Color(.label))
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .multilineTextAlignment(.leading)
+                            .frame(width: 104, alignment: .leading)
+                            .onChange(of: label) { _, newValue in
+                                if newValue.count > 64 {
+                                    label = String(newValue.prefix(64))
+                                }
+                            }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 0) {
+                        Button {
+                            showFind = true
+                            DispatchQueue.main.async { findFieldFocused = true }
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 19))
+                                .foregroundStyle(Color(.label))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                                .accessibilityLabel("查找")
+                        }
+                        .buttonStyle(UpstreamSwellTintButtonStyle())
+                        Button(action: saveAndDismiss) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 19, weight: .medium))
+                                .foregroundStyle(canSave ? Color(.label) : Color(.secondaryLabel))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                                .accessibilityLabel("保存")
+                        }
+                        .buttonStyle(UpstreamSwellTintButtonStyle())
+                        .disabled(!canSave)
+                    }
+                    .padding(.horizontal, 3)
+                    .background(ConcordTheme.cardBackground, in: Capsule())
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多", whiteCircle: true, glyphRotation: 90) {
+                        Button { UpstreamHaptics.tap(); editorController.undo() } label: {
+                            Label("撤销", systemImage: "arrow.uturn.backward")
+                        }
+                        .disabled(!editorController.canUndo)
+                        Button { UpstreamHaptics.tap(); editorController.redo() } label: {
+                            Label("重做", systemImage: "arrow.uturn.forward")
+                        }
+                        .disabled(!editorController.canRedo)
+                        Menu {
+                            ForEach(EditorFontSize.allCases, id: \.self) { size in
+                                Button {
+                                    UpstreamHaptics.tap()
+                                    fontSizeRaw = size.rawValue
+                                } label: {
+                                    HStack {
+                                        Text(size.label)
+                                        if editorFontSize == size {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("大小", systemImage: "textformat.size")
+                        }
+                        Toggle(isOn: $editorWraps) {
+                            Label("自动换行", systemImage: "text.alignleft")
+                        }
+                        .toggleStyle(UpstreamToggleStyle())
                     }
                 }
             }
-            Toggle("自动换行", isOn: $editorWraps)
-            .toggleStyle(UpstreamToggleStyle())
-        }
+            .confirmationDialog("提示", isPresented: $showUnsavedConfirm) {
+                Button("保存") {
+                    UpstreamHaptics.tap()
+                    Task {
+                        if await save() { dismiss() } else { presentSaveError() }
+                    }
+                }
+                Button("不保存", role: .destructive) { UpstreamHaptics.tap(); dismiss() }
+                Button("取消", role: .cancel) { UpstreamHaptics.tap() }
+            } message: {
+                Text("是否保存更改？")
+            }
+            .alert("提示", isPresented: $showSaveErrorAlert) {
+                Button("确定", role: .cancel) { UpstreamHaptics.tap() }
+            } message: {
+                Text(saveErrorMessage)
+            }
+            .alert("保存", isPresented: $showNameDialog) {
+                TextField("请输入脚本名称", text: $nameDialogText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("取消", role: .cancel) { UpstreamHaptics.tap() }
+                Button("保存") {
+                    UpstreamHaptics.tap()
+                    confirmNameDialog()
+                }
+            } message: {
+                if let nameDialogError {
+                    Text(nameDialogError)
+                }
+            }
+            .task {
+                if let script {
+                    text = scriptStore.content(of: script) ?? ""
+                } else {
+                    text = MitmScriptStore.template
+                }
+                originalLabel = label
+                originalText = text
+            }
     }
 
     /// All matches of the find text (v0.2.233, upstream
+    /// editor.dart FindPanel): literal by default, case-sensitive
+    /// when Aa is on, NSRegularExpression when .* is on (an
+    /// invalid pattern matches nothing).    /// All matches of the find text (v0.2.233, upstream
     /// editor.dart FindPanel): literal by default, case-sensitive
     /// when Aa is on, NSRegularExpression when .* is on (an
     /// invalid pattern matches nothing).
@@ -862,23 +882,33 @@ private struct ScriptEditorView: View {
     private var findBar: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                TextField("搜索", text: $findText)
-                    .font(.footnote.weight(.semibold))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .onChange(of: findText) { _, _ in findIndex = 0; jumpToFindMatch() }
-                if !findText.isEmpty {
-                    Text(findMatches.isEmpty ? "无" : "\(findIndex + 1)/\(findMatches.count)")
-                        .font(.footnote)
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 17, weight: .regular))
                         .foregroundStyle(.secondary)
+                    TextField("搜索", text: $findText)
+                        .font(.body)
+                        .focused($findFieldFocused)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .submitLabel(.search)
+                        .onSubmit { jumpToFindMatch() }
+                        .onChange(of: findText) { _, _ in findIndex = 0; jumpToFindMatch() }
+                    if !findText.isEmpty {
+                        Text(findMatches.isEmpty ? "无" : "\(findIndex + 1)/\(findMatches.count)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                    }
+                    findToggle("Aa", isOn: $matchCase)
+                    findToggle(".*", isOn: $useRegex)
                 }
-                findToggle("Aa", isOn: $matchCase)
-                findToggle(".*", isOn: $useRegex)
-                findToggle("替换", isOn: $replaceMode)
-                // v0.2.218 P2-6: upstream TonalButtonGroup — the pair
-                // is one press unit (SharedPress): either chevron held
-                // swells + tints the pair together. The TextField and
-                // the count stay outside the group, so they never scale.
+                .padding(.horizontal, 18)
+                .frame(height: 48)
+                .background(ConcordTheme.cardBackground, in: Capsule())
+            }
+
+            HStack(spacing: 10) {
                 MergedPressEffect(isPressed: findBarPressed, longestSide: 44) {
                     HStack(spacing: 0) {
                         Button { stepFind(by: -1) } label: {
@@ -893,35 +923,62 @@ private struct ScriptEditorView: View {
                         .disabled(findMatches.isEmpty)
                     }
                 }
-                Button { showFind = false } label: {
+                .frame(height: 44)
+                .padding(.horizontal, 4)
+                .background(ConcordTheme.cardBackground, in: Capsule())
+
+                Button {
+                    replaceMode.toggle()
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(replaceMode ? ConcordTheme.accent : Color(.label))
+                        .frame(width: 44, height: 44)
+                        .background(ConcordTheme.cardBackground, in: Circle())
+                        .accessibilityLabel("替换")
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+
+                Spacer(minLength: 0)
+
+                Button {
+                    findFieldFocused = false
+                    showFind = false
+                } label: {
                     Image(systemName: "xmark")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                        .background(ConcordTheme.cardBackground, in: Circle())
+                        .accessibilityLabel("关闭查找")
                 }
                 .buttonStyle(UpstreamInkButtonStyle())
             }
+
             if replaceMode {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     TextField("替换为", text: $replaceText)
-                        .font(.footnote.weight(.semibold))
+                        .font(.body)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                     Button("替换") { replaceCurrent() }
-                        // v0.2.234: text buttons — Tint, like the
-                        // title-row text buttons.
                         .buttonStyle(UpstreamTintButtonStyle())
                         .disabled(findMatches.isEmpty)
-                    Button("全部替换") { replaceAll() }
+                    Button("全部") { replaceAll() }
                         .buttonStyle(UpstreamTintButtonStyle())
                         .disabled(findMatches.isEmpty)
                 }
+                .padding(.horizontal, 16)
+                .frame(height: 48)
+                .background(ConcordTheme.cardBackground, in: Capsule())
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .background(ConcordTheme.pageBackground)
     }
 
-    /// A small toggle chip for the find bar (Aa / .* / 替换）,
-    /// upstream FindPanel: active = accent-tinted, inactive =
-    /// plain. Toggling re-runs the search from the first match.
+    /// Compact, keyboard-operable case and regular-expression toggles.
     private func findToggle(_ label: String, isOn: Binding<Bool>) -> some View {
         Button {
             isOn.wrappedValue.toggle()
@@ -929,12 +986,10 @@ private struct ScriptEditorView: View {
             jumpToFindMatch()
         } label: {
             Text(label)
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(isOn.wrappedValue ? ConcordTheme.accent.opacity(0.15) : Color.clear)
-                .foregroundStyle(isOn.wrappedValue ? ConcordTheme.accent : .secondary)
-                .clipShape(Capsule())
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(isOn.wrappedValue ? ConcordTheme.accent : Color(.secondaryLabel))
+                .frame(minWidth: 24, minHeight: 36)
+                .contentShape(Rectangle())
         }
         .buttonStyle(UpstreamInkButtonStyle())
     }
@@ -1466,7 +1521,7 @@ private final class ScriptGutterView: UIView {
         let attrs: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: numberColor, .paragraphStyle: paragraph]
         for row in rows {
             let number = "\(row.line + 1)" as NSString
-            let numberRect = CGRect(x: 8, y: row.y + (row.height - 12) / 2, width: 26, height: 12)
+            let numberRect = CGRect(x: 4, y: row.y + (row.height - 12) / 2, width: 23, height: 12)
             number.draw(in: numberRect, withAttributes: attrs)
             // Fold chevron: ⌄ expanded, > collapsed.
             if row.foldable {
@@ -1499,7 +1554,7 @@ private final class ScriptGutterView: UIView {
 private struct ScriptPlainEditorView: UIViewRepresentable {
     /// Gutter width: numbers right-aligned ending ~36pt, fold
     /// chevron ~46pt, text at inset 60pt (same as YamlEditorView).
-    static let gutterWidth: CGFloat = 52
+    static let gutterWidth: CGFloat = 44
     @Binding var text: String
     var fontSize: CGFloat
     var wraps: Bool
@@ -1519,13 +1574,13 @@ private struct ScriptPlainEditorView: UIViewRepresentable {
         textView.smartDashesType = .no
         textView.smartInsertDeleteType = .no
         textView.spellCheckingType = .no
-        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
-        // v0.2.233: left 60pt leaves room for the line-number +
-        // fold gutter (52pt gutter + 8pt gap, like the YAML
-        // editor); right 16pt is upstream's innerPadding;
-        // lineFragmentPadding 0 so the text starts exactly at the
-        // inset; bottom clears the floating tab bar.
-        textView.textContainerInset = UIEdgeInsets(top: 8, left: 60, bottom: 8 + ConcordTheme.pushedPageClearance, right: 16)
+        textView.backgroundColor = UIColor(ConcordTheme.sheetBackground)
+        textView.isOpaque = true
+        textView.isScrollEnabled = true
+        textView.contentInsetAdjustmentBehavior = .never
+        // Keep the gutter within 44pt; line numbers end at ~26pt and the
+        // fold chevron stays at ~37pt, leaving the code close to the gutter.
+        textView.textContainerInset = UIEdgeInsets(top: 4, left: 50, bottom: 8, right: 8)
         textView.textContainer.lineFragmentPadding = 0
         textView.delegate = context.coordinator
         textView.attributedText = JsHighlighter.highlighted(text, fontSize: fontSize, colorScheme: colorScheme)
@@ -1577,7 +1632,7 @@ private struct ScriptPlainEditorView: UIViewRepresentable {
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
-        textView.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        textView.backgroundColor = UIColor(ConcordTheme.sheetBackground)
         // A light/dark switch re-highlights — the atom-one palette
         // is per-scheme.
         if context.coordinator.lastColorScheme != colorScheme {
