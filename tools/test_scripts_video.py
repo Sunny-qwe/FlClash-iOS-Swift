@@ -74,7 +74,7 @@ if '--source-only' in sys.argv:
 if not shutil.which('swiftc'):
     raise SystemExit('swiftc required; use --source-only for limited local checks')
 # Extract the REAL production scanner and folding helpers, not a Python reimplementation.
-fold = block('private enum JsFold')
+fold = block('private enum JsFold {')
 swift = 'import Foundation\n' + fold + '''
 @main struct Tests {
     static func main() {
