@@ -258,6 +258,7 @@ struct ExtendConfigView: View {
         .font(.footnote.weight(.semibold))
         .navigationTitle("扩展配置")
         .navigationBarTitleDisplayMode(.inline)
+        .concordNativeNavigationChrome()
         .toolbar {
             // v0.2.165 (D): upstream extend.dart:114-120 — the bar
             // shows a FilledButton "立即应用" only when there are
@@ -539,6 +540,7 @@ private struct GlobalRulesToggleView: View {
         // v0.2.192 (C-61, upstream l10n_zh.dart:1857).
         .navigationTitle("编辑全局规则")
         .navigationBarTitleDisplayMode(.inline)
+        .concordNativeNavigationChrome()
         DockedSearchBar(text: $searchText, prompt: "搜索规则")
             .padding(.horizontal, 16)
             .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)

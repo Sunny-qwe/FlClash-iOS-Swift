@@ -101,6 +101,30 @@ class NavigationChromeSourceContracts(unittest.TestCase):
         result = chrome.compare([fake_variant('OLD_A', 12), fixed, fake_variant('OLD_B', 10)], True)
         self.assertFalse(result['passed'])
 
+    def test_cadence_gate_keeps_original_strict_boundary(self):
+        def records(gaps):
+            timestamps = [0.0]
+            for gap in gaps:
+                timestamps.append(timestamps[-1] + gap)
+            return [{'timestamp': t} for t in timestamps]
+        self.assertTrue(chrome.cadence_diagnostics(records([0.04]*4))['passed'])
+        self.assertFalse(chrome.cadence_diagnostics(records([0.06]*4))['passed'])
+        self.assertFalse(chrome.cadence_diagnostics(records([0, 1.1, -0.5]))['passed'])
+        # Even-length input still uses the original UPPER median, not mean.
+        report = chrome.cadence_diagnostics(records([0.01, 0.08]))
+        self.assertFalse(report['passed'])
+        self.assertAlmostEqual(report['median_interval_seconds'], 0.08)
+        self.assertEqual(report['threshold_seconds'], 0.05)
+
+    def test_new_native_policy_dependency_is_not_silently_dropped(self):
+        sig = 'func concordNativeNavigationChrome() -> some View {'
+        self.assertEqual(self.fixed.count(sig), 1)
+        self.assertNotIn(sig, self.old)
+        actual = chrome.declaration(self.ds, sig)
+        self.assertIn(actual, self.fixed)
+        with self.assertRaisesRegex(RuntimeError, 'native policy'):
+            chrome.source_checks(self.fixed.replace(actual, ''), self.fixed_meta, self.old, self.old_meta)
+
     def test_fixture_never_reimplements_production_navigation(self):
         fixture = (chrome.FIXTURE / 'NavigationChromeRenderHarness.swift').read_text()
         for sig in chrome.SIGNATURES + chrome.METHODS:

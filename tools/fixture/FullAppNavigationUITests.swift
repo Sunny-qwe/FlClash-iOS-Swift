@@ -50,16 +50,24 @@ final class FullAppNavigationUITests: XCTestCase {
     private func element(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
-    private func show(_ row: String) {
-        for _ in 0..<10 {
-            if button(row, exact: false) != nil { tap(row, exact: false); return }
-            if let scroll = app.scrollViews.allElementsBoundByIndex.first(where: { $0.isHittable }) {
-                scroll.swipeUp()
-            } else if let table = app.tables.allElementsBoundByIndex.first(where: { $0.isHittable }) {
-                table.swipeUp()
-            } else { app.swipeUp() }
+    // A failed lookup is evidence, not a reason to tap a guessed coordinate.
+    private func reveal(_ row: String) -> Bool {
+        for direction in [false, true] {
+            for _ in 0..<6 {
+                if button(row, exact: false) != nil { return true }
+                let surface = app.scrollViews.allElementsBoundByIndex.first { $0.isHittable }
+                    ?? app.tables.allElementsBoundByIndex.first { $0.isHittable } ?? app!
+                if direction { surface.swipeDown() } else { surface.swipeUp() }
+            }
         }
-        XCTFail("Real row not found after bounded scrolling: \(row)")
+        return button(row, exact: false) != nil
+    }
+    private func show(_ row: String) {
+        guard reveal(row) else {
+            checkpoint("missing-row-\(row)", heading: row, details: ["status": "BLOCKED", "reason": "No real AX button after bounded scrolling"])
+            XCTFail("Real row missing after bounded scrolling: \(row); inspect AX"); return
+        }
+        tap(row, exact: false)
     }
     private func back() {
         if let labelled = button("返回") { labelled.tap(); return }
@@ -85,14 +93,36 @@ final class FullAppNavigationUITests: XCTestCase {
     }
     // Record a system screen PNG and actual edge-background RGB measurements.
     // Measurements are EVIDENCE, not an automatic black-line/visual PASS.
-    private func checkpoint(_ name: String, heading: String) {
+    private func checkpoint(_ name: String, heading: String, details: [String: Any] = [:],
+                            screenshot: XCUIScreenshot? = nil, ax: String? = nil,
+                            capturedAt: TimeInterval? = nil) {
         serial += 1
         let prefix = String(format: "fullapp-%03d-", serial) + name
-        let shot = XCUIScreen.main.screenshot()
+        let wallTime = capturedAt ?? Date().timeIntervalSince1970
+        let shot = screenshot ?? XCUIScreen.main.screenshot()
         attach(XCTAttachment(screenshot: shot), prefix + "-screen")
-        attach(XCTAttachment(string: app.debugDescription), prefix + "-AX")
+        attach(XCTAttachment(string: ax ?? app.debugDescription), prefix + "-AX")
         var record: [String: Any] = ["step": name, "heading": heading,
+            "wallTimeUnix": wallTime, "recordedAtWallTimeUnix": Date().timeIntervalSince1970,
             "scope": "real-app-system-screenshot", "visual_acceptance": "REVIEW_REQUIRED"]
+        record.merge(details) { _, value in value }
+        func rect(_ r: CGRect) -> [Double] { [Double(r.minX), Double(r.minY), Double(r.width), Double(r.height)] }
+        let nativeBars = app.navigationBars.allElementsBoundByIndex.filter { $0.exists && $0.isHittable && !$0.frame.isEmpty }
+        let headers = app.staticTexts.matching(NSPredicate(format: "label == %@", heading)).allElementsBoundByIndex
+            .filter { $0.exists && $0.isHittable && !$0.frame.isEmpty }
+            + app.textFields.allElementsBoundByIndex.filter { $0.exists && $0.isHittable && $0.placeholderValue == heading }
+        record["native_navigation_bar_frames_points"] = nativeBars.map { rect($0.frame) }
+        record["heading_frames_points"] = headers.map { rect($0.frame) }
+        record["native_header_frames_points"] = headers.filter { h in nativeBars.contains { $0.frame.intersects(h.frame) } }.map { rect($0.frame) }
+        record["page_owned_header_frames_points"] = headers.filter { h in !nativeBars.contains { $0.frame.intersects(h.frame) } }.map { rect($0.frame) }
+        let ids = ["customRules.pageBar", "customProviders.pageBar"]
+        record["page_owned_bar_frames_points"] = ids.compactMap { id -> [String: Any]? in
+            let bar = element(id)
+            return bar.exists && !bar.frame.isEmpty ? ["identifier": id, "frame": rect(bar.frame)] : nil
+        }
+        if let header = visibleText(heading) { record["visible_header_frame_points"] = rect(header.frame) }
+        // Empty frame arrays mean unavailable; never infer a page-owned bar's
+        // frame from a native bar or from a hard-coded production geometry.
         if let cg = shot.image.cgImage, let header = visibleText(heading) {
             let w = cg.width, h = cg.height
             let sx = CGFloat(w) / app.frame.width, sy = CGFloat(h) / app.frame.height
@@ -133,6 +163,262 @@ final class FullAppNavigationUITests: XCTestCase {
             attach(XCTAttachment(data: data, uniformTypeIdentifier: "public.json"), prefix + "-samples.json")
         }
         print("FULL_APP_NAVIGATION_STEP \(name)")
+    }
+
+    private func settled(_ heading: String, verify: () -> Void) {
+        verify()
+        var last = CGRect.null
+        var repeats = 0
+        wait("Page did not settle at \(heading)") {
+            // CustomProfileView's real title is a Button, not a guaranteed
+            // standalone StaticText in SwiftUI's merged accessibility tree.
+            let h = self.visibleText(heading) ?? (heading == "未命名" ? self.button(heading) : nil)
+            guard let h = h else { return false }
+            let f = h.frame
+            if !last.isNull && abs(f.minX-last.minX) < 1 && abs(f.minY-last.minY) < 1 { repeats += 1 }
+            else { repeats = 0 }
+            last = f
+            return repeats >= 2
+        }
+        verify()
+    }
+    private func nativeBar(_ heading: String) {
+        title(heading)
+        wait("Native bar/title missing after page-owned parent: \(heading)") {
+            self.app.navigationBars.allElementsBoundByIndex.contains {
+                $0.exists && $0.isHittable && $0.frame.intersects(self.visibleText(heading)?.frame ?? .zero)
+            }
+        }
+    }
+    private func postBack(_ name: String, heading: String, verify: () -> Void) {
+        settled(heading, verify: verify)
+        checkpoint(name, heading: heading, details: ["boundary": "post-back-settled", "status": "OBSERVED"])
+    }
+    private final class HeldCapture {
+        let lock = NSLock()
+        var shot: XCUIScreenshot?
+        var started: TimeInterval = 0
+        var finished: TimeInterval = 0
+        var ax = ""
+        var axFinished: TimeInterval = 0
+    }
+    // A textured title must translate in the HELD system screenshot. A drag
+    // request or an unchanged final screenshot alone is not cancellation proof.
+    private func translation(_ before: XCUIScreenshot, _ mid: XCUIScreenshot,
+                             frame: CGRect, distance: CGFloat) -> [String: Any] {
+        func patch(_ shot: XCUIScreenshot, _ shift: CGFloat) -> [UInt8]? {
+            guard let cg = shot.image.cgImage else { return nil }
+            let sx = CGFloat(cg.width) / app.frame.width, sy = CGFloat(cg.height) / app.frame.height
+            let r = frame.insetBy(dx: -3, dy: -2).offsetBy(dx: shift, dy: 0)
+            let roi = CGRect(x: r.minX*sx, y: r.minY*sy, width: r.width*sx, height: r.height*sy)
+            guard roi.minX >= 0, roi.maxX <= CGFloat(cg.width), let crop = cg.cropping(to: roi) else { return nil }
+            var data = [UInt8](repeating: 0, count: 64*24*4)
+            let ok = data.withUnsafeMutableBytes { raw -> Bool in
+                guard let c = CGContext(data: raw.baseAddress, width: 64, height: 24, bitsPerComponent: 8,
+                    bytesPerRow: 256, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                c.draw(crop, in: CGRect(x: 0, y: 0, width: 64, height: 24)); return true
+            }
+            return ok ? data : nil
+        }
+        guard let original = patch(before, 0), let zero = patch(mid, 0) else { return ["movement_observed": false] }
+        func error(_ p: [UInt8]) -> Double {
+            var sum = 0.0
+            for i in original.indices where i % 4 != 3 { sum += abs(Double(original[i])-Double(p[i])) }
+            return sum / Double(64*24*3)
+        }
+        let zeroError = error(zero)
+        var best = zeroError, shift: CGFloat = 0
+        for dx in stride(from: CGFloat(12), through: distance + 24, by: CGFloat(3)) {
+            if let p = patch(mid, dx), error(p) < best { best = error(p); shift = dx }
+        }
+        let moved = shift >= 12 && abs(shift-distance) < 26 && best < 24 && zeroError-best > 7
+        return ["movement_observed": moved, "title_translation_points": Double(shift),
+                "zero_shift_pixel_error": zeroError, "best_shift_pixel_error": best]
+    }
+    // Public XCTest touch injection. Native edge recognition is NOT assumed.
+    // FullScreenDragBack is separately labelled content-offset + dismiss.
+    private func cancelDrag(_ name: String, heading: String, contentOffset: Bool, verify: () -> Void) {
+        settled(heading, verify: verify)
+        guard let header = visibleText(heading) else { return }
+        let oldFrame = header.frame
+        let before = XCUIScreen.main.screenshot()
+        checkpoint(name + "-pre-drag", heading: heading)
+        let capture = HeldCapture(), group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 1.5) {
+            let start = Date().timeIntervalSince1970
+            let shot = XCUIScreen.main.screenshot()
+            let end = Date().timeIntervalSince1970
+            capture.lock.lock(); capture.started = start; capture.finished = end; capture.shot = shot; capture.lock.unlock()
+            let ax = self.app.debugDescription
+            capture.lock.lock(); capture.ax = ax; capture.axFinished = Date().timeIntervalSince1970; capture.lock.unlock()
+            group.leave()
+        }
+        let x: CGFloat = contentOffset ? 0.24 : 0.01
+        let distance = app.frame.width * 0.20
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.43))
+        let end = start.withOffset(CGVector(dx: distance, dy: 0))
+        let started = Date().timeIntervalSince1970
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 5)
+        let returned = Date().timeIntervalSince1970
+        let completed = group.wait(timeout: .now() + 12) == .success
+        capture.lock.lock()
+        let shot = capture.shot, ax = capture.ax, captured = capture.started, finished = capture.finished, axTime = capture.axFinished
+        capture.lock.unlock()
+        var evidence: [String: Any] = ["gesture_kind": contentOffset ? "FullScreenDragBack-content-offset-dismiss" : "native-edge-pop-candidate",
+            "native_percent_driven_pop_claimed": false, "touch_start_wallTimeUnix": started,
+            "touch_command_return_wallTimeUnix": returned, "mid_capture_complete": completed,
+            "mid_screenshot_finished_wallTimeUnix": finished, "mid_AX_finished_wallTimeUnix": axTime,
+            "geometry_timing": "post-release; use pre-drag title frame for pixel translation",
+            "pre_drag_header_frame_points": [Double(oldFrame.minX),Double(oldFrame.minY),Double(oldFrame.width),Double(oldFrame.height)]]
+        // The entire screenshot request must lie inside the touch command's
+        // existing five-second conservative window. A request begun before
+        // injection, or an unfinished AX/capture worker, is BLOCKED evidence.
+        let captureComplete = completed && !ax.isEmpty && axTime >= finished
+        let definitelyHeld = captured >= started && finished >= captured
+            && finished < started + 5 && returned >= started + 5
+        if let shot = shot {
+            let movement = translation(before, shot, frame: oldFrame, distance: distance)
+            evidence.merge(movement) { _, new in new }
+            evidence["capture_during_held_touch"] = definitelyHeld
+            let observed = captureComplete && definitelyHeld && movement["movement_observed"] as? Bool == true
+            evidence["status"] = observed ? "MOVED_CANCEL_RETURN_REQUIRES_SAME_PAGE_CHECK" : "BLOCKED"
+            evidence["reason"] = observed ? "Real title translation in held touch screenshot" : "NO_REAL_INTERACTIVE_POP_OR_CONTENT_MOVEMENT_PROVEN"
+            checkpoint(name + "-mid-drag", heading: heading, details: evidence, screenshot: shot,
+                       ax: ax.isEmpty ? "MID_AX_UNAVAILABLE" : ax, capturedAt: captured)
+        } else {
+            evidence["status"] = "BLOCKED"; evidence["reason"] = "MID_TOUCH_CAPTURE_UNAVAILABLE"
+            checkpoint(name + "-mid-drag-unavailable", heading: heading, details: evidence)
+        }
+        settled(heading, verify: verify)
+        guard let after = visibleText(heading) else { return }
+        XCTAssertEqual(after.frame.minX, oldFrame.minX, accuracy: 2, "Cancelled drag did not restore same-page header X")
+        XCTAssertEqual(after.frame.minY, oldFrame.minY, accuracy: 2, "Cancelled drag did not restore same-page header Y")
+        evidence["same_page_after_release"] = true
+        evidence["status"] = captureComplete && definitelyHeld && evidence["movement_observed"] as? Bool == true ? "OBSERVED_CANCEL_RETURN" : "BLOCKED"
+        checkpoint(name + "-cancel-return", heading: heading, details: evidence)
+    }
+    private func completedDrag(_ name: String, heading: String, contentOffset: Bool,
+                               parent: String, verifyParent: () -> Void, verifyChild: () -> Void) {
+        settled(heading, verify: verifyChild)
+        checkpoint(name + "-pre-completed-drag", heading: heading)
+        let x: CGFloat = contentOffset ? 0.20 : 0.01
+        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.43)).press(forDuration: 0.05,
+            thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.43)),
+            withVelocity: .slow, thenHoldForDuration: 0.3)
+        let released = Date().timeIntervalSince1970
+        checkpoint(name + "-drag-release-boundary", heading: parent, details: ["boundary": "drag-release",
+            "touch_command_return_wallTimeUnix": released,
+            "gesture_kind": contentOffset ? "FullScreenDragBack-content-offset-dismiss" : "native-edge-pop-candidate"])
+        let parentPresent = parent == "工具" ? button("配置") != nil : visibleText(parent) != nil
+        if parentPresent {
+            postBack(name + "-completed-drag-post-back", heading: parent, verify: verifyParent)
+        } else {
+            verifyChild()
+            checkpoint(name + "-completed-drag-blocked", heading: heading, details: ["status": "BLOCKED",
+                "reason": "No completed real drag pop; using real back button, not gesture PASS",
+                "gesture_kind": contentOffset ? "FullScreenDragBack-content-offset-dismiss" : "native-edge-pop-candidate"])
+            back(); postBack(name + "-button-post-back", heading: parent, verify: verifyParent)
+        }
+    }
+    private func toolsRoot() {
+        wait("Tools root dock missing") { self.button("配置") != nil && self.button("工具") != nil }
+        tap("工具") // Real tab re-selection scroll-to-top, no injected route.
+        title("工具")
+    }
+    private func nativeToolsRoots() {
+        let routes = ["常规", "关于", "免责声明", "资源", "快捷指令", "主题", "备份与恢复", "请求", "日志", "开发者模式"]
+        for (i, route) in routes.enumerated() {
+            toolsRoot()
+            if !reveal(route) {
+                checkpoint("T\(i+1)-unavailable", heading: "工具", details: ["status": "BLOCKED", "route": route,
+                    "reason": "Real entry not visible; do not enable logging/developer settings to manufacture coverage"])
+                continue
+            }
+            for attempt in 1...2 {
+                if attempt > 1 { toolsRoot(); show(route) } else { tap(route, exact: false) }
+                nativeBar(route)
+                checkpoint("T\(i+1)-enter-\(attempt)", heading: route)
+                if route == "关于" && attempt == 1 {
+                    cancelDrag("tools-about", heading: route, contentOffset: false) { self.nativeBar(route) }
+                    completedDrag("tools-about", heading: route, contentOffset: false, parent: "工具",
+                                  verifyParent: { self.toolsRoot() }, verifyChild: { self.nativeBar(route) })
+                } else {
+                    checkpoint("T\(i+1)-pre-back-\(attempt)", heading: route)
+                    back()
+                }
+                checkpoint("T\(i+1)-return-boundary-\(attempt)", heading: "工具", details: ["boundary": "post-back-before-tab-reset"])
+                toolsRoot()
+                postBack("T\(i+1)-post-back-\(attempt)", heading: "工具") { self.toolsRootWithoutTap() }
+            }
+        }
+    }
+    private func toolsRootWithoutTap() {
+        title("工具"); XCTAssertNotNil(button("配置")); XCTAssertNotNil(button("工具"))
+    }
+    private func scriptEditorCancel() {
+        tap("添加脚本"); tap("从零开始")
+        let name = app.textFields["未命名"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        wait("Real script template not loaded") {
+            self.app.textViews.allElementsBoundByIndex.contains { $0.isHittable && ($0.value as? String)?.contains("main") == true }
+        }
+        guard let original = app.textViews.allElementsBoundByIndex.first(where: { $0.isHittable })?.value as? String,
+              original.contains("main") else {
+            XCTFail("Real editable script template unavailable; no dirty edit attempted"); return
+        }
+        checkpoint("script-editor-clean", heading: "未命名")
+        name.tap(); name.typeText("Navigation unsaved draft")
+        back()
+        wait("Real dirty-back confirmation missing") { self.button("不保存") != nil && self.button("取消") != nil }
+        checkpoint("script-dirty-back-confirm", heading: "提示")
+        tap("取消")
+        wait("Cancel did not return same unsaved script") { (name.value as? String) == "Navigation unsaved draft" && self.button("不保存") == nil }
+        XCTAssertEqual(app.textViews.allElementsBoundByIndex.first { $0.isHittable }?.value as? String, original)
+        checkpoint("script-dirty-back-cancel-return", heading: "未命名", details: ["same_unsaved_title": true])
+        back(); tap("不保存")
+        postBack("script-discard-post-back", heading: "脚本") { self.destination("脚本") }
+        XCTAssertFalse(app.staticTexts["Navigation unsaved draft"].exists)
+        tap("添加脚本"); tap("从零开始")
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        wait("Reopened script draft not clean") { self.app.textViews.allElementsBoundByIndex.first { $0.isHittable }?.value as? String == original }
+        XCTAssertNotEqual(name.value as? String, "Navigation unsaved draft")
+        back(); postBack("script-clean-post-back", heading: "脚本") { self.destination("脚本") }
+    }
+    private func hostnameQuickCancel() {
+        func open() {
+            tap("添加"); tap("快速编辑"); nativeBar("主机名")
+            wait("Real hostname editor absent") { self.app.textViews.allElementsBoundByIndex.contains { $0.isHittable } }
+            XCTAssertNotNil(button("查找"))
+        }
+        open()
+        let text = app.textViews.allElementsBoundByIndex.first { $0.isHittable }!
+        guard let original = text.value as? String else {
+            XCTFail("Real hostname baseline unreadable; no dirty edit attempted"); return
+        }
+        checkpoint("hostname-quick-clean", heading: "主机名")
+        back(); destination("主机名")
+        checkpoint("hostname-quick-clean-post-back", heading: "主机名")
+        open()
+        let edit = app.textViews.allElementsBoundByIndex.first { $0.isHittable }!
+        // Deliberately INVALID text: valid dirty back auto-saves in production.
+        // This never invokes onSave; do not use a valid test hostname here.
+        edit.tap(); edit.typeText("\nnot a valid host\n")
+        wait("Invalid text not entered in real editor") { (edit.value as? String)?.contains("not a valid host") == true }
+        back(); XCTAssertTrue(app.alerts["无法保存"].waitForExistence(timeout: 5))
+        checkpoint("hostname-invalid-back-confirm", heading: "无法保存")
+        tap("取消")
+        XCTAssertTrue((edit.value as? String)?.contains("not a valid host") == true)
+        XCTAssertFalse(app.alerts["无法保存"].exists)
+        checkpoint("hostname-invalid-cancel-return", heading: "主机名")
+        back(); tap("放弃更改")
+        destination("主机名"); checkpoint("hostname-invalid-discard-post-back", heading: "主机名")
+        open()
+        XCTAssertEqual(app.textViews.allElementsBoundByIndex.first { $0.isHittable }?.value as? String, original,
+                       "Discard must not persist hostname changes")
+        back(); destination("主机名")
+        checkpoint("hostname-quick-reopened-post-back", heading: "主机名")
     }
 
     private func cancelAction(_ route: String) {
@@ -236,44 +522,69 @@ final class FullAppNavigationUITests: XCTestCase {
             checkpoint("custom-dns-add", heading: "添加设置项")
             tap("profileDns.closeAddSheet")
         case "更多":
-            // No trailing button exists. Verify real deeper destination/back.
-            show("拨号代理"); title("拨号代理")
-            checkpoint("custom-dialers", heading: "拨号代理")
-            back(); title("更多")
+            for (index, child) in ["拨号代理", "NTP", "域名嗅探"].enumerated() {
+                show(child); nativeBar(child)
+                checkpoint(index == 0 ? "custom-dialers" : "custom-more-\(index)-native", heading: child)
+                if child != "拨号代理" {
+                    XCTAssertNotNil(button("添加设置项", exact: false), "Empty real NTP/sniffer should remain reachable without adding keys")
+                }
+                cancelDrag("custom-more-\(index)", heading: child, contentOffset: false) { self.nativeBar(child) }
+                checkpoint("custom-more-\(index)-pre-back", heading: child)
+                back(); postBack("custom-more-\(index)-post-back", heading: "更多") {
+                    self.title("更多"); XCTAssertNotNil(self.button("拨号代理", exact: false))
+                }
+            }
         default: XCTFail("Unexpected custom route")
         }
     }
     private func nativeSecondary(_ route: String) {
         if route == "网络" {
-            show("路由地址")
-            title("路由地址")
-            wait("Native route-list bar did not recover after hidden parent") {
-                self.app.navigationBars.allElementsBoundByIndex.contains { $0.exists && $0.isHittable }
-                    && self.button("添加") != nil
+            for (index, child) in ["路由地址", "排除路由地址"].enumerated() {
+                show(child); nativeBar(child)
+                XCTAssertNotNil(button("添加"))
+                checkpoint(index == 0 ? "native-network-route-list" : "native-network-exclude-route-list", heading: child)
+                tap("添加"); tap("添加")
+                XCTAssertTrue(app.alerts["添加"].waitForExistence(timeout: 5))
+                checkpoint("network-route-\(index)-add-dialog", heading: "添加")
+                tap("取消"); nativeBar(child)
+                checkpoint("network-route-\(index)-add-cancel-return", heading: child)
+                tap("添加"); tap("快速编辑")
+                wait("Real route quick editor absent") { self.app.textViews.allElementsBoundByIndex.contains { $0.isHittable } }
+                checkpoint("network-route-\(index)-quick-editor", heading: "快速编辑")
+                back(); nativeBar(child)
+                checkpoint("network-route-\(index)-quick-cancel-return", heading: child)
+                cancelDrag("network-route-\(index)", heading: child, contentOffset: false) { self.nativeBar(child) }
+                completedDrag("network-route-\(index)", heading: child, contentOffset: false, parent: "网络",
+                    verifyParent: { self.title("网络") }, verifyChild: { self.nativeBar(child) })
+                postBack("network-route-\(index)-post-back", heading: "网络") { self.title("网络") }
+                // Re-enter the same native child after return, not just sibling.
+                show(child); nativeBar(child)
+                checkpoint("network-route-\(index)-reentered", heading: child)
+                back(); postBack("network-route-\(index)-reentered-post-back", heading: "网络") { self.title("网络") }
             }
-            checkpoint("native-network-route-list", heading: "路由地址")
-            tap("添加"); tap("添加")
-            XCTAssertTrue(app.alerts["添加"].waitForExistence(timeout: 5))
-            tap("取消")
-            back(); title("网络")
+            // Parent was scrolled to route rows: MTU lives above them.
+            XCTAssertTrue(reveal("MTU"))
         } else if route == "图标集" {
-            // Empty illustration is a real Button that previews the built-in pack.
-            tap("暂无图标集", exact: false)
-            title("预览：默认")
-            wait("Native icon preview bar did not recover after hidden parent") {
-                self.app.navigationBars.allElementsBoundByIndex.contains { $0.exists && $0.isHittable }
-                    && self.button("搜索") != nil
-            }
+            tap("暂无图标集", exact: false); nativeBar("预览：默认")
+            XCTAssertNotNil(button("搜索"))
             checkpoint("native-iconset-preview", heading: "预览：默认")
             tap("搜索"); tap("搜索")
-            back(); destination("图标集")
+            cancelDrag("iconset-preview", heading: "预览：默认", contentOffset: false) { self.nativeBar("预览：默认") }
+            completedDrag("iconset-preview", heading: "预览：默认", contentOffset: false, parent: "图标集",
+                verifyParent: { self.destination("图标集") }, verifyChild: { self.nativeBar("预览：默认") })
+            postBack("iconset-preview-post-back", heading: "图标集") { self.destination("图标集") }
+        } else if route == "脚本" {
+            scriptEditorCancel()
+        } else if route == "主机名" {
+            hostnameQuickCancel()
+            cancelDrag("hostname-fullscreen", heading: "主机名", contentOffset: true) { self.destination("主机名") }
+        } else if route == "规则集" {
+            checkpoint("provider-detail-unavailable", heading: route, details: ["status": "BLOCKED",
+                "reason": "ProviderDetailView requires real running tunnel or sample mode; neither allowed in live VPN-off test"])
         }
-        // ProviderDetailView is NOT reachable in live VPN-off production:
-        // openProviderPreview gates it on TunnelManager.isRunning || .sample.
-        // Never turn on VPN or switch to sample merely to manufacture coverage.
     }
     func testFullAppNavigation() throws {
-        tap("工具")
+        tap("工具"); nativeToolsRoots(); toolsRoot()
         show("进阶配置"); hub()
         checkpoint("advanced-hub", heading: "进阶配置")
         for (index, route) in advanced.enumerated() {
@@ -285,13 +596,22 @@ final class FullAppNavigationUITests: XCTestCase {
                     checkpoint("A\(index+1)-cancelled", heading: route)
                     nativeSecondary(route)
                 }
-                back(); hub()
+                if route == "主机名" && attempt == 1 {
+                    completedDrag("hostname-fullscreen", heading: route, contentOffset: true, parent: "进阶配置",
+                                  verifyParent: { self.hub() }, verifyChild: { self.destination(route) })
+                } else {
+                    checkpoint("A\(index+1)-pre-back-\(attempt)", heading: route)
+                    back(); hub()
+                }
                 checkpoint("A\(index+1)-back-\(attempt)", heading: "进阶配置")
+                postBack("A\(index+1)-post-back-\(attempt)", heading: "进阶配置") { self.hub() }
             }
         }
+        checkpoint("advanced-hub-pre-back", heading: "进阶配置")
         back()
         wait("Tools dock did not return") { self.button("配置") != nil }
         checkpoint("tools-root-returned", heading: "工具")
+        toolsRoot(); postBack("tools-root-post-back", heading: "工具") { self.toolsRootWithoutTap() }
         tap("配置")
         if button("profiles.add") != nil { tap("profiles.add") }
         else { tap("添加配置") }
@@ -303,20 +623,33 @@ final class FullAppNavigationUITests: XCTestCase {
                 editor(); show(route); title(route)
                 if route == "规则" { XCTAssertTrue(element("customRules.pageBar").exists) }
                 if route == "外部资源" { XCTAssertTrue(element("customProviders.pageBar").exists) }
-                if route == "DNS" { XCTAssertTrue(element("profileDns.addSetting").exists) }
+                if route == "DNS" {
+                    XCTAssertTrue(element("profileDns.addSetting").exists)
+                    nativeBar("DNS")
+                    if attempt == 1 { cancelDrag("custom-dns", heading: "DNS", contentOffset: false) {
+                        self.nativeBar("DNS"); XCTAssertTrue(self.element("profileDns.addSetting").exists)
+                    } }
+                }
                 if route == "更多" { XCTAssertTrue(button("拨号代理", exact: false) != nil) }
                 checkpoint("C\(index+1)-enter-\(attempt)", heading: route)
                 if attempt == 1 { customCancel(route); title(route)
                     checkpoint("C\(index+1)-cancelled", heading: route) }
+                checkpoint("C\(index+1)-pre-back-\(attempt)", heading: route)
                 back(); editor()
                 checkpoint("C\(index+1)-back-\(attempt)", heading: "未命名")
+                postBack("C\(index+1)-post-back-\(attempt)", heading: "未命名") { self.editor() }
             }
         }
         // Root back intentionally discards the untouched NEW draft. Child backs
         // above must not discard it; no rename, save, activate, VPN or import.
+        checkpoint("custom-editor-root-pre-back", heading: "未命名")
         back()
         wait("Profiles root not restored") { self.button("添加配置") != nil || self.button("profiles.add") != nil }
         checkpoint("profiles-root-returned", heading: "配置")
+        postBack("profiles-root-post-back", heading: "配置") {
+            XCTAssertTrue(self.button("添加配置") != nil || self.button("profiles.add") != nil)
+            XCTAssertFalse(self.app.staticTexts["配置不存在"].exists)
+        }
         print("FULL_APP_NAVIGATION_COMPLETE 11+4; VISUAL_REVIEW_REQUIRED; VPN_NOT_STARTED")
     }
 }

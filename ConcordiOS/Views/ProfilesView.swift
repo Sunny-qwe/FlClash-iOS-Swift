@@ -192,8 +192,8 @@ struct ProfilesView: View {
                 }
             }
             .navigationDestination(for: ProfileNavDestination.self) { destination in
-                // v0.2.83 white-bar fix: the bar blends with the page
-                // background on every Profiles sub-page.
+                // Each destination owns its chrome. Hidden editors/scanner
+                // must not install a native appearance resolver at this boundary.
                 Group {
                     switch destination {
                     case .nodeSources:
@@ -207,18 +207,21 @@ struct ProfilesView: View {
                         ExtendConfigView(profile: profile)
                     } else {
                         ContentUnavailableView("profiles.deleted".l10n, systemImage: "trash")
+                            .concordNativeNavigationChrome()
                     }
                 case .edit(let id):
                     if let profile = profileStore.profiles.first(where: { $0.id == id }) {
                         EditProfileView(profile: profile)
                     } else {
                         ContentUnavailableView("profiles.deleted".l10n, systemImage: "trash")
+                            .concordNativeNavigationChrome()
                     }
                 case .preview(let id):
                     if let profile = profileStore.profiles.first(where: { $0.id == id }) {
                         ProfilePreviewView(profile: profile)
                     } else {
                         ContentUnavailableView("profiles.deleted".l10n, systemImage: "trash")
+                            .concordNativeNavigationChrome()
                     }
                 case .scan:
                     // The scanner is pushed in THIS stack, not a nested stack.
@@ -229,7 +232,6 @@ struct ProfilesView: View {
                     }, ownsNavigationStack: false)
                     }
                 }
-                .concordNavBarBackground()
             }
             .sheet(item: $unifiedImportDraft) { draft in
                 UnifiedImportView(profileStore: profileStore, initialText: draft.text, autoImport: draft.autoImport)
@@ -1373,6 +1375,7 @@ struct ProfilePreviewView: View {
             .background(ConcordTheme.pageBackground)
             .navigationTitle(profile.name)
             .navigationBarTitleDisplayMode(.inline)
+            .concordNativeNavigationChrome()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showFind.toggle() } label: {

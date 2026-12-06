@@ -37,21 +37,26 @@ def sha(source, expected, label):
 
 
 def protected_originals():
+    # Only the NEW, separately pinned navigation-boundary diff is reversed
+    # for historical hashes. Live menu/UI and extracted Swift use real bytes.
+    from all_pages_business_guard import reverse_all_page_navigation
+    profiles_for_hash = reverse_all_page_navigation('ConcordiOS/Views/ProfilesView.swift', PROFILES)
+    proxies_for_hash = reverse_all_page_navigation('ConcordiOS/Views/CustomProxiesView.swift', PROXIES)
     # Broad unmodified ranges protect all imports/exporters, core validation,
     # protocol forms, quick editing, selection/delete, save/bake and raw nodes.
     ranges = [
-        (PROFILES, 'import SwiftUI', 'struct ProfilesView:',
+        (profiles_for_hash, 'import SwiftUI', 'struct ProfilesView:',
          '9c3cb0cb9fd8556918a95bc59b8fd35a5eafe2fed2b8d14f5bc9397b9850b7f5'),
-        (PROFILES, '            .navigationDestination(for: ProfileNavDestination.self)',
+        (profiles_for_hash, '            .navigationDestination(for: ProfileNavDestination.self)',
          '    // MARK: - Add menu',
          '0c7545600a9f886f716b7dad4bf021f66384f9177cf6fa1466224100d09880fc'),
-        (PROFILES, '    // MARK: - Grid of cards', '// Anchor preferences',
+        (profiles_for_hash, '    // MARK: - Grid of cards', '// Anchor preferences',
          '2bb3cbb1c38acb4d59b5928f9a11e288988e4faa9f810a1f9815d8264e7c6561'),
-        (PROXIES, '    private var isSelecting:', '    var body: some View {',
+        (proxies_for_hash, '    private var isSelecting:', '    var body: some View {',
          'b20a6d25c2ae719e282b5ed59f3991df4a879b4f627f3355487cfe3c3f1ad271'),
-        (PROXIES, '    @ViewBuilder private var auxiliaryActions:', None,
+        (proxies_for_hash, '    @ViewBuilder private var auxiliaryActions:', None,
          '60f0372f38080e5e522774c163d27b55fa184737d4357813785712485f5c1b9b'),
-        (PROXIES, '        .alert("删除所选的', '    private var proxyPageBar:',
+        (proxies_for_hash, '        .alert("删除所选的', '    private var proxyPageBar:',
          'ee83fe9565b09d7b5347d570eacebac846fda7608151a04a08f410435275f112'),
     ]
     for source, begin, end, expected in ranges:
@@ -64,7 +69,7 @@ def protected_originals():
         sha((ROOT / 'ConcordiOS/Models' / name).read_text(), expected, name)
     # Strict inverse canonicalization removes ONLY newly introduced icon/ID
     # metadata. The entire original four action bodies remain byte-for-byte.
-    add = between(PROFILES, '    private var addProfileMenuItems:', '    // MARK: - Empty state')
+    add = between(profiles_for_hash, '    private var addProfileMenuItems:', '    // MARK: - Empty state')
     for metadata in [
         ', accessibilityID: "profiles.addMenu.qr"',
         ',\n                                        accessibilityID: "profiles.addMenu.file"',
@@ -75,7 +80,7 @@ def protected_originals():
         add = add.replace(metadata, '')
     sha(add, 'e60cfb85f12885428687ad0c5ac15bc1107ecf98f20ed367a5c6812d4ea084c2',
         'profile menu: inverse presentation metadata only')
-    bar = between(PROFILES, '    private var profilePageBar:', '    // This view owns presentation.')
+    bar = between(profiles_for_hash, '    private var profilePageBar:', '    // This view owns presentation.')
     # Reverse exactly the two display-only additions, never any action body.
     for now, original in [
         ('                    },\n                    backgroundRole: .pageRaised\n', '                    }\n'),

@@ -92,7 +92,7 @@ struct VisualConfigView: View {
         .upstreamNavBar(title: "可视化配置")
         .navigationDestination(isPresented: $showCreatedEditor) {
             if let createdProfileID {
-                CustomProfileView(profileID: createdProfileID, isNew: true).concordNavBarBackground()
+                CustomProfileView(profileID: createdProfileID, isNew: true)
             }
         }
     }

@@ -140,6 +140,7 @@ private struct NodeSourcesRootView: View {
         .font(.footnote.weight(.semibold))
         .navigationTitle("节点来源")
         .navigationBarTitleDisplayMode(.inline)
+        .concordNativeNavigationChrome()
         .navigationDestination(isPresented: $showCreatedEditor) {
             if let createdProfileID {
                 CustomProfileView(profileID: createdProfileID, isNew: true)
@@ -291,6 +292,7 @@ private struct NodeSourcesEditorView: View {
         .font(.footnote.weight(.semibold))
         .navigationTitle(profile?.name ?? "节点来源")
         .navigationBarTitleDisplayMode(.inline)
+        .concordNativeNavigationChrome()
         .task { await loadGroups() }
         .alert("复制为自定义配置？", isPresented: $showCopyConfirm) {
             Button("复制") { createCopy() }

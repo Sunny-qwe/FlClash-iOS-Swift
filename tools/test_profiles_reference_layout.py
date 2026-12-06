@@ -49,9 +49,12 @@ MODEL_SHA = {
 
 def source_checks():
     legacy['source_checks']()
+    from all_pages_business_guard import reverse_all_page_navigation
+    profiles_for_hash = reverse_all_page_navigation('ConcordiOS/Views/ProfilesView.swift', legacy['profiles'])
     for key, expected in SHA.items():
         name, marker = key.split('|', 1)
-        actual = hashlib.sha256(block(legacy[name], marker).encode()).hexdigest()
+        source_for_hash = profiles_for_hash if name == 'profiles' else legacy[name]
+        actual = hashlib.sha256(block(source_for_hash, marker).encode()).hexdigest()
         assert actual == expected, f'PROTECTED PRODUCTION BODY CHANGED: {key}: {actual}'
     for name, expected in MODEL_SHA.items():
         actual = hashlib.sha256((ROOT / 'ConcordiOS/Models' / name).read_bytes()).hexdigest()

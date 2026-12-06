@@ -188,5 +188,113 @@ class FullAppNavigationContracts(unittest.TestCase):
         self.assertIn('VISUAL_REVIEW_REQUIRED',source)
 
 
+def simulator_app(entitlements, platform=7, copies=1, segment=b'__TEXT', owner=b'__TEXT', padding=b''):
+    """Synthetic parser unit-test bytes only; never runtime/Core/UI evidence."""
+    payload = nav.plistlib.dumps(entitlements) + padding
+    segment_size = 72 + copies * 80
+    command_size = 24 + segment_size
+    offset = 32 + command_size
+    header = struct.pack('<IIIIIIII', 0xfeedfacf, 0x0100000c, 0, 2, 2, command_size, 0, 0)
+    version = struct.pack('<IIIIII', 0x32, 24, platform, 0, 0, 0)
+    seg = struct.pack('<II16sQQQQiiII', 0x19, segment_size, segment, 0,
+                      offset + len(payload), 0, offset + len(payload), 7, 5, copies, 0)
+    section = struct.pack('<16s16sQQIIIIIIII', b'__entitlements', owner,
+                          offset, len(payload), offset, 0, 0, 0, 0, 0, 0, 0)
+    return header + version + seg + section * copies + payload
+
+
+class SimulatorEntitlementContracts(unittest.TestCase):
+    def expected(self):
+        return nav.plistlib.loads((ROOT/'ConcordiOS/ConcordiOS.entitlements').read_bytes())
+
+    def test_actual_section_preserves_all_production_entitlements(self):
+        expected = self.expected()
+        actual = dict(expected, **{'application-identifier': 'FAKETEAMID.' + nav.BUNDLE})
+        result = nav.simulator_entitlement_gate(simulator_app(actual), expected)
+        self.assertEqual(result['entitlements'], actual)
+        self.assertEqual(result['carrier'], '__TEXT,__entitlements')
+        self.assertEqual(result['production_keys_validated'], sorted(expected))
+
+    def test_empty_section_and_group_only_section_cannot_replace_production_rights(self):
+        for actual in [{}, {'com.apple.security.application-groups': [nav.GROUP]}]:
+            with self.subTest(actual=actual), self.assertRaisesRegex(nav.Blocked, 'missing or changed'):
+                nav.simulator_entitlement_gate(simulator_app(actual), self.expected())
+
+    def test_group_in_comment_wrong_type_prefix_or_other_key_is_not_authority(self):
+        for wrong in [[nav.GROUP + '.other'], nav.GROUP, [], [nav.GROUP, 'group.extra']]:
+            actual = self.expected()
+            actual['com.apple.security.application-groups'] = wrong
+            actual['comment'] = nav.GROUP
+            with self.subTest(wrong=wrong), self.assertRaises(nav.Blocked):
+                nav.simulator_entitlement_gate(simulator_app(actual), self.expected())
+
+    def test_entitlement_bool_cannot_be_replaced_by_integer(self):
+        actual = self.expected()
+        actual['com.apple.developer.networking.wifi-info'] = 1
+        with self.assertRaises(nav.Blocked):
+            nav.simulator_entitlement_gate(simulator_app(actual), self.expected())
+
+    def test_missing_or_duplicate_actual_section_is_rejected(self):
+        for count in [0, 2]:
+            with self.subTest(count=count), self.assertRaisesRegex(nav.Blocked, 'exactly one'):
+                nav.simulator_entitlement_gate(simulator_app(self.expected(), copies=count), self.expected())
+
+    def test_device_platform_or_device_legacy_metadata_is_rejected(self):
+        data = bytearray(simulator_app(self.expected()))
+        struct.pack_into('<I', data, 32, 0x25)
+        for value in [simulator_app(self.expected(), platform=2), bytes(data)]:
+            with self.assertRaises(nav.Blocked):
+                nav.simulator_entitlement_gate(value, self.expected())
+
+    def test_device_cpu_or_nonexecutable_cannot_supply_simulator_rights(self):
+        for offset, value in [(4, 0x01000007), (12, 6)]:
+            data = bytearray(simulator_app(self.expected()))
+            struct.pack_into('<I', data, offset, value)
+            with self.subTest(offset=offset), self.assertRaises(nav.Blocked):
+                nav.simulator_entitlement_gate(bytes(data), self.expected())
+
+    def test_wrong_segment_and_mismatched_section_owner_are_rejected(self):
+        for segment, owner in [(b'__DATA', b'__DATA'), (b'__TEXT', b'__DATA')]:
+            with self.subTest(segment=segment), self.assertRaisesRegex(nav.Blocked, 'wrong segment'):
+                nav.simulator_entitlement_gate(simulator_app(self.expected(), segment=segment, owner=owner), self.expected())
+
+    def test_truncation_command_table_and_segment_bounds_fail_closed(self):
+        original = simulator_app(self.expected())
+        for data in [original[:16], original[:100], original[:-1]]:
+            with self.subTest(length=len(data)), self.assertRaises(nav.Blocked):
+                nav.simulator_entitlement_gate(data, self.expected())
+        # Section count, offset, size, file-backed type, build-version tools.
+        for offset, value in [(56 + 64, 100), (128 + 48, 1),
+                              (128 + 40, 0xffffffff), (128 + 64, 1), (32 + 20, 1)]:
+            data = bytearray(original)
+            struct.pack_into('<I', data, offset, value)
+            with self.subTest(offset=offset), self.assertRaises(nav.Blocked):
+                nav.simulator_entitlement_gate(bytes(data), self.expected())
+
+    def test_malformed_or_nondictionary_plist_cannot_pass(self):
+        original = simulator_app(self.expected())
+        data = original[:208] + b'X' * (len(original) - 208)
+        for value in [data, simulator_app([nav.GROUP])]:
+            with self.assertRaises(nav.Blocked):
+                nav.simulator_entitlement_gate(value, self.expected())
+
+    def test_null_padded_xml_section_is_supported(self):
+        result = nav.simulator_entitlement_gate(simulator_app(self.expected(), padding=b'\x00' * 4), self.expected())
+        self.assertEqual(result['entitlements'], self.expected())
+
+    def test_source_group_missing_is_not_a_license_to_skip_actual_group(self):
+        with self.assertRaisesRegex(nav.Blocked, 'Production AppGroup'):
+            nav.simulator_entitlement_gate(simulator_app(self.expected()), {})
+
+    def test_build_reads_actual_executable_and_runtime_container_gate_remains(self):
+        source = (ROOT/'tools/test_full_app_navigation.py').read_text()
+        self.assertIn("simulator_entitlement_gate((app/'ConcordiOS').read_bytes(), expected_entitlements)", source)
+        self.assertIn("require(entitlements == build.get('simulator_entitlements')", source)
+        self.assertIn("self.run(['xcrun','codesign','-d','--entitlements',':-',app]", source)
+        self.assertIn("require(data.is_dir() and group.is_dir(), 'AppGroup/data container unavailable')", source)
+        self.assertIn("require((group/'config.yaml').is_file(), 'AppGroup shared minimal config not created')", source)
+        self.assertIn('Real Core successful boot report absent after 300s; no sample fallback', source)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

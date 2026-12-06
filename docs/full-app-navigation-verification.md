@@ -165,3 +165,12 @@ python3 tools/test_full_app_navigation.py --stage all \
 - 本地逐文件核对相对真实a102337源码ZIP，只有这5份新增设施和workflow共6条路径有差异；**生产文件和旧测试逐字不变**。main不动。新设施提交不是新的IPA身份，已交付包继续以a102337和原SHA为准。
 - 使用实际已有 `macos-latest` 调度标签（先前真实日志为macos-26-arm64），且通过 `uname -m == arm64`强门槛拒绝Intel。始终上传manifest、所有阶段日志、provenance、Core来源diff、xcresult/视频/系统附件；不以source-only、缺采样或BLOCKED假装视觉通过。
 
+## 扩展全页面候选的验证合同（不覆盖上述历史）
+
+- a102337 是已经交付的旧生产候选；全页面共享修补是后续候选，不能把设施提交或工作区源码冒充旧 IPA 的内容。`production_candidate` 必须是实际40位生产提交；CI仍对完整生产树逐字比较。运行器记录输入候选及实际设施 HEAD，不硬编码旧 SHA。
+- e7243e4 的真实 Go/Rust/FFI 和完整 App/UI target 已成功编译，但 post-build verifier只看 Xcode Debug stub 而误判 Core未链接。隔离工程设 `ENABLE_DEBUG_DYLIB=NO` 并保留真实 executable 的严格直接Core依赖检查；原23契约不变，新增5项负例。7794384第二次运行也失败，须以该次真实日志另行定位，不沿用第一次原因。
+- 扩展 fixture 保留11+4每条两轮，增加Tools可达native根页、路由地址/排除路由地址、默认图标预览、配置DNS/更多的native子页、脚本dirty取消和主机名无效编辑取消/丢弃/重进。仅在新建可销毁 Simulator/容器执行，不保存脚本/有效主机名、不启VPN/CA/导入、不切sample造覆盖。
+- `full_app_navigation_evidence.py` 检查扩展checkpoint、两轮enter/back/settled-post-back、真实ROI与时间戳，缺项/重复不能由旧 completion marker掩盖。Tools不可见项与ProviderDetail live+VPN-off仍必须明确BLOCKED，记录逐路原因。
+- 取消拖动只在held窗口内完成系统截图、标题纹理实际移动、释放后同页控件和位置恢复都成立时记 `OBSERVED_CANCEL_RETURN`；无真实运动/截图排队/标题不可判定均BLOCKED。自定义content-offset+dismiss不等于原生percent-driven pop。汇总保留 `native_percent_driven_pop_verified:false`、`black_line_fix_verified:false` 和 `visual_acceptance:REVIEW_REQUIRED`。
+- 每主题保留 `coverage-summary.json`、系统PNG/AX/JSON、xcresult与compositor视频。逐路smoke完成不等于所有页面/有数据详情/主题修改/VPN/真机黑线通过；背景均值不是动画黑线检测器。必须审阅实际中间帧，并列明未覆盖项。
+

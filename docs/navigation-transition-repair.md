@@ -84,6 +84,12 @@ session 命名为 `w<width>-h<height>-<empty|populated>-<dark|light>-<controlled
 4. tree-sitter Swift grammar 对 fixture harness、UITests 和生成的完整 Harness.swift 做语法解析，0 ERROR；这不是 Swift typecheck，也不是 SDK API 校验。
 5. 本地不存在 Swift/Xcode/iOS Simulator，未执行 `xcodebuild`、XCUITest 或 runtime ABA，不宣称顶部闪线已修好。
 
-## 根因建议（非唯一断言）
+## 有界异步采样管线（后续设施修补，不是渲染通过）
+
+旧a102337诊断首次确定失败在OLD_A `w320-h568-empty-dark-natural` 的原cadence门槛；FIXED/OLD_B未执行，不能据此判断候选视觉回归。现保留主线程UIKit `drawHierarchy`、display-link时钟、appearance检查与受控注入，仅将immutable CGImage和value metadata交给串行worker做ImageIO编码、原像素算法及增量PNG/JSONL写盘。最多8个in-flight快照、32MiB实际bytesPerRow×height；满载/超大帧明确失败并drain，不静默跳帧。
+
+`finish()` 先显示saving，异步排空并同步日志；只有所有PNG/record/callback计数匹配、pending为0、无错误且phase generation一致才saved。无主线程同步等待，旧completion不能标新轮次saved。`frame-timings.jsonl` 与每帧identity/timestamp/wallTime关联，分别记录capture、queue、encode、analysis、PNG/JSONL落盘及worker耗时和内存high-water。主线程UIKit抓图仍可能昂贵，容量也未runtime测量。
+
+严格过滤后upper-median >50ms仍失败（不是平均数，不放宽阈值），OLD_A/FIXED/OLD_B、原pixel/controlled算法和失败语义保留。候选抽取额外包含真实 `NavigationChromeColors` 与 `concordNativeNavigationChrome()`；冻结OLD字节与SHA不变。12项纯Python契约及三工程生成/语法通过不代表Swift SDK、cadence、吞吐、内存或黑线PASS；仍以云端真实结果和视频为准。
 
 精确 OLD 的生产结构确实同时存在 bar/UIAppearance 默认 appearance 与 SwiftUI destination item-specific appearance；resolver 只处理当时 top owner，而且 update 走异步队列、主要依赖 appear 回调。因而可证伪的候选机制是：SwiftUI toolbar preference/item 重新安装与 transition 的 from/to ownership 切换，让某个中间帧使用未经 sanitize 的 item appearance。父线程的同步 attachment/layout + 双 transition item + bounded display-link 候选是针对这一生命周期机制，fixture 的 controlled ABA 可以检查它是否真正改善恢复能力。录像的下移灰带、title 双影、普通 navigation transition shadow 还可能另有正常动画成分；不能仅凭录像 y207 或结构 shadow 非空就断言唯一根因。

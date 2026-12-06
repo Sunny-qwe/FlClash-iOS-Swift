@@ -62,6 +62,9 @@ for filename, (sheet, save, binding, parser_hash, outside_hash) in BASELINES.ite
     require(save_match is not None, f"{sheet}: missing original save method")
     require(sha256(save_match.group()) == parser_hash, f"{sheet}: parser/save bytes changed")
     hash_source = source
+    if filename == 'HostsView.swift':
+        from all_pages_business_guard import reverse_all_page_navigation
+        hash_source = reverse_all_page_navigation('ConcordiOS/Views/' + filename, source)
     if filename in {'NetworkSettingsView.swift', 'CustomRulesView.swift'}:
         # Only reviewed literal page chrome is reversed; all historical hashes
         # remain unchanged. Parser/UI assertions above/below use actual source.

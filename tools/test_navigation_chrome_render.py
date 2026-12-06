@@ -45,6 +45,8 @@ SIGNATURES = [
     'enum UpstreamHaptics {', 'struct UpstreamSwellTintButtonStyle: ButtonStyle {',
     'struct MergedPressEffect<Content: View>: View {',
 ]
+CANDIDATE_ONLY_SIGNATURES = ['private enum NavigationChromeColors {']
+CANDIDATE_ONLY_METHODS = ['func concordNativeNavigationChrome() -> some View {']
 METHODS = ['func concordNavBarBackground() -> some View {',
            'func applyOpaqueNavBarBackground() -> some View {',
            'func upstreamNavBar(title: String) -> some View {']
@@ -55,8 +57,12 @@ def sha(text):
 
 
 def extract(ds, ts, extra=()):
-    chunks = [(s, declaration(ds, s)) for s in SIGNATURES + list(extra)]
-    methods = [(s, declaration(ds, s)) for s in METHODS]
+    # Keep exact OLD compilation bytes frozen. New shared declarations are
+    # extracted verbatim only when they exist in the candidate source.
+    candidate_only = [s for s in CANDIDATE_ONLY_SIGNATURES if s in ds]
+    chunks = [(s, declaration(ds, s)) for s in SIGNATURES + candidate_only + list(extra)]
+    candidate_methods = [s for s in CANDIDATE_ONLY_METHODS if s in ds]
+    methods = [(s, declaration(ds, s)) for s in METHODS + candidate_methods]
     # Single compilation unit preserves production fileprivate/private visibility.
     # Exact method bodies are enclosed in an extension; no navigation reimplementation.
     text = 'import SwiftUI\nimport UIKit\nimport Combine\n\n' + '\n\n'.join(v for _, v in chunks)
@@ -93,6 +99,13 @@ def source_checks(candidate, metadata, old, old_meta):
         expected_count = 2 if sig == 'extension Color {' else 1  # full ThemeStore adds its own Color helpers
         if candidate.count(sig) != expected_count or old.count(sig) != expected_count:
             raise RuntimeError('Duplicate/missing extracted production declaration: ' + sig)
+    for sig in CANDIDATE_ONLY_SIGNATURES:
+        if 'NavigationChromeColors.resolve(' in candidate and candidate.count(sig) != 1:
+            raise RuntimeError('Missing real candidate dependency: ' + sig)
+    if 'NavigationChromeColors.resolve(' in candidate:
+        for sig in CANDIDATE_ONLY_METHODS:
+            if candidate.count(sig) != 1:
+                raise RuntimeError('Missing real candidate native policy: ' + sig)
     for token in ['DispatchQueue.main.async', 'nav.topViewController === owner',
                   '.toolbarBackground(ConcordTheme.pageBackground']:
         if token not in old:
@@ -230,6 +243,21 @@ def execute_variant(label, production, udid, out, timeout):
     return {'variant': label, 'sessions': sessions, 'status': 'XCTEST_PASSED'}
 
 
+def cadence_diagnostics(records):
+    """Keep the original upper-median 50ms gate; retain WHY it rejected data."""
+    times = [r['timestamp'] for r in records]
+    all_gaps = [b - a for a, b in zip(times, times[1:])]
+    gaps = sorted(g for g in all_gaps if 0 < g < 1)
+    median = gaps[len(gaps) // 2] if gaps else None
+    p95 = gaps[min(len(gaps)-1, int(len(gaps)*0.95))] if gaps else None
+    return {'records': len(records), 'valid_gaps': len(gaps),
+        'excluded_gaps': len(all_gaps)-len(gaps), 'median_interval_seconds': median,
+        'p95_interval_seconds': p95, 'worst_valid_interval_seconds': max(gaps) if gaps else None,
+        'threshold_seconds': 0.05, 'median_definition': 'upper median of 0<gap<1s; unchanged',
+        'passed': median is not None and median <= 0.05,
+        'interpretation': 'Sampling adequacy only; not a measured display refresh rate or UI verdict'}
+
+
 def validate_sessions(out, sessions):
     """Recompute counters from actual JSONL + PNGs, not trusted app summaries."""
     if len(sessions) != 8:
@@ -255,10 +283,13 @@ def validate_sessions(out, sessions):
         active = [r for r in records if r['transition']['active']]
         if len(active) < 8:
             raise RuntimeError('No adequate intermediate native transition samples for ' + name)
+        cadence = cadence_diagnostics(records)
+        (folder / 'cadence-diagnostics.json').write_text(json.dumps(cadence, indent=2) + '\n')
+        if not cadence['passed']:
+            raise RuntimeError('Insufficient display-link cadence (>50ms median / <20Hz) for ' + name
+                + '; diagnostics=' + json.dumps(cadence, sort_keys=True))
         times = [r['timestamp'] for r in records]
         gaps = [b - a for a, b in zip(times, times[1:]) if 0 < b - a < 1]
-        if not gaps or sorted(gaps)[len(gaps) // 2] > 0.05:
-            raise RuntimeError('Insufficient display-link cadence (>50ms median / <20Hz) for ' + name)
         eligible = [r for r in records if r['eligibleForFailure']]
         appearance_bad = [r for r in eligible if r['appearanceWrong']]
         controlled_bad = [r for r in appearance_bad if (r.get('framesSinceControlledOverride') or 0) > 2]

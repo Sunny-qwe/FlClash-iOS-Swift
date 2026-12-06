@@ -150,7 +150,7 @@ struct HostsView: View {
         .navigationBarBackButtonHidden(true)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .concordNavBarBackground()
+        .concordNativeNavigationChrome()
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 HStack(spacing: 16) {

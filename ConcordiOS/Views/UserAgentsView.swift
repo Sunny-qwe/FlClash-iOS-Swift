@@ -98,7 +98,7 @@ struct UserAgentsView: View {
         .navigationBarBackButtonHidden(true)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .concordNavBarBackground()
+        .concordNativeNavigationChrome()
         .toolbar {
             if !isSorting {
                 ToolbarItem(placement: .topBarLeading) {

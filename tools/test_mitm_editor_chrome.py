@@ -77,9 +77,10 @@ for name, content in regions.items():
 print('PASS: 7 original SHA-256 guards retained after reversing exactly 3 reviewed UI-only colour bindings; protected behavior remains byte-identical')
 
 for token in ['ReferenceEditorTopBar(onBack:', 'ReferenceEditorActionGroup(', 'ReferenceEditorMenu {',
-              '.toolbar(.hidden, for: .navigationBar)', '.safeAreaInset(edge: .top, spacing: 0)',
-              '.concordNavBarBackground()']:
+              '.toolbar(.hidden, for: .navigationBar)', '.safeAreaInset(edge: .top, spacing: 0)']:
     assert editor.count(token) == 1, token
+assert '.concordNavBarBackground()' not in editor, 'Hidden editor must not install native appearance resolver'
+assert '.concordNativeNavigationChrome()' not in editor, 'Hidden editor must not force native bar visible'
 for forbidden in ['ToolbarItem(', '.toolbar {', '.toolbarBackground(',
                   '.contentMargins(.top, 40)', 'UpstreamBackButton', 'UpstreamBarButton',
                   'ReferenceTextEditorSurface', 'LibraryTextEditorPage', 'TextEditor(']:

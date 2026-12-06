@@ -1,0 +1,349 @@
+{
+  "baseline_commit": "a102337410aad62cb7acd7b6dd9d153bfbabd524",
+  "source_archive_sha256": "7546c1fbfa1ac08ba8a2de72aa9dddf8860e35984bc583419afc189eb5bd32aa",
+  "purpose": "Exact reviewed navigation-boundary changes only. Historical business hashes remain frozen. This is not a runtime or visual verdict.",
+  "files": [
+    {
+      "path": "ConcordiOS/Views/CustomProfileDnsView.swift",
+      "baseline_sha256": "1ad1a654d8aee422a29cc1389b9fecd9fa6d3f5a77f616df3503d2f7e5c788fb",
+      "reverse_edits": [
+        {
+          "after": "            if presentation == .dns {\n                dnsPage\n            } else {\n                standardList\n            }\n        }\n        .navigationTitle(title)\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNativeNavigationChrome()\n        .navigationBarBackButtonHidden(true)\n        .toolbar {\n            ToolbarItem(placement: .topBarLeading) {\n                UpstreamBackButton()\n            }\n            if presentation == .standard {\n                ToolbarItem(placement: .topBarTrailing) {\n                    Button {\n",
+          "before": "            if presentation == .dns {\n                dnsPage\n            } else {\n                standardList\n            }\n        }\n        .navigationTitle(title)\n        .navigationBarTitleDisplayMode(.inline)\n        .navigationBarBackButtonHidden(true)\n        .toolbar {\n            ToolbarItem(placement: .topBarLeading) {\n                UpstreamBackButton()\n            }\n            if presentation == .standard {\n                ToolbarItem(placement: .topBarTrailing) {\n                    Button {\n"
+        },
+        {
+          "after": "            Section {\n                Text(\"留空端口表示使用该协议的标准端口。\")\n                    .font(.footnote)\n                    .foregroundStyle(.secondary)\n            }\n        }\n        .navigationTitle(title)\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNativeNavigationChrome()\n        .navigationBarBackButtonHidden(true)\n        .toolbar {\n            ToolbarItem(placement: .topBarLeading) {\n                UpstreamBackButton()\n            }\n        }\n    }\n}\n",
+          "before": "            Section {\n                Text(\"留空端口表示使用该协议的标准端口。\")\n                    .font(.footnote)\n                    .foregroundStyle(.secondary)\n            }\n        }\n        .navigationTitle(title)\n        .navigationBarTitleDisplayMode(.inline)\n        .navigationBarBackButtonHidden(true)\n        .toolbar {\n            ToolbarItem(placement: .topBarLeading) {\n                UpstreamBackButton()\n            }\n        }\n    }\n}\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/CustomProfileMoreView.swift",
+      "baseline_sha256": "f7498fb502a378682b51773b05bf9caa9cdef3c13f5aff325077548257f0b1e1",
+      "reverse_edits": [
+        {
+          "after": "        }\n        .navigationTitle(\"拨号代理\")\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNativeNavigationChrome()\n        .navigationBarBackButtonHidden(true)\n        .toolbar {\n            ToolbarItem(placement: .topBarLeading) {\n",
+          "before": "        }\n        .navigationTitle(\"拨号代理\")\n        .navigationBarTitleDisplayMode(.inline)\n        .navigationBarBackButtonHidden(true)\n        .toolbar {\n            ToolbarItem(placement: .topBarLeading) {\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/CustomProxiesView.swift",
+      "baseline_sha256": "8a95b145edb620a93076ea7c73aa0bd67cb540220504ebde44859fea96185015",
+      "reverse_edits": [
+        {
+          "after": "        }\n        .navigationDestination(isPresented: $showCreatedEditor) {\n            if let createdProfileID {\n                CustomProfileView(profileID: createdProfileID, isNew: true)\n            }\n        }\n        .overlay(alignment: .top) {\n",
+          "before": "        }\n        .navigationDestination(isPresented: $showCreatedEditor) {\n            if let createdProfileID {\n                CustomProfileView(profileID: createdProfileID, isNew: true).concordNavBarBackground()\n            }\n        }\n        .overlay(alignment: .top) {\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/DesignSystem.swift",
+      "baseline_sha256": "a794442efe5a48251ef1842051b6b40c771ce791b77ad3a623c4bd1829c78f47",
+      "reverse_edits": [
+        {
+          "after": "        modifier(NavigationChromeModifier())\n    }\n\n    /// Explicit opt-in for a native title/action owner, including modal roots.\n    /// Never use this on a page-owned bar or a hidden editor. The background\n    /// helper intentionally does NOT change navigation-bar visibility.\n    func concordNativeNavigationChrome() -> some View {\n        toolbar(.visible, for: .navigationBar)\n            .concordNavBarBackground()\n    }\n\n    /// Opaque nav-bar background + theme re-apply in a single\n    /// modifier (v0.2.228): ContentView's body chain is long\n    /// enough that five separate onAppear/onChange calls tripped\n",
+          "before": "        modifier(NavigationChromeModifier())\n    }\n\n    /// Opaque nav-bar background + theme re-apply in a single\n    /// modifier (v0.2.228): ContentView's body chain is long\n    /// enough that five separate onAppear/onChange calls tripped\n"
+        },
+        {
+          "after": "    }\n}\n\n/// Evaluate semantic roles INSIDE the effective traits, not merely resolve a\n/// UIColor created earlier: pageBackground itself branches on ThemeStore.isDark.\n/// No preference is written; an explicit app scheme wins over the host traits.\nprivate enum NavigationChromeColors {\n    static func resolve(colorScheme: ColorScheme? = nil,\n                        traits base: UITraitCollection = .current) -> (background: UIColor, foreground: UIColor) {\n        let scheme = ThemeStore.shared.colorScheme ?? colorScheme\n        let traits = scheme.map {\n            UITraitCollection(traitsFrom: [base,\n                UITraitCollection(userInterfaceStyle: $0 == .dark ? .dark : .light)])\n        } ?? base\n        var background = UIColor.clear\n        var foreground = UIColor.clear\n        traits.performAsCurrent {\n            background = UIColor(ConcordTheme.pageBackground).resolvedColor(with: traits)\n            foreground = UIColor(ConcordTheme.onSurface).resolvedColor(with: traits)\n        }\n        return (background, foreground)\n    }\n}\n\nprivate struct UpstreamPageBarModifier<Actions: View>: ViewModifier {\n    let title: String\n    let actions: Actions\n",
+          "before": "    }\n}\n\nprivate struct UpstreamPageBarModifier<Actions: View>: ViewModifier {\n    let title: String\n    let actions: Actions\n"
+        },
+        {
+          "after": "    /// or an explicitly preferred scheme in the surrounding hosting controller.\n    /// This changes no stored preference and preserves custom/pure-black roles.\n    private var resolvedColors: (background: Color, foreground: Color) {\n        let colors = NavigationChromeColors.resolve(colorScheme: colorScheme)\n        return (Color(uiColor: colors.background), Color(uiColor: colors.foreground))\n    }\n\n    func body(content: Content) -> some View {\n",
+          "before": "    /// or an explicitly preferred scheme in the surrounding hosting controller.\n    /// This changes no stored preference and preserves custom/pure-black roles.\n    private var resolvedColors: (background: Color, foreground: Color) {\n        let scheme = themeStore.colorScheme ?? colorScheme\n        let traits = UITraitCollection(traitsFrom: [\n            .current, UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)\n        ])\n        var background = UIColor.clear\n        var foreground = UIColor.clear\n        traits.performAsCurrent {\n            background = UIColor(ConcordTheme.pageBackground).resolvedColor(with: traits)\n            foreground = UIColor(ConcordTheme.onSurface).resolvedColor(with: traits)\n        }\n        return (Color(uiColor: background), Color(uiColor: foreground))\n    }\n\n    func body(content: Content) -> some View {\n"
+        },
+        {
+          "after": "/// Never hide bars, alter translucency/insets, or restyle navigation\n/// items from this global window walk (including presented editors).\nenum NavBarAppearance {\n    static func pageAppearance(pageColor: UIColor? = nil) -> UINavigationBarAppearance {\n        let appearance = UINavigationBarAppearance()\n        appearance.configureWithOpaqueBackground()\n        appearance.backgroundColor = pageColor ?? NavigationChromeColors.resolve().background\n        appearance.backgroundEffect = nil\n        appearance.shadowColor = .clear\n        appearance.shadowImage = UIImage()\n",
+          "before": "/// Never hide bars, alter translucency/insets, or restyle navigation\n/// items from this global window walk (including presented editors).\nenum NavBarAppearance {\n    static func pageAppearance() -> UINavigationBarAppearance {\n        let appearance = UINavigationBarAppearance()\n        appearance.configureWithOpaqueBackground()\n        appearance.backgroundColor = UIColor(ConcordTheme.pageBackground)\n        appearance.backgroundEffect = nil\n        appearance.shadowColor = .clear\n        appearance.shadowImage = UIImage()\n"
+        },
+        {
+          "after": "    private static func apply(_ appearance: UINavigationBarAppearance, to viewController: UIViewController?) {\n        guard let viewController else { return }\n        if let nav = viewController as? UINavigationController {\n            // Separate scenes / modal stacks can carry different host traits.\n            let appearance = pageAppearance(pageColor: NavigationChromeColors.resolve(traits: nav.traitCollection).background)\n            nav.navigationBar.standardAppearance = appearance\n            nav.navigationBar.scrollEdgeAppearance = appearance\n            nav.navigationBar.compactAppearance = appearance\n",
+          "before": "    private static func apply(_ appearance: UINavigationBarAppearance, to viewController: UIViewController?) {\n        guard let viewController else { return }\n        if let nav = viewController as? UINavigationController {\n            nav.navigationBar.standardAppearance = appearance\n            nav.navigationBar.scrollEdgeAppearance = appearance\n            nav.navigationBar.compactAppearance = appearance\n"
+        },
+        {
+          "after": "    @Environment(\\.colorScheme) private var colorScheme\n\n    func body(content: Content) -> some View {\n        let colors = NavigationChromeColors.resolve(colorScheme: colorScheme)\n        return content\n            .toolbarBackground(Color(uiColor: colors.background), for: .navigationBar)\n            .toolbarBackground(.visible, for: .navigationBar)\n            .background {\n                NavigationChromeResolver(pageColor: colors.background,\n                                         colorScheme: colorScheme)\n                    .frame(width: 0, height: 0)\n                    .allowsHitTesting(false)\n",
+          "before": "    @Environment(\\.colorScheme) private var colorScheme\n\n    func body(content: Content) -> some View {\n        content\n            .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)\n            .toolbarBackground(.visible, for: .navigationBar)\n            .background {\n                NavigationChromeResolver(pageColor: UIColor(ConcordTheme.pageBackground),\n                                         colorScheme: colorScheme)\n                    .frame(width: 0, height: 0)\n                    .allowsHitTesting(false)\n"
+        },
+        {
+          "after": "    func updateUIViewController(_ controller: Controller, context: Context) {\n        controller.isActive = true\n        controller.pageColor = pageColor\n        controller.colorScheme = colorScheme\n        // Apply on the current layout pass, before UIKit snapshots the\n        // incoming item for a push/pop. The queued retry is only for an\n        // update that ran before this child was attached to its owner.\n",
+          "before": "    func updateUIViewController(_ controller: Controller, context: Context) {\n        controller.isActive = true\n        controller.pageColor = pageColor\n        // Apply on the current layout pass, before UIKit snapshots the\n        // incoming item for a push/pop. The queued retry is only for an\n        // update that ran before this child was attached to its owner.\n"
+        },
+        {
+          "after": "\n    final class Controller: UIViewController {\n        var pageColor: UIColor = .clear\n        var colorScheme: ColorScheme?\n        var isActive = true\n        private var transitionDisplayLink: CADisplayLink?\n        private var observedTransitionID: ObjectIdentifier?\n",
+          "before": "\n    final class Controller: UIViewController {\n        var pageColor: UIColor = .clear\n        var isActive = true\n        private var transitionDisplayLink: CADisplayLink?\n        private var observedTransitionID: ObjectIdentifier?\n"
+        },
+        {
+          "after": "            guard observedTransitionID != identifier else { return }\n            stopObservingTransition()\n            observedTransitionID = identifier\n            // Interactive cancellation changes the eventual owner before the\n            // completion callback. Refresh both participants at that boundary.\n            coordinator.notifyWhenInteractionChanges { [weak self] _ in\n                guard let self, self.observedTransitionID == identifier else { return }\n                self.applyAppearance()\n            }\n            // Only live for the active push/pop, including interactive cancel.\n            // No permanent timer, delegate replacement, private view walk,\n            // hidden navigation bar or altered safe-area/translucency settings.\n",
+          "before": "            guard observedTransitionID != identifier else { return }\n            stopObservingTransition()\n            observedTransitionID = identifier\n            // Only live for the active push/pop, including interactive cancel.\n            // No permanent timer, delegate replacement, private view walk,\n            // hidden navigation bar or altered safe-area/translucency settings.\n"
+        },
+        {
+          "after": "            let isTransitionParticipant = transition?.viewController(forKey: .from) === owner\n                || transition?.viewController(forKey: .to) === owner\n            guard nav.topViewController === owner || isTransitionParticipant else { return }\n            pageColor = NavigationChromeColors.resolve(colorScheme: colorScheme, traits: owner.traitCollection).background\n\n            // Keep the scoped bar fallback and BOTH snapshot participants in\n            // agreement before UIKit's current layout pass ends. A counterpart\n            // may have no resolver (e.g. a hidden page-owned parent). Sanitize\n            // its background only, never visibility, actions or back/dirty guards.\n            let bar = nav.navigationBar\n            if let appearance = pageAppearance(from: bar.standardAppearance) { bar.standardAppearance = appearance }\n            if let appearance = pageAppearance(from: bar.scrollEdgeAppearance) { bar.scrollEdgeAppearance = appearance }\n            if let appearance = pageAppearance(from: bar.compactAppearance) { bar.compactAppearance = appearance }\n            if let appearance = pageAppearance(from: bar.compactScrollEdgeAppearance) { bar.compactScrollEdgeAppearance = appearance }\n            var participants = [owner]\n            for key in [UITransitionContextViewControllerKey.from, .to] {\n                guard let participant = transition?.viewController(forKey: key),\n                      participant.navigationController === nav || nav.viewControllers.contains(where: { $0 === participant }),\n                      !participants.contains(where: { $0 === participant }) else { continue }\n                participants.append(participant)\n            }\n            for participant in participants { sanitize(participant.navigationItem, fallback: bar) }\n        }\n\n        private func sanitize(_ item: UINavigationItem, fallback bar: UINavigationBar) {\n            if let appearance = pageAppearance(from: item.standardAppearance, fallback: bar.standardAppearance) {\n                item.standardAppearance = appearance\n            }\n            if let appearance = pageAppearance(from: item.scrollEdgeAppearance, fallback: bar.scrollEdgeAppearance ?? bar.standardAppearance) {\n                item.scrollEdgeAppearance = appearance\n            }\n            if let appearance = pageAppearance(from: item.compactAppearance, fallback: bar.compactAppearance ?? bar.standardAppearance) {\n                item.compactAppearance = appearance\n            }\n            if let appearance = pageAppearance(from: item.compactScrollEdgeAppearance, fallback: bar.compactScrollEdgeAppearance ?? bar.standardAppearance) {\n                item.compactScrollEdgeAppearance = appearance\n            }\n        }\n",
+          "before": "            let isTransitionParticipant = transition?.viewController(forKey: .from) === owner\n                || transition?.viewController(forKey: .to) === owner\n            guard nav.topViewController === owner || isTransitionParticipant else { return }\n            let item = owner.navigationItem\n            if let appearance = pageAppearance(from: item.standardAppearance) {\n                item.standardAppearance = appearance\n            }\n            if let appearance = pageAppearance(from: item.scrollEdgeAppearance) {\n                item.scrollEdgeAppearance = appearance\n            }\n            if let appearance = pageAppearance(from: item.compactAppearance) {\n                item.compactAppearance = appearance\n            }\n            if let appearance = pageAppearance(from: item.compactScrollEdgeAppearance) {\n                item.compactScrollEdgeAppearance = appearance\n            }\n        }\n"
+        },
+        {
+          "after": "        /// Repeated SwiftUI updates / duplicate callsites are no-ops\n        /// after sanitising. Copy existing title/button attributes; do\n        /// not repeatedly replace the whole appearance during layout.\n        private func pageAppearance(from existing: UINavigationBarAppearance?,\n                                    fallback: UINavigationBarAppearance? = nil) -> UINavigationBarAppearance? {\n            let traits = traitCollection\n            if let existing,\n               existing.backgroundColor?.resolvedColor(with: traits)\n                .isEqual(pageColor.resolvedColor(with: traits)) == true,\n               existing.backgroundEffect == nil,\n               existing.backgroundImage == nil,\n               existing.shadowColor?.isEqual(UIColor.clear) == true,\n               existing.shadowImage?.size == CGSize.zero {\n                return nil\n            }\n            let appearance = ((existing ?? fallback)?.copy() as? UINavigationBarAppearance)\n                ?? NavBarAppearance.pageAppearance(pageColor: pageColor)\n            appearance.backgroundColor = pageColor\n            appearance.backgroundImage = nil\n            appearance.backgroundEffect = nil\n            appearance.shadowColor = .clear\n            appearance.shadowImage = UIImage()\n",
+          "before": "        /// Repeated SwiftUI updates / duplicate callsites are no-ops\n        /// after sanitising. Copy existing title/button attributes; do\n        /// not repeatedly replace the whole appearance during layout.\n        private func pageAppearance(from existing: UINavigationBarAppearance?) -> UINavigationBarAppearance? {\n            let traits = traitCollection\n            if let existing,\n               existing.backgroundColor?.resolvedColor(with: traits)\n                .isEqual(pageColor.resolvedColor(with: traits)) == true,\n               existing.backgroundEffect == nil,\n               existing.shadowColor?.isEqual(UIColor.clear) == true,\n               existing.shadowImage?.size == CGSize.zero {\n                return nil\n            }\n            let appearance = (existing?.copy() as? UINavigationBarAppearance)\n                ?? NavBarAppearance.pageAppearance()\n            appearance.backgroundColor = pageColor\n            appearance.backgroundEffect = nil\n            appearance.shadowColor = .clear\n            appearance.shadowImage = UIImage()\n"
+        },
+        {
+          "after": "            .onChange(of: themeStore.accent) { _, _ in NavBarAppearance.applyOpaquePageBackground() }\n            .onChange(of: themeStore.appearance) { _, _ in NavBarAppearance.applyOpaquePageBackground() }\n            .onChange(of: themeStore.pureBlack) { _, _ in NavBarAppearance.applyOpaquePageBackground() }\n            .onChange(of: themeStore.customAccentHex) { _, _ in NavBarAppearance.applyOpaquePageBackground() }\n            .onChange(of: themeStore.colorStyle) { _, _ in NavBarAppearance.applyOpaquePageBackground() }\n            .onChange(of: colorScheme) { _, _ in NavBarAppearance.applyOpaquePageBackground() }\n    }\n}\n",
+          "before": "            .onChange(of: themeStore.accent) { _, _ in NavBarAppearance.applyOpaquePageBackground() }\n            .onChange(of: themeStore.appearance) { _, _ in NavBarAppearance.applyOpaquePageBackground() }\n            .onChange(of: themeStore.pureBlack) { _, _ in NavBarAppearance.applyOpaquePageBackground() }\n            .onChange(of: colorScheme) { _, _ in NavBarAppearance.applyOpaquePageBackground() }\n    }\n}\n"
+        },
+        {
+          "after": "    @Environment(\\.dismiss) private var dismiss\n    @State private var dragOffset: CGFloat = 0\n    @State private var isDragging = false\n    @GestureState private var gestureIsActive = false\n\n    func body(content: Content) -> some View {\n        GeometryReader { geo in\n",
+          "before": "    @Environment(\\.dismiss) private var dismiss\n    @State private var dragOffset: CGFloat = 0\n    @State private var isDragging = false\n\n    func body(content: Content) -> some View {\n        GeometryReader { geo in\n"
+        },
+        {
+          "after": "                .offset(x: dragOffset)\n                .simultaneousGesture(\n                    DragGesture(minimumDistance: 10)\n                        .updating($gestureIsActive) { _, active, _ in active = true }\n                        .onChanged { value in\n                            let t = value.translation\n                            if !isDragging {\n",
+          "before": "                .offset(x: dragOffset)\n                .simultaneousGesture(\n                    DragGesture(minimumDistance: 10)\n                        .onChanged { value in\n                            let t = value.translation\n                            if !isDragging {\n"
+        },
+        {
+          "after": "                            }\n                        }\n                )\n                // onEnded is not guaranteed when SwiftUI cancels recognition\n                // (system gesture, interruption, competing recognizer). Never\n                // dismiss on this path; just restore the existing preview.\n                .onChange(of: gestureIsActive) { _, active in\n                    guard !active, isDragging else { return }\n                    isDragging = false\n                    if let spring = UpstreamMotion.dragBackReleaseSpring {\n                        withAnimation(spring) { dragOffset = 0 }\n                    } else {\n                        dragOffset = 0\n                    }\n                }\n                .onDisappear { dragOffset = 0; isDragging = false }\n        }\n    }\n",
+          "before": "                            }\n                        }\n                )\n                .onDisappear { dragOffset = 0; isDragging = false }\n        }\n    }\n"
+        },
+        {
+          "after": "            .navigationBarBackButtonHidden(true)\n            .navigationTitle(\"\")\n            .navigationBarTitleDisplayMode(.inline)\n            .toolbar(.visible, for: .navigationBar)\n            .concordNavBarBackground()\n            .toolbar {\n                // Apple's ToolbarContent API (iOS 26), not a View\n",
+          "before": "            .navigationBarBackButtonHidden(true)\n            .navigationTitle(\"\")\n            .navigationBarTitleDisplayMode(.inline)\n            .concordNavBarBackground()\n            .toolbar {\n                // Apple's ToolbarContent API (iOS 26), not a View\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/EditProfileView.swift",
+      "baseline_sha256": "3de0c34a43453fdb9727b004912a52660c5959254c2bbafaa5471cc4a5c8a682",
+      "reverse_edits": [
+        {
+          "after": "        .navigationBarBackButtonHidden(true)\n        .navigationTitle(\"\")\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNativeNavigationChrome()\n        .toolbar {\n            ToolbarItem(placement: .topBarLeading) {\n                HStack(spacing: 0) {\n",
+          "before": "        .navigationBarBackButtonHidden(true)\n        .navigationTitle(\"\")\n        .navigationBarTitleDisplayMode(.inline)\n        .toolbar {\n            ToolbarItem(placement: .topBarLeading) {\n                HStack(spacing: 0) {\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/ExtendConfigView.swift",
+      "baseline_sha256": "afa981f273efc92424642242b193536437b66be6fc26b5d1f69e52dc31916e3e",
+      "reverse_edits": [
+        {
+          "after": "        .font(.footnote.weight(.semibold))\n        .navigationTitle(\"扩展配置\")\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNativeNavigationChrome()\n        .toolbar {\n            // v0.2.165 (D): upstream extend.dart:114-120 — the bar\n            // shows a FilledButton \"立即应用\" only when there are\n",
+          "before": "        .font(.footnote.weight(.semibold))\n        .navigationTitle(\"扩展配置\")\n        .navigationBarTitleDisplayMode(.inline)\n        .toolbar {\n            // v0.2.165 (D): upstream extend.dart:114-120 — the bar\n            // shows a FilledButton \"立即应用\" only when there are\n"
+        },
+        {
+          "after": "        // v0.2.192 (C-61, upstream l10n_zh.dart:1857).\n        .navigationTitle(\"编辑全局规则\")\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNativeNavigationChrome()\n        DockedSearchBar(text: $searchText, prompt: \"搜索规则\")\n            .padding(.horizontal, 16)\n            .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)\n",
+          "before": "        // v0.2.192 (C-61, upstream l10n_zh.dart:1857).\n        .navigationTitle(\"编辑全局规则\")\n        .navigationBarTitleDisplayMode(.inline)\n        DockedSearchBar(text: $searchText, prompt: \"搜索规则\")\n            .padding(.horizontal, 16)\n            .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/HostsView.swift",
+      "baseline_sha256": "6c690fd46bea0972373a8dea4ff428f32b4f5d540359efeeaf4f9458765b4704",
+      "reverse_edits": [
+        {
+          "after": "        .navigationBarBackButtonHidden(true)\n        .navigationTitle(\"\")\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNativeNavigationChrome()\n        .toolbar {\n            ToolbarItem(placement: .topBarLeading) {\n                HStack(spacing: 16) {\n",
+          "before": "        .navigationBarBackButtonHidden(true)\n        .navigationTitle(\"\")\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNavBarBackground()\n        .toolbar {\n            ToolbarItem(placement: .topBarLeading) {\n                HStack(spacing: 16) {\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/MitmModulesView.swift",
+      "baseline_sha256": "3731d31c5d29ca3666c548f4ef48a65eca055a6abcee70191f4c15e8d9cf5c63",
+      "reverse_edits": [
+        {
+          "after": "            } message: {\n                Text(saveErrorMessage ?? \"\")\n            }\n    }\n\n    /// The editor page itself (pushed; the sheet form was deleted\n",
+          "before": "            } message: {\n                Text(saveErrorMessage ?? \"\")\n            }\n            .concordNavBarBackground()\n    }\n\n    /// The editor page itself (pushed; the sheet form was deleted\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/NodeSourcesView.swift",
+      "baseline_sha256": "0b65046fed9fc26846a8629b5bb0340624a8e7231cdd543b057ede294eba496e",
+      "reverse_edits": [
+        {
+          "after": "        .font(.footnote.weight(.semibold))\n        .navigationTitle(\"节点来源\")\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNativeNavigationChrome()\n        .navigationDestination(isPresented: $showCreatedEditor) {\n            if let createdProfileID {\n                CustomProfileView(profileID: createdProfileID, isNew: true)\n",
+          "before": "        .font(.footnote.weight(.semibold))\n        .navigationTitle(\"节点来源\")\n        .navigationBarTitleDisplayMode(.inline)\n        .navigationDestination(isPresented: $showCreatedEditor) {\n            if let createdProfileID {\n                CustomProfileView(profileID: createdProfileID, isNew: true)\n"
+        },
+        {
+          "after": "        .font(.footnote.weight(.semibold))\n        .navigationTitle(profile?.name ?? \"节点来源\")\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNativeNavigationChrome()\n        .task { await loadGroups() }\n        .alert(\"复制为自定义配置？\", isPresented: $showCopyConfirm) {\n            Button(\"复制\") { createCopy() }\n",
+          "before": "        .font(.footnote.weight(.semibold))\n        .navigationTitle(profile?.name ?? \"节点来源\")\n        .navigationBarTitleDisplayMode(.inline)\n        .task { await loadGroups() }\n        .alert(\"复制为自定义配置？\", isPresented: $showCopyConfirm) {\n            Button(\"复制\") { createCopy() }\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/ProfilesView.swift",
+      "baseline_sha256": "103484592b50890de5e96fead7a42c60cad4183ce846040eeda47af401a87ec0",
+      "reverse_edits": [
+        {
+          "after": "                }\n            }\n            .navigationDestination(for: ProfileNavDestination.self) { destination in\n                // Each destination owns its chrome. Hidden editors/scanner\n                // must not install a native appearance resolver at this boundary.\n                Group {\n                    switch destination {\n                    case .nodeSources:\n",
+          "before": "                }\n            }\n            .navigationDestination(for: ProfileNavDestination.self) { destination in\n                // v0.2.83 white-bar fix: the bar blends with the page\n                // background on every Profiles sub-page.\n                Group {\n                    switch destination {\n                    case .nodeSources:\n"
+        },
+        {
+          "after": "                        ExtendConfigView(profile: profile)\n                    } else {\n                        ContentUnavailableView(\"profiles.deleted\".l10n, systemImage: \"trash\")\n                            .concordNativeNavigationChrome()\n                    }\n                case .edit(let id):\n                    if let profile = profileStore.profiles.first(where: { $0.id == id }) {\n                        EditProfileView(profile: profile)\n                    } else {\n                        ContentUnavailableView(\"profiles.deleted\".l10n, systemImage: \"trash\")\n                            .concordNativeNavigationChrome()\n                    }\n                case .preview(let id):\n                    if let profile = profileStore.profiles.first(where: { $0.id == id }) {\n                        ProfilePreviewView(profile: profile)\n                    } else {\n                        ContentUnavailableView(\"profiles.deleted\".l10n, systemImage: \"trash\")\n                            .concordNativeNavigationChrome()\n                    }\n                case .scan:\n                    // The scanner is pushed in THIS stack, not a nested stack.\n",
+          "before": "                        ExtendConfigView(profile: profile)\n                    } else {\n                        ContentUnavailableView(\"profiles.deleted\".l10n, systemImage: \"trash\")\n                    }\n                case .edit(let id):\n                    if let profile = profileStore.profiles.first(where: { $0.id == id }) {\n                        EditProfileView(profile: profile)\n                    } else {\n                        ContentUnavailableView(\"profiles.deleted\".l10n, systemImage: \"trash\")\n                    }\n                case .preview(let id):\n                    if let profile = profileStore.profiles.first(where: { $0.id == id }) {\n                        ProfilePreviewView(profile: profile)\n                    } else {\n                        ContentUnavailableView(\"profiles.deleted\".l10n, systemImage: \"trash\")\n                    }\n                case .scan:\n                    // The scanner is pushed in THIS stack, not a nested stack.\n"
+        },
+        {
+          "after": "                    }, ownsNavigationStack: false)\n                    }\n                }\n            }\n            .sheet(item: $unifiedImportDraft) { draft in\n                UnifiedImportView(profileStore: profileStore, initialText: draft.text, autoImport: draft.autoImport)\n",
+          "before": "                    }, ownsNavigationStack: false)\n                    }\n                }\n                .concordNavBarBackground()\n            }\n            .sheet(item: $unifiedImportDraft) { draft in\n                UnifiedImportView(profileStore: profileStore, initialText: draft.text, autoImport: draft.autoImport)\n"
+        },
+        {
+          "after": "            .background(ConcordTheme.pageBackground)\n            .navigationTitle(profile.name)\n            .navigationBarTitleDisplayMode(.inline)\n            .concordNativeNavigationChrome()\n            .toolbar {\n                ToolbarItem(placement: .topBarTrailing) {\n                    Button { showFind.toggle() } label: {\n",
+          "before": "            .background(ConcordTheme.pageBackground)\n            .navigationTitle(profile.name)\n            .navigationBarTitleDisplayMode(.inline)\n            .toolbar {\n                ToolbarItem(placement: .topBarTrailing) {\n                    Button { showFind.toggle() } label: {\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/UserAgentsView.swift",
+      "baseline_sha256": "7e72f99e86b1cd29e6ac89b6429b7d9484f366679978d53326422a47c93f31b9",
+      "reverse_edits": [
+        {
+          "after": "        .navigationBarBackButtonHidden(true)\n        .navigationTitle(\"\")\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNativeNavigationChrome()\n        .toolbar {\n            if !isSorting {\n                ToolbarItem(placement: .topBarLeading) {\n",
+          "before": "        .navigationBarBackButtonHidden(true)\n        .navigationTitle(\"\")\n        .navigationBarTitleDisplayMode(.inline)\n        .concordNavBarBackground()\n        .toolbar {\n            if !isSorting {\n                ToolbarItem(placement: .topBarLeading) {\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/VisualConfigView.swift",
+      "baseline_sha256": "917e7525efd656db60eeabf3992c9e9b99a376e210f2def655078446defb2076",
+      "reverse_edits": [
+        {
+          "after": "        .upstreamNavBar(title: \"可视化配置\")\n        .navigationDestination(isPresented: $showCreatedEditor) {\n            if let createdProfileID {\n                CustomProfileView(profileID: createdProfileID, isNew: true)\n            }\n        }\n    }\n",
+          "before": "        .upstreamNavBar(title: \"可视化配置\")\n        .navigationDestination(isPresented: $showCreatedEditor) {\n            if let createdProfileID {\n                CustomProfileView(profileID: createdProfileID, isNew: true).concordNavBarBackground()\n            }\n        }\n    }\n"
+        }
+      ]
+    }
+  ],
+  "unchanged_swift_sha256": {
+    "ConcordiOS/ConcordiOSApp.swift": "8c24aab4cd0fbcf6e914b7e05b064304273201640310d0d564faadcc8f3ec0cf",
+    "ConcordiOS/ContentView.swift": "7d301395dad07c4a20850036b745430e7c5c03fdbe98838e52adfa7cae583d7a",
+    "ConcordiOS/Models/AddedRulesStore.swift": "cf5f5e29e069f365d88f55509b35286fdd2ae1bbedf41eb313e8e479c2b41fa7",
+    "ConcordiOS/Models/AppCore.swift": "864e75a8d59227cdd4dc4f778b81c78b0bb6912f964f5d63dc76ebb729c6ab9b",
+    "ConcordiOS/Models/BackupStore.swift": "b7f0208fc331ff195d5f9fd55257a7c9e373dd71ba21e1c069c0152d316d6abf",
+    "ConcordiOS/Models/BrandIconData.swift": "3d30c84e1ec6bec039180d42dd50ad282e069fa97204a7d4dfa86e9c4120cdc5",
+    "ConcordiOS/Models/BrandIcons.swift": "18267d9cc167531fca94826d95c7dc4434b88a74d0eaf0ec59fd93cc89664ded",
+    "ConcordiOS/Models/ClashProviderStore.swift": "f7e3642a0eebbd9513b264971c34f242d8b99186ce16750ff694f98e1bff2b8c",
+    "ConcordiOS/Models/CombineDiagnostics.swift": "c2a3aba733d352c2337c2d40f7e1b58739ba64e692225c80946b10dec08901ca",
+    "ConcordiOS/Models/ConcordClient.swift": "174f9809433448f91ed64d44d421daad3f518d05921c40b691735e4f9d3e0df8",
+    "ConcordiOS/Models/ConcordIntents.swift": "2c9bed7c7f3440d43d4b19fa6ddcb9e3576a4ad1e5857e80586448a875285ecb",
+    "ConcordiOS/Models/ConcordSampleData.swift": "6118eda19ca79895ea2783f477f80b3696a1ffc57f5f98e670e8292d4897e78b",
+    "ConcordiOS/Models/ConfigStore.swift": "58abc2ed3e4dc0bd2f3ce448c4ccc0df3ad117a8dcf892d4dfaea4c0af791a4f",
+    "ConcordiOS/Models/ConnectionStore.swift": "afd6a67d50660f214fcefde56993e902e6734ec1e5d0d7cf510bb15d35ccd058",
+    "ConcordiOS/Models/CustomProfile.swift": "9a7802227028d4aab00dbc4c3b9ceb170702f201f6daa3220e099bf393bf12f5",
+    "ConcordiOS/Models/CustomProfileMigration.swift": "8102fa6c58150e37be83370a8b86ebd213b05fb790e3cb10010fca4a34fe0997",
+    "ConcordiOS/Models/CustomProfileStore.swift": "21452854fd6450ca2e999cb46a33186ec65d567c21d06ff91299899a1a9c66cd",
+    "ConcordiOS/Models/CustomProxyStore.swift": "0b1031b9e2896a811e4b2505a48f8f214124d400f98a17c48f40518dfdf6cbac",
+    "ConcordiOS/Models/DefaultConfig.swift": "4fbaea3816c5a39647543e4ae5526fb719ef266b30e442b6eaf3a142d7dba368",
+    "ConcordiOS/Models/DnsStore.swift": "b3ce889373501a7c2e833fdbae1d5a3082080cbf6f9c097ae5b115207a139e1b",
+    "ConcordiOS/Models/EventStore.swift": "61a8713206613257dacf93d18f03235973a4416c842ba3b9080b733117ffd4a0",
+    "ConcordiOS/Models/ExtendConfigStore.swift": "adff1edb70bed2aacc94097485819b5bad15126617b27c18b2ffc887038ff371",
+    "ConcordiOS/Models/FlClashBackup.swift": "17a8ad7eb46710d91bcfb5f7e353a4f500abf0d3bb2bb92aa531d3b422aa4fbe",
+    "ConcordiOS/Models/FontStore.swift": "e91ed496e65716c30caa0c855568f1b95aff5e4e209999b196e183b005c9db99",
+    "ConcordiOS/Models/GeoSeed.swift": "2e7fa5bfe7d9f67ca6fe32a717438919a26020d479c34960155d7597c34afc5e",
+    "ConcordiOS/Models/LaunchHeartbeat.swift": "8e9ed6e5cb39bf6fb6f81b66395645bfeb3357f31b99a020d0918077f27f3788",
+    "ConcordiOS/Models/Localization.swift": "587303cc1f5f489d26fe684e848d7a6a958cf1c207198f06db04bac2ac7e2f9d",
+    "ConcordiOS/Models/LogStore.swift": "b1aba534c37b8f992996b96875006bc0d0bb1524959186eb3b9a28a26250cf8a",
+    "ConcordiOS/Models/MainThreadWatchdog.swift": "ee071e3e32dd8a8543ac80a352c605ab8b10d200b5335d821266855fbfc89c89",
+    "ConcordiOS/Models/MetricKitHangDiagnostics.swift": "24b1577589fb148824d71f05f27248b641e8db1e9cb5389a88eaefd89df5ee2c",
+    "ConcordiOS/Models/MinimalConfig.swift": "280a49e8f3b7fbcfb9ef687ac334da9e21a4f828b5f798238f1348f47cbdfbb5",
+    "ConcordiOS/Models/MitmModuleParser.swift": "81960c1b567e0c0ccdc44345e9190e0e456970c037fc3e6571527cc0a2d094d9",
+    "ConcordiOS/Models/MitmModuleStore.swift": "0ce316a1c2645b9ca9425987afc6ba329c2fcbe6eb806710b83b7dd725bd2784",
+    "ConcordiOS/Models/MitmScriptStore.swift": "ca84093087746955e4aee321d4168327953c78714fa0ab173dbd278071a1b599",
+    "ConcordiOS/Models/MitmStore.swift": "a366455152035ff16fb21cc8c8f7eca1602076decb1a9bb2f454cd318aa9efc2",
+    "ConcordiOS/Models/MobileConfigInstaller.swift": "9ef69ddaa535ce69d940b184a454e8c7fe40355ce00c82604b16245a2b845572",
+    "ConcordiOS/Models/NodeLinkParser.swift": "573377d6ff51abd494354542c5d52692925dcc8a353e5dc2c26d7b126a29018e",
+    "ConcordiOS/Models/NtpStore.swift": "5c3be119012ca3f22a12cc14c55efc6a85f0960357a3d0d73f0da2b74ad73565",
+    "ConcordiOS/Models/OnDemandStore.swift": "3c4e34a21a53883114a10eb05ccbb9cbe6721404107dfad40f645b1a0e391d5c",
+    "ConcordiOS/Models/OverrideStore.swift": "815741af62ed47e92d0a8fe88fddf913bf08c5c821846d4f0ade7b6c41e384a2",
+    "ConcordiOS/Models/ProfileStore.swift": "c7c8bf7cf6ac3249ff37dc404d81ec3f5a463f68411c5441c4229cc2c7e9b71f",
+    "ConcordiOS/Models/ProxyGroupOrderStore.swift": "00005cef8f9ca41737c52d5bc33ed902b95fa8df80c013f31b4729b299f93be0",
+    "ConcordiOS/Models/ProxyStore.swift": "72948fa37e0c6ab3e7372d20285fb61f2089935379a526b305bd27753f68ea89",
+    "ConcordiOS/Models/ProxyStyleStore.swift": "61b7dfdcaf72e8ed32fe0865952f2377b59a3c04c56577174866c18a199eec24",
+    "ConcordiOS/Models/RuleStore.swift": "11b1c009bd8212aec40b5c4ebdd43df79c627071a035b833b578dd077b2069aa",
+    "ConcordiOS/Models/ServiceProbeLocal.swift": "87ff37720e4c94b8cafc2ecc817abaa081743102189b0e7a91c23c2a58d592d6",
+    "ConcordiOS/Models/ServiceProbeStore.swift": "bc823b10dc5d305da91c68508699049368fe15251b14e91ee39c40a3b2ff67a1",
+    "ConcordiOS/Models/SettingsStore.swift": "1bbc1cd03c06a15e0ac52a3b330d9e6d50bd96ccd0ebbb567d44f4b51bdbf801",
+    "ConcordiOS/Models/SnifferStore.swift": "cf6f1a5ff131d9ab6d8b2bdbcf10b10e5f075f81a47f76ad1da305c3ac09999f",
+    "ConcordiOS/Models/SsidDirectStore.swift": "285e7309434e7f0641859e72d585a45870bc4822a7249663c1f7fba2e175bed0",
+    "ConcordiOS/Models/ThemeStore.swift": "cf0166ec7e3f6b2ea48b7603ab09f936abf9814d3c1731760f32162a4aa87c45",
+    "ConcordiOS/Models/TrafficStore.swift": "88b3d25ce7daeb19946043280cc37a92e0fa45f0361c7e712de16b82d41bc1d9",
+    "ConcordiOS/Models/TunnelController.swift": "e4d2dc174f70923db396c9ab2f2d1eafd3ea3d089931f4c7ddad719755507966",
+    "ConcordiOS/Models/TunnelManager.swift": "c101d37e1ab1fefcb4e95807563d7f425d449b611df6fc36686d75869d56005d",
+    "ConcordiOS/Models/UnifiedImport.swift": "aa81bad2d0208bae990b64edaa353a1b15b7e51af16c2f15e0747f8d388255a4",
+    "ConcordiOS/Models/WebDAVClient.swift": "d764d68061fc1a28e90f2f3336b3813b661554008e1182dae18a0e69378a2b81",
+    "ConcordiOS/Models/YAMLValue.swift": "e03e251bb79acd6972587d2ddc192674f01200799c3a302f8e5c2cde4213e304",
+    "ConcordiOS/Models/YamlFormatter.swift": "05bc9b14ab0b93883ce2eb4ba6ca223bea5aacd692a290141bc59ccb177895e2",
+    "ConcordiOS/Models/YamlParser.swift": "7488d1965a0ab100a321c928ce8f5e4cd752900d146ff86e1b1f630e1446d240",
+    "ConcordiOS/Views/AboutView.swift": "384963cb04abbab24dc63e70734ded42e98ccdef123530e9a0ce57ba63370415",
+    "ConcordiOS/Views/AddedRulesView.swift": "d53836ea93fbc186c4e531f7ab9c6bd32d91853039043d14d24aac8beb933a0d",
+    "ConcordiOS/Views/AdvancedConfigView.swift": "279efdbaaa229368f795aa3bc0640f725b03544c822f3101d214e505ee163d72",
+    "ConcordiOS/Views/BackupView.swift": "9de2fe2d77dac5ab7be5c5768b262cb02dea1bc74fabdc389f0c235e95616277",
+    "ConcordiOS/Views/ConfigEditorView.swift": "eb43c605adb65e53e3a9c768c6e02078b59c133bc22b90992d6a0985348b8572",
+    "ConcordiOS/Views/ConfigWarningsDeck.swift": "58a6e9b8be7429d2e8521a3c8febce516ed406573ed01ef2b4394bc8035c6ad2",
+    "ConcordiOS/Views/ConnectionTimelineView.swift": "8f2485addac65e0a18fdbd6c467be88f579c5ad593f8bdb373e6850cbfbf397c",
+    "ConcordiOS/Views/ConnectionsView.swift": "5d3eeb09440cc473c84c45c8d35d51cd04acffb4d651f8988fdd622ce87ed26c",
+    "ConcordiOS/Views/CustomGlyphs.swift": "e1f3637b259043d97692fb28996b62ab066d0d59002532b9e01c6bf4ada1a767",
+    "ConcordiOS/Views/CustomProfileMigrationReportView.swift": "bf7a9a29b19c5dfb6fed30d6770ea89ae6099631fa5a191ff56d5616b7ff4b42",
+    "ConcordiOS/Views/CustomProfileView.swift": "0d14e57298e2c5fadcc827a3594b415736fbc29131d9a3f51db07ba6bc40867c",
+    "ConcordiOS/Views/CustomProvidersView.swift": "94a54938387271d10b94ecfe511c3d6265dd43800e9f11d1fc1b42d46bd4f699",
+    "ConcordiOS/Views/CustomProxyGroupFormView.swift": "f4ec08665bd51b114ffb5fa7af00387254606d6a25f440d9300536a0d1cbeba2",
+    "ConcordiOS/Views/CustomRulesView.swift": "68b00aa1f9bf94fa97b0ec37e1186393d65895c8b3d9e7e9f8bc9a13de4eb40e",
+    "ConcordiOS/Views/DashboardSheets.swift": "3257e44cac12bc1b85855666f43deddd9ea8db9ad67cb383ed8eeca3c69da059",
+    "ConcordiOS/Views/DashboardView.swift": "5baca353167258530d0e19b3ca96b29d58266b48093f4cc49929511f915f70f9",
+    "ConcordiOS/Views/DeveloperView.swift": "f97a52f47054634245565bb71013ce7b8bd1ac72b1b11cb51c8ca4d73dcebe49",
+    "ConcordiOS/Views/DnsQueriesView.swift": "188b97d3a0355fb6d0ebb515b7adee76b5162a4981b7a8318fc5115aba89e585",
+    "ConcordiOS/Views/DnsSettingsView.swift": "cbd66beb5f04154ffd0d227e7924220fbdcfba0f75407832ced1695c89022ff3",
+    "ConcordiOS/Views/EditProviderView.swift": "8ea85b21e387b94b8856ec0076f48dbee8043b79d7d1f392b3c5accde766c225",
+    "ConcordiOS/Views/FiltersView.swift": "1fbd58789d08ac5d3a21aac1eac86eb7fab69501ca20bf7bf6bfdd7a9eb47cea",
+    "ConcordiOS/Views/FontPickerView.swift": "e623e06b279ee6e8fcdb1b7978c6b4b828eab5ecd5394f3ab22486dfb3dc3cf9",
+    "ConcordiOS/Views/GeneralAuthView.swift": "226d28956e0d6bef1d41d3ec5294eb3f66ba82180c9150ac6185f36fd0326b53",
+    "ConcordiOS/Views/IPQualityView.swift": "b37610aaaad9904591abfbb6dd2c9dc27b1f26105d56226989d19512c2bdbc89",
+    "ConcordiOS/Views/IconSetsView.swift": "e86a6cb01ef572e51771e577a73b1884faf8adb75a40c86a6fe14fb3490d4d86",
+    "ConcordiOS/Views/LibraryTextEditor.swift": "9938279a67a505085163487b9e5cc192ed712d441f113b14faaa7fdacff4fa8f",
+    "ConcordiOS/Views/LogsView.swift": "6d8eecadb41c6940178d5a1f705fc38dbff6e2a70fe8e247a19b0190a7513e80",
+    "ConcordiOS/Views/MitmCertificateView.swift": "3964db9be2fb6f4f37ea5c9c96c05433e64e4c919976643407ab9b4f4907692f",
+    "ConcordiOS/Views/MitmView.swift": "f34fcc1a6b2a20b25d253e76a6a50ad00a59d2c9cb5d8cd3a890fdb47a15ad42",
+    "ConcordiOS/Views/NetworkSettingsView.swift": "e7b8497e7fcd86e2bdde7ef8be6147ce3e03efd5c820e159219d2154c94e3c99",
+    "ConcordiOS/Views/OnDemandView.swift": "a8c0954c7167a17d43f870482b4a5787c99040dc5f8fad7d10a0faff1ac3ccb2",
+    "ConcordiOS/Views/OverrideView.swift": "e7091d5ff1f2f12d35f53c6da8635706ac68026286d0f760c7e2dbc4ac72e5ff",
+    "ConcordiOS/Views/ProviderDetailView.swift": "7549d1eac85c2b858eae04516aa058120ab78bebe71ff6f75f8d44c7bde3d3b3",
+    "ConcordiOS/Views/ProxiesView.swift": "c3ead9d9b0afd7ac893a622c6e90be83795e61da166c5e1992c90055dfaf15c8",
+    "ConcordiOS/Views/ScanImportView.swift": "bd89338c5bb57e25c621d5befae5cd18e94e214a8cc58110d80dd3a2b18d691e",
+    "ConcordiOS/Views/ScriptNotificationBanner.swift": "3c9799b028e5feea11647a31d94a5e1cd2df397c81cdff0003ee09e50432aa08",
+    "ConcordiOS/Views/ScriptsView.swift": "db58cb0007734f95688ab5203a376c442e11fc1e9ca2614d960cbfcbe0d3557c",
+    "ConcordiOS/Views/SettingsView.swift": "5da32d49e6d78b7743b2d6b2132c50d7850f4a18fe8bc22754671021c4c1dacd",
+    "ConcordiOS/Views/SharedViews.swift": "ed9843ac458bf451cfbbe766fd8b9d154a9afc1da9cf8af3bc88e6652e4bfb21",
+    "ConcordiOS/Views/SheetListDragPan.swift": "c05a53385d2a2ec7a87b9a88897edcad9edee4bc5f403678d6f2c0f8ec428c15",
+    "ConcordiOS/Views/ShortcutsView.swift": "ab6da945739c115c73e6aeb5c3fcae7ecbf49fb8fc8895da434da5fe53a7f6d2",
+    "ConcordiOS/Views/ThemeLivePreview.swift": "a684cd9fd265c67e62e1513464a94a8414f7db51118d33a2011c6009a8375b53",
+    "ConcordiOS/Views/ThemePickerView.swift": "12006d2c641ff87e918ad21ed20f1e1e0974f0cd909c1b7e505bf2fa193f475c",
+    "ConcordiOS/Views/ToolsView.swift": "740126d5b7e212a4c83ce60eae728af29d9bfb0422fa5e12a91137ff9d35dfc9",
+    "ConcordiOS/Views/UnifiedImportView.swift": "f2c8937c781b7160e442c0ca2a995c0ad4cef5fbc7c7a4980e65eec148a715fb",
+    "PacketTunnel/PacketTunnelProvider.swift": "a31d514c315862a8926e2d6dd4cb3dcb9e3135e9729854c915ca6f8ff3466a3b",
+    "PacketTunnel/SsidDirectController.swift": "26a3ba0b5b52a328a2b9571b503f3968e3227324f05b6174508a19fa5d911197"
+  },
+  "historical_test_hash_literals_sha256": {
+    "tools/test_added_rules_video.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tools/test_advanced_page_chrome.py": "7721a397a2520e2df898fee79c51d8ac7594d49c6b705284062a699c34ee9d2a",
+    "tools/test_custom_profile_pages_repair.py": "1ca74707fa04712b8efc591949c9f64c4819cf87df14f52e0581c33b0205ba90",
+    "tools/test_custom_proxies_video.py": "c9e78539905f397f9bfa1ce4f1c05854a359ace0de8900f716a63ad7f7c91080",
+    "tools/test_dns_override_presentation.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tools/test_dns_profile_presentation.py": "0c7d23dca91758b5334955bdc48d1f20795316a35fea8cf63e5de723c48562d3",
+    "tools/test_filters_video.py": "4115aac4773672954aac55c9f57493ac12e82a2d14ed888e910e486a14e9abc0",
+    "tools/test_iconsets_video.py": "e23fd45e68a193274df4582a2b21f1142587059b3df47e9a15661a53dc0ef145",
+    "tools/test_library_editor.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tools/test_logs_diagnostic_presentation.py": "2fe4cd05b68a5adac4792ccc765cbee11bee4b45e4737cda7564c37b10cd303c",
+    "tools/test_mitm_ca_identity.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tools/test_mitm_ca_trust.py": "4ba9f96b644b8f68cf41c8881667548b7ebca48cf2a7c7dee1eb61899737339b",
+    "tools/test_mitm_editor_chrome.py": "f1b19e72d013d6f6f84021c87eb556263fe32ea38ee015eade9893c9ac3e6152",
+    "tools/test_navigation_chrome.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tools/test_navigation_chrome_render.py": "57b0b7e5de4ce646adb71b63fbff9fe059a5d82fbdfb699e8083808a4b585ded",
+    "tools/test_navigation_dock_render.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tools/test_navigation_dock_video.py": "fffa1414353df2daccca0354873bdf734586e982b9062b9cb3e674bb452755fb",
+    "tools/test_override_editors_chrome.py": "619814f4430214630ca9da5dee0d6908f055f3a47e948210a8eba6d98c0ae219",
+    "tools/test_profile_menu_repair.py": "e317bd87d195b45657e4e0b0bf54c947aa2f3151cf26764bd8d6b497ccf6b517",
+    "tools/test_profiles_reference_layout.py": "c20f3179d878fda427fed83ec8e72972004dea1ad37ac8131b9f25afbd6a97d9",
+    "tools/test_profiles_video.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tools/test_proxies_main_video.py": "8472f762e5fb06b1d5ba42f886e183ecd35050ade231bbc93f2a77905ab39472",
+    "tools/test_rulesets_video.py": "c327dad6816f24d810af26c054717510f7bd20b9cf2b528ff57deb19eb744617",
+    "tools/test_scripts_video.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tools/test_secondary_editors_chrome.py": "63f99fde5dcf89ccf44d2ec967d1c8c00804d8ba7ce297fcc4f418988258e61c",
+    "tools/test_ui_repair_render.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tools/test_unified_delay.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tools/test_upstream_palette.py": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  }
+}

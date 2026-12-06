@@ -20,6 +20,8 @@ assert manifest['baseline_commit'] == '7a63101bd7becb57a82e02eaa846b11f796b7ee1'
 
 
 def check_frozen(row, source):
+    from all_pages_business_guard import reverse_all_page_navigation
+    source = reverse_all_page_navigation(row['path'], source)
     for edit in row['reverse_edits']:
         assert source.count(edit['after']) == 1, (row['path'], 'reviewed exact UI fragment changed')
         source = source.replace(edit['after'], edit['before'], 1)
@@ -52,10 +54,13 @@ for token in ['UpstreamBackButton { dismiss() }', '.frame(minHeight: 56)',
 for token in ['.toolbar(.hidden, for: .navigationBar)', '.navigationBarBackButtonHidden(true)',
               '.safeAreaInset(edge: .top, spacing: 0)', 'UpstreamPageBar(title: title, actions: actions,',
               '.background(colors.background.ignoresSafeArea())', '@Environment(\\.colorScheme)',
-              'themeStore.colorScheme ?? colorScheme', 'traits.performAsCurrent',
+              'NavigationChromeColors.resolve(colorScheme: colorScheme)']:
+    assert token in modifier, token
+resolved = declaration(source, 'private enum NavigationChromeColors {')
+for token in ['ThemeStore.shared.colorScheme ?? colorScheme', 'traits.performAsCurrent',
               'UIColor(ConcordTheme.pageBackground).resolvedColor(with: traits)',
               'UIColor(ConcordTheme.onSurface).resolvedColor(with: traits)']:
-    assert token in modifier, token
+    assert token in resolved, token
 for forbidden in ['ToolbarItem(', 'Timer', 'CADisplayLink', 'DispatchQueue', 'setNavigationBarHidden',
                   'additionalSafeAreaInsets', 'Color.white', '.overlay', 'navigationController.delegate']:
     assert forbidden not in bar + modifier, forbidden

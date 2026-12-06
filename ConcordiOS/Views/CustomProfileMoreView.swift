@@ -246,6 +246,7 @@ struct CustomProfileDialersView: View {
         }
         .navigationTitle("拨号代理")
         .navigationBarTitleDisplayMode(.inline)
+        .concordNativeNavigationChrome()
         .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

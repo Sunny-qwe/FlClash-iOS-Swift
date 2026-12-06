@@ -454,6 +454,14 @@ extension View {
         modifier(NavigationChromeModifier())
     }
 
+    /// Explicit opt-in for a native title/action owner, including modal roots.
+    /// Never use this on a page-owned bar or a hidden editor. The background
+    /// helper intentionally does NOT change navigation-bar visibility.
+    func concordNativeNavigationChrome() -> some View {
+        toolbar(.visible, for: .navigationBar)
+            .concordNavBarBackground()
+    }
+
     /// Opaque nav-bar background + theme re-apply in a single
     /// modifier (v0.2.228): ContentView's body chain is long
     /// enough that five separate onAppear/onChange calls tripped
@@ -524,6 +532,27 @@ struct UpstreamPageBar<Actions: View>: View {
     }
 }
 
+/// Evaluate semantic roles INSIDE the effective traits, not merely resolve a
+/// UIColor created earlier: pageBackground itself branches on ThemeStore.isDark.
+/// No preference is written; an explicit app scheme wins over the host traits.
+private enum NavigationChromeColors {
+    static func resolve(colorScheme: ColorScheme? = nil,
+                        traits base: UITraitCollection = .current) -> (background: UIColor, foreground: UIColor) {
+        let scheme = ThemeStore.shared.colorScheme ?? colorScheme
+        let traits = scheme.map {
+            UITraitCollection(traitsFrom: [base,
+                UITraitCollection(userInterfaceStyle: $0 == .dark ? .dark : .light)])
+        } ?? base
+        var background = UIColor.clear
+        var foreground = UIColor.clear
+        traits.performAsCurrent {
+            background = UIColor(ConcordTheme.pageBackground).resolvedColor(with: traits)
+            foreground = UIColor(ConcordTheme.onSurface).resolvedColor(with: traits)
+        }
+        return (background, foreground)
+    }
+}
+
 private struct UpstreamPageBarModifier<Actions: View>: ViewModifier {
     let title: String
     let actions: Actions
@@ -535,17 +564,8 @@ private struct UpstreamPageBarModifier<Actions: View>: ViewModifier {
     /// or an explicitly preferred scheme in the surrounding hosting controller.
     /// This changes no stored preference and preserves custom/pure-black roles.
     private var resolvedColors: (background: Color, foreground: Color) {
-        let scheme = themeStore.colorScheme ?? colorScheme
-        let traits = UITraitCollection(traitsFrom: [
-            .current, UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
-        ])
-        var background = UIColor.clear
-        var foreground = UIColor.clear
-        traits.performAsCurrent {
-            background = UIColor(ConcordTheme.pageBackground).resolvedColor(with: traits)
-            foreground = UIColor(ConcordTheme.onSurface).resolvedColor(with: traits)
-        }
-        return (Color(uiColor: background), Color(uiColor: foreground))
+        let colors = NavigationChromeColors.resolve(colorScheme: colorScheme)
+        return (Color(uiColor: colors.background), Color(uiColor: colors.foreground))
     }
 
     func body(content: Content) -> some View {
@@ -571,10 +591,10 @@ private struct UpstreamPageBarModifier<Actions: View>: ViewModifier {
 /// Never hide bars, alter translucency/insets, or restyle navigation
 /// items from this global window walk (including presented editors).
 enum NavBarAppearance {
-    static func pageAppearance() -> UINavigationBarAppearance {
+    static func pageAppearance(pageColor: UIColor? = nil) -> UINavigationBarAppearance {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        appearance.backgroundColor = pageColor ?? NavigationChromeColors.resolve().background
         appearance.backgroundEffect = nil
         appearance.shadowColor = .clear
         appearance.shadowImage = UIImage()
@@ -604,6 +624,8 @@ enum NavBarAppearance {
     private static func apply(_ appearance: UINavigationBarAppearance, to viewController: UIViewController?) {
         guard let viewController else { return }
         if let nav = viewController as? UINavigationController {
+            // Separate scenes / modal stacks can carry different host traits.
+            let appearance = pageAppearance(pageColor: NavigationChromeColors.resolve(traits: nav.traitCollection).background)
             nav.navigationBar.standardAppearance = appearance
             nav.navigationBar.scrollEdgeAppearance = appearance
             nav.navigationBar.compactAppearance = appearance
@@ -625,11 +647,12 @@ private struct NavigationChromeModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        content
-            .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
+        let colors = NavigationChromeColors.resolve(colorScheme: colorScheme)
+        return content
+            .toolbarBackground(Color(uiColor: colors.background), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .background {
-                NavigationChromeResolver(pageColor: UIColor(ConcordTheme.pageBackground),
+                NavigationChromeResolver(pageColor: colors.background,
                                          colorScheme: colorScheme)
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false)
@@ -647,6 +670,7 @@ private struct NavigationChromeResolver: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.isActive = true
         controller.pageColor = pageColor
+        controller.colorScheme = colorScheme
         // Apply on the current layout pass, before UIKit snapshots the
         // incoming item for a push/pop. The queued retry is only for an
         // update that ran before this child was attached to its owner.
@@ -667,6 +691,7 @@ private struct NavigationChromeResolver: UIViewControllerRepresentable {
 
     final class Controller: UIViewController {
         var pageColor: UIColor = .clear
+        var colorScheme: ColorScheme?
         var isActive = true
         private var transitionDisplayLink: CADisplayLink?
         private var observedTransitionID: ObjectIdentifier?
@@ -755,6 +780,12 @@ private struct NavigationChromeResolver: UIViewControllerRepresentable {
             guard observedTransitionID != identifier else { return }
             stopObservingTransition()
             observedTransitionID = identifier
+            // Interactive cancellation changes the eventual owner before the
+            // completion callback. Refresh both participants at that boundary.
+            coordinator.notifyWhenInteractionChanges { [weak self] _ in
+                guard let self, self.observedTransitionID == identifier else { return }
+                self.applyAppearance()
+            }
             // Only live for the active push/pop, including interactive cancel.
             // No permanent timer, delegate replacement, private view walk,
             // hidden navigation bar or altered safe-area/translucency settings.
@@ -793,17 +824,38 @@ private struct NavigationChromeResolver: UIViewControllerRepresentable {
             let isTransitionParticipant = transition?.viewController(forKey: .from) === owner
                 || transition?.viewController(forKey: .to) === owner
             guard nav.topViewController === owner || isTransitionParticipant else { return }
-            let item = owner.navigationItem
-            if let appearance = pageAppearance(from: item.standardAppearance) {
+            pageColor = NavigationChromeColors.resolve(colorScheme: colorScheme, traits: owner.traitCollection).background
+
+            // Keep the scoped bar fallback and BOTH snapshot participants in
+            // agreement before UIKit's current layout pass ends. A counterpart
+            // may have no resolver (e.g. a hidden page-owned parent). Sanitize
+            // its background only, never visibility, actions or back/dirty guards.
+            let bar = nav.navigationBar
+            if let appearance = pageAppearance(from: bar.standardAppearance) { bar.standardAppearance = appearance }
+            if let appearance = pageAppearance(from: bar.scrollEdgeAppearance) { bar.scrollEdgeAppearance = appearance }
+            if let appearance = pageAppearance(from: bar.compactAppearance) { bar.compactAppearance = appearance }
+            if let appearance = pageAppearance(from: bar.compactScrollEdgeAppearance) { bar.compactScrollEdgeAppearance = appearance }
+            var participants = [owner]
+            for key in [UITransitionContextViewControllerKey.from, .to] {
+                guard let participant = transition?.viewController(forKey: key),
+                      participant.navigationController === nav || nav.viewControllers.contains(where: { $0 === participant }),
+                      !participants.contains(where: { $0 === participant }) else { continue }
+                participants.append(participant)
+            }
+            for participant in participants { sanitize(participant.navigationItem, fallback: bar) }
+        }
+
+        private func sanitize(_ item: UINavigationItem, fallback bar: UINavigationBar) {
+            if let appearance = pageAppearance(from: item.standardAppearance, fallback: bar.standardAppearance) {
                 item.standardAppearance = appearance
             }
-            if let appearance = pageAppearance(from: item.scrollEdgeAppearance) {
+            if let appearance = pageAppearance(from: item.scrollEdgeAppearance, fallback: bar.scrollEdgeAppearance ?? bar.standardAppearance) {
                 item.scrollEdgeAppearance = appearance
             }
-            if let appearance = pageAppearance(from: item.compactAppearance) {
+            if let appearance = pageAppearance(from: item.compactAppearance, fallback: bar.compactAppearance ?? bar.standardAppearance) {
                 item.compactAppearance = appearance
             }
-            if let appearance = pageAppearance(from: item.compactScrollEdgeAppearance) {
+            if let appearance = pageAppearance(from: item.compactScrollEdgeAppearance, fallback: bar.compactScrollEdgeAppearance ?? bar.standardAppearance) {
                 item.compactScrollEdgeAppearance = appearance
             }
         }
@@ -811,19 +863,22 @@ private struct NavigationChromeResolver: UIViewControllerRepresentable {
         /// Repeated SwiftUI updates / duplicate callsites are no-ops
         /// after sanitising. Copy existing title/button attributes; do
         /// not repeatedly replace the whole appearance during layout.
-        private func pageAppearance(from existing: UINavigationBarAppearance?) -> UINavigationBarAppearance? {
+        private func pageAppearance(from existing: UINavigationBarAppearance?,
+                                    fallback: UINavigationBarAppearance? = nil) -> UINavigationBarAppearance? {
             let traits = traitCollection
             if let existing,
                existing.backgroundColor?.resolvedColor(with: traits)
                 .isEqual(pageColor.resolvedColor(with: traits)) == true,
                existing.backgroundEffect == nil,
+               existing.backgroundImage == nil,
                existing.shadowColor?.isEqual(UIColor.clear) == true,
                existing.shadowImage?.size == CGSize.zero {
                 return nil
             }
-            let appearance = (existing?.copy() as? UINavigationBarAppearance)
-                ?? NavBarAppearance.pageAppearance()
+            let appearance = ((existing ?? fallback)?.copy() as? UINavigationBarAppearance)
+                ?? NavBarAppearance.pageAppearance(pageColor: pageColor)
             appearance.backgroundColor = pageColor
+            appearance.backgroundImage = nil
             appearance.backgroundEffect = nil
             appearance.shadowColor = .clear
             appearance.shadowImage = UIImage()
@@ -849,6 +904,8 @@ struct OpaqueNavBarBackgroundModifier: ViewModifier {
             .onChange(of: themeStore.accent) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
             .onChange(of: themeStore.appearance) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
             .onChange(of: themeStore.pureBlack) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
+            .onChange(of: themeStore.customAccentHex) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
+            .onChange(of: themeStore.colorStyle) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
             .onChange(of: colorScheme) { _, _ in NavBarAppearance.applyOpaquePageBackground() }
     }
 }
@@ -1007,6 +1064,7 @@ struct FullScreenDragBack: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     @State private var dragOffset: CGFloat = 0
     @State private var isDragging = false
+    @GestureState private var gestureIsActive = false
 
     func body(content: Content) -> some View {
         GeometryReader { geo in
@@ -1014,6 +1072,7 @@ struct FullScreenDragBack: ViewModifier {
                 .offset(x: dragOffset)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 10)
+                        .updating($gestureIsActive) { _, active, _ in active = true }
                         .onChanged { value in
                             let t = value.translation
                             if !isDragging {
@@ -1036,6 +1095,18 @@ struct FullScreenDragBack: ViewModifier {
                             }
                         }
                 )
+                // onEnded is not guaranteed when SwiftUI cancels recognition
+                // (system gesture, interruption, competing recognizer). Never
+                // dismiss on this path; just restore the existing preview.
+                .onChange(of: gestureIsActive) { _, active in
+                    guard !active, isDragging else { return }
+                    isDragging = false
+                    if let spring = UpstreamMotion.dragBackReleaseSpring {
+                        withAnimation(spring) { dragOffset = 0 }
+                    } else {
+                        dragOffset = 0
+                    }
+                }
                 .onDisappear { dragOffset = 0; isDragging = false }
         }
     }
@@ -1763,6 +1834,7 @@ private struct UpstreamNavBarModifier: ViewModifier {
             .navigationBarBackButtonHidden(true)
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
             .concordNavBarBackground()
             .toolbar {
                 // Apple's ToolbarContent API (iOS 26), not a View

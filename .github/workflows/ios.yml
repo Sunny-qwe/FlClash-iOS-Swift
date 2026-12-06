@@ -4,6 +4,7 @@
 # out at the pinned commit below, patches/ are applied, and the full
 # Concord core is built as a cdylib for aarch64-apple-ios, packaged as ConcordCore.framework, and linked into the app and extension.
 name: iOS
+run-name: iOS - ${{ inputs.full_app_only && 'Full App' || (inputs.ui_only && 'Native UI' || 'IPA and diagnostics') }} - ${{ github.sha }}
 
 on:
   push:
@@ -25,7 +26,7 @@ on:
       production_candidate:
         description: 'Exact production commit whose complete tree must match the full App build'
         required: false
-        default: 'a102337410aad62cb7acd7b6dd9d153bfbabd524'
+        default: ''
         type: string
 
 env:
@@ -79,13 +80,16 @@ jobs:
           before = git('ls-tree', '-r', base, '--', *paths)
           actual = git('ls-tree', '-r', 'HEAD', '--', *paths)
           if not before or before != actual:
-              raise SystemExit('BLOCKED: production trees differ from frozen IPA candidate')
+              raise SystemExit('BLOCKED: production trees differ from frozen production candidate')
           provenance = {'production_candidate': base, 'facility_commit': git('rev-parse', 'HEAD').decode().strip(),
               'production_tree_listing_sha256': hashlib.sha256(actual).hexdigest(), 'production_trees_equal': True,
               'scope': 'Full VPN-off App only; no extension/VPN/interactive-pop or visual PASS'}
           (Path(os.environ['FULL_APP_ARTIFACTS']) / 'production-provenance.json').write_text(json.dumps(provenance, indent=2))
           PY
           python3 tools/fixture/FullAppNavigationContractTests.py
+          python3 tools/fixture/FullAppNavigationEvidenceContractTests.py
+          python3 tools/test_all_pages_business_guard.py --source-only
+          python3 tools/test_all_page_chrome.py --source-only
           ruby -c tools/full_app_navigation_project.rb
       - name: Install exact Go toolchain
         uses: actions/setup-go@v5
@@ -158,6 +162,8 @@ jobs:
           python3 tools/test_profile_menu_repair.py
           python3 tools/test_custom_profile_pages_repair.py
           python3 tools/test_advanced_page_chrome.py --source-only
+          python3 tools/test_all_pages_business_guard.py --source-only
+          python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_profiles_video.py
           python3 tools/test_profiles_reference_layout.py
           python3 tools/test_custom_proxies_video.py
@@ -211,6 +217,8 @@ jobs:
           python3 tools/test_profile_menu_repair.py
           python3 tools/test_custom_profile_pages_repair.py
           python3 tools/test_advanced_page_chrome.py --source-only
+          python3 tools/test_all_pages_business_guard.py --source-only
+          python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
           python3 tools/test_library_editor.py
@@ -403,6 +411,8 @@ jobs:
           python3 tools/test_profile_menu_repair.py
           python3 tools/test_custom_profile_pages_repair.py
           python3 tools/test_advanced_page_chrome.py --source-only
+          python3 tools/test_all_pages_business_guard.py --source-only
+          python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
           python3 tools/test_library_editor.py

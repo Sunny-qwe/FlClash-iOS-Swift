@@ -107,7 +107,10 @@ def source_checks(custom, page, model, custom_store, override_store, more, profi
     # Live UI contracts and runtime Swift below still read the real page.
     from advanced_page_chrome_guards import reverse_reviewed_page_chrome
     global_page_for_hash = reverse_reviewed_page_chrome('ConcordiOS/Views/DnsSettingsView.swift', page)
-    regions = protected_regions(custom, global_page_for_hash, model, custom_store, override_store, more, profile)
+    from all_pages_business_guard import reverse_all_page_navigation
+    custom_for_hash = reverse_all_page_navigation('ConcordiOS/Views/CustomProfileDnsView.swift', custom)
+    more_for_hash = reverse_all_page_navigation('ConcordiOS/Views/CustomProfileMoreView.swift', more)
+    regions = protected_regions(custom_for_hash, global_page_for_hash, model, custom_store, override_store, more_for_hash, profile)
     assert set(regions) == set(FROZEN)
     for name, text in regions.items():
         assert sha(text) == FROZEN[name], 'pre-existing business source changed: ' + name

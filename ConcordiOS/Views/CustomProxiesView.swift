@@ -256,7 +256,7 @@ struct CustomProxiesView: View {
         }
         .navigationDestination(isPresented: $showCreatedEditor) {
             if let createdProfileID {
-                CustomProfileView(profileID: createdProfileID, isNew: true).concordNavBarBackground()
+                CustomProfileView(profileID: createdProfileID, isNew: true)
             }
         }
         .overlay(alignment: .top) {

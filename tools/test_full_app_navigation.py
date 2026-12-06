@@ -19,6 +19,9 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'tools'))
+from full_app_navigation_evidence import EvidenceError, summarize_navigation_evidence
+
 PIN = '9c417da522cd7931714fc1e86205816c9cd49002'
 BUNDLE = 'com.lumen.ios'
 GROUP = 'group.434fff4c253add77.1'
@@ -55,6 +58,76 @@ def require_direct_core_link(deps):
              if line.startswith(('\t', ' ')) and ' (compatibility version ' in line}
     require('@rpath/ConcordCore.framework/ConcordCore' in paths,
             'Real app not linked to Core framework')
+
+
+def simulator_entitlement_gate(data, expected):
+    """Validate actual platform-7 executable __TEXT,__entitlements, not xcent/log text.
+
+    Xcode's Simulator signature can contain an empty dict while the executable
+    carries the effective simulated entitlements in this linker-created section.
+    Every production entitlement/value must survive; no source-only fallback.
+    """
+    require(isinstance(expected, dict) and isinstance(expected.get('com.apple.security.application-groups'), list)
+            and GROUP in expected['com.apple.security.application-groups'],
+            'Production AppGroup entitlement missing')
+    require(len(data) >= 32 and data[:4] == b'\xcf\xfa\xed\xfe', 'Entitlements require thin Mach-O64')
+    cpu, _, filetype, ncmds, sizeofcmds = struct.unpack_from('<IIIII', data, 4)
+    require(cpu == 0x0100000C and filetype == 2, 'Entitlements require arm64 App executable')
+    limit = 32 + sizeofcmds
+    require(limit <= len(data) and ncmds <= sizeofcmds // 8, 'Truncated entitlement load-command table')
+    pos = 32
+    platforms = []
+    sections = []
+    for _ in range(ncmds):
+        require(pos + 8 <= limit, 'Truncated entitlement load command')
+        cmd, size = struct.unpack_from('<II', data, pos)
+        require(size >= 8 and pos + size <= limit, 'Invalid entitlement load command')
+        require(cmd != 0x25, 'Legacy device metadata cannot authorize Simulator entitlements')
+        if cmd == 0x32:
+            require(size >= 24, 'Truncated entitlement build version')
+            ntools = struct.unpack_from('<I', data, pos + 20)[0]
+            require(24 + ntools * 8 <= size, 'Truncated entitlement build-version tools')
+            platforms.append(struct.unpack_from('<I', data, pos + 8)[0])
+        if cmd == 0x19:  # LC_SEGMENT_64 / section_64
+            require(size >= 72, 'Truncated entitlement segment')
+            segment = data[pos + 8:pos + 24].rstrip(b'\x00')
+            fileoff, filesize = struct.unpack_from('<QQ', data, pos + 40)
+            count = struct.unpack_from('<I', data, pos + 64)[0]
+            require(72 + count * 80 == size, 'Invalid entitlement section table')
+            require(fileoff + filesize <= len(data), 'Entitlement segment outside executable')
+            for i in range(count):
+                at = pos + 72 + i * 80
+                name = data[at:at + 16].rstrip(b'\x00')
+                owner = data[at + 16:at + 32].rstrip(b'\x00')
+                if name != b'__entitlements':
+                    continue
+                require(segment == owner == b'__TEXT', 'Entitlements in wrong segment')
+                length = struct.unpack_from('<Q', data, at + 40)[0]
+                offset = struct.unpack_from('<I', data, at + 48)[0]
+                flags = struct.unpack_from('<I', data, at + 64)[0]
+                require(flags & 0xff == 0, 'Entitlements require a regular file-backed section')
+                require(length > 0 and limit <= offset and fileoff <= offset
+                        and offset + length <= fileoff + filesize,
+                        'Entitlement section outside executable segment')
+                sections.append((offset, length))
+        pos += size
+    require(pos == limit, 'Inconsistent entitlement load-command size')
+    require(platforms and all(p == 7 for p in platforms), 'Entitlements require platform 7 IOSSIMULATOR')
+    require(len(sections) == 1, 'Expected exactly one __TEXT,__entitlements section')
+    offset, length = sections[0]
+    payload = data[offset:offset + length]
+    try:
+        actual = plistlib.loads(payload.rstrip(b'\x00'))
+    except Exception as error:
+        raise Blocked('Invalid executable Simulator entitlement plist: ' + str(error)) from error
+    require(isinstance(actual, dict), 'Simulator entitlements must be a dictionary')
+    for key, value in expected.items():
+        require(key in actual and type(actual[key]) is type(value) and actual[key] == value,
+                'Simulator executable entitlement missing or changed: ' + key)
+    return {'carrier': '__TEXT,__entitlements', 'offset': offset, 'size': length,
+            'sha256': hashlib.sha256(payload).hexdigest(), 'entitlements': actual,
+            'production_keys_validated': sorted(expected)}
+
 
 
 def digest(path):
@@ -343,9 +416,16 @@ class Runner:
         deps = self.run(['xcrun','otool','-L',app/'ConcordiOS'])
         require_direct_core_link(deps)
         self.run(['xcrun','codesign','-d','--entitlements',':-',app],log='app-entitlements.log')
-        require(GROUP in (self.out/'app-entitlements.log').read_text(), 'AppGroup entitlement lost in simulator app')
+        # Simulator uses __TEXT,__entitlements; codesign above remains required
+        # diagnostic evidence, not a source-plist/log-text substitute for it.
+        expected_entitlements = plistlib.loads((copy/'ConcordiOS/ConcordiOS.entitlements').read_bytes())
+        entitlements = simulator_entitlement_gate((app/'ConcordiOS').read_bytes(), expected_entitlements)
+        json_write(self.out/'app-simulator-entitlements.log', entitlements)
+        self.m['simulator_entitlements'] = entitlements
+        self.persist()
         build_stamp = {'app':str(app),'core':stamp,'production_hashes':self.before,
-                       'embedded_core_sha256':digest(embedded), 'uitest_sha256':digest(copy/'FullAppNavigationUITests.swift')}
+                       'embedded_core_sha256':digest(embedded), 'uitest_sha256':digest(copy/'FullAppNavigationUITests.swift'),
+                       'simulator_entitlements':entitlements}
         json_write(self.out/'build.json',build_stamp)
         self.m['build'] = build_stamp; self.persist()
 
@@ -410,6 +490,9 @@ class Runner:
         require(build['production_hashes'] == self.before, 'Production snapshot changed since build; rebuild rather than test stale app')
         require(build['uitest_sha256'] == digest(ROOT/'tools/fixture/FullAppNavigationUITests.swift'), 'UITest changed since build; rebuild')
         app = Path(build['app'])
+        expected_entitlements = plistlib.loads((ROOT/'ConcordiOS/ConcordiOS.entitlements').read_bytes())
+        entitlements = simulator_entitlement_gate((app/'ConcordiOS').read_bytes(), expected_entitlements)
+        require(entitlements == build.get('simulator_entitlements'), 'Simulator executable entitlements changed after build')
         embedded = app/'Frameworks/ConcordCore.framework/ConcordCore'
         require(digest(embedded) == build['embedded_core_sha256'], 'Embedded core changed after build')
         self.platform_gate(embedded)
@@ -461,6 +544,18 @@ class Runner:
                         records.append(value)
                 except (ValueError,UnicodeError):
                     pass
+            json_write(directory/'background-samples.json',records)
+            try:
+                coverage = summarize_navigation_evidence(records)
+            except EvidenceError as error:
+                coverage = {'status':'BLOCKED', 'reason':str(error), 'visual_acceptance':'REVIEW_REQUIRED'}
+                json_write(directory/'coverage-summary.json',coverage)
+                self.m['ui_runs'][theme]['coverage'] = coverage
+                self.persist()
+                raise Blocked(str(error)) from error
+            json_write(directory/'coverage-summary.json',coverage)
+            self.m['ui_runs'][theme]['coverage'] = coverage
+            self.persist()
             by_step = {r['step']:r for r in records}
             require('profiles-root-returned' in by_step, 'XCTest completion attachment missing; no complete UI smoke claim')
             require('native-network-route-list' in by_step and 'native-iconset-preview' in by_step,
@@ -514,9 +609,12 @@ def main():
         runner.m['inventory'] = routes
         runner.m['additional_scope_blockers'] = {
             'ProviderDetailView': 'BLOCKED: production requires a running VPN or sample mode; prohibited in live VPN-off smoke',
-            'interactive_pop_cancellation': 'NOT_IMPLEMENTED: this smoke cancels real forms/dialogs, not an unproven gesture'}
-        runner.m['production_candidate_reported'] = 'a102337410aad62cb7acd7b6dd9d153bfbabd524'
+            'interactive_pop_cancellation': 'EVIDENCE_REQUIRED: native edge-pop candidates and content-offset gestures are separately recorded; no percent-driven-pop PASS'}
         runner.m['source_head'] = runner.run(['git','rev-parse','HEAD'])
+        candidate = os.environ.get('FULL_APP_PRODUCTION_CANDIDATE') or runner.m['source_head']
+        require(len(candidate) == 40 and all(c in '0123456789abcdef' for c in candidate),
+                'Reported production candidate must be an exact commit')
+        runner.m['production_candidate_reported'] = candidate
         if args.expected_source_revision:
             require(runner.m['source_head'] == args.expected_source_revision, 'Production Git HEAD differs from requested candidate')
         if args.source_only:

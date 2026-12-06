@@ -272,6 +272,7 @@ struct EditProfileView: View {
         .navigationBarBackButtonHidden(true)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .concordNativeNavigationChrome()
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 HStack(spacing: 0) {

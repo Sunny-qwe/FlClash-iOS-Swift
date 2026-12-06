@@ -2273,7 +2273,6 @@ struct MitmModuleTextEditorView: View {
             } message: {
                 Text(saveErrorMessage ?? "")
             }
-            .concordNavBarBackground()
     }
 
     /// The editor page itself (pushed; the sheet form was deleted

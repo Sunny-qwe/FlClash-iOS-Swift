@@ -20,7 +20,7 @@ chrome = source.split('private struct NavigationChromeModifier:', 1)[1].split('/
 nav = source.split('private struct UpstreamNavBarModifier:', 1)[1].split('/// One upstream-style card section', 1)[0]
 appearance = source.split('enum NavBarAppearance {', 1)[1].split('private struct NavigationChromeModifier:', 1)[0]
 back = source.split('struct UpstreamBackButton:', 1)[1].split('// MARK: - MotionDuration', 1)[0]
-for token in ['.toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)',
+for token in ['.toolbarBackground(Color(uiColor: colors.background), for: .navigationBar)',
               '.toolbarBackground(.visible, for: .navigationBar)',
               '.frame(width: 0, height: 0)', '.allowsHitTesting(false)',
               '.accessibilityHidden(true)', 'view.isUserInteractionEnabled = false',
@@ -38,7 +38,7 @@ for token in ['.toolbarBackground(ConcordTheme.pageBackground, for: .navigationB
               'if !accepted { stopObservingTransition() }',
               'coordinator.animate(alongsideTransition:',
               'self.observedTransitionID == identifier',
-              'guard isActive else { return }', 'existing?.copy() as? UINavigationBarAppearance',
+              'guard isActive else { return }', '(existing ?? fallback)?.copy() as? UINavigationBarAppearance',
               'existing.backgroundEffect == nil', 'existing.shadowImage?.size == CGSize.zero',
               '.isEqual(pageColor.resolvedColor(with: traits)) == true']:
     assert token in chrome, token
@@ -57,6 +57,14 @@ for token in ['configureWithOpaqueBackground()', 'appearance.backgroundEffect = 
     assert token in appearance, token
 assert 'navigationItem' not in appearance
 assert '.concordNavBarBackground()' in nav
+assert '.toolbar(.visible, for: .navigationBar)' in nav, 'Native owner must recover after hidden parent'
+for token in ['notifyWhenInteractionChanges', 'for participant in participants',
+              'sanitize(participant.navigationItem, fallback: bar)', 'existing.backgroundImage == nil',
+              'appearance.backgroundImage = nil', 'NavigationChromeColors.resolve(colorScheme: colorScheme']:
+    assert token in chrome, token
+colors = source.split('private enum NavigationChromeColors {', 1)[1].split('private struct UpstreamPageBarModifier', 1)[0]
+assert 'traits.performAsCurrent' in colors and 'UIColor(ConcordTheme.pageBackground)' in colors
+assert colors.index('traits.performAsCurrent') < colors.index('UIColor(ConcordTheme.pageBackground)')
 assert '.font(.body.weight(.regular))' in nav
 assert 'HStack(spacing: 12)' in nav
 assert '#if compiler(>=6.2)' in nav
