@@ -1,17 +1,16 @@
-// Standalone external-dependency stubs ONLY. ProductionDock.swift is extracted
-// from ContentView.swift at test invocation; no dock implementation lives here.
+// Only preferences/localization are dependency stubs. ProductionDock.swift
+// includes extracted production palette, theme roles, accent enums and dock.
 import SwiftUI
 import UIKit
 
 private final class ThemeStore {
     static let shared = ThemeStore()
-    let isDark = false
-}
-private enum ConcordTheme {
-    static let cardBackground = Color(white: 0.12)
-    static let tabSelectedFill = Color(red: 237.0 / 255, green: 235.0 / 255, blue: 238.0 / 255)
-    static let tabSelectedForeground = Color(red: 0.15, green: 0.15, blue: 0.18)
-    static let tabUnselected = Color(red: 0.45, green: 0.43, blue: 0.47)
+    var isDark = false
+    var pureBlack = false
+    var accent: ThemeAccent = .blue
+    var colorStyle: ThemeColorStyle = .vivid
+    var customAccentHex: String?
+    var accentColor: Color { accent.color }
 }
 extension String {
     var l10n: String {
@@ -43,7 +42,46 @@ struct DockFrameProbe: View {
     }
 }
 
+private enum ProductionPaletteAudit {
+    static func hex(_ color: Color) -> String {
+        let traits = UITraitCollection(userInterfaceStyle: ThemeStore.shared.isDark ? .dark : .light)
+        let resolved = UIColor(color).resolvedColor(with: traits)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        precondition(resolved.getRed(&r, green: &g, blue: &b, alpha: &a))
+        precondition(abs(a - 1) < 0.001, "Theme roles must be opaque")
+        return String(format: "#%02X%02X%02X", Int((r * 255).rounded()),
+                      Int((g * 255).rounded()), Int((b * 255).rounded()))
+    }
+    static func capture() -> [String: Any] {
+        let store = ThemeStore.shared
+        defer {
+            store.isDark = false; store.pureBlack = false
+            store.accent = .blue; store.colorStyle = .vivid; store.customAccentHex = nil
+        }
+        let light = ["page": hex(ConcordTheme.pageBackground),
+            "card": hex(ConcordTheme.cardBackground), "sheet": hex(ConcordTheme.sheetBackground),
+            "lens": hex(ConcordTheme.tabSelectedFill), "tonal": hex(ConcordTheme.tonalFill),
+            "soft": hex(ConcordTheme.softFill), "primary": hex(ConcordTheme.accent),
+            "onPrimary": hex(ConcordTheme.onPrimary), "onSurface": hex(ConcordTheme.onSurface),
+            "onSurfaceVariant": hex(ConcordTheme.onSurfaceVariant)]
+        store.isDark = true
+        let darkPage = hex(ConcordTheme.pageBackground)
+        store.pureBlack = true
+        let pureBlackPage = hex(ConcordTheme.pageBackground)
+        store.isDark = false; store.pureBlack = false
+        store.accent = .green
+        let customGuard = ConcordTheme.usesUpstreamDefaultPalette
+        store.accent = .blue; store.colorStyle = .soft
+        let softGuard = ConcordTheme.usesUpstreamDefaultPalette
+        store.colorStyle = .vivid; store.customAccentHex = "#123456"
+        let customHexGuard = ConcordTheme.usesUpstreamDefaultPalette
+        return ["light": light, "darkPage": darkPage, "pureBlackPage": pureBlackPage,
+                "customGuard": customGuard, "softGuard": softGuard, "customHexGuard": customHexGuard]
+    }
+}
+
 private struct DockHarnessRoot: View {
+    private let paletteAudit = ProductionPaletteAudit.capture()
     let width: CGFloat
     let legacy: Bool
     @State private var selection: AppTab
@@ -80,7 +118,7 @@ private struct DockHarnessRoot: View {
         let result: [String: Any] = ["selection": selection.rawValue,
             "viewportWidth": Double(width), "scale": Double(UIScreen.main.scale),
             "screen": [0, 0, Double(UIScreen.main.bounds.width), Double(UIScreen.main.bounds.height)],
-            "frames": encoded, "legacy": legacy]
+            "frames": encoded, "legacy": legacy, "paletteAudit": paletteAudit]
         guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
         return text
@@ -107,7 +145,7 @@ private struct DockHarnessRoot: View {
                         safeArea: Double(outer.safeAreaInsets.bottom))))
             }
             .frame(width: width, height: outer.size.height)
-            .background(Color(red: 0.96, green: 0.95, blue: 0.97))
+            .background(ConcordTheme.pageBackground)
             .background(DockFrameProbe(name: "viewport"))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(DockFramesKey.self) { frames = $0 }

@@ -63,7 +63,7 @@ enum ThemeAccent: String, CaseIterable, Identifiable {
 
     var color: Color {
         switch self {
-        case .blue: return Color(red: 0.0, green: 0.478, blue: 1.0)
+        case .blue: return Color(.sRGB, red: 0, green: 122.0 / 255, blue: 1, opacity: 1)
         case .green: return Color(red: 0.204, green: 0.780, blue: 0.349)
         case .purple: return Color(red: 0.686, green: 0.322, blue: 0.863)
         case .orange: return Color(red: 1.0, green: 0.584, blue: 0.0)

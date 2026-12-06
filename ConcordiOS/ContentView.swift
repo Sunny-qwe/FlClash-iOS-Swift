@@ -935,9 +935,7 @@ private struct ReferenceNavigationDock: View {
         _lensPosition = State(initialValue: Double(selection.rawValue))
     }
     private var barHeight: CGFloat { CGFloat(ReferenceDockGeometry.height) + max(0, labelSize - 10) }
-    private var surface: Color {
-        ThemeStore.shared.isDark ? ConcordTheme.cardBackground : Color(red: 251.0 / 255, green: 246.0 / 255, blue: 247.0 / 255)
-    }
+    private var surface: Color { ConcordTheme.cardBackground }
     private var labelWidths: [Double] {
         let font = UIFont.systemFont(ofSize: labelSize, weight: .medium)
         return AppTab.allCases.map { Double(($0.title as NSString).size(withAttributes: [.font: font]).width) }

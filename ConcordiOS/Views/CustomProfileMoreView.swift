@@ -30,6 +30,7 @@ import SwiftUI
 
 struct CustomProfileMoreView: View {
     let profileID: UUID
+    @Environment(\.dismiss) private var dismiss
 
     @ObservedObject private var store = CustomProfileStore.shared
     @EnvironmentObject private var profileStore: ProfileStore
@@ -136,12 +137,17 @@ struct CustomProfileMoreView: View {
                 canEdit: profile != nil,
                 onSelect: selectExitTarget)
         }
-        .navigationTitle("更多")
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(16)
+        .scrollContentBackground(.hidden)
+        .background(ConcordTheme.pageBackground)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                UpstreamBackButton()
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            ReferenceWhitePageBar(title: "更多", onBack: { dismiss() }) {
+                EmptyView()
             }
         }
     }
@@ -149,22 +155,19 @@ struct CustomProfileMoreView: View {
     private func moreRow(icon: String, title: String, state: String, stateRed: Bool) -> some View {
         HStack(spacing: 16) {
             Image(systemName: icon)
-                .font(.body)
-                .foregroundStyle(Color(.label))
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(ConcordTheme.onSurface)
                 .frame(width: 24)
             Text(title)
-                .font(.body)
-                .foregroundStyle(Color(.label))
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(ConcordTheme.onSurface)
             Spacer()
             Text(state)
-                .font(.body)
-                .foregroundStyle(stateRed ? .red : Color(.secondaryLabel))
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(stateRed ? .red : ConcordTheme.onSurfaceVariant)
                 .lineLimit(1)
-            Image(systemName: "chevron.right")
-                .font(.caption)
-                .foregroundStyle(Color(.tertiaryLabel))
         }
-        .padding(.vertical, 2)
+        .frame(minHeight: 44)
     }
 }
 

@@ -126,6 +126,17 @@ final class NavigationDockRenderTests: XCTestCase {
     }
 
     private func validate(_ value: Measurement, app: XCUIApplication, width: Int, selection: Int) throws {
+        let audit = try XCTUnwrap(value.json["paletteAudit"] as? [String: Any])
+        let colors = try XCTUnwrap(audit["light"] as? [String: String])
+        XCTAssertEqual(colors, ["page": "#EFEDF0", "card": "#FCF8F9", "sheet": "#FCF8F9",
+            "lens": "#EFEDF0", "tonal": "#EFEDF0", "soft": "#EFEDF0", "primary": "#007AFF",
+            "onPrimary": "#FFFFFF", "onSurface": "#181C23", "onSurfaceVariant": "#414755"],
+            "Resolved UIColor values must match the pinned upstream default light roles")
+        XCTAssertNotEqual(audit["darkPage"] as? String, "#EFEDF0")
+        XCTAssertEqual(audit["pureBlackPage"] as? String, "#000000")
+        for key in ["customGuard", "softGuard", "customHexGuard"] {
+            XCTAssertEqual(audit[key] as? Bool, false, "Default-blue HCT roles must not override \(key)")
+        }
         let dock = try value.rect("dock")
         let viewport = try value.rect("viewport")
         XCTAssertEqual(viewport.width, CGFloat(width), accuracy: 0.75)

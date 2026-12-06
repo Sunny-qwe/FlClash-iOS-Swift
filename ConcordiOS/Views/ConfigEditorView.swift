@@ -150,9 +150,9 @@ struct ConfigEditorView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             ReferenceEditorTopBar(onBack: { dismiss() }) {
-                TextField("未命名", text: $editorTitle, prompt: Text("未命名").foregroundStyle(Color(.label)))
+                TextField("未命名", text: $editorTitle, prompt: Text("未命名").foregroundStyle(ConcordTheme.onSurface))
                     .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(Color(.label))
+                    .foregroundStyle(ConcordTheme.onSurface)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .multilineTextAlignment(.leading)
@@ -230,9 +230,9 @@ struct ConfigEditorView: View {
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.onSurfaceVariant : Color.secondary)
                     }
-                    .foregroundStyle(Color(.label))
+                    .foregroundStyle(ConcordTheme.onSurface)
                     .padding(.horizontal, 16)
                     .frame(height: 48)
                 }
@@ -264,15 +264,15 @@ struct ConfigEditorView: View {
                             Spacer()
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.onSurfaceVariant : Color.secondary)
                         }
-                        .foregroundStyle(Color(.label))
+                        .foregroundStyle(ConcordTheme.onSurface)
                         .padding(.horizontal, 16)
                         .frame(height: 48)
                     }
                     .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 12))
                     Rectangle()
-                        .fill(Color(.label).opacity(0.14))
+                        .fill(ConcordTheme.onSurface.opacity(0.14))
                         .frame(height: 1 / UIScreen.main.scale)
                         .padding(.horizontal, 16)
                     ForEach(EditorFontSize.allCases, id: \.self) { size in
@@ -290,7 +290,7 @@ struct ConfigEditorView: View {
                                         .font(.system(size: 14, weight: .semibold))
                                 }
                             }
-                            .foregroundStyle(Color(.label))
+                            .foregroundStyle(ConcordTheme.onSurface)
                             .padding(.horizontal, 16)
                             .frame(height: 48)
                         }
@@ -329,7 +329,7 @@ struct ConfigEditorView: View {
                         .font(.system(size: 14, weight: .semibold))
                 }
             }
-            .foregroundStyle(Color(.label))
+            .foregroundStyle(ConcordTheme.onSurface)
             .padding(.horizontal, 16)
             .frame(height: 48)
         }

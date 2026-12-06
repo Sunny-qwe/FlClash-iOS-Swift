@@ -1721,7 +1721,7 @@ struct ProxiesView: View {
             }
             .frame(width: 180, alignment: .trailing)
             .font(.system(size: 15, weight: .regular))
-            .foregroundStyle(Color(.label))
+            .foregroundStyle(ConcordTheme.onSurface)
             .onDisappear { activeSection = nil }
         }
 

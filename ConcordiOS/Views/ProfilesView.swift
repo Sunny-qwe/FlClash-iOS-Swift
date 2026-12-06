@@ -136,6 +136,7 @@ struct ProfilesView: View {
     @State private var fileImporter: UnifiedImporter?
     @State private var showAgeKeyPrompt = false
     @State private var ageKeyInput = ""
+    @State private var showAddMenu = false
 
     /// v0.2.247: custom profiles count as profiles for the bar
     /// actions (upstream profiles.dart shows them when profiles
@@ -148,7 +149,7 @@ struct ProfilesView: View {
             // with the current profile visible.
             ScrollViewReader { scrollProxy in
                 ScrollView {
-                    VStack(spacing: 12) {
+                    VStack(spacing: 8) {
                         if let notice = copyNotice {
                             Text(notice)
                                 .font(.footnote.weight(.semibold))
@@ -164,7 +165,7 @@ struct ProfilesView: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 12)
+                    .padding(.top, 24)
                     .padding(.bottom, ConcordTheme.tabBarClearance)
                 }
                 .onAppear {
@@ -175,77 +176,23 @@ struct ProfilesView: View {
             }
             .scrollContentBackground(.hidden)
             .background(ConcordTheme.pageBackground)
-            // FlClash pageTitle is 24pt semibold on a tab page
-            // (scaffold.dart:780: compactTitle is false — isCompact
-            // is true only for bottom/form sheets, sheet.dart:42,
-            // and pushed is false at a tab root). SwiftUI's inline
-            // title is fixed at 17pt, so the title is a leading
-            // toolbar item instead. Pushed pages keep their 17pt
-            // inline title.
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Text("title.profiles".l10n)
-                        .font(.system(size: 24, weight: .bold))
-                }
-                if hasProfiles && !picker {
-                    // v0.2.192 (P0 — corrects 191): upstream's
-                    // Scaffold groups the first two shown actions
-                    // into ONE TonalButtonGroup pill
-                    // (`scaffold.dart:626-640`,
-                    // `scaffold_actions.dart:35-36`: max 3 bar
-                    // buttons, first 2 grouped). profiles.dart
-                    // declares iconActions = [sync, sort] and a
-                    // separate add IconButton, so sync+sort share
-                    // one tonal pill and + stays a bare icon. 191
-                    // read only the declarations and made all
-                    // three bare — that was wrong for sync+sort.
-                    // Fill is tonalFill (light gray), never white.
-                    ToolbarItem(placement: .topBarTrailing) {
-                        UpstreamBarButtonGroup(
-                            firstSystemName: "arrow.clockwise",
-                            firstLabel: "common.update".l10n,
-                            firstAction: { Task { await updateAll() } },
-                            firstDisabled: isUpdatingAll,
-                            secondSystemName: "line.3.horizontal.decrease",
-                            secondLabel: "profiles.sort".l10n,
-                            secondAction: {
-                                reorderDraft = ProfileReorderDraft(profiles: profileStore.profiles,
-                                                                  customs: customStore.profiles)
-                            }
-                        )
-                    }
-                    // v0.2.191: upstream's add button is a bare
-                    // addCircle glyph (profiles.dart:110-114) — no
-                    // white circle. Reverses the v0.2.72 circle
-                    // (IMG_1216), per the user's "参照上游来改".
-                    // The menu itself still has no 节点来源 /
-                    // 可视化配置 entries (removed in v0.2.146;
-                    // upstream add.dart has none either) — the
-                    // destination views stay reachable from their
-                    // own links.
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            addProfileMenuItems
-                        } label: {
-                            // v0.2.216 P1-8 (C4): a Menu label gets
-                            // no ButtonStyle, so the merged
-                            // swell+tint press effect is applied via
-                            // UpstreamPressEffect (the Menu still
-                            // receives the tap).
-                            UpstreamPressEffect {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(Color(.label))
-                                    .frame(width: 44, height: 44)
-                                    // v0.2.198: tonal pill INSIDE the label
-                                    // (user request, IMG_1509). A background
-                                    // on the Menu container does not render
-                                    // in a toolbar — that is why the v0.2.196
-                                    // pill never showed on-device.
-                                    .background(ConcordTheme.tonalFill, in: Capsule())
-                            }
-                        }
-                        .accessibilityLabel("profiles.add".l10n)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                profilePageBar
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .overlayPreferenceValue(ProfileAddMenuAnchorKey.self) { anchor in
+                GeometryReader { geometry in
+                    if showAddMenu, let anchor {
+                        let rect = geometry[anchor]
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .ignoresSafeArea()
+                            .onTapGesture { showAddMenu = false }
+                            .accessibilityLabel("关闭添加菜单")
+                        ReferenceScreenshotMenu(items: addProfileMenuItems, width: 168)
+                            .accessibilityAddTraits(.isModal)
+                            .offset(x: max(16, min(rect.maxX - 168, geometry.size.width - 184)),
+                                    y: max(0, rect.minY))
                     }
                 }
             }
@@ -466,6 +413,7 @@ struct ProfilesView: View {
         // change remounts the tab container and resets navPath —
         // .onChange does not fire for that reset).
         .onChange(of: navPath.count) { _, count in
+            showAddMenu = false
             navDepthStore.setDepth(count, forTab: AppTab.profiles.rawValue)
             if count == 0, let text = pendingScannedText {
                 pendingScannedText = nil
@@ -480,45 +428,70 @@ struct ProfilesView: View {
     // MARK: - Add menu (FlClash AddProfileMenu, minus TV-only
     // "从手机发送" which has no iOS equivalent)
 
-    @ViewBuilder
-    private var addProfileMenuItems: some View {
-        Button { navPath.append(ProfileNavDestination.scan) } label: {
-            Label("二维码", systemImage: "qrcode.viewfinder")
-                .font(.subheadline)
-        }
-        Button {
-            // v0.2.176: the picker callback is a one-shot closure
-            // on the long-lived FileImportPresenter.shared — no
-            // @Published + .onChange handoff, no weak-delegate
-            // orphan. v0.2.167's @StateObject presenter still
-            // dropped the tap (user confirmed 2026-11-29: both
-            // files tap-dead, cancel shows no alert), so the
-            // delegate callback never ran at all.
-            FileImportPresenter.shared.present { [weak store = profileStore] url in
-                guard store != nil else { return }
-                self.handlePickedFile(.success(url))
+    private var profilePageBar: some View {
+        HStack(spacing: 8) {
+            Text("title.profiles".l10n)
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(ConcordTheme.onSurface)
+            Spacer(minLength: 8)
+            if hasProfiles && !picker {
+                // All three actions occur in the complete Android recording.
+                UpstreamBarButtonGroup(
+                    firstSystemName: "arrow.clockwise",
+                    firstLabel: "common.update".l10n,
+                    firstAction: { Task { await updateAll() } },
+                    firstDisabled: isUpdatingAll,
+                    secondSystemName: "line.3.horizontal.decrease",
+                    secondLabel: "profiles.sort".l10n,
+                    secondAction: {
+                        reorderDraft = ProfileReorderDraft(profiles: profileStore.profiles,
+                                                          customs: customStore.profiles)
+                    }
+                )
+                Button { showAddMenu.toggle() } label: {
+                    Image(systemName: "plus.circle")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(ConcordTheme.onSurface)
+                        .frame(width: 44, height: 44)
+                        .background(ConcordTheme.cardBackground, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("profiles.add".l10n)
+                .accessibilityIdentifier("profiles.add")
+                .anchorPreference(key: ProfileAddMenuAnchorKey.self, value: .bounds) { $0 }
             }
-        } label: {
-            Label("profiles.addMenu.file".l10n, systemImage: "doc")
-                .font(.subheadline)
         }
-        Button { unifiedImportDraft = UnifiedImportDraft(text: "", autoImport: false) } label: {
-            Label("profiles.addMenu.link".l10n, systemImage: "link")
-                .font(.subheadline)
-        }
-        Section {
-            // FlClash add.dart:137-149: create the custom profile
-            // at once and open its editor (isNew). v0.2.247: the
-            // profile is an upstream-shaped CustomProfile
-            // (CustomProfileStore), not a baked subscription.
-            Button {
+        .frame(height: 56)
+        .padding(.horizontal, 16)
+        .background(ConcordTheme.pageBackground)
+    }
+
+    // This view owns presentation. The shared component renders menu content
+    // only; a native Menu/popover would restore the wide, right-icon iOS menu.
+    private var addProfileMenuItems: [ReferenceScreenshotMenuItem] {
+        [
+            ReferenceScreenshotMenuItem(title: "二维码", systemImage: "qrcode") {
+                showAddMenu = false
+                navPath.append(ProfileNavDestination.scan)
+            },
+            ReferenceScreenshotMenuItem(title: "profiles.addMenu.file".l10n, systemImage: "doc.badge.arrow.up") {
+                showAddMenu = false
+                FileImportPresenter.shared.present { [weak store = profileStore] url in
+                    guard store != nil else { return }
+                    self.handlePickedFile(.success(url))
+                }
+            },
+            ReferenceScreenshotMenuItem(title: "profiles.addMenu.link".l10n, systemImage: "icloud.and.arrow.down") {
+                showAddMenu = false
+                unifiedImportDraft = UnifiedImportDraft(text: "", autoImport: false)
+            },
+            ReferenceScreenshotMenuItem(title: "自定义", systemImage: "square.grid.2x2", dividerBefore: true) {
+                showAddMenu = false
                 let profile = customStore.addProfile(name: "未命名")
                 navPath.append(ProfileNavDestination.customProfile(profile.id, true))
-            } label: {
-                Label("自定义", systemImage: "square.grid.2x2")
-                    .font(.subheadline)
             }
-        }
+        ]
     }
 
     // MARK: - Empty state (FlClash NullStatus)
@@ -534,23 +507,17 @@ struct ProfilesView: View {
             // NullStatus illustration + description + a
             // TonalButton (bar size, addCircle + 添加配置):
             // tonalFill capsule, not an accent solid button.
-            Menu {
-                addProfileMenuItems
-            } label: {
-                // v0.2.216 P1-8 (C4) + P1-14: a Menu label gets no
-                // ButtonStyle — the merged swell+tint press effect
-                // comes from UpstreamPressEffect. Longest side is
-                // the capsule's ~140pt width (icon + 添加配置 +
-                // padding), not the 44pt default.
-                UpstreamPressEffect(longestSide: 140) {
+            if !picker {
+                Button { showAddMenu.toggle() } label: {
                     Label("profiles.add".l10n, systemImage: "plus.circle")
-                        .font(.headline)
-                        .foregroundStyle(Color(.label))
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(ConcordTheme.onSurface)
                         .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
-                        .frame(minHeight: 44)
-                        .background(ConcordTheme.tonalFill, in: Capsule())
+                        .frame(height: 44)
+                        .background(ConcordTheme.cardBackground, in: Capsule())
                 }
+                .buttonStyle(.plain)
+                .anchorPreference(key: ProfileAddMenuAnchorKey.self, value: .bounds) { $0 }
             }
         }
         .frame(maxWidth: .infinity)
@@ -568,8 +535,8 @@ struct ProfilesView: View {
 
     private var profileGrid: some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 300), spacing: 12)],
-            spacing: 12
+            columns: [GridItem(.adaptive(minimum: 300), spacing: 8)],
+            spacing: 8
         ) {
             ForEach(profileStore.profiles.filter { $0.kind != .custom }) { profile in
                 profileCard(profile)
@@ -597,29 +564,30 @@ struct ProfilesView: View {
             Task { await activateCustom(custom) }
         } label: {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 0) {
                     Text(custom.name)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(ConcordTheme.onSurface)
                         .lineLimit(1)
                     Text(ProfileKind.custom.rawValue)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .lineLimit(1)
                 }
                 Spacer()
                 Text(ConcordRelativeTime.string(since: custom.updatedAt))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
                 if profileStore.activeCustomProfileID == custom.id {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 24))
                         .foregroundStyle(ConcordTheme.accent)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(minHeight: 64)
             .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: ConcordTheme.cardRadius))
-            .shadow(color: ConcordTheme.cardShadow, radius: 6, x: 0, y: 2)
         }
         // v0.2.216 P1-9: the whole card is a Button with Ink —
         // the ink follows the card's 28pt corners.
@@ -659,33 +627,17 @@ struct ProfilesView: View {
             Task { await activate(profile) }
         } label: {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    // MuYu (v0.2.68): expiry renders as a DATE
-                    // pill ("2026-12-03", accent text on accent
-                    // low-opacity background), not "剩余 N 天".
-                    HStack(spacing: 6) {
-                        Text(profile.name)
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        if let info = profile.subscriptionInfo,
-                           profile.kind == .url,
-                           let dateText = info.expiryDateString {
-                            Text(dateText)
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(ConcordTheme.accent.opacity(0.12), in: Capsule())
-                                .foregroundStyle(ConcordTheme.accent)
-                                .lineLimit(1)
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(profile.name)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(ConcordTheme.onSurface)
+                        .lineLimit(1)
                     // FlClash card subtitle: the usage line when
                     // the provider sent subscription-userinfo, else
                     // the 远程 / 本地 fallback.
                     Text(profileSubtitle(profile))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
                         .lineLimit(1)
                     // FlClash _GroupsCountChip (profiles.dart:585)
                     // shows ONLY on custom-type profile cards, and
@@ -709,8 +661,8 @@ struct ProfilesView: View {
                             .transition(.opacity)
                     } else if let updated = profile.updatedAt {
                         Text(ConcordRelativeTime.string(since: updated))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 14, weight: .regular))
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
                             .transition(.opacity)
                     }
                 }
@@ -721,9 +673,10 @@ struct ProfilesView: View {
                         .foregroundStyle(ConcordTheme.accent)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(minHeight: 64)
             .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: ConcordTheme.cardRadius))
-            .shadow(color: ConcordTheme.cardShadow, radius: 6, x: 0, y: 2)
         }
         // v0.2.216 P1-9: the ink follows the card's 28pt corners
         // (was the style's 16pt default).
@@ -1520,17 +1473,30 @@ private struct ProfileReorderSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Color.clear.frame(width: 44, height: 44)
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 44, height: 44)
+                        .background(ConcordTheme.cardBackground, in: Circle())
+                }
+                .accessibilityLabel("关闭")
                 Spacer()
-                Text("配置排序").font(.system(size: 17, weight: .semibold))
+                Text("配置排序").font(.system(size: 17, weight: .regular))
                 Spacer()
-                UpstreamBarButton(systemName: "checkmark", label: "保存排序") {
+                Button {
                     onSave(profiles, customs.map(\.id))
                     dismiss()
+                } label: {
+                    Image(systemName: "checkmark")
+                        .frame(width: 44, height: 44)
+                        .background(ConcordTheme.cardBackground, in: Circle())
                 }
+                .accessibilityLabel("保存排序")
             }
-            .frame(height: 52)
-            .padding(.horizontal, 8)
+            .buttonStyle(.plain)
+            .font(.system(size: 20, weight: .regular))
+            .foregroundStyle(ConcordTheme.onSurface)
+            .frame(height: 56)
+            .padding(.horizontal, 16)
             List {
                 ForEach(profiles) { profile in
                     Text(profile.name).font(.body).foregroundStyle(Color(.label))
@@ -1550,9 +1516,122 @@ private struct ProfileReorderSheet: View {
             .environment(\.editMode, .constant(.active))
         }
         .background(ConcordTheme.sheetBackground)
-        .presentationDetents([.height(320), .fraction(0.9)])
+        .presentationDetents([.fraction(0.5625), .fraction(0.9)])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(28)
         .presentationBackground(ConcordTheme.sheetBackground)
+    }
+}
+
+// Anchor preferences keep the narrow menu attached to the actual add control
+// after rotation, split-screen resizing, or an empty/nonempty-state change.
+private struct ProfileAddMenuAnchorKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+// MARK: - Reference layout components
+// Internal (not private): other configuration views use these declarations.
+// Kept in an existing target member so no Xcode project-file change is needed.
+struct ReferenceScreenshotMenuItem {
+    let title: String
+    let systemImage: String
+    let dividerBefore: Bool
+    let isEnabled: Bool
+    let action: () -> Void
+
+    init(title: String, systemImage: String, dividerBefore: Bool = false,
+         isEnabled: Bool = true, action: @escaping () -> Void) {
+        self.title = title
+        self.systemImage = systemImage
+        self.dividerBefore = dividerBefore
+        self.isEnabled = isEnabled
+        self.action = action
+    }
+}
+
+/// Menu CONTENT only: the owning page supplies state, anchors and outside-tap
+/// dismissal. Never wrap this in SwiftUI Menu or a system popover.
+struct ReferenceScreenshotMenu: View {
+    let items: [ReferenceScreenshotMenuItem]
+    var width: CGFloat = 168
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(items.indices, id: \.self) { index in
+                let item = items[index]
+                if item.dividerBefore && index > 0 {
+                    Rectangle()
+                        .fill(ConcordTheme.onSurface.opacity(0.14))
+                        .frame(height: 0.5)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 8)
+                }
+                Button(action: item.action) {
+                    HStack(spacing: 12) {
+                        Image(systemName: item.systemImage)
+                            .font(.system(size: 19, weight: .regular))
+                            .frame(width: 22, height: 22)
+                            .accessibilityHidden(true)
+                        Text(item.title)
+                            .font(.system(size: 16, weight: .regular))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(ConcordTheme.onSurface)
+                    .padding(.horizontal, 20)
+                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!item.isEnabled)
+                .opacity(item.isEnabled ? 1 : 0.38)
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(width: width)
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28))
+        .clipShape(RoundedRectangle(cornerRadius: 28))
+        .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 8)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Historical API name only: surfaces follow the upstream theme palette,
+/// NOT hardcoded white. Used on pushed pages, never the 24-point tab root.
+struct ReferenceWhitePageBar<Actions: View>: View {
+    let title: String
+    let onBack: () -> Void
+    private let actions: Actions
+
+    init(title: String, onBack: @escaping () -> Void,
+         @ViewBuilder actions: () -> Actions) {
+        self.title = title
+        self.onBack = onBack
+        self.actions = actions()
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onBack) {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 20, weight: .regular))
+                    .frame(width: 44, height: 44)
+                    .background(ConcordTheme.cardBackground, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回")
+            Text(title)
+                .font(.system(size: 20, weight: .regular))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            actions
+        }
+        .foregroundStyle(ConcordTheme.onSurface)
+        .frame(height: 56)
+        .padding(.horizontal, 16)
+        .background(ConcordTheme.pageBackground)
     }
 }

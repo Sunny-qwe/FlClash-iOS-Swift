@@ -57,7 +57,9 @@ jobs:
           python3 tools/test_mitm_ca_identity.py
           python3 tools/test_mitm_ca_trust.py
           python3 tools/test_profiles_video.py
+          python3 tools/test_profiles_reference_layout.py
           python3 tools/test_navigation_dock_video.py
+          python3 tools/test_upstream_palette.py
           python3 tools/test_proxies_main_video.py
           python3 tools/test_filters_video.py
           python3 tools/test_iconsets_video.py
@@ -243,7 +245,9 @@ jobs:
           python3 tools/test_mitm_ca_identity.py
           python3 tools/test_mitm_ca_trust.py
           python3 tools/test_profiles_video.py
+          python3 tools/test_profiles_reference_layout.py
           python3 tools/test_navigation_dock_video.py
+          python3 tools/test_upstream_palette.py
           python3 tools/test_proxies_main_video.py
           python3 tools/test_filters_video.py
           python3 tools/test_iconsets_video.py

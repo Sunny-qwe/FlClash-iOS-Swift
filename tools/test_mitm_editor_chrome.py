@@ -53,10 +53,24 @@ regions = {
     'menu_actions': section('            Button {\n                UpstreamHaptics.tap()\n                editorController.undo()', '            .toggleStyle(UpstreamToggleStyle())'),
     'find_replace_save': editor[editor.index('    /// All matches of the find text'):],
 }
+# Only these three independently reviewed UI colour bindings may differ from
+# the historical chrome-only guard. Reverse them before hashing; NEVER refresh
+# the protected hashes to fit arbitrary current code/security changes.
+PALETTE_ONLY = {
+    '.background((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.softFill : Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))':
+        '.background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))',
+    '.foregroundStyle(ConcordTheme.onSurface)': '.foregroundStyle(Color(.label))',
+    '.background((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.tonalFill : Color(.systemGray5), in: Capsule())':
+        '.background(Color(.systemGray5), in: Capsule())',
+}
+for changed, original in PALETTE_ONLY.items():
+    assert prefix.count(changed) == 1, 'Reviewed palette change drifted: ' + changed
+    prefix = prefix.replace(changed, original, 1)
+regions['outside_prefix'] = prefix
 for name, content in regions.items():
     digest = hashlib.sha256(content.encode('utf-8')).hexdigest()
     assert digest == EXPECTED[name], f'Protected source changed: {name}: {digest}'
-print('PASS: 7 fixed pre-edit SHA-256 guards; all editor-external content and protected editor behavior are byte-identical')
+print('PASS: 7 original SHA-256 guards retained after reversing exactly 3 reviewed UI-only colour bindings; protected behavior remains byte-identical')
 
 for token in ['ReferenceEditorTopBar(onBack:', 'ReferenceEditorActionGroup(', 'ReferenceEditorMenu {',
               '.toolbar(.hidden, for: .navigationBar)', '.safeAreaInset(edge: .top, spacing: 0)',

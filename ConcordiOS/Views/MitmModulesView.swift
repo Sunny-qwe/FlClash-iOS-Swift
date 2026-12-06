@@ -823,7 +823,7 @@ private struct MitmUrlInputDialog: View {
                     .autocorrectionDisabled()
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                    .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.softFill : Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 if let error {
                     Text(error)
                         .font(.footnote)
@@ -834,10 +834,10 @@ private struct MitmUrlInputDialog: View {
                         onCancel()
                     }
                     .font(.headline)
-                    .foregroundStyle(Color(.label))
+                    .foregroundStyle(ConcordTheme.onSurface)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(Color(.systemGray5), in: Capsule())
+                    .background((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.tonalFill : Color(.systemGray5), in: Capsule())
                     .buttonStyle(UpstreamTintButtonStyle())
                     Button("提交") {
                         onSubmit()

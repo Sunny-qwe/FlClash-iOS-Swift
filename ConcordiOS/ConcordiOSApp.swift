@@ -204,6 +204,7 @@ struct ConcordiOSApp: App {
                 .environmentObject(LocalizationManager.shared)
                 .environmentObject(TunnelManager.shared)
                 .environment(\.font, fontStore.rootFont)
+                .foregroundStyle(ConcordTheme.onSurface)
                 .onOpenURL { url in
                     Task { await handleOpenURL(url) }
                 }

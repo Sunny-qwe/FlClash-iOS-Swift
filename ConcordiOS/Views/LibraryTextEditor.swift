@@ -37,7 +37,7 @@ struct ReferenceEditorTopBar<Title: View, Actions: View>: View {
             ReferenceEditorIcon(systemName: "arrow.left", label: "返回", action: onBack)
             title()
                 .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(Color(.label))
+                .foregroundStyle(ConcordTheme.onSurface)
                 .frame(minWidth: 32, maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) { actions() }.fixedSize(horizontal: true, vertical: false)
         }
@@ -60,7 +60,7 @@ struct ReferenceEditorIcon: View {
             Image(systemName: systemName)
                 .rotationEffect(.degrees(rotation))
                 .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(enabled ? Color(.label) : Color(.secondaryLabel))
+                .foregroundStyle(enabled ? ConcordTheme.onSurface : ConcordTheme.editorDisabledForeground)
                 .frame(width: 44, height: 44)
                 .background { Circle().fill(ConcordTheme.cardBackground.opacity(0.45)).frame(width: 40, height: 40) }
                 .contentShape(Rectangle())
@@ -84,7 +84,7 @@ struct ReferenceEditorActionGroup: View {
                 Button(action: onSearch) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 22, weight: .regular))
-                        .foregroundStyle(canSearch ? Color(.label) : Color(.secondaryLabel))
+                        .foregroundStyle(canSearch ? ConcordTheme.onSurface : ConcordTheme.editorDisabledForeground)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                         .accessibilityLabel("查找")
@@ -94,7 +94,7 @@ struct ReferenceEditorActionGroup: View {
                 Button(action: onSave) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 22, weight: .regular))
-                        .foregroundStyle(canSave ? Color(.label) : Color(.secondaryLabel))
+                        .foregroundStyle(canSave ? ConcordTheme.onSurface : ConcordTheme.editorDisabledForeground)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                         .accessibilityLabel("保存")
@@ -116,7 +116,7 @@ struct ReferenceEditorMenu<Content: View>: View {
                 Image(systemName: "ellipsis")
                     .rotationEffect(.degrees(90))
                     .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(Color(.label))
+                    .foregroundStyle(ConcordTheme.onSurface)
                     .frame(width: 44, height: 44)
                     .background { Circle().fill(ConcordTheme.cardBackground.opacity(0.45)).frame(width: 40, height: 40) }
                     .contentShape(Rectangle())
@@ -228,9 +228,9 @@ struct LibraryTextEditorPage: View {
             if dirty { showDiscard = true } else { dismiss() }
         }) {
             if nameEditable {
-                TextField("", text: $name, prompt: Text(namePlaceholder).foregroundStyle(Color(.label)))
+                TextField("", text: $name, prompt: Text(namePlaceholder).foregroundStyle(ConcordTheme.onSurface))
                     .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(Color(.label))
+                    .foregroundStyle(ConcordTheme.onSurface)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .disabled(saving)
@@ -300,7 +300,7 @@ struct LibraryTextEditorPage: View {
                 Button { replaceMode.toggle() } label: {
                     Image(systemName: "arrow.left.arrow.right")
                         .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(replaceMode ? ConcordTheme.accent : Color(.label))
+                        .foregroundStyle(replaceMode ? ConcordTheme.accent : ConcordTheme.onSurface)
                         .frame(width: 44, height: 44)
                         .background(ConcordTheme.cardBackground, in: Circle())
                         .accessibilityLabel("替换")
@@ -313,7 +313,7 @@ struct LibraryTextEditorPage: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(Color(.label))
+                        .foregroundStyle(ConcordTheme.onSurface)
                         .frame(width: 44, height: 44)
                         .background(ConcordTheme.cardBackground, in: Circle())
                         .accessibilityLabel("关闭查找")
@@ -346,7 +346,7 @@ struct LibraryTextEditorPage: View {
         Button { value.wrappedValue.toggle() } label: {
             Text(title)
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(value.wrappedValue ? ConcordTheme.accent : Color(.secondaryLabel))
+                .foregroundStyle(value.wrappedValue ? ConcordTheme.accent : ConcordTheme.editorSecondaryLabel)
                 .frame(minWidth: 24, minHeight: 36)
         }
         .buttonStyle(UpstreamInkButtonStyle())
@@ -546,7 +546,7 @@ struct ReferenceTextEditorSurface<Footer: View>: View {
         Button { value.wrappedValue.toggle() } label: {
             Text(title)
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(value.wrappedValue ? ConcordTheme.accent : Color(.secondaryLabel))
+                .foregroundStyle(value.wrappedValue ? ConcordTheme.accent : ConcordTheme.editorSecondaryLabel)
                 .frame(minWidth: 24, minHeight: 36)
         }
         .buttonStyle(UpstreamTintButtonStyle())

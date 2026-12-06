@@ -52,33 +52,49 @@ import UIKit
 //     but they cannot be separated without restructuring ~100 sites);
 //     strictly closer to the first-level row style than 17 regular.
 
+// MARK: - Pinned upstream default light palette
+// FlClash deba70d / prism_ui cae9a43: #007AFF seed, vivid, light,
+// no wallpaper tint or glass. Values are resolved upstream HCT roles,
+// not approximations sampled from screenshots. Other accents/dark modes
+// keep their existing behavior; changing the palette never rewrites settings.
+enum UpstreamLightPalette {
+    static let primary: UInt32 = 0x007AFF
+    static let page: UInt32 = 0xEFEDF0
+    static let surfaceBright: UInt32 = 0xFCF8F9
+    static let onSurface: UInt32 = 0x181C23
+    static let onSurfaceVariant: UInt32 = 0x414755
+    static let surfaceContainerHighest: UInt32 = 0xE4E2E4
+    static let outline: UInt32 = 0x717786
+
+    static func color(_ rgb: UInt32) -> Color {
+        Color(.sRGB, red: Double((rgb >> 16) & 0xFF) / 255,
+              green: Double((rgb >> 8) & 0xFF) / 255,
+              blue: Double(rgb & 0xFF) / 255, opacity: 1)
+    }
+}
+
 enum ConcordTheme {
-    /// Page background (v0.2.72): light gray again
-    /// (systemGroupedBackground #F2F2F7) in light mode — the user
-    /// wants 浅灰色， not the v0.2.68 accent tint (blue #007AFF
-    /// tinted the page light blue). The magenta theme keeps its
-    /// pink tint (the user chose 品红 to match the MuYu video's
-    /// pink page #F1E7EA). Dark mode tints subtly too (accent 8%
-    /// into black); pure-black mode stays pure black.
+    /// Only the pinned default seed/style uses these pre-resolved HCT roles.
+    /// Do not apply blue-seed results to a user-selected custom colour/style.
+    static var usesUpstreamDefaultPalette: Bool {
+        isDefaultBlueTheme && ThemeStore.shared.colorStyle == .vivid
+    }
+
+    /// Upstream surfaceContainer in the default light scheme. Existing dark,
+    /// pure-black and custom-colour behavior is intentionally retained.
     static var pageBackground: Color {
         if ThemeStore.shared.pureBlack && ThemeStore.shared.isDark { return .black }
         if ThemeStore.shared.isDark {
             return Color.black.mixed(with: accent, amount: 0.08)
         }
+        if usesUpstreamDefaultPalette { return UpstreamLightPalette.color(UpstreamLightPalette.page) }
         if ThemeStore.shared.accent == .magenta {
             return Color.white.mixed(with: accent, amount: 0.16)
         }
         return Color(.systemGroupedBackground)
     }
-    /// Card background (v0.2.100): pure white in light mode under
-    /// the DEFAULT blue theme (unchanged — the user wants the
-    /// original white back, v0.2.74). Under any OTHER theme colour
-    /// it follows the theme like MuYu: white mixed ~5% toward the
-    /// accent (MuYu's pink-theme card is #FBF8F9, i.e. white mixed
-    /// ~5% toward magenta #B96DA3 — a very light tint, NOT the
-    /// v0.2.68 strong tint #EBF5FF the user had reverted). Gated
-    /// by isDefaultBlueTheme, so the default blue look stays
-    /// exactly as-is. Dark mode unchanged (dark cards stay dark).
+    /// Upstream surfaceBright (#FCF8F9) for default light cards/menus.
+    /// Existing custom-accent tinting and dark surfaces remain available.
     static var cardBackground: Color {
         if ThemeStore.shared.pureBlack && ThemeStore.shared.isDark {
             return Color(red: 0.11, green: 0.11, blue: 0.12)
@@ -86,6 +102,7 @@ enum ConcordTheme {
         if ThemeStore.shared.isDark {
             return Color(red: 0.11, green: 0.11, blue: 0.12).mixed(with: accent, amount: 0.08)
         }
+        if usesUpstreamDefaultPalette { return UpstreamLightPalette.color(UpstreamLightPalette.surfaceBright) }
         if isDefaultBlueTheme { return Color.white }
         return Color.white.mixed(with: accent, amount: 0.05)
     }
@@ -96,7 +113,32 @@ enum ConcordTheme {
         if ThemeStore.shared.isDark {
             return Color(red: 0.11, green: 0.11, blue: 0.12)
         }
-        return Color(red: 252 / 255, green: 248 / 255, blue: 249 / 255)
+        return UpstreamLightPalette.color(UpstreamLightPalette.surfaceBright)
+    }
+    /// Foreground on a filled primary button; white is intentional, not a surface.
+    static let onPrimary: Color = .white
+    /// Primary text/icon role. Keep native labels outside the pinned light theme.
+    static var onSurface: Color {
+        if !ThemeStore.shared.isDark && usesUpstreamDefaultPalette {
+            return UpstreamLightPalette.color(UpstreamLightPalette.onSurface)
+        }
+        return Color(.label)
+    }
+    /// Editor chrome uses a theme role without coupling the reusable surface
+    /// to theme preferences. Keep native secondaryLabel for other schemes.
+    static var editorSecondaryLabel: Color {
+        if !ThemeStore.shared.isDark && usesUpstreamDefaultPalette {
+            return onSurfaceVariant
+        }
+        return Color(.secondaryLabel)
+    }
+    /// Disabled editor actions retain a visibly weaker foreground, not an
+    /// enabled-looking secondary icon; other themes keep native disabled ink.
+    static var editorDisabledForeground: Color {
+        if !ThemeStore.shared.isDark && usesUpstreamDefaultPalette {
+            return onSurface.opacity(0.38)
+        }
+        return Color(.secondaryLabel)
     }
     /// Main card corner radius.
     static let cardRadius: CGFloat = 28
@@ -132,37 +174,22 @@ enum ConcordTheme {
                               alpha: 1)
         return Color(shifted).opacity(0.45)
     }
-    /// Pale fill for unselected pills / inner panels (v0.2.100):
-    /// pure white in light mode under the DEFAULT blue theme
-    /// (unchanged — same user request as cardBackground, v0.2.74).
-    /// Under any OTHER theme colour it follows the theme like
-    /// MuYu: white mixed ~8% toward the accent (inner blocks sit
-    /// one level deeper than cards, MuYu's #EFEDEF level — a very
-    /// light tint, NOT the v0.2.68 strong tint). Gated by
-    /// isDefaultBlueTheme, so the default blue look stays exactly
-    /// as-is. Dark mode keeps the system fill.
+    /// The next surface below a bright card: surfaceContainer (#EFEDF0).
+    /// Custom themes and dark mode retain their existing semantic fills.
     static var softFill: Color {
         if ThemeStore.shared.isDark {
             return Color(.secondarySystemFill)
         }
+        if usesUpstreamDefaultPalette { return UpstreamLightPalette.color(UpstreamLightPalette.page) }
         if isDefaultBlueTheme { return Color.white }
         return Color.white.mixed(with: accent, amount: 0.08)
     }
-    /// Tonal fill for a grouped pair of top-bar buttons (v0.2.192):
-    /// upstream's `TonalButtonGroup` pill is `raisedSurfaceLevel`
-    /// (light mode: `surfaceContainer` — a light gray distinctly
-    /// darker than the white page, never white). Our page is
-    /// already #F2F2F7, so the equivalent is a light gray one step
-    /// darker than the page under the default blue theme
-    /// (`systemGray5`); under other themes white mixed 8% toward
-    /// the accent (same rule as `softFill`); dark mode keeps the
-    /// system fill. This is what `UpstreamBarButtonGroup` paints —
-    /// the pill keeps upstream's shape but never the white
-    /// cardBackground the user asked to remove.
+    /// Upstream TonalButtonGroup uses raisedSurfaceLevel: surfaceContainer.
     static var tonalFill: Color {
         if ThemeStore.shared.isDark {
             return Color(.secondarySystemFill)
         }
+        if usesUpstreamDefaultPalette { return UpstreamLightPalette.color(UpstreamLightPalette.page) }
         if isDefaultBlueTheme { return Color(.systemGray5) }
         return Color.white.mixed(with: accent, amount: 0.08)
     }
@@ -195,11 +222,13 @@ enum ConcordTheme {
     static var isDefaultBlueTheme: Bool {
         ThemeStore.shared.accent == .blue && ThemeStore.shared.customAccentHex == nil
     }
-    /// The new Android reference uses a neutral resting lens (#EDEBEE),
-    /// not the old 25% blue fill. Only the glyph/label use the accent;
-    /// dark mode keeps a visible, neutral system fill.
+    /// Resting default light lens is the next surface, #EFEDF0.
+    /// Non-default themes retain their previous neutral lens; dark stays visible.
     static var tabSelectedFill: Color {
-        Color(UIColor { traits in
+        if !ThemeStore.shared.isDark && usesUpstreamDefaultPalette {
+            return UpstreamLightPalette.color(UpstreamLightPalette.page)
+        }
+        return Color(UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor.tertiarySystemFill
                 : UIColor(red: 237.0 / 255, green: 235.0 / 255, blue: 238.0 / 255, alpha: 1)
@@ -269,11 +298,13 @@ enum ConcordTheme {
     static let dockedSearchContentInset: CGFloat = 64
     /// Soft card shadow.
     static let cardShadow = Color.black.opacity(0.05)
-    /// Upstream M3 onSurfaceVariant (v0.2.159): the grey for leading
-    /// row icons, chevrons, subtitles, trailing values and section
-    /// headers on Tools pages — light #44474E, dark #CAC4D0.
+    /// Secondary text/icons: pinned light onSurfaceVariant #414755.
+    /// Dark/custom themes retain their pre-existing native contrast.
     static var onSurfaceVariant: Color {
-        Color(UIColor { traits in
+        if !ThemeStore.shared.isDark && usesUpstreamDefaultPalette {
+            return UpstreamLightPalette.color(UpstreamLightPalette.onSurfaceVariant)
+        }
+        return Color(UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 0.79, green: 0.77, blue: 0.82, alpha: 1)
                 : UIColor(red: 0.27, green: 0.28, blue: 0.31, alpha: 1)
@@ -282,7 +313,10 @@ enum ConcordTheme {
     /// Upstream Switch OFF track (v0.2.159, prism_ui switch.dart):
     /// surfaceContainerHighest — light #E4E2E4, dark #44474E.
     static var toggleTrackOff: Color {
-        Color(UIColor { traits in
+        if !ThemeStore.shared.isDark && usesUpstreamDefaultPalette {
+            return UpstreamLightPalette.color(UpstreamLightPalette.surfaceContainerHighest)
+        }
+        return Color(UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 0.27, green: 0.28, blue: 0.31, alpha: 1)
                 : UIColor(red: 0.89, green: 0.89, blue: 0.89, alpha: 1)
@@ -291,7 +325,10 @@ enum ConcordTheme {
     /// Upstream Switch OFF thumb (v0.2.159): outline grey —
     /// light #717786, dark #938F99.
     static var toggleThumbOff: Color {
-        Color(UIColor { traits in
+        if !ThemeStore.shared.isDark && usesUpstreamDefaultPalette {
+            return UpstreamLightPalette.color(UpstreamLightPalette.outline)
+        }
+        return Color(UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 0.58, green: 0.56, blue: 0.60, alpha: 1)
                 : UIColor(red: 0.44, green: 0.47, blue: 0.53, alpha: 1)
@@ -636,7 +673,7 @@ struct UpstreamBackButton: View {
         Button(action: { action?() ?? dismiss() }) {
             Image(systemName: "arrow.left")
                 .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(Color(.label))
+                .foregroundStyle(ConcordTheme.onSurface)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
@@ -930,7 +967,7 @@ private struct InkButtonLabel<Label: View>: View {
     var body: some View {
         label()
             .overlay {
-                Color(.label)
+                Color(UIColor(ConcordTheme.onSurface))
                     .opacity(showInk ? 0.1 : 0)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     // The ink is purely visual — it must never claim
@@ -1334,7 +1371,7 @@ struct UpstreamBarButton: View {
         Button(role: role, action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 16))
-                .foregroundStyle(Color(.label))
+                .foregroundStyle(ConcordTheme.onSurface)
                 .frame(width: 44, height: 44)
                 .background(whiteCircle ? ConcordTheme.cardBackground : (tonal ? ConcordTheme.tonalFill : Color.clear), in: Capsule())
                 .accessibilityLabel(label)
@@ -1392,7 +1429,7 @@ struct UpstreamBarButtonMenu<Content: View>: View {
                 Image(systemName: systemName)
                     .rotationEffect(.degrees(glyphRotation))
                     .font(.system(size: 16))
-                    .foregroundStyle(Color(.label))
+                    .foregroundStyle(ConcordTheme.onSurface)
                     .frame(width: 44, height: 44)
                     .background(whiteCircle ? ConcordTheme.cardBackground : (tonal ? ConcordTheme.tonalFill : Color.clear), in: Capsule())
                     .accessibilityLabel(label)
@@ -1463,7 +1500,7 @@ struct UpstreamBarButtonGroup: View {
                 Button(action: firstAction) {
                     Image(systemName: firstSystemName)
                         .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
+                        .foregroundStyle(ConcordTheme.onSurface)
                         .frame(width: 44, height: 44)
                         .accessibilityLabel(firstLabel)
                 }
@@ -1472,7 +1509,7 @@ struct UpstreamBarButtonGroup: View {
                 Button(action: secondAction) {
                     Image(systemName: secondSystemName)
                         .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
+                        .foregroundStyle(ConcordTheme.onSurface)
                         .frame(width: 44, height: 44)
                         .accessibilityLabel(secondLabel)
                 }
@@ -1492,7 +1529,7 @@ private struct UpstreamNavBarModifier: ViewModifier {
             UpstreamBackButton()
             Text(title)
                 .font(.body.weight(.regular))
-                .foregroundStyle(Color(.label))
+                .foregroundStyle(ConcordTheme.onSurface)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .accessibilityAddTraits(.isHeader)
@@ -1566,7 +1603,7 @@ struct UpstreamDivider: View {
 
     var body: some View {
         Rectangle()
-            .fill(Color(.label).opacity(0.14))
+            .fill(ConcordTheme.onSurface.opacity(0.14))
             .frame(height: 1 / UIScreen.main.scale)
             .padding(.leading, leading)
             .padding(.trailing, trailing)
@@ -1587,7 +1624,7 @@ struct UpstreamLabelWell: View {
             Text(label)
                 .font((label.count <= 3 ? Font.subheadline : (label.count == 4 ? Font.caption : Font.caption2)).weight(.semibold))
                 .monospaced()
-                .foregroundStyle(Color(.label))
+                .foregroundStyle(ConcordTheme.onSurface)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
@@ -1826,7 +1863,7 @@ struct UpstreamNavRowContent: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.body)
-                    .foregroundStyle(Color(.label))
+                    .foregroundStyle(ConcordTheme.onSurface)
                 if let subtitle {
                     Text(subtitle)
                         .font(.subheadline)
@@ -1874,7 +1911,7 @@ struct CardTitleRow: View {
         HStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(Color(.label))
+                .foregroundStyle(ConcordTheme.onSurface)
             Text(title)
                 .font(.caption.weight(.semibold))
             Spacer()

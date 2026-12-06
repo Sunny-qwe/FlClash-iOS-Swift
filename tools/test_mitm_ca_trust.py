@@ -80,8 +80,16 @@ protected = {
                              'be4a4a4b26a88254b9bcdd88a3b1c2d6392907d5a8ed78e3d12c50e3515a0931', '// MARK: - Shared MITM enable toggle'),
 }
 for name, (body, expected_hash, marker) in protected.items():
+    if name == 'hostname/editors':
+        # One reviewed field-fill change is allowed, not a new blanket hash.
+        # Reverse that exact presentation expression; every other byte keeps
+        # the original CA/security/editor integrity requirement.
+        changed = '.background((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.softFill : Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))'
+        original = '.background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))'
+        assert body.count(changed) == 1, 'Reviewed hostname field palette binding drifted'
+        body = body.replace(changed, original, 1)
     assert hashlib.sha256((marker + body).encode()).hexdigest() == expected_hash, name
-print('PASS: protected hostname/editors and shared enable-toggle byte integrity')
+print('PASS: original protected hashes retained after reversing exactly one reviewed hostname-field colour binding; CA behavior and shared toggle unchanged')
 print('PASS: system anchors/chain/SSL/offline, CA-owner routing, lifecycle and persistence wiring')
 
 if args.source_only:

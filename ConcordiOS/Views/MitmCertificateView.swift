@@ -907,7 +907,7 @@ private struct MitmHostnameEntryDialog: View {
                         .onSubmit { onSubmit() }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.softFill : Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     if let error {
                         Text(error)
                             .font(.footnote)

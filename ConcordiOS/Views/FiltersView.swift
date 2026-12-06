@@ -103,7 +103,9 @@ enum FiltersVideoLogic {
 
 private enum FiltersVideoStyle {
     static var background: Color {
-        ThemeStore.shared.isDark ? ConcordTheme.pageBackground : Color(red: 238 / 255, green: 236 / 255, blue: 239 / 255)
+        (!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette)
+            ? ConcordTheme.pageBackground
+            : (ThemeStore.shared.isDark ? ConcordTheme.pageBackground : Color(red: 238 / 255, green: 236 / 255, blue: 239 / 255))
     }
     static var card: Color { ConcordTheme.sheetBackground }
     static var regex: Color {

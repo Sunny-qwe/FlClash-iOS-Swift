@@ -23,7 +23,7 @@ import Combine
 // form sheets carry their own NavigationStack.
 //
 // Conventions (245/246): UpstreamBackButton (bare arrow) for
-// navigation; picker values default dark text (Color(.label),
+// navigation; picker values default dark text (ConcordTheme.onSurface,
 // never accent blue); no white-circle buttons.
 
 /// The editor's entry point. Package D pushes this from
@@ -42,6 +42,7 @@ struct CustomProfileView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showRename = false
+    @State private var presentedMenu: CustomProfileMenu?
     @State private var renameDraft = ""
     @State private var showRuntimeConfig = false
     @State private var showImportURL = false
@@ -239,11 +240,6 @@ struct CustomProfileView: View {
         List {
             // _Overview (custom.dart:330-420): exactly 4 rows.
             Section {
-                if !issues.isEmpty {
-                    Text("有 \(issues.count) 个问题需要处理")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
                 NavigationLink {
                     CustomRulesView(profileID: profile.id)
                 } label: {
@@ -282,7 +278,7 @@ struct CustomProfileView: View {
                 if profile.groups.isEmpty {
                     VStack(spacing: 24) {
                         ProfileGroupsEmptyIllustration()
-                        Text("策略组为空").font(.body).foregroundStyle(Color(.label))
+                        Text("策略组为空").font(.body).foregroundStyle(ConcordTheme.onSurface)
                     }
                     .frame(maxWidth: .infinity, minHeight: 300)
                     .listRowBackground(Color.clear)
@@ -308,7 +304,7 @@ struct CustomProfileView: View {
                     Spacer()
                     Button { showAddGroup = true } label: {
                         Image(systemName: "plus.circle").font(.system(size: 20))
-                            .foregroundStyle(Color(.label))
+                            .foregroundStyle(ConcordTheme.onSurface)
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
@@ -319,11 +315,14 @@ struct CustomProfileView: View {
                         }
                         .buttonStyle(UpstreamTintButtonStyle())
                     } else if !profile.groups.isEmpty {
-                        Menu("更多", systemImage: "ellipsis") {
-                            Button(showGroupsSort ? "完成排序" : "排序") { showGroupsSort.toggle() }
-                            Button("选择") { selectingGroups = true }
+                        Button { presentedMenu = presentedMenu == .groups ? nil : .groups } label: {
+                            Image(systemName: "ellipsis")
+                                .frame(width: 44, height: 44)
                         }
-                        .foregroundStyle(Color(.label))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(ConcordTheme.onSurface)
+                        .accessibilityLabel("更多")
+                        .anchorPreference(key: CustomProfileMenuAnchorKey.self, value: .bounds) { [.groups: $0] }
                     }
                 }
             }
@@ -346,51 +345,103 @@ struct CustomProfileView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 0) {
-                UpstreamBackButton(action: handleBack)
-                Menu {
-                    Button("重命名") {
-                        dismissAfterRename = false
-                        renameDraft = profile.name
-                        showRename = true
-                    }
-                    Button("运行时配置") { showRuntimeConfig = true }
-                } label: {
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 8) {
+                Button(action: handleBack) {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: 20, weight: .regular))
+                        .frame(width: 44, height: 44)
+                        .background(ConcordTheme.cardBackground, in: Circle())
+                }
+                .accessibilityLabel("返回")
+                Button { presentedMenu = presentedMenu == .title ? nil : .title } label: {
                     HStack(spacing: 4) {
                         Text(profile.name.isEmpty ? "未命名" : profile.name)
                             .font(.system(size: 20, weight: .regular))
-                            .foregroundStyle(Color(.label))
-                        Image(systemName: "chevron.down")
-                            .font(.caption)
-                            .foregroundStyle(Color(.label))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 12))
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-            }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("导入链接") {
-                        importURLText = ""
-                        showImportURL = true
-                    }
-                    Button("导入文件") {
-                        FileImportPresenter.shared.present { url in
-                            Task { await importFromFile(url) }
-                        }
-                    }
-                } label: {
+                .anchorPreference(key: CustomProfileMenuAnchorKey.self, value: .bounds) { [.title: $0] }
+                Spacer(minLength: 8)
+                Button { presentedMenu = presentedMenu == .imports ? nil : .imports } label: {
                     Text("导入")
-                        .font(.body)
+                        .font(.system(size: 16, weight: .regular))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 16)
+                        .frame(height: 44)
                         .background(ConcordTheme.accent, in: Capsule())
                 }
-                .buttonStyle(UpstreamSwellButtonStyle(longestSide: 60))
                 .disabled(isImporting)
+                .anchorPreference(key: CustomProfileMenuAnchorKey.self, value: .bounds) { [.imports: $0] }
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(ConcordTheme.onSurface)
+            .frame(height: 56)
+            .padding(.horizontal, 16)
+            .background(ConcordTheme.pageBackground)
+        }
+        .overlayPreferenceValue(CustomProfileMenuAnchorKey.self) { anchors in
+            GeometryReader { geometry in
+                if let presentedMenu, let anchor = anchors[presentedMenu] {
+                    let rect = geometry[anchor]
+                    Color.clear.contentShape(Rectangle()).ignoresSafeArea()
+                        .onTapGesture { self.presentedMenu = nil }
+                        .accessibilityLabel("关闭菜单")
+                    ReferenceScreenshotMenu(items: menuItems(for: presentedMenu, profile: profile), width: 168)
+                        .accessibilityAddTraits(.isModal)
+                        .offset(x: max(16, min(presentedMenu == .title ? rect.minX : rect.maxX - 168,
+                                               geometry.size.width - 184)),
+                                y: max(0, rect.maxY))
+                }
+            }
+        }
+        .onDisappear { presentedMenu = nil }
+    }
+
+    private func menuItems(for menu: CustomProfileMenu, profile: CustomProfile) -> [ReferenceScreenshotMenuItem] {
+        switch menu {
+        case .title:
+            return [
+                ReferenceScreenshotMenuItem(title: "重命名", systemImage: "pencil") {
+                    presentedMenu = nil
+                    dismissAfterRename = false
+                    renameDraft = profile.name
+                    showRename = true
+                },
+                ReferenceScreenshotMenuItem(title: "运行时配置", systemImage: "eye") {
+                    presentedMenu = nil
+                    showRuntimeConfig = true
+                }
+            ]
+        case .imports:
+            return [
+                ReferenceScreenshotMenuItem(title: "导入链接", systemImage: "icloud.and.arrow.down", isEnabled: !isImporting) {
+                    presentedMenu = nil
+                    importURLText = ""
+                    showImportURL = true
+                },
+                ReferenceScreenshotMenuItem(title: "导入文件", systemImage: "doc.badge.arrow.up", isEnabled: !isImporting) {
+                    presentedMenu = nil
+                    FileImportPresenter.shared.present { url in
+                        Task { await importFromFile(url) }
+                    }
+                }
+            ]
+        case .groups:
+            return [
+                ReferenceScreenshotMenuItem(title: showGroupsSort ? "完成排序" : "排序", systemImage: "line.3.horizontal.decrease") {
+                    presentedMenu = nil
+                    showGroupsSort.toggle()
+                },
+                ReferenceScreenshotMenuItem(title: "选择", systemImage: "checkmark.circle") {
+                    presentedMenu = nil
+                    selectingGroups = true
+                }
+            ]
         }
     }
 
@@ -399,18 +450,18 @@ struct CustomProfileView: View {
         HStack(spacing: 16) {
             Image(systemName: icon)
                 .font(.body)
-                .foregroundStyle(Color(.label))
+                .foregroundStyle(ConcordTheme.onSurface)
                 .frame(width: 24)
             Text(title)
                 .font(.body)
-                .foregroundStyle(Color(.label))
+                .foregroundStyle(ConcordTheme.onSurface)
             Spacer()
             Text(stateSuffix.map { "\(state) · \($0)" } ?? state)
                 .font(.body)
-                .foregroundStyle(stateRed ? .red : Color(.secondaryLabel))
+                .foregroundStyle(stateRed ? .red : ConcordTheme.onSurfaceVariant)
                 .lineLimit(1)
         }
-        .padding(.vertical, 4)
+        .frame(minHeight: 44)
     }
 
     @ViewBuilder
@@ -438,10 +489,10 @@ struct CustomProfileView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(group.name.isEmpty ? "未命名策略组" : group.name)
                             .font(.body)
-                            .foregroundStyle(Color(.label))
+                            .foregroundStyle(ConcordTheme.onSurface)
                         Text("\(group.type.rawValue) · \(group.members.count + group.useProviders.count) 个成员")
                             .font(.caption)
-                            .foregroundStyle(Color(.secondaryLabel))
+                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -625,7 +676,7 @@ private struct CustomProfileRuntimeConfigSheet: View {
             ScrollView {
                 Text(yamlText)
                     .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(Color(.label))
+                    .foregroundStyle(ConcordTheme.onSurface)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
                     .textSelection(.enabled)
@@ -948,5 +999,17 @@ private struct ProfileGroupsEmptyIllustration: View {
                 .frame(width: 10, height: 10).offset(x: -42, y: 53)
         }
         .frame(width: 150, height: 150).accessibilityHidden(true)
+    }
+}
+
+private enum CustomProfileMenu: Hashable {
+    case title, imports, groups
+}
+
+private struct CustomProfileMenuAnchorKey: PreferenceKey {
+    static var defaultValue: [CustomProfileMenu: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [CustomProfileMenu: Anchor<CGRect>],
+                       nextValue: () -> [CustomProfileMenu: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, next in next })
     }
 }

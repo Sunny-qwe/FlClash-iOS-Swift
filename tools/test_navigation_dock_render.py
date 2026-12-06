@@ -206,8 +206,8 @@ def main():
               'verify_regression': args.verify_regression,
               'coverage': ['390/selected0', '390/selected1', '390/selected2', '390/selected3',
                            '320/selected3', '430/selected3'],
-              'limitations': ['Standalone production dock; not full ContentView/routing/theme.',
-                  'Chinese localization and light theme are explicit external-dependency stubs.',
+              'limitations': ['Standalone production dock/theme; not full ContentView/routing.',
+                  'Chinese localization and mutable theme preferences are explicit dependency stubs; palette, accent enum and theme role code are production extractions.',
                   '390/320/430pt centered logical viewports on one >=430pt, 3x iPhone Simulator.',
                   'Native XCUITest taps and rendered layout; not full drag/VoiceOver/dark/Dynamic Type QA.']}
     udid = None
@@ -216,6 +216,16 @@ def main():
     try:
         source = (ROOT / 'ConcordiOS/ContentView.swift').read_text()
         production, hashes = extracted_sources(source, args.verify_regression)
+        theme_source = (ROOT / 'ConcordiOS/Views/DesignSystem.swift').read_text()
+        theme_store = (ROOT / 'ConcordiOS/Models/ThemeStore.swift').read_text()
+        theme_chunks = [declaration(theme_source, signature) for signature in
+                        ['enum UpstreamLightPalette {', 'enum ConcordTheme {', 'extension Color {']]
+        theme_chunks += [declaration(theme_store, signature) for signature in
+                         ['enum ThemeAccent: String, CaseIterable, Identifiable {',
+                          'enum ThemeColorStyle: String, CaseIterable, Identifiable {']]
+        production += '\n\n' + '\n\n'.join(theme_chunks)
+        report['production_theme_sha256'] = hashlib.sha256(theme_source.encode()).hexdigest()
+        report['theme_declaration_sha256'] = [hashlib.sha256(s.encode()).hexdigest() for s in theme_chunks]
         report['source_sha256'] = hashlib.sha256(source.encode()).hexdigest()
         report['declaration_sha256'] = hashes
         report['instrumentation'] = ['Non-layout GeometryReader backgrounds before offset on lens/buttons.',

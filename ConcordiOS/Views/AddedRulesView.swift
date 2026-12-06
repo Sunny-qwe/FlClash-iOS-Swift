@@ -81,6 +81,7 @@ struct AddedRulesView: View {
                         }
                     }
                 }
+                .listRowBackground((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.cardBackground : nil)
             }
             if !rulesStore.disabledRules.isEmpty {
                 Section(header: sectionHeader("已停用（\(rulesStore.disabledRules.count) 条）")) {
@@ -109,6 +110,7 @@ struct AddedRulesView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.cardBackground : nil)
             }
             // S-N8 (upstream added_rules.dart:194): the Exits
             // section — per-exit target picker over the exits
@@ -124,6 +126,7 @@ struct AddedRulesView: View {
                 canEdit: profileStore.activeProfile != nil,
                 footnote: exitFootnote,
                 onSelect: selectExitTarget)
+                .listRowBackground((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.cardBackground : nil)
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
         // v0.2.165 (D): no EditButton (upstream rules.dart has no

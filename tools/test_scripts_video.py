@@ -67,7 +67,8 @@ assert 'ConcordTheme.sheetBackground' in top_bar
 assert 'ReferenceEditorActionGroup(canSave: canSave' in editor
 assert 'onSave: saveAndDismiss' in editor
 assert '.disabled(!canSave)' in action_group
-assert 'canSave ? Color(.label)' in action_group
+assert 'canSave ? ConcordTheme.onSurface' in action_group
+assert ': ConcordTheme.editorDisabledForeground' in action_group
 assert 'ReferenceEditorMenu {' in editor and '.rotationEffect(.degrees(90))' in more_menu
 assert '.font(.system(size: 20, weight: .regular))' in editor
 assert '.frame(width: 104' not in editor and '.font(.headline)' not in editor

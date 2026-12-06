@@ -49,7 +49,7 @@ for required in [
     '.rotationEffect(.degrees(90))', '.toolbar(.hidden, for: .navigationBar)',
     '.safeAreaInset(edge: .top, spacing: 0) { editorTopBar }',
     'ReferenceEditorTopBar(onBack:', 'ReferenceEditorActionGroup(canSearch: !saving, canSave: canSave',
-    'prompt: Text(namePlaceholder).foregroundStyle(Color(.label))',
+    'prompt: Text(namePlaceholder).foregroundStyle(ConcordTheme.onSurface)',
 ]:
     assert required in page, required
 assert '@ToolbarContentBuilder' not in page
