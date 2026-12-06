@@ -164,6 +164,9 @@ private struct UIRepairBackHost: View {
             }.allowsHitTesting(false).accessibilityHidden(true)
         }
     }
+    // Filled from UpstreamNavBarModifier's actual toolbar block by the generator.
+    // The content slot stays instrumented; production availability/policy is intact.
+    // PRODUCTION_BACK_TOOLBAR
     var body: some View {
         NavigationStack(path:$path) {
             Text("返回完成").accessibilityIdentifier("back-root")
@@ -185,7 +188,7 @@ private struct UIRepairBackHost: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .navigationBarBackButtonHidden(true)
                     .toolbar {
-                        if native { ToolbarItem(placement:.topBarLeading) { backControl } }
+                        if native { productionBackToolbar }
                     }
                     .toolbarBackground(ConcordTheme.pageBackground,for:.navigationBar)
                     .toolbarBackground(.visible,for:.navigationBar)

@@ -1589,27 +1589,34 @@ struct ReferenceScreenshotMenu: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .background {
                     GeometryReader { geometry in
-                        Color.clear.preference(key: ReferenceMenuContentHeightKey.self, value: geometry.size.height)
+                        Color.clear
+                            .onAppear { updateContentHeight(geometry.size.height) }
+                            .onChange(of: geometry.size.height) { _, height in
+                                updateContentHeight(height)
+                            }
                     }
                 }
-                .hidden()
+                // Keep the natural-size measuring subtree laid out without
+                // depending on preference propagation through hidden content.
+                .opacity(0)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-        }
-        .onPreferenceChange(ReferenceMenuContentHeightKey.self) { height in
-            guard height.isFinite, height > 0 else { return }
-            let height = ceil(height)
-            // The measurement never depends on contentHeight or maxHeight;
-            // round upward and ignore unchanged values to avoid layout churn.
-            guard contentHeight != height else { return }
-            contentHeight = height
-            onContentHeightChange(height)
         }
         .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28))
         .clipShape(RoundedRectangle(cornerRadius: 28))
         .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
+    }
+
+    private func updateContentHeight(_ measuredHeight: CGFloat) {
+        guard measuredHeight.isFinite, measuredHeight > 0 else { return }
+        let height = ceil(measuredHeight)
+        // Width/rows determine this size, never contentHeight or maxHeight.
+        // Share one deduplicated update path for appearance and later reflow.
+        guard contentHeight != height else { return }
+        contentHeight = height
+        onContentHeightChange(height)
     }
 
     private var menuContent: some View {

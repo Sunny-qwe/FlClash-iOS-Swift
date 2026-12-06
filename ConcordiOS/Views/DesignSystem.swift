@@ -1828,6 +1828,9 @@ private struct UpstreamNavBarModifier: ViewModifier {
                 .minimumScaleFactor(0.8)
                 .accessibilityAddTraits(.isHeader)
         }
+        // Native leading toolbars can otherwise negotiate only the back
+        // button plus spacing, compressing the title to zero width.
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     func body(content: Content) -> some View {

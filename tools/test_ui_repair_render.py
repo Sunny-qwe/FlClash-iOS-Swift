@@ -30,6 +30,20 @@ def extract():
         for signature in signatures: parts[signature]=declaration(source,signature)
     return '\n\n'.join(parts.values()),{s:hashlib.sha256(v.encode()).hexdigest() for s,v in parts.items()}
 
+def production_back_toolbar():
+    # Reuse the real native-toolbar policy, including compiler/availability
+    # guards. Only substitute the content slot to retain frame instrumentation
+    # and the custom-action/default-dismiss test variants; never copy the policy.
+    ds=(ROOT/'ConcordiOS/Views/DesignSystem.swift').read_text()
+    modifier=declaration(ds,'private struct UpstreamNavBarModifier: ViewModifier {')
+    toolbar=declaration(modifier,'.toolbar {')
+    if toolbar.count('{ leadingContent }') != 3:
+        raise RuntimeError('Production back toolbar content slots changed')
+    body=toolbar[toolbar.index('{')+1:toolbar.rindex('}')]
+    body=body.replace('{ leadingContent }','{ backControl }')
+    return ('@ToolbarContentBuilder\n    private var productionBackToolbar: some ToolbarContent {'+body+'\n    }',
+            hashlib.sha256(toolbar.encode()).hexdigest())
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--artifacts-dir',type=Path,default=ROOT/'build/ui-repair-render')
@@ -54,6 +68,12 @@ def main():
         # is deliberately not a second build input (no duplicate declarations).
         (generated/'ProductionDock.swift').write_text('import SwiftUI\nimport UIKit\n'+production+'\n')
         harness=(FIXTURE/'UIRepairRenderHarness.swift').read_text()
+        toolbar,toolbar_hash=production_back_toolbar()
+        marker='// PRODUCTION_BACK_TOOLBAR'
+        if harness.count(marker) != 1:
+            raise RuntimeError('Expected one production back-toolbar injection slot')
+        harness=harness.replace(marker,toolbar)
+        m['back_toolbar_source_sha256']=toolbar_hash
         (generated/'Harness.swift').write_text('import SwiftUI\nimport UIKit\n'+production+'\n'+harness)
         shutil.copyfile(FIXTURE/'UIRepairRenderUITests.swift',generated/'RenderTests.swift')
         m['generated_sha256']=hashlib.sha256((generated/'Harness.swift').read_bytes()).hexdigest()

@@ -26,13 +26,20 @@ for path in sorted(paths):
         try:reverse_rounded_chrome(path,changed)
         except AssertionError:pass
         else:raise AssertionError('Unauthorized production mutation accepted: '+path)
+# Isolate the ORIGINAL rounded stage after the real runtime inverse, so its
+# legacy fragments are still exercised rather than accidentally testing a no-op.
+from runtime_chrome_business_guard import reverse_runtime_chrome
+from unittest.mock import patch
 for row in m['files']:
-    source=(R/row['path']).read_text()
-    for edit in row['reverse_edits']:
-        for changed in [source.replace(edit['after'],edit['after']+'\n// altered reviewed fragment\n',1),source+edit['after']]:
-            try:reverse_rounded_chrome(row['path'],changed)
-            except AssertionError:pass
-            else:raise AssertionError('Altered or duplicated UI fragment accepted: '+row['path'])
+    source=reverse_runtime_chrome(row['path'],(R/row['path']).read_text())
+    with patch('runtime_chrome_business_guard.reverse_runtime_chrome',side_effect=lambda path,text:text):
+        assert reverse_rounded_chrome(row['path'],source)
+        for edit in row['reverse_edits']:
+            assert source.count(edit['after'])==1,'Missing original rounded fragment'
+            for changed in [source.replace(edit['after'],edit['after']+'\n// altered reviewed fragment\n',1),source+edit['after']]:
+                try:reverse_rounded_chrome(row['path'],changed)
+                except AssertionError:pass
+                else:raise AssertionError('Altered or duplicated UI fragment accepted: '+row['path'])
 
 ds=(R/'ConcordiOS/Views/DesignSystem.swift').read_text()
 back=declaration(ds,'struct UpstreamBackButton: View {')
@@ -57,13 +64,17 @@ for title in ['代理类型','加密方式']:
 
 profiles=(R/'ConcordiOS/Views/ProfilesView.swift').read_text()
 menu=declaration(profiles,'struct ReferenceScreenshotMenu: View {')
-measuring=menu.split('.background(alignment: .top)',1)[1].split('.onPreferenceChange(',1)[0]
+measuring=menu.split('.background(alignment: .top)',1)[1].split('.background(ConcordTheme.cardBackground, in: RoundedRectangle',1)[0]
 for token in ['menuContent','.frame(width: width)','.fixedSize(horizontal: false, vertical: true)',
-              'geometry.size.height','.hidden()','.allowsHitTesting(false)','.accessibilityHidden(true)']:
+              '.onAppear { updateContentHeight(geometry.size.height) }',
+              '.onChange(of: geometry.size.height) { _, height in','updateContentHeight(height)',
+              '.opacity(0)','.allowsHitTesting(false)','.accessibilityHidden(true)']:
     assert token in measuring,token
 assert 'maxHeight' not in measuring and 'contentHeight' not in measuring,'Measurement must not depend on viewport height'
-assert menu.count('.onPreferenceChange(ReferenceMenuContentHeightKey.self)')==1
-assert 'guard height.isFinite, height > 0' in menu and 'ceil(height)' in menu
+assert '.onPreferenceChange(' not in menu and '.hidden()' not in measuring
+update=declaration(menu,'private func updateContentHeight(_ measuredHeight: CGFloat) {')
+assert 'guard measuredHeight.isFinite, measuredHeight > 0' in update and 'ceil(measuredHeight)' in update
+assert 'guard contentHeight != height' in update and update.count('onContentHeightChange(height)')==1
 assert 'ScrollView(.vertical)' in menu and '.multilineTextAlignment(.leading)' in menu
 assert '.lineLimit(1)' not in menu
 assert 'static let rootWidth: CGFloat = 169' in profiles

@@ -21,15 +21,21 @@ for path in sorted(paths):
         try: reverse_all_page_navigation(path,mutation)
         except AssertionError: pass
         else: raise AssertionError('Unreviewed mutation accepted: '+path)
+from rounded_chrome_business_guard import reverse_rounded_chrome
+from unittest.mock import patch
 for row in manifest['files']:
-    source=(ROOT/row['path']).read_text()
-    for edit in row['reverse_edits']:
-        # Missing, duplicate, or altered literal fragments must never normalize.
-        for changed in [source.replace(edit['after'],edit['after']+'\n// mutated chrome fragment\n',1),
-                        source+edit['after']]:
-            try: reverse_all_page_navigation(row['path'],changed)
-            except AssertionError: pass
-            else: raise AssertionError('Changed inverse fragment accepted: '+row['path'])
+    source=reverse_rounded_chrome(row['path'],(ROOT/row['path']).read_text())
+    # Isolate the original a102 inverse AFTER exact runtime/rounded reversal.
+    with patch('rounded_chrome_business_guard.reverse_rounded_chrome',side_effect=lambda path,text:text):
+        assert reverse_all_page_navigation(row['path'],source)
+        for edit in row['reverse_edits']:
+            assert source.count(edit['after'])==1,'Missing original navigation fragment'
+            # Missing, duplicate, or altered literal fragments must never normalize.
+            for changed in [source.replace(edit['after'],edit['after']+'\n// mutated chrome fragment\n',1),
+                            source+edit['after']]:
+                try: reverse_all_page_navigation(row['path'],changed)
+                except AssertionError: pass
+                else: raise AssertionError('Changed inverse fragment accepted: '+row['path'])
 old_manifest=ROOT/'tools/fixture/AdvancedPageChromeBaseline7a63101.json'
 assert hashlib.sha256(old_manifest.read_bytes()).hexdigest()=='9565ac447f9b3843ad501f89e0eb634f60b1559cde5eb0192acaf70a6055754e', 'Original Advanced manifest was re-recorded'
 for path,expected in manifest.get('historical_test_hash_literals_sha256',{}).items():

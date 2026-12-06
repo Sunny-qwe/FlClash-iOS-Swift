@@ -18,6 +18,10 @@ def load_manifest():
 
 
 def reverse_rounded_chrome(path,source):
+    # Only historical hashes see the exact published 034cc94 source.
+    # Native extraction/rendering still reads current production Swift directly.
+    from runtime_chrome_business_guard import reverse_runtime_chrome
+    source=reverse_runtime_chrome(path,source)
     manifest=load_manifest()
     rows=[r for r in manifest['files'] if r['path']==path]
     assert len(rows)<=1,'Ambiguous rounded chrome source'
