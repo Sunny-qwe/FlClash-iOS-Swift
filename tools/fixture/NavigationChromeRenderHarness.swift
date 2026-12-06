@@ -92,13 +92,29 @@ private final class ChromeRecorder: NSObject, ObservableObject {
     private var activeFrames = 0
     private var clickCount = 0
     private var errorMessages: [String] = []
+    private var recordedWindowAttachment = false
+
+    private override init() {
+        super.init()
+        events.append(["kind": "fixtureLaunch", "session": config.session])
+        // Persist a launch checkpoint even when XCTest fails before first tap.
+        // This is diagnostic state, not fabricated transition/frame evidence.
+        flush()
+    }
+
     private var directory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ChromeEvidence/\(config.session)", isDirectory: true)
     }
 
     func attach(_ window: UIWindow?) {
+        guard let window else { return }
         self.window = window
+        guard !recordedWindowAttachment else { return }
+        recordedWindowAttachment = true
+        begin("launch-baseline", seconds: 1)
+        event("windowAttached", NSStringFromCGRect(window.bounds))
+        flush()
     }
     func begin(_ name: String, seconds: Double = 2.5) {
         phase = name
@@ -196,10 +212,11 @@ private final class ChromeRecorder: NSObject, ObservableObject {
     @objc private func tick(_ link: CADisplayLink) {
         guard CACurrentMediaTime() < expires else { finish(); return }
         guard let window, let nav = chromeNavigation(window.rootViewController), !nav.navigationBar.isHidden else { return }
-        frame += 1
         let bar = nav.navigationBar
         let traits = bar.traitCollection
         let rect = bar.convert(bar.bounds, to: window)
+        guard rect.width > 1, rect.height > 1, rect.minY < window.bounds.maxY else { return }
+        frame += 1
         let coordinator = nav.transitionCoordinator ?? nav.topViewController?.transitionCoordinator
         let id = coordinator.map { ObjectIdentifier($0 as AnyObject) }
         var owners = nav.viewControllers
@@ -341,9 +358,37 @@ private final class ChromeRecorder: NSObject, ObservableObject {
 }
 
 private struct ChromeWindowProbe: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIView { UIView(frame: .zero) }
-    func updateUIView(_ view: UIView, context: Context) {
-        DispatchQueue.main.async { ChromeRecorder.shared.attach(view.window) }
+    final class ProbeView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let window { ChromeRecorder.shared.attach(window) }
+        }
+    }
+    func makeUIView(context: Context) -> ProbeView { ProbeView(frame: .zero) }
+    func updateUIView(_ view: ProbeView, context: Context) {
+        if let window = view.window { ChromeRecorder.shared.attach(window) }
+    }
+}
+
+// A native leaf avoids SwiftUI container identifier propagation / Text
+// collapsing. Publish both label and value explicitly; XCTest queries by ID
+// across element types, rather than assuming SwiftUI emits StaticText.
+private struct ChromeStateReadout: UIViewRepresentable {
+    let value: String
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel(frame: .zero)
+        label.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        label.textAlignment = .center
+        label.isAccessibilityElement = true
+        label.accessibilityIdentifier = "chrome-state"
+        label.accessibilityTraits = .staticText
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+    func updateUIView(_ label: UILabel, context: Context) {
+        label.text = value
+        label.accessibilityLabel = value
+        label.accessibilityValue = value
     }
 }
 
@@ -467,11 +512,11 @@ private struct ChromeHarnessRoot: View {
                         }.accessibilityIdentifier("change-theme")
                         Button("保存") { recorder.finish() }.accessibilityIdentifier("save-evidence")
                     }
-                    Text("depth:\(path.count) clicks:\(actionClicks) \(recorder.status)")
-                        .font(.system(size: 10)).accessibilityIdentifier("chrome-state")
+                    ChromeStateReadout(value: "depth:\(path.count) clicks:\(actionClicks) \(recorder.status)")
+                        .frame(width: 280, height: 22)
                 }
                 .padding(6).background(ConcordTheme.cardBackground)
-                .accessibilityIdentifier("fixture-controls")
+                .accessibilityElement(children: .contain)
             }
             .background(ChromeWindowProbe().frame(width: 0, height: 0))
         }

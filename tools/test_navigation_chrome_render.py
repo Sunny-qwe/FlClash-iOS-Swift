@@ -204,10 +204,27 @@ def execute_variant(label, production, udid, out, timeout):
                  '--output-path', str(out / 'attachments')], timeout=180, log=out / 'attachment-export.log')
         except Exception as exc:
             error = error or exc
-    sessions = export_evidence(udid, out)
-    validate_sessions(out, sessions)
-    if error:
-        raise error
+    sessions = []
+    evidence_error = None
+    try:
+        sessions = export_evidence(udid, out)
+        if error is None:
+            validate_sessions(out, sessions)
+    except Exception as exc:
+        evidence_error = exc
+    if error or evidence_error:
+        diagnostics = {'variant': label,
+            'xcodebuild_or_attachment_error': str(error) if error else None,
+            'secondary_evidence_error': str(evidence_error) if evidence_error else None,
+            'exported_sessions': len(sessions),
+            'primary_log': str(out / 'xcodebuild.log'), 'xcresult': str(result)}
+        (out / 'execution-errors.json').write_text(json.dumps(diagnostics, indent=2) + '\n')
+        # Never replace the actual first XCTest failure with a downstream
+        # missing/partial evidence error from a test that never reached taps.
+        if error:
+            suffix = '\nSecondary evidence export: ' + str(evidence_error) if evidence_error else ''
+            raise RuntimeError(str(error) + suffix) from error
+        raise evidence_error
     if not (out / 'screen.mov').exists() or (out / 'screen.mov').stat().st_size < 1024:
         raise RuntimeError('Independent Simulator recording missing')
     return {'variant': label, 'sessions': sessions, 'status': 'XCTEST_PASSED'}

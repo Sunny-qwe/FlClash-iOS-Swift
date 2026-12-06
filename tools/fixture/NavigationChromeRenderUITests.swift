@@ -4,11 +4,28 @@ import XCTest
 // asserts interaction/navigation correctness, not an expected visual outcome;
 // the runner compares frame evidence so an OLD run can complete and be audited.
 final class NavigationChromeRenderUITests: XCTestCase {
+    private func stateText(_ app: XCUIApplication) -> String {
+        let state = app.descendants(matching: .any).matching(identifier: "chrome-state").firstMatch
+        guard state.exists else { return "<missing chrome-state>" }
+        return (state.value as? String ?? "") + " " + state.label
+    }
+    private func waitState(_ token: String, app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        // Requery the native leaf on every poll; do not assume StaticText or
+        // that SwiftUI exposes the displayed string as label rather than value.
+        let predicate = NSPredicate { _, _ in self.stateText(app).contains(token) }
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: app)
+        let result = XCTWaiter.wait(for: [expectation], timeout: 10)
+        if result != .completed {
+            let tree = XCTAttachment(string: "wanted: \(token)\nstate: \(stateText(app))\n\n\(app.debugDescription)")
+            tree.name = "chrome-state-timeout-accessibility-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            screenshot("chrome-state-timeout-screen")
+        }
+        XCTAssertEqual(result, .completed, "Fixture state missing token \(token); actual \(stateText(app))", file: file, line: line)
+    }
     private func waitDepth(_ depth: Int, app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let state = app.staticTexts["chrome-state"]
-        let predicate = NSPredicate(format: "label CONTAINS %@", "depth:\(depth)")
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: state)
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 8), .completed, file: file, line: line)
+        waitState("depth:\(depth)", app: app, file: file, line: line)
     }
     private func screenshot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -18,9 +35,7 @@ final class NavigationChromeRenderUITests: XCTestCase {
     }
     private func save(_ app: XCUIApplication) {
         app.buttons["save-evidence"].tap()
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'saved'"),
-                                                   object: app.staticTexts["chrome-state"])
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+        waitState("saved", app: app)
     }
     private func back(_ app: XCUIApplication) {
         // Real extracted UpstreamBackButton remains unchanged, including its
@@ -62,7 +77,7 @@ final class NavigationChromeRenderUITests: XCTestCase {
                 XCTAssertTrue(action.waitForExistence(timeout: 5))
                 XCTAssertTrue(action.isHittable, "No diagnostic/repair overlay may eat toolbar taps")
                 action.tap()
-                XCTAssertTrue(app.staticTexts["chrome-state"].label.contains("clicks:1"))
+                waitState("clicks:1", app: app)
                 screenshot(id + "-proxies")
                 back(app)
                 waitDepth(0, app: app)
@@ -70,7 +85,7 @@ final class NavigationChromeRenderUITests: XCTestCase {
                 waitDepth(1, app: app)
                 XCTAssertTrue(app.staticTexts["规则集"].firstMatch.exists)
                 action.tap()
-                XCTAssertTrue(app.staticTexts["chrome-state"].label.contains("clicks:2"))
+                waitState("clicks:2", app: app)
                 app.buttons["change-theme"].tap()
                 screenshot(id + "-live-theme")
 
