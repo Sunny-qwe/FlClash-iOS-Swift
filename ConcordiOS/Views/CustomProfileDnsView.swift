@@ -659,34 +659,16 @@ private struct CustomOverrideQuickEditSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 8) {
-                TextEditor(text: $draft)
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(Color(.label))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(8)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-                if let error {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
+            ReferenceTextEditorSurface(text: $draft, title: "\(title) YAML",
+                                       onBack: { dismiss() }, onSave: save) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                    }
+                    Text("只接受\(title)的已知设置项；未知项或类型不对会报错并保留原文本。留空会清空该分组的覆盖。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                Text("只接受\(title)的已知设置项；未知项或类型不对会报错并保留原文本。留空会清空该分组的覆盖。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(16)
-            .navigationTitle("\(title) YAML")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") { save() }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onAppear { draft = initialText }
         }
@@ -757,34 +739,16 @@ struct CustomOverrideListEditor: View {
     @State private var draft: String = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextEditor(text: $draft)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(Color(.label))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(8)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+        ReferenceTextEditorSurface(text: $draft, title: title, onBack: { dismiss() }, onSave: {
+            value = draft.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            dismiss()
+        }) {
             Text("每行一项。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-        }
-        .padding(16)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                UpstreamBackButton()
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("保存") {
-                    value = draft.components(separatedBy: .newlines)
-                        .map { $0.trimmingCharacters(in: .whitespaces) }
-                        .filter { !$0.isEmpty }
-                    dismiss()
-                }
-                .buttonStyle(UpstreamTintButtonStyle())
-            }
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear { draft = value.joined(separator: "\n") + (value.isEmpty ? "" : "\n") }
     }
@@ -799,34 +763,15 @@ struct CustomOverrideMapEditor: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextEditor(text: $draft)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(Color(.label))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(8)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-            if let error {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+        ReferenceTextEditorSurface(text: $draft, title: title, onBack: { dismiss() }, onSave: save) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                }
+                Text("每行一项，key=value 形式。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            Text("每行一项，key=value 形式。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .padding(16)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                UpstreamBackButton()
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("保存") { save() }
-                    .buttonStyle(UpstreamTintButtonStyle())
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear {
             draft = value.sorted(by: { $0.key < $1.key })

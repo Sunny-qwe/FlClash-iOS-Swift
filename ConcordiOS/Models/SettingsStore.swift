@@ -1,6 +1,41 @@
 import Foundation
 import Combine
 
+// BEGIN MITM_CA_TRUST_RECORD
+/// A system-trust verdict belongs to one exact DER SHA-256 identity. Neither
+/// VPN state nor a bare legacy Bool can establish trust in a different CA.
+struct MitmCATrustRecord: Codable, Equatable {
+    let fingerprint: String
+    let isTrusted: Bool
+    let checkedAt: Date
+
+    static func normalizedFingerprint(_ value: String) -> String {
+        let compact = value.unicodeScalars.filter {
+            !CharacterSet.whitespacesAndNewlines.contains($0) && $0 != ":"
+        }.map(String.init).joined().lowercased()
+        guard compact.utf8.count == 64,
+              compact.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return "" }
+        return compact
+    }
+
+    func matches(_ value: String) -> Bool {
+        let identity = Self.normalizedFingerprint(value)
+        return !identity.isEmpty && Self.normalizedFingerprint(fingerprint) == identity
+    }
+
+    /// Unknown/setup errors preserve only a verdict for the current identity.
+    /// A delayed result for A cannot overwrite a result recorded for new CA B.
+    static func applying(_ verdict: Bool?, testedFingerprint: String, currentFingerprint: String,
+                         previous: Self?, checkedAt: Date = Date()) -> Self? {
+        let current = normalizedFingerprint(currentFingerprint)
+        guard !current.isEmpty else { return nil }
+        let retained = previous.flatMap { $0.matches(current) ? $0 : nil }
+        guard normalizedFingerprint(testedFingerprint) == current, let verdict else { return retained }
+        return Self(fingerprint: current, isTrusted: verdict, checkedAt: checkedAt)
+    }
+}
+// END MITM_CA_TRUST_RECORD
+
 // MARK: - Settings store (FlClash: Tools -> General / TUN / DNS / MITM / Network)
 // FlClash's config pages map to Concord config.general (read) and
 // config.patch (write). The fields below mirror the Clash/Concord
@@ -306,15 +341,41 @@ final class SettingsStore: ObservableObject {
     /// decoded but never read; removed in v0.2.145.
     private var mitmH2: Bool { UserDefaults.standard.bool(forKey: "ConcordiOS.mitmH2") }
     private var mitmDecryptUntrusted: Bool { UserDefaults.standard.bool(forKey: "ConcordiOS.mitmDecryptUntrusted") }
-    /// Whether the last trust check found the app CA installed and
-    /// fully trusted (set by MitmCertificateView checkTrust).
-    /// Backed by UserDefaults like mitmH2 / mitmDecryptUntrusted,
-    /// so it survives a restart the way upstream's persisted
-    /// trustedFingerprint does; the check re-runs whenever the
-    /// certificate page opens and on foreground.
+    /// Fingerprint-bound history, never a global "trusted" Bool. The legacy
+    /// Bool is intentionally not promoted: it cannot prove which CA was checked.
+    private static let mitmTrustRecordKey = "ConcordiOS.mitmCATrustRecord.v1"
+
+    func mitmTrustRecord(for fingerprint: String) -> MitmCATrustRecord? {
+        guard let data = UserDefaults.standard.data(forKey: Self.mitmTrustRecordKey),
+              let record = try? JSONDecoder().decode(MitmCATrustRecord.self, from: data),
+              record.matches(fingerprint) else { return nil }
+        return record
+    }
+
     var mitmCaTrustReady: Bool {
-        get { UserDefaults.standard.bool(forKey: "ConcordiOS.mitmCaTrustReady") }
-        set { UserDefaults.standard.set(newValue, forKey: "ConcordiOS.mitmCaTrustReady") }
+        mitmTrustRecord(for: mitmCaFingerprint)?.isTrusted == true
+    }
+
+    @MainActor
+    func recordMitmTrust(isTrusted: Bool, fingerprint: String) {
+        let current = mitmCertificate?.fingerprint ?? mitmCaFingerprint
+        guard !MitmCATrustRecord.normalizedFingerprint(current).isEmpty,
+              MitmCATrustRecord.normalizedFingerprint(current) == MitmCATrustRecord.normalizedFingerprint(fingerprint),
+              let record = MitmCATrustRecord.applying(isTrusted, testedFingerprint: fingerprint,
+                    currentFingerprint: current, previous: mitmTrustRecord(for: current)),
+              let data = try? JSONEncoder().encode(record) else { return }
+        objectWillChange.send()
+        UserDefaults.standard.set(data, forKey: Self.mitmTrustRecordKey)
+        UserDefaults.standard.set(false, forKey: "ConcordiOS.mitmCaTrustReady")
+        save()
+    }
+
+    @MainActor
+    func clearMitmTrustRecord() {
+        objectWillChange.send()
+        UserDefaults.standard.removeObject(forKey: Self.mitmTrustRecordKey)
+        UserDefaults.standard.set(false, forKey: "ConcordiOS.mitmCaTrustReady")
+        save()
     }
     var mitmConfig: MitmConfig {
         let trusted = mitmTrustedFingerprint.trimmingCharacters(in: .whitespaces)
@@ -1598,19 +1659,33 @@ final class SettingsStore: ObservableObject {
     /// Sample mode has no real core: it keeps the mock path
     /// (generateMitmCertificate below).
     @MainActor
-    func ensureMitmCertificate() async -> Bool {
+    func ensureMitmCertificate(regenerate: Bool = false) async -> Bool {
         guard client.mode == .live else {
+            if !regenerate, mitmCertificate != nil { return true }
             await generateMitmCertificate()
             return mitmStatusMessage?.hasPrefix("CA 已生成") == true
         }
         do {
             try await AppCore.shared.ensureMitmSession()
-            // v0.2.250: generate FIRST, never delete before a
-            // successful generate — a failed generate used to leave
-            // no CA anywhere. v0.2.251: there is no deletion at all
-            // any more (the core overwrites the app home on its own
-            // and the mirror overwrites the tunnel home), so a
-            // failed generate changes nothing on disk.
+            // Enabling MITM or opening a page must not rotate a trusted CA.
+            // Only the explicit regenerate action may replace an existing CA.
+            if !regenerate, let existing = try await AppCore.shared.mitmCertificate().certificate {
+                let changed = MitmCATrustRecord.normalizedFingerprint(existing.fingerprint)
+                    != MitmCATrustRecord.normalizedFingerprint(mitmCaFingerprint)
+                mitmCertificate = existing
+                mitmCaFingerprint = existing.fingerprint
+                mitmAvailable = true
+                if changed { clearMitmTrustRecord() }
+                let mirror = AppCore.mirrorCAFiles()
+                mitmStatusMessage = mirror.hasFailures
+                    ? "CA 已存在，但未能同步到隧道：\(mirror.failures.joined(separator: "；"))"
+                    : "CA 已就绪：\(existing.subject)"
+                save()
+                return true
+            }
+            // Only explicit generation renews the core CA. The core writes
+            // key then certificate; an IO error is reported and never treated
+            // as success or followed by an automatic destructive retry.
             let cert = try await AppCore.shared.mitmGenerateCertificate()
             mitmCertificate = cert.certificate
             if let info = cert.certificate {
@@ -1624,7 +1699,7 @@ final class SettingsStore: ObservableObject {
                 // v0.2.145: a fresh CA is untrusted until the trust
                 // check says otherwise — the old ready flag belongs
                 // to the previous CA, not this one.
-                mitmCaTrustReady = false
+                clearMitmTrustRecord()
                 // The CA was generated in the app core's own home;
                 // the tunnel core reads its CA from the App Group
                 // container instead, so mirror the files there — or
@@ -1637,7 +1712,9 @@ final class SettingsStore: ObservableObject {
                 var message = "CA 已生成：\(info.subject)，指纹 \(info.fingerprint)"
                 let mirror = AppCore.mirrorCAFiles()
                 if mirror.hasFailures {
-                    message += "。注意：CA 未能同步到隧道（\(mirror.failures.joined(separator: "；"))）——下次启动 VPN 时隧道可能会生成另一份 CA，请重试或检查后重新生成"
+                    message += "。注意：CA 未能同步到隧道（\(mirror.failures.joined(separator: "；"))），运行核心可能仍使用旧证书；请先检查同步错误，不要反复重新生成证书"
+                } else if TunnelManager.shared.isRunning {
+                    message += "，已同步到隧道文件；当前运行核心仍可能缓存旧 CA，需要重启 VPN 后使用新证书"
                 } else if mirror.changed {
                     message += "，已同步到隧道"
                 } else {
@@ -1686,11 +1763,16 @@ final class SettingsStore: ObservableObject {
                 // stored one (regenerated elsewhere) — the old ready
                 // flag belongs to the previous CA; trust must be
                 // re-checked before decrypt uses this fingerprint.
-                if info.fingerprint != mitmCaFingerprint { mitmCaTrustReady = false }
+                if MitmCATrustRecord.normalizedFingerprint(info.fingerprint)
+                    != MitmCATrustRecord.normalizedFingerprint(mitmCaFingerprint) { clearMitmTrustRecord() }
                 mitmCaFingerprint = info.fingerprint
                 mitmStatusMessage = "CA 已就绪：\(info.subject)"
                 save()
             } else {
+                // A successful absence is different from a read failure. Do not
+                // carry the old CA's decryption permission into a missing CA.
+                mitmCaFingerprint = ""
+                clearMitmTrustRecord()
                 mitmStatusMessage = "核心尚未生成 CA 证书，请点「生成证书」"
             }
         } catch {
@@ -1712,7 +1794,7 @@ final class SettingsStore: ObservableObject {
                 mitmCaFingerprint = info.fingerprint
                 // v0.2.145: a fresh CA is untrusted until the trust
                 // check says otherwise (see ensureMitmCertificate).
-                mitmCaTrustReady = false
+                clearMitmTrustRecord()
                 mitmStatusMessage = "CA 已生成：\(info.subject)，指纹 \(info.fingerprint)"
                 save()
             } else {

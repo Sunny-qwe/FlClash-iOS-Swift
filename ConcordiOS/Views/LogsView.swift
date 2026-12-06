@@ -41,6 +41,8 @@ struct LogsView: View {
     @State private var exportedFileName: String?
     /// The log row tapped for its detail sheet (C8).
     @State private var selectedEntry: ConcordLogEntry?
+    /// Saved VPN snapshots are opt-in diagnostics, never live core log rows.
+    @State private var showVPNDiagnostics = false
     /// Persisted diagnostics (v0.2.40): AppCore writes the boot
     /// report and the last delay-test report to disk; they do not
     /// need the tunnel running, so the Logs page shows them while
@@ -147,7 +149,9 @@ struct LogsView: View {
                 // visible as log rows, and `warnings` is still
                 // fetched for the export file (LogStore).
 
-                if logStore.filtered.isEmpty && logStore.vpnDiagnosticEntries.isEmpty {
+                // Only real, filtered core rows determine the ordinary empty state.
+                // Saved VPN snapshots remain available from More → VPN 诊断.
+                if logStore.filtered.isEmpty {
                     // The user asked for this order explicitly
                     // (v0.2.49, IMG_1165): the diagnostic cards
                     // sit right under the filters and the
@@ -176,23 +180,6 @@ struct LogsView: View {
                             // scrollbar follow the TOP end (below).
                             ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 8) {
-                                    // Native iOS VPN diagnostic logs
-                                    // (L-M1): the extension's own
-                                    // diagnostic files, prepended to the
-                                    // core logs like upstream prepends its
-                                    // native logs (logs.dart _setLogs).
-                                    // They stay at the TOP: they are the
-                                    // newest snapshot rows, and the list
-                                    // is newest-first since v0.2.234.
-                                    if !logStore.vpnDiagnosticEntries.isEmpty {
-                                        Text("VPN 诊断日志")
-                                            .font(.headline)
-                                            .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                                            .padding(.leading, 16)
-                                        ForEach(logStore.vpnDiagnosticEntries) { entry in
-                                            LogRowView(entry: entry, selectedEntry: $selectedEntry)
-                                        }
-                                    }
                                     ForEach(displayedEntries) { entry in
                                         LogRowView(entry: entry, selectedEntry: $selectedEntry)
                                     }
@@ -362,11 +349,8 @@ struct LogsView: View {
                     }
                 }
                 // v0.2.233: ⋮ is a white circle with VERTICAL dots
-                // (Android/MuYu). The menu has exactly upstream's
-                // two items (logs.dart _buildMenuItems): 导出日志
-                // (share icon) and the 日志等级 submenu (sliders
-                // icon, current level as subtitle). The extra
-                // "复制日志文本" is deleted.
+                // (Android/MuYu). Keep export and the core-level submenu;
+                // VPN 诊断 is an opt-in entry for our saved snapshots.
                 // v0.2.239 (L1): `ellipsis.vertical` does not
                 // render on iOS 17.6.1 (empty white circle,
                 // IMG_1620) — a rotated `ellipsis` is the same
@@ -375,6 +359,12 @@ struct LogsView: View {
                     UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多", whiteCircle: true, glyphRotation: 90) {
                         Button { UpstreamHaptics.tap(); exportLogFile() } label: {
                             Label("导出日志", systemImage: "square.and.arrow.up")
+                        }
+                        Button {
+                            UpstreamHaptics.tap()
+                            showVPNDiagnostics = true
+                        } label: {
+                            Label("VPN 诊断", systemImage: "stethoscope")
                         }
                         // v0.2.86 (item 9): upstream logs.dart
                         // _buildMenuItems puts the CORE log level
@@ -484,6 +474,10 @@ struct LogsView: View {
                     try? await Task.sleep(for: .seconds(4))
                     if logLevelNoticeToken == token { logLevelNotice = nil }
                 }
+            }
+            .sheet(isPresented: $showVPNDiagnostics) {
+                VPNDiagnosticsSheet(entries: logStore.vpnDiagnosticEntries)
+                    .presentationDragIndicator(.visible)
             }
             .sheet(item: $selectedEntry) { entry in
                 LogEntryDetailView(entry: entry)
@@ -696,9 +690,9 @@ struct LogsView: View {
         LogLevelFilter.allCases.filter { $0 != .all }
     }
 
-    /// One log row (shared by the core list and the VPN diagnostic
-    /// section). C8: a row opens its detail sheet (full text,
-    /// selectable, with copy); the list itself still truncates.
+    /// One core log row. C8: a row opens its detail sheet (full
+    /// text, selectable, with copy); VPN snapshots use a separate
+    /// read-only sheet so they never open a nested detail sheet.
     /// L-D3: the level pill is tappable and adds a level filter,
     /// like upstream (logs.dart:256-259); tapping the rest of the
     /// row opens the detail sheet.
@@ -966,6 +960,70 @@ struct LogsView: View {
             case "ERROR": return .red
             case "WARNING", "WARN": return .orange
             default: return .secondary
+            }
+        }
+    }
+}
+
+/// Saved VPN snapshots are shown in full here, not as live log rows.
+/// No LogRowView / selectedEntry binding: reading a snapshot cannot
+/// open a second detail sheet or change the core list's filters.
+private struct VPNDiagnosticsSheet: View {
+    let entries: [ConcordLogEntry]
+    @Environment(\.dismiss) private var dismiss
+
+    private static let timestampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        return formatter
+    }()
+
+    private static func timestamp(_ epochMillis: Int64) -> String {
+        timestampFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(epochMillis) / 1000))
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("这里展示最近保存的历史快照，时间为原始记录时间；不代表当前 VPN 运行状态，也不表示新发生的报错。诊断仍保留在完整日志导出中。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if entries.isEmpty {
+                        Text("暂无 VPN 诊断记录")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(entries) { entry in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("时间：\(Self.timestamp(entry.time))")
+                                    .font(.caption.monospacedDigit())
+                                Text("等级：\(entry.level)")
+                                    .font(.caption)
+                                Text(entry.text)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 16))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
+            .background(ConcordTheme.pageBackground)
+            .navigationTitle("VPN 诊断")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") {
+                        UpstreamHaptics.tap()
+                        dismiss()
+                    }
+                }
             }
         }
     }

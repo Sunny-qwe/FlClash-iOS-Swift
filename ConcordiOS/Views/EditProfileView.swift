@@ -80,9 +80,7 @@ struct EditProfileView: View {
     }
 
     private var isURLInvalid: Bool {
-        guard isURLProfile else { return false }
-        let url = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        return url.isEmpty || URL(string: url)?.scheme?.hasPrefix("http") != true
+        isURLProfile && !ProfileImportValidation.isHTTPURL(urlString)
     }
 
     private var isIntervalInvalid: Bool {
@@ -109,7 +107,7 @@ struct EditProfileView: View {
         if url.isEmpty {
             return "请填写订阅链接"
         }
-        guard URL(string: url)?.scheme?.hasPrefix("http") == true else {
+        guard ProfileImportValidation.isHTTPURL(url) else {
             return "订阅链接无效"
         }
         if autoUpdate {
@@ -276,20 +274,12 @@ struct EditProfileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 16) {
+                HStack(spacing: 0) {
                     UpstreamBackButton {
-                        // v0.2.192 (C-37, upstream edit.dart:336-352
-                        // PopGuard): the back guard fires ONLY when a
-                        // file is staged — edited fields alone do not
-                        // ask (upstream's PopGuard watches _fileData).
-                        if pendingFileData != nil {
-                            showDiscardAlert = true
-                        } else {
-                            dismiss()
-                        }
+                        if pendingFileData != nil { showDiscardAlert = true }
+                        else { dismiss() }
                     }
-                    Text("编辑")
-                        .font(.system(size: 24, weight: .semibold))
+                    Text("编辑").font(.system(size: 20, weight: .regular))
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {

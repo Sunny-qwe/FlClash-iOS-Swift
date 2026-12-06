@@ -34,8 +34,17 @@ struct ScanImportView: View {
     @State private var cameraSessionID = UUID()
     @Environment(\.scenePhase) private var scenePhase
 
+    /// False when pushed by ProfilesView: never nest NavigationStack inside
+    /// its bound navigation path (iOS 17 keeps separate path coordinators).
+    var ownsNavigationStack = true
     var body: some View {
-        NavigationStack {
+        Group {
+            if ownsNavigationStack { NavigationStack { scannerContent } }
+            else { scannerContent }
+        }
+    }
+
+    private var scannerContent: some View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 switch authorization {
@@ -115,7 +124,6 @@ struct ScanImportView: View {
                 guard let item else { return }
                 Task { await scanAlbumItem(item) }
             }
-        }
     }
 
     private var scanOverlay: some View {

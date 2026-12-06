@@ -48,6 +48,15 @@ jobs:
           python3 tools/test_library_editor.py
           python3 tools/test_custom_proxies_video.py
           python3 tools/test_rulesets_video.py
+          # Structure-only checks are explicit; the archive below compiles UI.
+          python3 tools/test_navigation_chrome.py --source-only
+          python3 tools/test_secondary_editors_chrome.py --source-only
+          python3 tools/test_override_editors_chrome.py --source-only
+          python3 tools/test_mitm_editor_chrome.py --source-only
+          python3 tools/test_logs_diagnostic_presentation.py --source-only
+          python3 tools/test_mitm_ca_identity.py
+          python3 tools/test_mitm_ca_trust.py
+          python3 tools/test_profiles_video.py
 
       - name: Install Rust targets for iOS
         run: |
@@ -205,6 +214,15 @@ jobs:
           python3 tools/test_library_editor.py
           python3 tools/test_custom_proxies_video.py
           python3 tools/test_rulesets_video.py
+          # Structure-only checks are explicit; the archive below compiles UI.
+          python3 tools/test_navigation_chrome.py --source-only
+          python3 tools/test_secondary_editors_chrome.py --source-only
+          python3 tools/test_override_editors_chrome.py --source-only
+          python3 tools/test_mitm_editor_chrome.py --source-only
+          python3 tools/test_logs_diagnostic_presentation.py --source-only
+          python3 tools/test_mitm_ca_identity.py
+          python3 tools/test_mitm_ca_trust.py
+          python3 tools/test_profiles_video.py
 
       - name: Install Rust targets for iOS
         if: steps.check.outputs.has_secrets == 'true'

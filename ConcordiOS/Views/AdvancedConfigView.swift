@@ -103,10 +103,10 @@ struct AdvancedConfigView: View {
                 // footer under this card.
             }
             .padding(.horizontal, 16)
-            // 40pt below the 44pt system bar lands the first card
-            // where upstream's 72pt bar + 12pt puts it (IMG_1406:
-            // first card top 131pt).
-            .padding(.top, 40)
+            // Native navigation owns the top safe area. Keep a small
+            // content gap, not a 40pt fake extension of the old bar;
+            // never scroll the first row beneath the navigation title.
+            .padding(.top, 12)
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)

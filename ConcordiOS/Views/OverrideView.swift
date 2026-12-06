@@ -292,49 +292,15 @@ private struct OverrideYamlQuickEditSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 8) {
-                if showFind {
-                    findBar
-                }
-                OverrideYamlEditorView(text: $draft, fontSize: editorFontSize, wraps: editorWraps, controller: editorController)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let error {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-                Text(note)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(16)
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text(title)
-                        .font(.headline)
-                        .foregroundStyle(Color(.label))
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        // v0.2.218 P2-6: toolbar text button — Tint.
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamBarButton(systemName: "magnifyingglass", label: "查找") {
-                        showFind.toggle()
+            ReferenceTextEditorSurface(text: $draft, title: title, canSave: isDirty,
+                                       onBack: { dismiss() }, onSave: save) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(.red)
                     }
+                    Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamBarButton(systemName: "checkmark", label: "保存") {
-                        save()
-                    }
-                    .disabled(!isDirty)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    editorMoreMenu
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

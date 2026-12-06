@@ -1,5 +1,280 @@
 import Combine
 import Foundation
+import Security
+import CryptoKit
+
+// BEGIN MITM_CA_FILE_SYNC
+/// Byte identity is not proof of a usable CA. Validate the complete source pair
+/// BEFORE publishing either file; invalid/unknown formats preserve both homes.
+enum MitmCAFileSync {
+    struct Outcome {
+        var copied: [String] = []
+        var deleted: [String] = [] // Compatibility: synchronization never deletes a CA.
+        var failures: [String] = []
+        var hasFailures: Bool { !failures.isEmpty }
+        var changed: Bool { !copied.isEmpty }
+    }
+    typealias PairValidator = (_ certificate: Data, _ privateKey: Data) throws -> Void
+    private static let lock = NSRecursiveLock()
+    private static let names = ["ca.key", "ca.crt"]
+
+    /// The validator is mandatory. Production explicitly supplies the Security
+    /// validator below; byte-fixture tests must explicitly opt into a fake.
+    static func synchronize(appHome: URL, tunnelHome: URL, validatePair: PairValidator,
+                            beforeWrite: ((String) throws -> Void)? = nil) -> Outcome {
+        lock.lock()
+        defer { lock.unlock() }
+        var outcome = Outcome()
+        let app = appHome.appendingPathComponent("mitm", isDirectory: true)
+        let tunnel = tunnelHome.appendingPathComponent("mitm", isDirectory: true)
+        let fm = FileManager.default
+        let appPresence = names.map { fm.fileExists(atPath: app.appendingPathComponent($0).path) }
+        let tunnelPresence = names.map { fm.fileExists(atPath: tunnel.appendingPathComponent($0).path) }
+        do {
+            if appPresence.allSatisfy({ !$0 }) {
+                if tunnelPresence.allSatisfy({ !$0 }) { return outcome }
+                guard tunnelPresence.allSatisfy({ $0 }) else {
+                    throw SyncError.invalid("隧道CA文件不完整；保留原文件，未生成新证书")
+                }
+                let pair = try names.map { try nonemptyData(tunnel.appendingPathComponent($0)) }
+                try validatePair(pair[1], pair[0])
+                let restored = try publish(pair, to: app, beforeWrite: beforeWrite)
+                outcome.copied.append(contentsOf: restored.map { "恢复 \($0)" })
+            } else if !appPresence.allSatisfy({ $0 }) {
+                throw SyncError.invalid("应用CA文件不完整；未覆盖或删除隧道CA")
+            }
+            let pair = try names.map { try nonemptyData(app.appendingPathComponent($0)) }
+            // renew may have written a new key but failed to write its cert.
+            // Never propagate that invalid pair over the last good tunnel CA.
+            try validatePair(pair[1], pair[0])
+            outcome.copied.append(contentsOf: try publish(pair, to: tunnel, beforeWrite: beforeWrite))
+        } catch {
+            outcome.failures.append(error.localizedDescription)
+        }
+        return outcome
+    }
+
+    /// Per-file atomic replacements + checked rollback, not a power-loss or
+    /// cross-process transaction. beforeWrite exists only for fault-injection.
+    @discardableResult
+    private static func publish(_ pair: [Data], to directory: URL,
+                                beforeWrite: ((String) throws -> Void)?) throws -> [String] {
+        let fm = FileManager.default
+        let old: [Data?] = try names.map { name in
+            let url = directory.appendingPathComponent(name)
+            return fm.fileExists(atPath: url.path) ? try Data(contentsOf: url) : nil
+        }
+        let changed = names.indices.filter { old[$0] != pair[$0] }
+        // An old complete pair may be the only identity the user installed.
+        // Preserve it privately BEFORE either active file can be replaced.
+        if !changed.isEmpty, old.allSatisfy({ $0 != nil }) {
+            try beforeWrite?("backup")
+            let backup = directory.appendingPathComponent(".ca-previous-\(UUID().uuidString)", isDirectory: true)
+            do {
+                try fm.createDirectory(at: backup, withIntermediateDirectories: false,
+                    attributes: [.posixPermissions: 0o700])
+                for index in names.indices {
+                    try write(old[index]!, to: backup.appendingPathComponent(names[index]), privateKey: true)
+                    guard try Data(contentsOf: backup.appendingPathComponent(names[index])) == old[index]! else {
+                        throw SyncError.invalid("旧CA备份校验失败；未覆盖原目标")
+                    }
+                }
+                try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: backup.path)
+            } catch {
+                try? fm.removeItem(at: backup) // Only the incomplete new backup.
+                throw SyncError.invalid("旧CA私有备份失败；未覆盖原目标")
+            }
+        }
+        var written: [Int] = []
+        do {
+            for index in changed {
+                try beforeWrite?(names[index])
+                // Include a write that publishes bytes and THEN reports error.
+                written.append(index)
+                try write(pair[index], to: directory.appendingPathComponent(names[index]), privateKey: index == 0)
+            }
+            for index in names.indices {
+                guard try Data(contentsOf: directory.appendingPathComponent(names[index])) == pair[index] else {
+                    throw SyncError.invalid("CA文件对同步后校验失败")
+                }
+            }
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: directory.appendingPathComponent("ca.key").path)
+            return changed.map { names[$0] }
+        } catch {
+            let originalError = error
+            var rollbackFailed = false
+            for index in written.reversed() {
+                let url = directory.appendingPathComponent(names[index])
+                do {
+                    if let previous = old[index] { try write(previous, to: url, privateKey: index == 0) }
+                    else if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
+                } catch { rollbackFailed = true }
+            }
+            // Verify both the restored existing pair and absence after failed
+            // legacy recovery. Never silently claim rollback succeeded.
+            for index in names.indices {
+                let url = directory.appendingPathComponent(names[index])
+                if let previous = old[index] {
+                    if (try? Data(contentsOf: url)) != previous { rollbackFailed = true }
+                } else if fm.fileExists(atPath: url.path) { rollbackFailed = true }
+            }
+            if rollbackFailed { throw SyncError.invalid("CA同步失败且回滚未能完成；请保留两个目录并停止解密，勿重新生成CA") }
+            throw originalError
+        }
+    }
+
+    private static func nonemptyData(_ url: URL) throws -> Data {
+        let data = try Data(contentsOf: url)
+        guard !data.isEmpty else { throw SyncError.invalid("CA文件为空，保留原证书且不自动重新生成") }
+        return data
+    }
+
+    private static func write(_ data: Data, to destination: URL, privateKey: Bool) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let temporary = destination.deletingLastPathComponent().appendingPathComponent(".ca-sync-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: temporary) }
+        try data.write(to: temporary, options: .atomic)
+        if privateKey { try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path) }
+        if fm.fileExists(atPath: destination.path) {
+            _ = try fm.replaceItemAt(destination, withItemAt: temporary)
+        } else {
+            do { try fm.moveItem(at: temporary, to: destination) }
+            catch {
+                guard let existing = try? Data(contentsOf: destination), existing == data else { throw error }
+            }
+        }
+        guard try Data(contentsOf: destination) == data else { throw SyncError.invalid("CA同步后的内容校验失败") }
+    }
+
+    private enum SyncError: LocalizedError {
+        case invalid(String)
+        var errorDescription: String? { if case .invalid(let message) = self { return message }; return nil }
+    }
+
+    /// Verifies a real CA and proof of possession, not PEM labels or length.
+    /// Supports rcgen RSA PKCS#8 plus legacy/imported P-256 PKCS#8/SEC1.
+    /// No key or Security error userInfo is ever logged or returned.
+    static func validateCertificatePair(certificate: Data, privateKey: Data) throws {
+        let certDER = try pem(certificate, label: "CERTIFICATE")
+        guard let cert = SecCertificateCreateWithData(nil, certDER as CFData),
+              let publicKey = SecCertificateCopyKey(cert), try isCA(certDER) else {
+            throw SyncError.invalid("CA证书无效或缺少CA约束；保留原文件")
+        }
+        let keyDER: Data
+        if let decoded = try? pem(privateKey, label: "PRIVATE KEY") { keyDER = decoded }
+        else if let decoded = try? pem(privateKey, label: "EC PRIVATE KEY") { keyDER = decoded }
+        else if let decoded = try? pem(privateKey, label: "RSA PRIVATE KEY") { keyDER = decoded }
+        else { throw SyncError.invalid("CA私钥格式未知或已加密；保留源与原目标") }
+        let challenge = Data("FlClash CA pair validation v1".utf8)
+        let algorithm: SecKeyAlgorithm
+        let signature: Data
+        if let ec = try? P256.Signing.PrivateKey(derRepresentation: keyDER) {
+            algorithm = .ecdsaSignatureMessageX962SHA256
+            signature = try ec.signature(for: challenge).derRepresentation
+        } else {
+            // Security RSA imports PKCS#1, not its PKCS#8 outer wrapper.
+            let root = try DER.children(keyDER, tag: 0x30)
+            let rsaDER: Data
+            if root.count == 3, root[1].tag == 0x30, root[2].tag == 0x04 {
+                let alg = try DER.children(root[1].encoded, tag: 0x30)
+                guard alg.first?.tag == 0x06,
+                      alg.first?.value == Data([0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01]) else {
+                    throw SyncError.invalid("CA私钥算法不受支持；保留源与原目标")
+                }
+                rsaDER = root[2].value
+            } else if root.count == 9, root.allSatisfy({ $0.tag == 0x02 }) {
+                rsaDER = keyDER
+            } else { throw SyncError.invalid("CA私钥格式不受支持；保留源与原目标") }
+            var importError: Unmanaged<CFError>?
+            defer { _ = importError?.takeRetainedValue() }
+            guard let key = SecKeyCreateWithData(rsaDER as CFData, [
+                kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+                kSecAttrKeyClass as String: kSecAttrKeyClassPrivate
+            ] as CFDictionary, &importError) else {
+                throw SyncError.invalid("CA私钥无法解析；保留源与原目标")
+            }
+            algorithm = .rsaSignatureMessagePKCS1v15SHA256
+            var signError: Unmanaged<CFError>?
+            defer { _ = signError?.takeRetainedValue() }
+            guard let signed = SecKeyCreateSignature(key, algorithm, challenge as CFData, &signError) else {
+                throw SyncError.invalid("CA私钥签名验证不可用；保留源与原目标")
+            }
+            signature = signed as Data
+        }
+        var verifyError: Unmanaged<CFError>?
+        defer { _ = verifyError?.takeRetainedValue() }
+        guard SecKeyIsAlgorithmSupported(publicKey, .verify, algorithm),
+              SecKeyVerifySignature(publicKey, algorithm, challenge as CFData, signature as CFData, &verifyError) else {
+            throw SyncError.invalid("CA证书与私钥不配对；未覆盖任何原有CA")
+        }
+    }
+
+    private static func pem(_ data: Data, label: String) throws -> Data {
+        guard data.count <= 1_048_576, let text = String(data: data, encoding: .utf8) else {
+            throw SyncError.invalid("CA文件格式无效")
+        }
+        let lines = text.split(whereSeparator: { $0.isNewline }).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard lines.first == "-----BEGIN \(label)-----", lines.last == "-----END \(label)-----",
+              lines.count >= 3, let der = Data(base64Encoded: lines.dropFirst().dropLast().joined()), !der.isEmpty else {
+            throw SyncError.invalid("CA PEM格式无效")
+        }
+        return der
+    }
+
+    private static func isCA(_ data: Data) throws -> Bool {
+        let certificate = try DER.children(data, tag: 0x30)
+        guard certificate.count == 3 else { return false }
+        let tbs = try DER.children(certificate[0].encoded, tag: 0x30)
+        guard let extensions = tbs.first(where: { $0.tag == 0xa3 }) else { return false }
+        for ext in try DER.children(extensions.value, tag: 0x30) {
+            let fields = try DER.children(ext.encoded, tag: 0x30)
+            guard fields.first?.tag == 0x06 else { continue }
+            if fields[0].value == Data([0x55,0x1d,0x13]), let payload = fields.last, payload.tag == 0x04 {
+                let constraints = try DER.children(payload.value, tag: 0x30)
+                return constraints.first?.tag == 0x01 && constraints.first?.value == Data([0xff])
+            }
+        }
+        return false
+    }
+
+    /// Minimal bounds-checked DER container decoder. No private key values
+    /// leave this helper; unknown encodings are rejected rather than guessed.
+    private enum DER {
+        struct Node { let tag: UInt8; let value: Data; let encoded: Data }
+        static func children(_ data: Data, tag: UInt8) throws -> [Node] {
+            let bytes = [UInt8](data)
+            var offset = 0
+            let root = try read(bytes, offset: &offset)
+            guard root.tag == tag, offset == bytes.count else { throw SyncError.invalid("CA DER结构无效") }
+            let inner = [UInt8](root.value)
+            offset = 0
+            var result: [Node] = []
+            while offset < inner.count {
+                guard result.count < 256 else { throw SyncError.invalid("CA DER结构过大") }
+                result.append(try read(inner, offset: &offset))
+            }
+            return result
+        }
+        private static func read(_ bytes: [UInt8], offset: inout Int) throws -> Node {
+            let start = offset
+            guard offset + 2 <= bytes.count else { throw SyncError.invalid("CA DER已截断") }
+            let tag = bytes[offset]; offset += 1
+            let first = Int(bytes[offset]); offset += 1
+            var length = first
+            if first & 0x80 != 0 {
+                let count = first & 0x7f
+                guard count > 0, count <= 4, offset + count <= bytes.count else { throw SyncError.invalid("CA DER长度无效") }
+                length = 0
+                for _ in 0..<count { length = (length << 8) | Int(bytes[offset]); offset += 1 }
+            }
+            guard length <= bytes.count - offset else { throw SyncError.invalid("CA DER长度越界") }
+            let value = Data(bytes[offset..<(offset + length)]); offset += length
+            return Node(tag: tag, value: value, encoded: Data(bytes[start..<offset]))
+        }
+    }
+}
+// END MITM_CA_FILE_SYNC
 
 // MARK: - AppCore: the Concord core in the APP process, delay tests + MITM CA generation
 //
@@ -826,15 +1101,11 @@ final class AppCore {
             }
             await stop()
         }
-        // Mirror the app-home CA into the tunnel home before the
-        // core boots and reads its CA from disk (v0.2.251, MuYu
-        // _syncFile: app home is the source of truth — a newer
-        // app-home CA overwrites the tunnel's stale one, a
-        // missing app-home CA deletes the tunnel's copy, and a
-        // newer tunnel CA is left alone). Best-effort, never
-        // fails the boot: the tunnel start / generate mirrors
-        // again, and the tunnel reports the core's own error if
-        // its CA is still missing.
+        // Keep the app/tunnel CA identities synchronized before boot. This
+        // compares bytes and verifies the certificate/private-key pair; a
+        // missing app pair may recover the complete legacy tunnel pair, never
+        // delete it. Failures are retained and can be diagnosed on the CA page;
+        // syncing files alone does not prove a running core reloaded its CA.
         _ = Self.mirrorCAFiles()
         // Pre-seed the geo databases (GeoSeed) BEFORE the core boots:
         // config.apply compiles the profile's GEOIP,CN,DIRECT rule,
@@ -1903,9 +2174,27 @@ final class AppCore {
     /// afterwards (the next ensureStarted sees the signature
     /// mismatch and restarts it on the full config). Throws
     /// when the core cannot start or hello/init fail.
+    @MainActor private var openingMitmSession: Task<Void, Error>?
+
     @MainActor
     func ensureMitmSession() async throws {
+        if let pending = openingMitmSession {
+            try await pending.value
+            return
+        }
         if session != 0 { return }
+        let task = Task { @MainActor in try await self.openMitmSession() }
+        openingMitmSession = task
+        defer { openingMitmSession = nil }
+        try await task.value
+    }
+
+    @MainActor
+    private func openMitmSession() async throws {
+        if session != 0 { return }
+        // Recover a complete legacy tunnel-only pair BEFORE core.init caches
+        // "missing". Synchronization never creates a CA or deletes a source.
+        _ = Self.mirrorCAFiles()
         let home = try homeDirectory()
         let context = Unmanaged.passRetained(self).toOpaque()
         do {
@@ -2092,195 +2381,39 @@ final class AppCore {
         _ = try await sendRequest(method: "provider.healthCheck", params: ["name": name], resultType: EmptyResult.self, timeoutSeconds: 60)
     }
 
-    // MARK: - MITM CA mirror (v0.2.251, MuYu-faithful)
-    //
-    // The CA lives as files in the core home (<home>/mitm/ca.crt +
-    // ca.key; upstream crates/mitm/src/ca.rs: AUTHORITY_DIR "mitm",
-    // CERT_FILE_NAME "ca.crt", KEY_FILE_NAME "ca.key", key written
-    // 0600). The in-app core's home (Library/Application
-    // Support/ConcordAppCore) and the extension core's home (the App
-    // Group container root) are DIFFERENT homes, but there is only
-    // ONE CA: every MITM operation (read / generate / leaf issue)
-    // goes through the in-app core (ensureMitmSession +
-    // mitmCertificate / mitmGenerateCertificate /
-    // mitmIssueCertificate below), so the CA is always generated
-    // into the app home. mirrorCAFiles then mirrors it into the
-    // App Group container, so the tunnel core loads the SAME CA
-    // instead of generating a different one the user never
-    // installed or trusted. MuYu's _syncFile rule, exactly
-    // (WWW-MuYu-Love/FlClash lib/common/path.dart:40-57), per
-    // file: source missing + target exists -> DELETE target;
-    // target missing -> copy; both exist -> copy when the source
-    // size differs OR the source mtime is newer. The app home is
-    // the source of truth; the tunnel home never wins. The mirror
-    // runs at the top of ensureStarted, before every tunnel start,
-    // after a generate, and after MITM module changes. The
-    // extension core caches its CA after first load, so a mid-run
-    // file change only takes effect on the next tunnel start —
-    // that matches MuYu and is accepted.
+    // MARK: - One CA identity for the app and tunnel
 
-    /// The CA file names inside <home>/mitm (see the section
-    /// comment). Copied key first, then cert — upstream
-    /// generate_ca writes in that order too, so a present cert
-    /// implies a present key.
-    private static let caDirectoryName = "mitm"
-    private static let caCertFileName = "ca.crt"
-    private static let caKeyFileName = "ca.key"
-    private static let caFileNames = [caKeyFileName, caCertFileName]
+    typealias CAMirrorOutcome = MitmCAFileSync.Outcome
 
-    /// Whether a CA certificate file exists in EITHER core home
-    /// (this core's home or the App Group container). v0.2.145:
-    /// the trust label's third state (upstream mitm.dart:74-85
-    /// "not installed"): SecTrust cannot tell "not installed"
-    /// from "installed but not fully trusted", but the files on
-    /// disk can — no CA file anywhere means nothing was ever
-    /// installed to trust. Only the certificate counts: the key
-    /// alone (a half-written generate) is nothing installable,
-    /// and the .bak names are stale leftovers, never a live CA.
+    /// Local file presence is generation state, NOT evidence of installation
+    /// or full trust in the iOS trust store.
     static func caCertificateFileExists() -> Bool {
-        let homes: [URL?] = [
-            try? appHomeDirectory(),
-            FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID),
-        ]
-        for home in homes {
-            guard let home else { continue }
-            let url = home.appendingPathComponent(caDirectoryName, isDirectory: true)
-                .appendingPathComponent(caCertFileName)
-            if FileManager.default.fileExists(atPath: url.path) { return true }
+        let homes: [URL?] = [try? appHomeDirectory(), FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID)]
+        return homes.compactMap { $0 }.contains { home in
+            FileManager.default.fileExists(atPath: home.appendingPathComponent("mitm/ca.crt").path)
         }
-        return false
     }
 
-    /// What mirroring the app-home CA into the tunnel home did
-    /// (MuYu _syncFile, one entry per CA file). Best-effort,
-    /// never throws: a failure must not fail the boot / tunnel
-    /// start / generate — the next run retries it, and the
-    /// tunnel reports the core's own error if its CA is still
-    /// missing. `.copied` / `.deleted` name the files the mirror
-    /// changed; anything else means the tunnel home already held
-    /// the same CA, and the caller must say so instead of
-    /// claiming a fresh sync.
-    struct CAMirrorOutcome {
-        /// Files copied from the app home into the tunnel home.
-        var copied: [String] = []
-        /// Files deleted from the tunnel home (no source file).
-        var deleted: [String] = []
-        /// Human-readable failures, e.g. "隧道 ca.key：权限不足".
-        var failures: [String] = []
-        var hasFailures: Bool { !failures.isEmpty }
-        var changed: Bool { !copied.isEmpty || !deleted.isEmpty }
-    }
-
-    /// Mirrors the app-home CA (ca.crt + ca.key) into the App
-    /// Group container (the tunnel core's home), MuYu's _syncFile
-    /// rule per file (see the section comment). Best-effort,
-    /// never throws — a failure is recorded in the outcome for
-    /// the caller to report honestly, never claimed as success.
-    /// The homes resolve here so every caller (ensureStarted,
-    /// tunnel start, generate, module changes) uses the same
-    /// paths; an unavailable App Group container is one failure
-    /// entry, not a throw.
+    /// Canonical app CA, byte-equal tunnel mirror. A complete legacy tunnel
+    /// pair may seed an empty app home; missing/partial sources never delete
+    /// the last surviving CA. The running core caches its CA, so an explicit
+    /// regeneration still requires a tunnel restart before the new CA is used.
     @discardableResult
     static func mirrorCAFiles() -> CAMirrorOutcome {
-        var outcome = CAMirrorOutcome()
         guard let appHome = try? appHomeDirectory() else {
-            outcome.failures.append("应用内核心目录不可用，CA 未能同步到隧道")
-            return outcome
+            var result = CAMirrorOutcome()
+            result.failures.append("应用内核心目录不可用，CA 未能同步到隧道")
+            return result
         }
         guard let groupHome = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: ConfigStore.appGroupID) else {
-            outcome.failures.append("App Group 容器不可用，CA 未能同步到隧道")
-            return outcome
+            var result = CAMirrorOutcome()
+            result.failures.append("App Group 容器不可用，CA 未能同步到隧道")
+            return result
         }
-        for name in caFileNames {
-            mirrorCAFile(name, from: appHome, to: groupHome, outcome: &outcome)
-        }
-        return outcome
-    }
-
-    /// One file of the mirror (MuYu _syncFile, exactly):
-    /// source missing + target exists -> DELETE target; target
-    /// missing -> copy; both exist -> copy when the source size
-    /// differs OR the source mtime is newer. Both missing is a
-    /// no-op. A stat failure is recorded, not thrown — the file
-    /// is left alone and the next run retries it.
-    private static func mirrorCAFile(_ name: String, from sourceHome: URL, to destHome: URL, outcome: inout CAMirrorOutcome) {
-        let source = sourceHome
-            .appendingPathComponent(caDirectoryName, isDirectory: true)
-            .appendingPathComponent(name)
-        let destDir = destHome.appendingPathComponent(caDirectoryName, isDirectory: true)
-        let dest = destDir.appendingPathComponent(name)
-        let sourceExists = FileManager.default.fileExists(atPath: source.path)
-        let destExists = FileManager.default.fileExists(atPath: dest.path)
-        if !sourceExists {
-            guard destExists else { return }
-            do {
-                try FileManager.default.removeItem(at: dest)
-                outcome.deleted.append(name)
-            } catch {
-                outcome.failures.append("隧道 \(name)：\(error.localizedDescription)")
-            }
-            return
-        }
-        if !destExists {
-            copyCAFile(from: source, to: dest, destDir: destDir, name: name, outcome: &outcome)
-            return
-        }
-        guard let sourceAttrs = try? FileManager.default.attributesOfItem(atPath: source.path),
-              let destAttrs = try? FileManager.default.attributesOfItem(atPath: dest.path),
-              let sourceSize = (sourceAttrs[.size] as? NSNumber)?.intValue,
-              let destSize = (destAttrs[.size] as? NSNumber)?.intValue,
-              let sourceMtime = sourceAttrs[.modificationDate] as? Date,
-              let destMtime = destAttrs[.modificationDate] as? Date else {
-            outcome.failures.append("隧道 \(name)：无法读取文件信息")
-            return
-        }
-        guard sourceSize != destSize || sourceMtime > destMtime else { return }
-        copyCAFile(from: source, to: dest, destDir: destDir, name: name, outcome: &outcome)
-    }
-
-    /// Atomic copy of one CA file into the tunnel home: temp
-    /// file + replace (or move when the destination is missing),
-    /// mirroring GeoSeed.install — a partial file must never look
-    /// like a present file (the core reads the CA on load). The
-    /// core keeps the key owner-only (0600); a copy via Data would
-    /// otherwise land 0644. Best-effort: a wrong mode must not
-    /// fail the sync, and a failed copy leaves the destination
-    /// untouched and records the failure.
-    private static func copyCAFile(from source: URL, to dest: URL, destDir: URL, name: String, outcome: inout CAMirrorOutcome) {
-        do {
-            try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
-            let temp = destDir.appendingPathComponent(".\(name).tmp-\(UUID().uuidString)")
-            do {
-                try Data(contentsOf: source).write(to: temp, options: .atomic)
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    // Overwrite path: replaceItemAt swaps atomically
-                    // and leaves the old file in place on failure.
-                    _ = try FileManager.default.replaceItemAt(dest, withItemAt: temp)
-                } else {
-                    do {
-                        try FileManager.default.moveItem(at: temp, to: dest)
-                    } catch {
-                        // Another writer (app + extension racing the
-                        // same App Group home) got there first: its
-                        // file wins.
-                        try? FileManager.default.removeItem(at: temp)
-                        guard FileManager.default.fileExists(atPath: dest.path) else { throw error }
-                    }
-                }
-            } catch {
-                try? FileManager.default.removeItem(at: temp)
-                throw error
-            }
-            if name == caKeyFileName {
-                try? FileManager.default.setAttributes(
-                    [.posixPermissions: 0o600], ofItemAtPath: dest.path)
-            }
-            outcome.copied.append(name)
-        } catch {
-            outcome.failures.append("隧道 \(name)：\(error.localizedDescription)")
-        }
+        return MitmCAFileSync.synchronize(appHome: appHome, tunnelHome: groupHome,
+            validatePair: MitmCAFileSync.validateCertificatePair)
     }
 
     // MARK: JSON-RPC plumbing (mirrors PacketTunnelProvider)

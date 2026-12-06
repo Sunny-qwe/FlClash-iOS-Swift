@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""SOURCE-ONLY navigation chrome regression; no Swift/UIKit execution.
+
+Run: python3 tools/test_navigation_chrome.py --source-only
+These structural assertions guard layout safety and API availability, not
+pixel accuracy, UIKit lifecycle timing, Swift compilation or device gestures.
+"""
+from pathlib import Path
+import argparse
+import re
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--source-only', action='store_true', required=True)
+parser.parse_args()
+root = Path(__file__).resolve().parents[1]
+views = root / 'ConcordiOS/Views'
+source = (views / 'DesignSystem.swift').read_text()
+advanced = (views / 'AdvancedConfigView.swift').read_text()
+chrome = source.split('private struct NavigationChromeModifier:', 1)[1].split('/// Applies NavBarAppearance.', 1)[0]
+nav = source.split('private struct UpstreamNavBarModifier:', 1)[1].split('/// One upstream-style card section', 1)[0]
+appearance = source.split('enum NavBarAppearance {', 1)[1].split('private struct NavigationChromeModifier:', 1)[0]
+back = source.split('struct UpstreamBackButton:', 1)[1].split('// MARK: - MotionDuration', 1)[0]
+for token in ['.toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)',
+              '.toolbarBackground(.visible, for: .navigationBar)',
+              '.frame(width: 0, height: 0)', '.allowsHitTesting(false)',
+              '.accessibilityHidden(true)', 'view.isUserInteractionEnabled = false',
+              'nav.topViewController === owner', 'DispatchQueue.main.async',
+              'override func viewWillAppear', 'override func viewDidAppear',
+              'static func dismantleUIViewController', 'controller.isActive = false',
+              'guard isActive else { return }', 'existing?.copy() as? UINavigationBarAppearance',
+              'existing.backgroundEffect == nil', 'existing.shadowImage?.size == CGSize.zero',
+              '.isEqual(pageColor.resolvedColor(with: traits)) == true']:
+    assert token in chrome, token
+assert 'guard Thread.isMainThread else {' in appearance
+assert 'DispatchQueue.main.async { applyOpaquePageBackground() }' in appearance
+for variant in ['standardAppearance', 'scrollEdgeAppearance', 'compactAppearance', 'compactScrollEdgeAppearance']:
+    assert f'item.{variant} = appearance' in chrome, variant
+    assert f'proxy.{variant} = appearance' in appearance, variant
+    assert f'nav.navigationBar.{variant} = appearance' in appearance, variant
+for token in ['configureWithOpaqueBackground()', 'appearance.backgroundEffect = nil',
+              'appearance.shadowColor = .clear', 'appearance.shadowImage = UIImage()']:
+    assert token in appearance, token
+assert 'navigationItem' not in appearance
+assert '.concordNavBarBackground()' in nav
+assert '.font(.body.weight(.regular))' in nav
+assert 'HStack(spacing: 12)' in nav
+assert '#if compiler(>=6.2)' in nav
+assert 'if #available(iOS 26.0, *)' in nav
+assert '.sharedBackgroundVisibility(.hidden)' in nav
+assert nav.count('ToolbarItem(placement: .topBarLeading)') == 3
+assert '.font(.system(size: 17, weight: .regular))' in back
+assert '.frame(width: 44, height: 44)' in back
+assert 'action?() ?? dismiss()' in back
+for forbidden in ['.toolbar(.hidden', '.ignoresSafeArea', 'setNavigationBarHidden',
+                  'isTranslucent =', 'additionalSafeAreaInsets', 'configureWithTransparentBackground']:
+    assert forbidden not in chrome + nav + appearance, forbidden
+assert '.padding(.top, 12)' in advanced
+assert '.padding(.top, 40)' not in advanced
+assert '.ignoresSafeArea' not in advanced
+assert advanced.count('UpstreamNavRow(') == 8
+assert advanced.count('NavigationLink {') == 3
+assert 'MitmEnableToggle()' in advanced
+counts = {'upstreamNavBar': [], 'concordNavBarBackground': []}
+for path in sorted(views.glob('*.swift')):
+    if path.name == 'DesignSystem.swift':
+        continue
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if line.lstrip().startswith('//'):
+            continue
+        for name in counts:
+            if re.search(r'\.' + name + r'\(', line):
+                counts[name].append((path.name, number))
+# Coverage is diagnostic, not a minimum count: document editors deliberately
+# migrate away from native bars. Guard the real ordinary-page entry points
+# rather than forcing redundant native modifiers to satisfy a stale total.
+for filename in ['AdvancedConfigView.swift', 'DnsSettingsView.swift', 'AddedRulesView.swift',
+                 'ScriptsView.swift', 'CustomProxiesView.swift', 'SettingsView.swift']:
+    assert any(path == filename for path, _ in counts['upstreamNavBar']), filename
+for filename in ['ToolsView.swift', 'SettingsView.swift']:
+    assert any(path == filename for path, _ in counts['concordNavBarBackground']), filename
+for name, sites in counts.items():
+    print(f'PASS: {name}: {len(sites)} actual source callsites in {len(set(p for p, _ in sites))} files')
+print('PASS: item/bar appearance precedence, four states, no separator, safe-area preservation, regular title/back, guarded iOS26 API and Advanced actions')
+print('LIMITATION: SOURCE-ONLY; no Swift compilation, UIKit lifecycle/gestures, iOS17/iOS26 rendering, or device screenshot verification')

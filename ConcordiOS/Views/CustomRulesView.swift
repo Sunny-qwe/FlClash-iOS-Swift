@@ -657,33 +657,22 @@ private struct CustomRulesQuickEditSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 8) {
-                TextEditor(text: $draft)
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(Color(.label))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(8)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-                if let error {
-                    Text(error)
+            ReferenceTextEditorSurface(
+                text: $draft,
+                title: "快速编辑",
+                canSave: true,
+                onBack: { dismiss() },
+                onSave: save
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let error {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                    Text("每行一条规则，例如 DOMAIN-SUFFIX,example.com,DIRECT。SUB-RULE 行会被跳过。")
                         .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-                Text("每行一条规则，例如 DOMAIN-SUFFIX,example.com,DIRECT。SUB-RULE 行会被跳过。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(16)
-            .navigationTitle("快速编辑")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") { save() }
-                        .buttonStyle(UpstreamTintButtonStyle())
+                        .foregroundStyle(.secondary)
                 }
             }
             .onAppear {

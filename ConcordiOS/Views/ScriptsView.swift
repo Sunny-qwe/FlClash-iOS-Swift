@@ -723,63 +723,34 @@ private struct ScriptEditorView: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
-            .background(ConcordTheme.pageBackground.ignoresSafeArea())
-            .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 12) {
-                        UpstreamBarButton(systemName: "arrow.left", label: "返回", whiteCircle: true) {
-                            if isDirty {
-                                showUnsavedConfirm = true
-                            } else {
-                                dismiss()
+            .background(ConcordTheme.sheetBackground.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ReferenceEditorTopBar(onBack: {
+                    if isDirty {
+                        showUnsavedConfirm = true
+                    } else {
+                        dismiss()
+                    }
+                }) {
+                    TextField("未命名", text: $label, prompt: Text("未命名").foregroundStyle(Color(.label)))
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(Color(.label))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(1)
+                        .onChange(of: label) { _, newValue in
+                            if newValue.count > 64 {
+                                label = String(newValue.prefix(64))
                             }
                         }
-                        TextField("未命名", text: $label)
-                            .font(.headline)
-                            .foregroundStyle(Color(.label))
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .multilineTextAlignment(.leading)
-                            .frame(width: 104, alignment: .leading)
-                            .onChange(of: label) { _, newValue in
-                                if newValue.count > 64 {
-                                    label = String(newValue.prefix(64))
-                                }
-                            }
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 0) {
-                        Button {
-                            showFind = true
-                            DispatchQueue.main.async { findFieldFocused = true }
-                        } label: {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 19))
-                                .foregroundStyle(Color(.label))
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                                .accessibilityLabel("查找")
-                        }
-                        .buttonStyle(UpstreamSwellTintButtonStyle())
-                        Button(action: saveAndDismiss) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 19, weight: .medium))
-                                .foregroundStyle(canSave ? Color(.label) : Color(.secondaryLabel))
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                                .accessibilityLabel("保存")
-                        }
-                        .buttonStyle(UpstreamSwellTintButtonStyle())
-                        .disabled(!canSave)
-                    }
-                    .padding(.horizontal, 3)
-                    .background(ConcordTheme.cardBackground, in: Capsule())
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多", whiteCircle: true, glyphRotation: 90) {
+                } actions: {
+                    ReferenceEditorActionGroup(canSave: canSave, onSearch: {
+                        showFind = true
+                        DispatchQueue.main.async { findFieldFocused = true }
+                    }, onSave: saveAndDismiss)
+                    ReferenceEditorMenu {
                         Button { UpstreamHaptics.tap(); editorController.undo() } label: {
                             Label("撤销", systemImage: "arrow.uturn.backward")
                         }

@@ -598,43 +598,25 @@ private struct RouteQuickEditSheet: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                if phase == .loading {
-                    ZStack {
-                        ConcordTheme.pageBackground
-                        ThreeShapeLoadingIndicator()
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 24) {
-                        if let parseError {
-                            UpstreamErrorBanner(message: parseError)
-                        }
-                        TextEditor(text: $text)
-                            .font(.system(.body, design: .monospaced))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .scrollContentBackground(.hidden)
-                            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 16)
-                    .padding(.bottom, 16)
+            ReferenceTextEditorSurface(
+                text: $text,
+                title: "common.quickEdit".l10n,
+                canSave: phase == .content,
+                isEditable: phase == .content,
+                onBack: { dismiss() },
+                onSave: commit
+            ) {
+                if let parseError {
+                    UpstreamErrorBanner(message: parseError)
                 }
             }
-            .background(ConcordTheme.pageBackground)
-            .navigationTitle("common.quickEdit".l10n)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    UpstreamWhiteCircleBarButton(systemName: "xmark", label: "取消") {
-                        dismiss()
+            .overlay {
+                if phase == .loading {
+                    ZStack {
+                        ConcordTheme.sheetBackground
+                        ThreeShapeLoadingIndicator()
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "common.save".l10n) {
-                        commit()
-                    }
+                    .padding(.top, 56)
                 }
             }
             .task {

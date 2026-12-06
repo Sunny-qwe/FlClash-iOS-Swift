@@ -1,5 +1,7 @@
 import SwiftUI
+import Foundation
 import Security
+import CryptoKit
 import UniformTypeIdentifiers
 import UIKit
 
@@ -15,7 +17,7 @@ import UIKit
 // under the toggles card, reworded for the live re-apply (S-P7):
 // the switches re-apply live while the VPN runs. Two flagged
 // keeps: the
-// trusted-fingerprint field (core-supported `trusted-fingerprint`,
+// manual CA-fingerprint field (core `ca-fingerprint`,
 // no upstream UI) and the 保留条数 picker (the only UI for the
 // capture-entries limit — deleting it would remove the setting
 // entirely; it lives as an extra row in the toggles card). The
@@ -26,23 +28,10 @@ import UIKit
 // cannot install a trusted CA. The exchange log lives in MitmView
 // (reachable from 常规）.
 //
-// Trust check (FlClash: lib/common/mitm_trust.dart
-// IOSMitmTrustStore.check): the core signs a leaf for
-// mitm-check.flclash.invalid and the leaf is evaluated against the
-// system trust store with SecTrust. It only runs locally and never
-// leaves the device: a pass means the CA is installed AND fully
-// trusted; a fail means it is missing or its "fully trust" switch
-// is still off in Settings → General → About → Certificate Trust
-// Settings. The check cannot tell those two apart — iOS does not
-// let an app list the system store — so the view splits them with
-// the CA files on disk (see trustStatusText).
-
-/// One trust-check outcome (FlClash MitmTrustCheck, iOS subset).
-/// Upstream has three labels (mitm.dart:74-85: ready / not fully
-/// trusted / not installed); SecTrust itself cannot tell "not
-/// installed" from "installed but not fully trusted", so the view
-/// splits them with the CA files on disk (AppCore
-/// .caCertificateFileExists) — see trustStatusText.
+// Trust is a verdict about one CA's DER SHA-256 identity, never about
+// VPN state or a certificate file's presence. Issuance/setup failures are
+// unavailable, not negative system-trust verdicts. iOS cannot distinguish
+// an absent system CA from one installed without full trust.
 
 // MARK: - Live re-apply after shared-file changes (S-P5/S-P6/S-P7, v0.2.249)
 
@@ -141,70 +130,256 @@ struct LiveApplyRestartBanner: View {
         .disabled(isBusy)
     }
 }
-private struct MitmTrustResult {
-    /// The leaf the core signs for the trust store to verify
-    /// (FlClash mitmCheckHost).
-    static let checkHost = "mitm-check.flclash.invalid"
-
-    var isReady: Bool
-    var message: String
+// BEGIN MITM TRUST FOUNDATION (compiled verbatim by test_mitm_ca_trust.py)
+private enum MitmTrustState: Equatable, Sendable {
+    case trusted, notTrusted, unavailable, noCertificate
 }
 
-/// Shared trust evaluation (FlClash IOSMitmTrustStore.check),
-/// used by MitmOptionsView: issue a leaf for the check host and evaluate it against the system
-/// trust store, all locally. Returns nil when the leaf cannot be
-/// issued at all (e.g. the in-app core fails to boot) — callers
-/// keep their previous result instead of overwriting a good one
-/// with "无法检测". Callers guard live mode / CA presence first.
-///
-/// v0.2.251, MuYu-faithful pin: the leaf ALWAYS comes from the
-/// in-app core (bare MITM session), VPN on or off — never the
-/// tunnel core — so the verdict cannot flip with the tunnel state.
-private func mitmTrustCheckResult() async -> MitmTrustResult? {
-    do {
-        try await AppCore.shared.ensureMitmSession()
-        let leafPem = try await AppCore.shared
-            .mitmIssueCertificate(host: MitmTrustResult.checkHost).pem
-        guard let leafData = mitmDerData(fromPEM: leafPem),
-              let leaf = SecCertificateCreateWithData(nil, leafData as CFData) else {
-            return MitmTrustResult(
-                isReady: false,
-                message: "无法检测：核心签发的叶证书读不出来")
+private enum MitmTrustIdentity {
+    static func matches(_ first: String?, _ second: String?) -> Bool {
+        guard let first, let second else { return false }
+        let a = MitmCATrustRecord.normalizedFingerprint(first)
+        let b = MitmCATrustRecord.normalizedFingerprint(second)
+        return a.count == 64 && a == b
+    }
+
+    /// Issuance is asynchronous: an old CA's leaf must never update a new CA.
+    static func unchanged(before: String?, after: String?, expected: String?) -> Bool {
+        matches(before, after) && matches(before, expected)
+    }
+}
+
+private struct MitmTrustResult: Equatable, Sendable {
+    static let checkHost = "mitm-check.flclash.invalid"
+    let state: MitmTrustState
+    let fingerprint: String?
+    let message: String
+
+    static func unavailable(_ message: String, fingerprint: String?) -> Self {
+        Self(state: .unavailable, fingerprint: fingerprint, message: message)
+    }
+
+    /// Only actual system evaluation of the CURRENT CA may reach persistence.
+    func recordableVerdict(currentFingerprint: String?) -> Bool? {
+        guard MitmTrustIdentity.matches(fingerprint, currentFingerprint) else { return nil }
+        switch state {
+        case .trusted: return true
+        case .notTrusted: return false
+        case .unavailable, .noCertificate: return nil
         }
-        var trust: SecTrust?
-        let policy = SecPolicyCreateSSL(true, MitmTrustResult.checkHost as CFString)
-        guard SecTrustCreateWithCertificates(leaf, policy, &trust) == errSecSuccess,
-              let trust else {
-            return MitmTrustResult(
-                isReady: false,
-                message: "无法检测：系统信任评估创建失败")
-        }
-        var error: CFError?
-        if SecTrustEvaluateWithError(trust, &error) {
-            return MitmTrustResult(
-                isReady: true,
-                message: "CA 已安装并受信任：HTTPS 可以解密")
+    }
+}
+
+private struct MitmTrustPresentation {
+    let title: String
+    let detail: String?
+    let isTrusted: Bool
+
+    init(currentFingerprint: String?, result: MitmTrustResult?, history: MitmCATrustRecord?) {
+        let sameResult = MitmTrustIdentity.matches(result?.fingerprint, currentFingerprint)
+        let sameHistory = MitmTrustIdentity.matches(history?.fingerprint, currentFingerprint)
+        let current = sameResult ? result : nil
+        if current?.state == .trusted {
+            title = "已信任"
+            detail = nil
+            isTrusted = true
+        } else if current?.state == .notTrusted {
+            title = "未受系统信任"
+            detail = "未安装，或安装后尚未开启完全信任；请在 iOS 设置中确认。"
+            isTrusted = false
+        } else if currentFingerprint == nil && result?.state == .noCertificate {
+            title = "尚未生成证书"
+            detail = nil
+            isTrusted = false
         } else {
-            return MitmTrustResult(
-                isReady: false,
-                message: "CA 未受信任：还没安装，或安装后没在「设置 → 通用 → 关于本机 → 证书信任设置」里打开完全信任")
+            title = result == nil ? "尚未检测" : "本次检测未完成"
+            let reason = current?.message ?? (sameResult ? nil : result?.state == .unavailable ? result?.message : nil)
+            if sameHistory, let history {
+                let verdict = history.isTrusted ? "已信任" : "未受系统信任"
+                let date = history.checkedAt.formatted(date: .abbreviated, time: .shortened)
+                detail = "上次检查：\(verdict)（\(date)）。\(reason ?? "本次尚未完成系统检查。")"
+            } else {
+                detail = reason ?? "尚无此 CA 的有效系统检查结果，请重试。"
+            }
+            // A historical pass is not a fresh successful check (no green seal).
+            isTrusted = false
         }
-    } catch {
-        // v0.2.252: the leaf could not be issued at all (the
-        // in-app core is unreachable) — unknown, not untrusted:
-        // return nil, as the doc comment above promises, so the
-        // caller keeps its previous result instead of
-        // overwriting a good 已信任 with 未完全信任.
+    }
+}
+private enum MitmTrustGate {
+    static func shouldApply(enabled: Bool, beforeTLS: Bool, beforeFingerprint: String,
+                            afterTLS: Bool, afterFingerprint: String) -> Bool {
+        enabled && (beforeTLS != afterTLS || beforeFingerprint != afterFingerprint)
+    }
+}
+
+private enum MitmRunningCAIdentity {
+    static func message(currentFingerprint: String?, runningFingerprint: String?) -> String? {
+        guard let currentFingerprint, let runningFingerprint,
+              !MitmCATrustRecord.normalizedFingerprint(runningFingerprint).isEmpty else {
+            return "无法确认运行中 VPN 的 CA 身份；系统信任判定不受此影响。"
+        }
+        guard MitmTrustIdentity.matches(currentFingerprint, runningFingerprint) else {
+            return "运行中的 VPN 仍使用另一张 CA，请重启 VPN 后重试；这不表示当前 CA 未受系统信任。"
+        }
         return nil
     }
 }
 
-/// PEM text to DER bytes (strip the armor lines, base64-decode).
+private struct MitmTrustCA: Sendable {
+    let fingerprint: String
+    let pem: String
+}
+
+/// Exercise the real asynchronous identity fence in regression tests, not a
+/// Python reimplementation. No caller-supplied failure can become notTrusted.
+@MainActor
+private enum MitmTrustProbe {
+    static func run(expectedFingerprint: String?,
+                    readCA: () async throws -> MitmTrustCA?,
+                    issueLeaf: () async throws -> String,
+                    evaluate: (String, MitmTrustCA) async -> MitmTrustResult) async -> MitmTrustResult {
+        var testedFingerprint = expectedFingerprint
+        do {
+            guard let before = try await readCA() else {
+                if expectedFingerprint != nil {
+                    return .unavailable("无法检测：读取期间 CA 已改变", fingerprint: expectedFingerprint)
+                }
+                return MitmTrustResult(state: .noCertificate, fingerprint: nil, message: "尚未生成 CA 证书")
+            }
+            let expected = expectedFingerprint ?? before.fingerprint
+            testedFingerprint = expected
+            guard MitmTrustIdentity.matches(before.fingerprint, expected) else {
+                return .unavailable("无法检测：CA 已改变，请重试", fingerprint: expected)
+            }
+            let leaf = try await issueLeaf()
+            let after = try await readCA()
+            guard MitmTrustIdentity.unchanged(before: before.fingerprint,
+                                              after: after?.fingerprint, expected: expected) else {
+                return .unavailable("无法检测：签发期间 CA 已改变，已丢弃旧结果", fingerprint: expected)
+            }
+            let result = await evaluate(leaf, before)
+            let final = try await readCA()
+            guard MitmTrustIdentity.unchanged(before: before.fingerprint,
+                                              after: final?.fingerprint, expected: expected) else {
+                return .unavailable("无法检测：评估期间 CA 已改变，已丢弃旧结果", fingerprint: expected)
+            }
+            return result
+        } catch {
+            return .unavailable("无法检测：读取 CA 或签发叶证书未完成，请重试", fingerprint: testedFingerprint)
+        }
+    }
+}
+// END MITM TRUST FOUNDATION
+
+// BEGIN MITM TRUST SECURITY (compiled verbatim on macOS; never installs roots)
+private enum MitmSystemTrustEvaluator {
+    static func fingerprint(caPEM: String) -> String? {
+        guard let data = mitmDerData(fromPEM: caPEM),
+              SecCertificateCreateWithData(nil, data as CFData) != nil else { return nil }
+        let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return MitmCATrustRecord.normalizedFingerprint(hex)
+    }
+
+    static func evaluate(leafPEM: String, caPEM: String, expectedFingerprint: String) -> MitmTrustResult {
+        func unknown(_ message: String) -> MitmTrustResult {
+            .unavailable(message, fingerprint: expectedFingerprint)
+        }
+        guard let leafData = mitmDerData(fromPEM: leafPEM),
+              let leaf = SecCertificateCreateWithData(nil, leafData as CFData),
+              let caData = mitmDerData(fromPEM: caPEM),
+              let ca = SecCertificateCreateWithData(nil, caData as CFData),
+              MitmTrustIdentity.matches(fingerprint(caPEM: caPEM), expectedFingerprint) else {
+            return unknown("无法检测：证书格式或 CA 指纹不匹配")
+        }
+        let policy = SecPolicyCreateSSL(true, MitmTrustResult.checkHost as CFString)
+        let chain = [leaf, ca] as CFArray
+        // PRECHECK ONLY. This anchor proves issuer/hostname/validity, NOT that
+        // the user installed or trusted this CA in the system trust store.
+        var preflight: SecTrust?
+        guard SecTrustCreateWithCertificates(chain, policy, &preflight) == errSecSuccess,
+              let preflight,
+              SecTrustSetNetworkFetchAllowed(preflight, false) == errSecSuccess,
+              SecTrustSetAnchorCertificates(preflight, [ca] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(preflight, true) == errSecSuccess else {
+            return unknown("无法检测：叶证书预检创建失败")
+        }
+        var preflightError: CFError?
+        guard SecTrustEvaluateWithError(preflight, &preflightError),
+              chainEndsWithCA(preflight, ca: ca) else {
+            return unknown("无法检测：叶证书不属于当前 CA，或主机名、签名、有效期预检失败")
+        }
+        // An INDEPENDENT trust object with default SYSTEM anchors. Never set
+        // custom anchors/anchorsOnly on this object, even after preflight.
+        var systemTrust: SecTrust?
+        guard SecTrustCreateWithCertificates(chain, policy, &systemTrust) == errSecSuccess,
+              let systemTrust,
+              SecTrustSetNetworkFetchAllowed(systemTrust, false) == errSecSuccess else {
+            return unknown("无法检测：系统信任评估创建失败")
+        }
+        var systemError: CFError?
+        if SecTrustEvaluateWithError(systemTrust, &systemError) {
+            guard chainEndsWithCA(systemTrust, ca: ca) else {
+                return unknown("无法检测：系统评估的 CA 身份与当前 CA 不一致")
+            }
+            return MitmTrustResult(state: .trusted, fingerprint: expectedFingerprint,
+                                   message: "当前 CA 已受系统信任")
+        }
+        var verdict = SecTrustResultType.invalid
+        guard SecTrustGetTrustResult(systemTrust, &verdict) == errSecSuccess else {
+            return unknown("无法检测：读取系统评估结果失败")
+        }
+        switch verdict {
+        case .deny, .recoverableTrustFailure, .fatalTrustFailure:
+            return MitmTrustResult(state: .notTrusted, fingerprint: expectedFingerprint,
+                                   message: "当前 CA 未受系统信任：未安装或未开启完全信任")
+        default:
+            return unknown("无法检测：系统未完成有效的信任评估")
+        }
+    }
+
+    private static func chainEndsWithCA(_ trust: SecTrust, ca: SecCertificate) -> Bool {
+        let count = SecTrustGetCertificateCount(trust)
+        guard count >= 2, let root = SecTrustGetCertificateAtIndex(trust, count - 1) else { return false }
+        return (SecCertificateCopyData(root) as Data) == (SecCertificateCopyData(ca) as Data)
+    }
+}
+
+/// One PEM certificate only; never accept a bundled/partially decoded identity.
 private func mitmDerData(fromPEM pem: String) -> Data? {
-    let body = pem.components(separatedBy: .newlines)
-        .filter { !$0.hasPrefix("-----") && !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        .joined()
+    let lines = pem.components(separatedBy: .newlines)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+    guard lines.first == "-----BEGIN CERTIFICATE-----",
+          lines.last == "-----END CERTIFICATE-----", lines.count > 2 else { return nil }
+    let body = lines.dropFirst().dropLast().joined()
     return Data(base64Encoded: body)
+}
+// END MITM TRUST SECURITY
+
+/// Always read/sign through the same in-app CA owner, VPN on or off.
+@MainActor
+private func mitmTrustCheckResult(expectedFingerprint: String?) async -> MitmTrustResult {
+    do {
+        try await AppCore.shared.ensureMitmSession()
+        return await MitmTrustProbe.run(expectedFingerprint: expectedFingerprint, readCA: {
+            guard let info = try await AppCore.shared.mitmCertificate().certificate else { return nil }
+            guard let fingerprint = MitmSystemTrustEvaluator.fingerprint(caPEM: info.pem),
+                  MitmTrustIdentity.matches(fingerprint, info.fingerprint) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return MitmTrustCA(fingerprint: fingerprint, pem: info.pem)
+        }, issueLeaf: {
+            try await AppCore.shared.mitmIssueCertificate(host: MitmTrustResult.checkHost).pem
+        }, evaluate: { leaf, ca in
+            await Task.detached(priority: .utility) {
+                MitmSystemTrustEvaluator.evaluate(leafPEM: leaf, caPEM: ca.pem,
+                                                  expectedFingerprint: ca.fingerprint)
+            }.value
+        })
+    } catch {
+        return .unavailable("无法检测：应用内核心尚未就绪，请重试", fingerprint: expectedFingerprint)
+    }
 }
 
 // MARK: - MITM hostname list editor (FlClash: _MitmHostnameView,
@@ -1413,6 +1588,7 @@ struct MitmOptionsView: View {
     @EnvironmentObject private var settingsStore: SettingsStore
     @EnvironmentObject private var client: ConcordClient
     @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var tunnelManager = TunnelManager.shared
     // h2 / decrypt-untrusted live in UserDefaults (@AppStorage in
     // SettingsView too, same keys) — the core reads them via
     // SettingsStore.mitmConfig.
@@ -1427,6 +1603,8 @@ struct MitmOptionsView: View {
 
     @State private var trustResult: MitmTrustResult?
     @State private var isCheckingTrust = false
+    @State private var trustRefreshPending = false
+    @State private var runningCAIdentityMessage: String?
     @State private var showRegenerateConfirm = false
     @State private var showOldCertAlert = false
     /// The remove-certificate explainer (v0.2.251): the app cannot
@@ -1460,23 +1638,18 @@ struct MitmOptionsView: View {
         isGeneratingCert || isInstallingProfile
     }
 
-    private var trustStatusText: String {
-        guard let trustResult else { return "未检测" }
-        if trustResult.isReady { return "已信任" }
-        // v0.2.145: upstream's three labels (mitm.dart:74-85) —
-        // ready / 未完全信任 / 未安装. SecTrust itself cannot tell
-        // "not installed" from "installed but not fully trusted",
-        // but the CA files on disk can: no certificate file in
-        // either core home means nothing was ever installed.
-        return AppCore.caCertificateFileExists() ? "未完全信任" : "未安装"
+    private var trustPresentation: MitmTrustPresentation {
+        let fingerprint = settingsStore.mitmCertificate?.fingerprint
+        let history = fingerprint.flatMap { settingsStore.mitmTrustRecord(for: $0) }
+        return MitmTrustPresentation(currentFingerprint: fingerprint,
+                                     result: trustResult, history: history)
     }
 
-    /// Whether the detail alert offers 移除 (upstream _showDetails
-    /// removable: trust ready or untrusted — not when the CA was
-    /// never installed).
-    private var certDetailRemovable: Bool {
-        trustResult?.isReady == true || AppCore.caCertificateFileExists()
-    }
+    private var trustStatusText: String { trustPresentation.title }
+
+    /// This action only explains manual removal; file presence is never
+    /// evidence of installation in iOS's system certificate store.
+    private var certDetailRemovable: Bool { settingsStore.mitmCertificate != nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1511,42 +1684,23 @@ struct MitmOptionsView: View {
         .upstreamNavBar(title: "选项")
         .concordNavBarBackground()
         .task {
-            await settingsStore.refreshMitmStatus()
-            await checkTrust()
+            await refreshAndCheckTrust()
             // Entry animation hold (same 600ms as the Scripts empty
             // state): the indicator shows, then the content fades
             // and scales in.
             try? await Task.sleep(nanoseconds: 600_000_000)
             optionsPhase = .content
         }
-        // FlClash mitm.dart:53-73: re-check trust when the app
-        // comes back from iOS Settings (the user may just have
-        // installed / trusted the CA there). The auto-check stays
-        // tunnel-gated on purpose (a VPN-off check would boot the
-        // in-app core on every foreground). Either way a failed
-        // check must NOT overwrite a good result with "无法检测".
-        // v0.2.250: the certificate itself is only read on page
-        // entry, so a page opened while the core was down kept
-        // showing "生成证书" after the VPN came up (2026-12-04)
-        // — re-read it here when none is known, then re-check
-        // trust on the result. The mitmAvailable gate is dropped
-        // for that branch: it defaults false and a failed first
-        // refresh leaves it false, which would block the re-read
-        // forever.
+        // Returning from Settings must check even with the VPN OFF.
+        // Actual running changes use the same coalesced path, not polling.
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active,
-                  !isCheckingTrust,
-                  settingsStore.client.mode == .live,
-                  TunnelManager.shared.isRunning else { return }
-            Task {
-                if settingsStore.mitmCertificate == nil {
-                    await settingsStore.refreshMitmStatus()
-                    guard settingsStore.mitmCertificate != nil else { return }
-                    await checkTrust()
-                } else if settingsStore.mitmAvailable {
-                    await checkTrust()
-                }
-            }
+            guard phase == .active else { return }
+            Task { await refreshAndCheckTrust() }
+        }
+        .onChange(of: tunnelManager.status) { _, status in
+            if status != .connected { runningCAIdentityMessage = nil }
+            guard scenePhase == .active else { return }
+            Task { await refreshAndCheckTrust() }
         }
         .alert("重新生成证书", isPresented: $showRegenerateConfirm) {
             Button("重新生成", role: .destructive) {
@@ -1556,7 +1710,7 @@ struct MitmOptionsView: View {
             Button("取消", role: .cancel) { UpstreamHaptics.tap() }
         } message: {
             // Upstream regenerateCertificateTip (l10n_zh).
-            Text("新证书会替换当前证书，FlClash 会尽量把当前证书从本机信任的根证书中移除。信任当前证书的其他设备都需要安装新证书。")
+            Text("新证书会替换应用当前的 CA；应用不能移除 iOS 系统里的旧 CA。请自行在「设置 → 通用 → VPN 与设备管理」移除旧描述文件，并安装、完全信任新 CA。其他设备也需要重新安装。")
         }
         .alert("提示", isPresented: $showOldCertAlert) {
             Button("好", role: .cancel) { UpstreamHaptics.tap() }
@@ -1613,6 +1767,12 @@ struct MitmOptionsView: View {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 8) {
                     caCertificateSection
+                    if let message = runningCAIdentityMessage {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(Color.orange)
+                            .padding(.leading, 16)
+                    }
                     // Upstream _certificateTip footer (Android
                     // wording, mitm.dart): only apps that trust
                     // user certificates — mostly browsers — are
@@ -1713,6 +1873,17 @@ struct MitmOptionsView: View {
         }
     }
 
+    /// Generation can revoke the OLD CA's gate before the next trust probe
+    /// starts. Apply that actual change too, rather than losing its baseline.
+    @MainActor
+    private func liveApplyTrustGateChange(from previous: MitmConfig) async {
+        let current = settingsStore.mitmConfig
+        guard MitmTrustGate.shouldApply(enabled: current.enable,
+              beforeTLS: previous.decryptTls, beforeFingerprint: previous.caFingerprint,
+              afterTLS: current.decryptTls, afterFingerprint: current.caFingerprint) else { return }
+        await liveApplyAfterSave()
+    }
+
     /// Restarts the tunnel from the tip; a failure surfaces as an alert.
     private func restartVpn() async {
         isRestartingVpn = true
@@ -1733,8 +1904,8 @@ struct MitmOptionsView: View {
     /// so the name cannot be matched exactly.
     private var certGlyphColor: Color {
         guard settingsStore.mitmCertificate != nil else { return ConcordTheme.onSurfaceVariant }
-        if trustResult?.isReady == true { return .green }
-        if let message = trustResult?.message, message.hasPrefix("无法检测") { return .red }
+        if trustPresentation.isTrusted { return .green }
+        if trustResult?.state == .unavailable { return .orange }
         return ConcordTheme.onSurfaceVariant
     }
 
@@ -1752,7 +1923,7 @@ struct MitmOptionsView: View {
             if let info = settingsStore.mitmCertificate {
                 cardRow(
                     Button {
-                        if trustResult?.isReady == true {
+                        if trustPresentation.isTrusted {
                             detailInfo = info
                         } else {
                             installProfile()
@@ -1776,16 +1947,10 @@ struct MitmOptionsView: View {
                                 Text(trustStatusText)
                                     .font(.subheadline)
                                     .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                                // v0.2.253, MuYu-style: a failed
-                                // check shows its error text instead
-                                // of collapsing into "未完全信任" —
-                                // the message is the only on-device
-                                // trace of why the check failed.
-                                if let message = trustResult?.message,
-                                   message.hasPrefix("无法检测") {
+                                if let message = trustPresentation.detail {
                                     Text(message)
                                         .font(.footnote)
-                                        .foregroundStyle(Color.red)
+                                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
                                 }
                             }
                             Spacer()
@@ -1793,6 +1958,17 @@ struct MitmOptionsView: View {
                     }
                     .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24))
                     .contextMenu {
+                        Button {
+                            UpstreamHaptics.tap()
+                            detailInfo = info
+                        } label: {
+                            Label("证书详情", systemImage: "info.circle")
+                        }
+                        Button {
+                            Task { await refreshAndCheckTrust() }
+                        } label: {
+                            Label("重新检测信任", systemImage: "arrow.clockwise")
+                        }
                         Button {
                             UpstreamHaptics.tap()
                             exportCA(pem: info.pem)
@@ -1812,7 +1988,7 @@ struct MitmOptionsView: View {
                     .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24))
                     .foregroundStyle(Color.red)
                 )
-            } else {
+            } else if trustResult?.state == .noCertificate {
                 cardRow(
                     Button {
                         Task { await generateCertificate() }
@@ -1830,110 +2006,166 @@ struct MitmOptionsView: View {
                     }
                     .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24))
                 )
+            } else {
+                cardRow(
+                    Button {
+                        Task { await refreshAndCheckTrust() }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(isCheckingTrust ? "正在检测 CA…" : "CA 状态未确认，点按重试")
+                            if let detail = trustPresentation.detail {
+                                Text(detail).font(.footnote)
+                                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 24))
+                    .disabled(isCheckingTrust)
+                )
             }
             UpstreamDivider(leading: 16)
             fingerprintRows
         }
     }
 
-    /// The trusted-server-certificate fingerprint field (flagged
-    /// keep) and its explanation, in the certificate card.
+    /// The manual local MITM CA identity field (core ca-fingerprint),
+    /// NOT a pin for an origin server's TLS certificate.
     @ViewBuilder
     private var fingerprintRows: some View {
         cardRow(
-            TextField("受信任的服务器证书指纹（可选）", text: $settingsStore.mitmTrustedFingerprint)
+            TextField("本机 MITM CA 的 SHA-256 指纹（可选）", text: $settingsStore.mitmTrustedFingerprint)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onChange(of: settingsStore.mitmTrustedFingerprint) { _, _ in settingsStore.save() }
         )
         UpstreamDivider(leading: 16)
         cardRow(
-            Text("填入某个服务器证书的 SHA-256 指纹后，只信任该指纹的证书（解密 TLS 随之开启）；留空则用本应用 CA 的指纹。")
+            Text("此项指定核心使用的本机 MITM CA 身份（ca-fingerprint），不是网站服务器证书 pin。填写会影响核心解密配置，但不会将 CA 标记为系统已信任；仍需在 iOS 设置中安装并开启完全信任。留空时依据当前 CA 的系统信任检测结果自动配置。")
                 .font(.footnote)
                 .foregroundStyle(ConcordTheme.onSurfaceVariant)
         )
     }
 
-    /// FlClash IOSMitmTrustStore.check, in-process: the core signs
-    /// a leaf for the check host (mitm.issueCertificate) and the
-    /// leaf is evaluated against the system trust store. No CA, no
-    /// live core, or a failed issuance means "cannot check", not
-    /// "untrusted" — those are reported separately.
-    ///
-    /// v0.2.251: the leaf ALWAYS comes from the in-app core (bare
-    /// MITM session) — the manual check works with the VPN on or
-    /// off, and the verdict never flips with the tunnel state.
-    /// The scenePhase auto-check above stays tunnel-gated on
-    /// purpose: booting the in-app core on every foreground just
-    /// to check trust would be slow. A failed VPN-off check never
-    /// overwrites a previous good ("已受信任") result.
-    private func checkTrust() async {
-        // v0.2.253, MuYu _record semantics (MuYu
-        // lib/providers/mitm.dart:138): the recorded verdict
-        // (mitmCaTrustReady — the decrypt-tls gate, SettingsStore
-        // mitm.json trusted-fingerprint) follows ONLY a check that
-        // actually ran. A check that errored (the leaf could not be
-        // issued — mitmTrustCheckResult returns nil) never reaches
-        // _record in MuYu, so it must not touch the saved verdict
-        // here either: a transient core failure cannot wipe a saved
-        // 已信任. "No CA at all" IS a verdict (MuYu notGenerated →
-        // record null), so it clears the record. Sample mode has no
-        // real core, so no check can run there either.
-        guard settingsStore.client.mode == .live else {
-            trustResult = MitmTrustResult(
-                isReady: false,
-                message: "无法检测：示例模式没有真实核心")
-            return
-        }
-        guard settingsStore.mitmCertificate != nil else {
-            trustResult = MitmTrustResult(
-                isReady: false,
-                message: "无法检测：尚未生成 CA 证书")
-            settingsStore.mitmCaTrustReady = false
-            return
-        }
+    /// Single-flight refresh for page entry, Settings return and actual VPN
+    /// transitions. Concurrent notifications collapse into one follow-up pass.
+    /// A failed refresh leaves the store's last CA intact; only the probe's
+    /// successful, explicit nil-CA read can produce noCertificate.
+    @MainActor
+    private func refreshAndCheckTrust() async {
+        guard !isCertBusy else { trustRefreshPending = true; return }
+        guard !isCheckingTrust else { trustRefreshPending = true; return }
         isCheckingTrust = true
+        trustResult = .unavailable("正在重新检测，系统检查尚未完成。",
+                                   fingerprint: settingsStore.mitmCertificate?.fingerprint)
         defer { isCheckingTrust = false }
-        if let checked = await mitmTrustCheckResult() {
-            trustResult = checked
-            settingsStore.mitmCaTrustReady = checked.isReady
-        } else {
-            // The check errored (in-app core unreachable): show
-            // the error on the page, keep the saved verdict —
-            // display and record are separate, as in MuYu
-            // (AsyncError on the page, _record untouched).
-            trustResult = MitmTrustResult(
-                isReady: false,
-                message: "无法检测：应用内核心签发叶证书失败")
+        // Retain the pre-refresh gate across coalesced passes: a CA change
+        // discovered by a discarded pass still needs one eventual re-apply.
+        var appliedDecryptTLS = settingsStore.mitmConfig.decryptTls
+        var appliedFingerprint = settingsStore.mitmConfig.caFingerprint
+        repeat {
+            trustRefreshPending = false
+            await settingsStore.refreshMitmStatus()
+            guard !Task.isCancelled else { return }
+            let expected = settingsStore.mitmCertificate?.fingerprint
+            let checked: MitmTrustResult
+            if settingsStore.client.mode == .live {
+                checked = await mitmTrustCheckResult(expectedFingerprint: expected)
+            } else {
+                checked = .unavailable("无法检测：示例模式没有真实核心", fingerprint: expected)
+            }
+            guard !Task.isCancelled else { return }
+            // A foreground/VPN event while suspended deserves a fresh pass.
+            if trustRefreshPending { continue }
+            let current = settingsStore.mitmCertificate?.fingerprint
+            if let verdict = checked.recordableVerdict(currentFingerprint: current),
+               let testedFingerprint = checked.fingerprint {
+                settingsStore.recordMitmTrust(isTrusted: verdict, fingerprint: testedFingerprint)
+                trustResult = checked
+            } else if checked.state == .noCertificate && current == nil {
+                settingsStore.clearMitmTrustRecord()
+                trustResult = checked
+            } else {
+                // Do not display a result from an obsolete CA; history is
+                // separately filtered by the current CA in the presentation.
+                trustResult = checked.state == .unavailable ? checked :
+                    .unavailable("无法检测：CA 已改变，旧检查结果已丢弃", fingerprint: current)
+            }
+            let newConfig = settingsStore.mitmConfig
+            let gateChanged = MitmTrustGate.shouldApply(enabled: newConfig.enable,
+                beforeTLS: appliedDecryptTLS, beforeFingerprint: appliedFingerprint,
+                afterTLS: newConfig.decryptTls, afterFingerprint: newConfig.caFingerprint)
+            appliedDecryptTLS = newConfig.decryptTls
+            appliedFingerprint = newConfig.caFingerprint
+            if gateChanged {
+                await liveApplyAfterSave()
+            }
+            await refreshRunningCAIdentity()
+        } while trustRefreshPending && !Task.isCancelled
+    }
+
+    /// This is identity diagnostics ONLY, never a trust-check leaf source.
+    /// A live config.apply may reload the CA; read back afterwards instead of
+    /// assuming success means the running core is already using the new CA.
+    @MainActor
+    private func refreshRunningCAIdentity() async {
+        guard settingsStore.client.mode == .live, tunnelManager.status == .connected else {
+            runningCAIdentityMessage = nil
+            return
+        }
+        let expected = settingsStore.mitmCertificate?.fingerprint
+        do {
+            let running = try await client.mitmCertificate().certificate
+            guard tunnelManager.status == .connected else { runningCAIdentityMessage = nil; return }
+            guard expected == settingsStore.mitmCertificate?.fingerprint else {
+                trustRefreshPending = true
+                return
+            }
+            runningCAIdentityMessage = MitmRunningCAIdentity.message(
+                currentFingerprint: expected, runningFingerprint: running?.fingerprint)
+        } catch {
+            guard tunnelManager.status == .connected else { runningCAIdentityMessage = nil; return }
+            runningCAIdentityMessage = "运行中 VPN 的 CA 身份读取未完成；无法确认是否需要重启，系统信任判定不受此影响。"
         }
     }
 
     /// Generates the first CA (upstream _generateCertificate).
     /// The top progress bar runs while it works; a failure reports
     /// with the store's message.
+    @MainActor
     private func generateCertificate() async {
+        guard !isCertBusy, !isCheckingTrust else { return }
         isGeneratingCert = true
-        defer { isGeneratingCert = false }
-        guard await settingsStore.ensureMitmCertificate() else {
+        let previousConfig = settingsStore.mitmConfig
+        let generated = await settingsStore.ensureMitmCertificate()
+        if generated { await liveApplyTrustGateChange(from: previousConfig) }
+        isGeneratingCert = false
+        guard generated else {
             certErrorMessage = settingsStore.mitmStatusMessage ?? "生成证书失败，请重试"
             showCertErrorAlert = true
+            if trustRefreshPending && scenePhase == .active { await refreshAndCheckTrust() }
             return
         }
-        await checkTrust()
+        await refreshAndCheckTrust()
     }
 
     /// Regenerates the CA (upstream _regenerate). The old CA stays
     /// installed in iOS Settings until the user removes it — the
     /// alert after regenerating says so.
+    @MainActor
     private func regenerateCertificate() async {
+        guard !isCertBusy, !isCheckingTrust else { return }
         isGeneratingCert = true
-        defer { isGeneratingCert = false }
-        guard await settingsStore.ensureMitmCertificate() else {
+        let previousConfig = settingsStore.mitmConfig
+        let generated = await settingsStore.ensureMitmCertificate(regenerate: true)
+        if generated { await liveApplyTrustGateChange(from: previousConfig) }
+        isGeneratingCert = false
+        guard generated else {
             certErrorMessage = settingsStore.mitmStatusMessage ?? "生成证书失败，请重试"
             showCertErrorAlert = true
+            if trustRefreshPending && scenePhase == .active { await refreshAndCheckTrust() }
             return
         }
-        await checkTrust()
+        await refreshAndCheckTrust()
         showOldCertAlert = true
     }
 
@@ -1959,7 +2191,12 @@ struct MitmOptionsView: View {
         isInstallingProfile = true
         let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         activity.completionWithItemsHandler = { _, _, _, _ in
-            isInstallingProfile = false
+            Task { @MainActor in
+                isInstallingProfile = false
+                if trustRefreshPending && scenePhase == .active {
+                    await refreshAndCheckTrust()
+                }
+            }
         }
         guard let scene = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene })

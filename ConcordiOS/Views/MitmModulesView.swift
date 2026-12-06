@@ -2234,31 +2234,27 @@ struct MitmModuleTextEditorView: View {
 
     var body: some View {
         editorContent
-            .contentMargins(.top, 40)
             .navigationBarBackButtonHidden(true)
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 16) {
-                        // The circular icon-only back button, but
-                        // with this editor's unsaved-changes guard
-                        // (upstream _handleEditorPop): leaving with
-                        // unsaved changes asks first — the plain
-                        // dismiss in UpstreamBackButton would lose
-                        // the guard.
-                        UpstreamBackButton {
-                            if isDirty {
-                                showUnsavedConfirm = true
-                            } else {
-                                dismiss()
-                            }
-                        }
-                        Text(module?.name ?? "新建模块")
-                            .font(.headline)
-                            .foregroundStyle(Color(.label))
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ReferenceEditorTopBar(onBack: {
+                    if isDirty {
+                        showUnsavedConfirm = true
+                    } else {
+                        dismiss()
                     }
+                }) {
+                    Text(module?.name ?? "新建模块")
+                        .lineLimit(1)
+                } actions: {
+                    ReferenceEditorActionGroup(
+                        canSave: isDirty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !moduleStore.isBusy,
+                        onSearch: { showFind.toggle() },
+                        onSave: saveAndDismiss
+                    )
+                    editorMoreMenu
                 }
             }
             .confirmationDialog("提示", isPresented: $showUnsavedConfirm) {
@@ -2298,22 +2294,6 @@ struct MitmModuleTextEditorView: View {
             .scrollContentBackground(.hidden)
             .background(ConcordTheme.pageBackground)
         }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "magnifyingglass", label: "查找") {
-                    showFind.toggle()
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                UpstreamBarButton(systemName: "checkmark", label: "保存") {
-                    saveAndDismiss()
-                }
-                .disabled(!isDirty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || moduleStore.isBusy)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                editorMoreMenu
-            }
-        }
     }
 
     /// The ⋯ menu (upstream editor.dart:376-440): undo / redo /
@@ -2321,11 +2301,8 @@ struct MitmModuleTextEditorView: View {
     /// GLOBAL editor settings (v0.2.234) — the same EditorFontSize
     /// cases the YAML/Scripts editors offer.
     private var editorMoreMenu: some View {
-        // v0.2.219 (P4 F): the raw Menu label had no press
-        // feedback — UpstreamBarButtonMenu wraps it in
-        // UpstreamPressEffect (swell+tint), like every other
-        // top-bar ⋯ menu.
-        UpstreamBarButtonMenu(systemName: "ellipsis", label: "更多") {
+        // Shared vertical-ellipsis chrome; the existing editor actions stay intact.
+        ReferenceEditorMenu {
             Button {
                 UpstreamHaptics.tap()
                 editorController.undo()

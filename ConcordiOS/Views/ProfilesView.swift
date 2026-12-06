@@ -102,7 +102,10 @@ struct ProfilesView: View {
     /// v0.2.247: upstream-shaped custom profiles
     /// (CustomProfileStore.shared — the view does not own it).
     @ObservedObject private var customStore = CustomProfileStore.shared
-    @State private var navPath: [ProfileNavDestination] = []
+    // Type-erased path prevents the iOS 17 navigation engine from comparing
+    // this enum-only array against destinations installed by child pages.
+    @State private var navPath = NavigationPath()
+    @State private var pendingScannedText: String?
     /// v0.2.167 (B): the shared push depth (NavDepthStore) — the
     /// tab bar hides while this stack has a pushed page.
     @ObservedObject private var navDepthStore = NavDepthStore.shared
@@ -112,8 +115,7 @@ struct ProfilesView: View {
     /// scan page) and whether to auto-import it. No separate Bool
     /// + scanned-text state.
     @State private var unifiedImportDraft: UnifiedImportDraft?
-    @State private var showReorder = false
-    @State private var reorderDraft: [Profile] = []
+    @State private var reorderDraft: ProfileReorderDraft?
     @State private var qrProfile: Profile?
     /// Export (upstream _handleExportFile): the system save-file
     /// picker + a success banner — no share sheet. The document
@@ -207,8 +209,8 @@ struct ProfilesView: View {
                             secondSystemName: "line.3.horizontal.decrease",
                             secondLabel: "profiles.sort".l10n,
                             secondAction: {
-                                reorderDraft = profileStore.profiles
-                                showReorder = true
+                                reorderDraft = ProfileReorderDraft(profiles: profileStore.profiles,
+                                                                  customs: customStore.profiles)
                             }
                         )
                     }
@@ -277,25 +279,31 @@ struct ProfilesView: View {
                         ContentUnavailableView("profiles.deleted".l10n, systemImage: "trash")
                     }
                 case .scan:
-                    // ScanImportView keeps its own NavigationStack
-                    // (it was built as a sheet) and its 取消 button
-                    // pops the page; on a good scan it calls
-                    // onScanned and dismisses itself, and the
-                    // unified-import form opens from the draft.
-                    ScanImportView { text in
-                        unifiedImportDraft = UnifiedImportDraft(text: text, autoImport: true)
-                    }
+                    // The scanner is pushed in THIS stack, not a nested stack.
+                    // Queue its result until the push has popped before opening
+                    // a form sheet; do not present and pop in the same update.
+                    ScanImportView(onScanned: { text in
+                        pendingScannedText = text
+                    }, ownsNavigationStack: false)
                     }
                 }
                 .concordNavBarBackground()
             }
             .sheet(item: $unifiedImportDraft) { draft in
                 UnifiedImportView(profileStore: profileStore, initialText: draft.text, autoImport: draft.autoImport)
-                    .formSheetChrome()
             }
-            .sheet(isPresented: $showReorder) {
-                reorderSheet
-                    .formSheetChrome()
+            .sheet(item: $reorderDraft) { draft in
+                ProfileReorderSheet(draft: draft) { profiles, customIDs in
+                    profileStore.reorderProfiles(profiles)
+                    let ordered = ProfileOrdering.reconciledIDs(requested: customIDs,
+                                                               existing: customStore.profiles.map(\.id))
+                    for (target, id) in ordered.enumerated() {
+                        guard let source = customStore.profiles.firstIndex(where: { $0.id == id }),
+                              source != target else { continue }
+                        customStore.moveProfile(fromOffsets: IndexSet(integer: source),
+                                                toOffset: source < target ? target + 1 : target)
+                    }
+                }
             }
             // QR code is a floating dialog (upstream dialogs
             // .showQrCode → showCommonDialog AlertDialog with a
@@ -459,6 +467,10 @@ struct ProfilesView: View {
         // .onChange does not fire for that reset).
         .onChange(of: navPath.count) { _, count in
             navDepthStore.setDepth(count, forTab: AppTab.profiles.rawValue)
+            if count == 0, let text = pendingScannedText {
+                pendingScannedText = nil
+                unifiedImportDraft = UnifiedImportDraft(text: text, autoImport: true)
+            }
         }
         .onAppear {
             navDepthStore.setDepth(navPath.count, forTab: AppTab.profiles.rawValue)
@@ -470,8 +482,8 @@ struct ProfilesView: View {
 
     @ViewBuilder
     private var addProfileMenuItems: some View {
-        Button { navPath.append(.scan) } label: {
-            Label("profiles.addMenu.scan".l10n, systemImage: "qrcode.viewfinder")
+        Button { navPath.append(ProfileNavDestination.scan) } label: {
+            Label("二维码", systemImage: "qrcode.viewfinder")
                 .font(.subheadline)
         }
         Button {
@@ -500,10 +512,10 @@ struct ProfilesView: View {
             // profile is an upstream-shaped CustomProfile
             // (CustomProfileStore), not a baked subscription.
             Button {
-                let profile = customStore.addProfile(name: "profiles.new.defaultName".l10n)
-                navPath.append(.customProfile(profile.id, true))
+                let profile = customStore.addProfile(name: "未命名")
+                navPath.append(ProfileNavDestination.customProfile(profile.id, true))
             } label: {
-                Label("profiles.new.defaultName".l10n, systemImage: "doc.badge.gearshape")
+                Label("自定义", systemImage: "square.grid.2x2")
                     .font(.subheadline)
             }
         }
@@ -613,13 +625,13 @@ struct ProfilesView: View {
         // the ink follows the card's 28pt corners.
         .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
         .contextMenu {
-            Button { navPath.append(.customProfile(custom.id, false)) } label: {
+            Button { navPath.append(ProfileNavDestination.customProfile(custom.id, false)) } label: {
                 Label("common.edit".l10n, systemImage: "square.and.pencil")
                     .font(.subheadline)
             }
             Button {
                 if let duplicate = customStore.duplicateProfile(custom) {
-                    navPath.append(.customProfile(duplicate.id, false))
+                    navPath.append(ProfileNavDestination.customProfile(duplicate.id, false))
                 }
             } label: {
                 Label("复制", systemImage: "plus.square.on.square")
@@ -718,11 +730,11 @@ struct ProfilesView: View {
         .buttonStyle(UpstreamInkButtonStyle(cornerRadius: 28))
         .contextMenu {
             if !updatingIDs.contains(profile.id) && !isUpdatingAll {
-                Button { navPath.append(.edit(profile.id)) } label: {
+                Button { navPath.append(ProfileNavDestination.edit(profile.id)) } label: {
                     Label("common.edit".l10n, systemImage: "square.and.pencil")
                         .font(.subheadline)
                 }
-                Button { navPath.append(.extend(profile.id)) } label: {
+                Button { navPath.append(ProfileNavDestination.extend(profile.id)) } label: {
                     Label("profiles.menu.extend".l10n, systemImage: "plus.square.on.square")
                         .font(.subheadline)
                 }
@@ -736,7 +748,7 @@ struct ProfilesView: View {
                     // FlClash profiles.dart:532-540: 运行时配置 opens
                     // the merged-config preview (the 生效配置 tab).
                     Button {
-                        navPath.append(.preview(profile.id))
+                        navPath.append(ProfileNavDestination.preview(profile.id))
                     } label: {
                         Label("profiles.menu.runtimeConfig".l10n, systemImage: "eye")
                             .font(.subheadline)
@@ -774,44 +786,8 @@ struct ProfilesView: View {
     // against — it needs a custom drag + DropDelegate rewrite of
     // the sheet, so the scale is left out for now.
 
-    private var reorderSheet: some View {
-        NavigationStack {
-            List {
-                ForEach(reorderDraft) { profile in
-                    HStack {
-                        Text(profile.name)
-                            .font(.headline)
-                        Spacer()
-                        Image(systemName: "line.3.horizontal")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .onMove { from, to in
-                    reorderDraft.move(fromOffsets: from, toOffset: to)
-                }
-            }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle("profiles.reorder.title".l10n)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                // v0.2.192 (PF1): upstream profiles.dart:606-621
-                // ReorderableProfilesSheet has only the trailing
-                // confirm ✓ — no leading 取消 text button.
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { 
-                        profileStore.reorderProfiles(reorderDraft)
-                        showReorder = false
-                    } label: {
-                        Image(systemName: "checkmark")
-                    }
-                    // v0.2.216 P1-8: a top-bar single button swells
-                    // + tints together.
-                    .buttonStyle(UpstreamSwellTintButtonStyle())
-                    .accessibilityLabel("common.save".l10n)
-                }
-            }
-        }
-    }
+    // Reorder UI is data-driven below (ProfileReorderSheet), not a Boolean
+    // presentation plus a separate array that can open with an empty snapshot.
 
     // MARK: - Actions
 
@@ -1519,5 +1495,64 @@ struct ProfilePreviewView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Data-driven profile ordering
+private struct ProfileReorderDraft: Identifiable {
+    let id = UUID()
+    let profiles: [Profile]
+    let customs: [CustomProfile]
+}
+
+private struct ProfileReorderSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var profiles: [Profile]
+    @State private var customs: [CustomProfile]
+    let onSave: ([Profile], [UUID]) -> Void
+
+    init(draft: ProfileReorderDraft, onSave: @escaping ([Profile], [UUID]) -> Void) {
+        _profiles = State(initialValue: draft.profiles)
+        _customs = State(initialValue: draft.customs)
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Color.clear.frame(width: 44, height: 44)
+                Spacer()
+                Text("配置排序").font(.system(size: 17, weight: .semibold))
+                Spacer()
+                UpstreamBarButton(systemName: "checkmark", label: "保存排序") {
+                    onSave(profiles, customs.map(\.id))
+                    dismiss()
+                }
+            }
+            .frame(height: 52)
+            .padding(.horizontal, 8)
+            List {
+                ForEach(profiles) { profile in
+                    Text(profile.name).font(.body).foregroundStyle(Color(.label))
+                        .frame(minHeight: 44)
+                        .listRowBackground(ConcordTheme.cardBackground)
+                }
+                .onMove { profiles.move(fromOffsets: $0, toOffset: $1) }
+                ForEach(customs) { profile in
+                    Text(profile.name).font(.body).foregroundStyle(Color(.label))
+                        .frame(minHeight: 44)
+                        .listRowBackground(ConcordTheme.cardBackground)
+                }
+                .onMove { customs.move(fromOffsets: $0, toOffset: $1) }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .environment(\.editMode, .constant(.active))
+        }
+        .background(ConcordTheme.sheetBackground)
+        .presentationDetents([.height(320), .fraction(0.9)])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(28)
+        .presentationBackground(ConcordTheme.sheetBackground)
     }
 }

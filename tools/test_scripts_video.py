@@ -46,15 +46,32 @@ def block(signature):
 
 assert 'id: \\\\.self' not in page
 assert 'State(initialValue: script?.label ?? "")' in page
-assert 'TextField("未命名", text: $label)' in page
+assert 'TextField("未命名", text: $label, prompt: Text("未命名").foregroundStyle(Color(.label)))' in page
 assert 'private var editorMoreMenu:' not in page
 editor = page.split('private var editorContent:', 1)[1].split('private var findMatches:', 1)[0]
 assert 'List {' not in editor and 'minHeight: 420' not in editor
 assert 'maxHeight: .infinity' in editor
 assert 'ScriptPlainEditorView(text: $text' in editor
-assert 'glyphRotation: 90' in editor
-assert '.disabled(!canSave)' in editor
-assert 'canSave ? Color(.label)' in editor
+shared_editor = (ROOT / 'ConcordiOS/Views/LibraryTextEditor.swift').read_text()
+top_bar = shared_editor.split('struct ReferenceEditorTopBar<', 1)[1].split('struct ReferenceEditorIcon:', 1)[0]
+action_group = shared_editor.split('struct ReferenceEditorActionGroup:', 1)[1].split('struct ReferenceEditorMenu<', 1)[0]
+more_menu = shared_editor.split('struct ReferenceEditorMenu<', 1)[1].split('/// Full-height native text editor', 1)[0]
+assert 'ReferenceEditorTopBar(onBack:' in editor
+assert '.safeAreaInset(edge: .top, spacing: 0)' in editor
+assert '.toolbar(.hidden, for: .navigationBar)' in editor
+assert 'ToolbarItem(' not in editor and '.toolbar {' not in editor
+assert '.toolbarBackground(' not in editor
+assert '.frame(height: 56)' in top_bar
+assert '.padding(.horizontal, 16)' in top_bar
+assert 'ConcordTheme.sheetBackground' in top_bar
+assert 'ReferenceEditorActionGroup(canSave: canSave' in editor
+assert 'onSave: saveAndDismiss' in editor
+assert '.disabled(!canSave)' in action_group
+assert 'canSave ? Color(.label)' in action_group
+assert 'ReferenceEditorMenu {' in editor and '.rotationEffect(.degrees(90))' in more_menu
+assert '.font(.system(size: 20, weight: .regular))' in editor
+assert '.frame(width: 104' not in editor and '.font(.headline)' not in editor
+assert '.background(ConcordTheme.sheetBackground.ignoresSafeArea())' in editor
 for wire in ['editorController.undo()', 'editorController.redo()', 'editorController.select(findMatches[findIndex])', 'editorController.setText(newText)', 'editorController.unfold()', 'replaceCurrent()', 'replaceAll()', 'FileImportPresenter.shared.present', 'await importScriptFromURL()', 'await scriptStore.save(', 'await scriptStore.create(', 'scriptStore.rename(', 'refreshReferencesAfterSave(', 'deleteScriptAndClearReferences(', 'scriptStore.move(', 'presentStoreError(', 'showUnsavedConfirm = true']:
     assert wire in page, wire
 assert 'findFieldFocused = false' in page and '.focused($findFieldFocused)' in page

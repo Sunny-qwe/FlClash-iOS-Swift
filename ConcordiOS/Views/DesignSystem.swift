@@ -412,13 +412,10 @@ extension View {
         background(ConcordTheme.pageBackground)
     }
 
-    /// Nav-bar background matching the page background, so pushed
-    /// pages don't fall back to UIKit white (v0.2.83 white-bar fix).
-    /// Attach to the destination view inside each NavigationLink /
-    /// navigationDestination closure — the stack-level modifier only
-    /// covers the root page.
+    /// Same-colour, separator-free native chrome. This changes the
+    /// background only: NavigationStack still owns the bar and safe area.
     func concordNavBarBackground() -> some View {
-        toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
+        modifier(NavigationChromeModifier())
     }
 
     /// Opaque nav-bar background + theme re-apply in a single
@@ -430,40 +427,43 @@ extension View {
         modifier(OpaqueNavBarBackgroundModifier())
     }
 
-    /// Upstream FlClash nav bar for a pushed Tools page (v0.2.159):
-    /// hides the system "< 返回" text button and puts a circular
-    /// icon-only back button + a 17pt semibold left-aligned title in
-    /// the leading toolbar slot (scaffold.dart: appBarActionInset 16,
-    /// TonalButtonSize.bar 44, compactTitle = pushed). Replaces the
-    /// page's .navigationTitle/.navigationBarTitleDisplayMode calls.
+    /// Reference-style native navigation chrome for pushed pages:
+    /// 44pt icon-only back target and a regular, left-aligned title.
+    /// Other toolbar items/actions remain owned by each page.
     func upstreamNavBar(title: String) -> some View {
         modifier(UpstreamNavBarModifier(title: title))
     }
 }
 
-/// Opaque nav-bar background in the page colour, applied by plain
-/// UIKit code (v0.2.228 white-strip root fix). `.toolbarBackground`
-/// alone leaves the bar translucent at rest, so it renders near-white
-/// over the white window (ProxiesView:904-908 documents the same
-/// effect); only an opaque UINavigationBarAppearance makes the bar
-/// the page colour at rest, as upstream FlClash's AppBar sits on
-/// the page surface with no separate bar background. Moved here
-/// from ProxiesView (v0.2.108) so the app root and the editor use
-/// the same one — call it on appear and whenever the theme changes
-/// (accent / appearance / pureBlack / system colour scheme).
-/// The appearance proxy covers bars created later; the window walk
-/// restyles the live bar — a tab's bar already exists when its page
-/// appears (all four tabs mount at launch), so the proxy alone
-/// would not restyle it.
+/// Opaque SAME-COLOUR fallback for native bars, not a transparent
+/// overlay. Keeping the native bar preserves its content safe area.
+/// SwiftUI can install UINavigationItem appearances after this runs;
+/// those override the bar (Apple UINavigationItem.standardAppearance).
+/// NavigationChromeModifier below handles those items at page scope.
+/// Never hide bars, alter translucency/insets, or restyle navigation
+/// items from this global window walk (including presented editors).
 enum NavBarAppearance {
-    static func applyOpaquePageBackground() {
+    static func pageAppearance() -> UINavigationBarAppearance {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
         appearance.backgroundColor = UIColor(ConcordTheme.pageBackground)
+        appearance.backgroundEffect = nil
         appearance.shadowColor = .clear
-        UINavigationBar.appearance().standardAppearance = appearance
-        UINavigationBar.appearance().scrollEdgeAppearance = appearance
-        UINavigationBar.appearance().compactAppearance = appearance
+        appearance.shadowImage = UIImage()
+        return appearance
+    }
+
+    static func applyOpaquePageBackground() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { applyOpaquePageBackground() }
+            return
+        }
+        let appearance = pageAppearance()
+        let proxy = UINavigationBar.appearance()
+        proxy.standardAppearance = appearance
+        proxy.scrollEdgeAppearance = appearance
+        proxy.compactAppearance = appearance
+        proxy.compactScrollEdgeAppearance = appearance
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows {
@@ -472,19 +472,129 @@ enum NavBarAppearance {
         }
     }
 
-    /// Recursively applies one appearance to every navigation
-    /// bar under a view controller (children + presented).
+    /// Only bar defaults; a page's item-specific appearance wins.
     private static func apply(_ appearance: UINavigationBarAppearance, to viewController: UIViewController?) {
         guard let viewController else { return }
         if let nav = viewController as? UINavigationController {
             nav.navigationBar.standardAppearance = appearance
             nav.navigationBar.scrollEdgeAppearance = appearance
             nav.navigationBar.compactAppearance = appearance
+            nav.navigationBar.compactScrollEdgeAppearance = appearance
         }
         for child in viewController.children {
             apply(appearance, to: child)
         }
         apply(appearance, to: viewController.presentedViewController)
+    }
+}
+
+/// SwiftUI owns visibility, actions and safe-area layout. UIKit only
+/// removes the separator/effect on THIS destination's navigation item,
+/// including scroll-edge and compact variants. The zero-size resolver
+/// cannot cover content or intercept touches. No private view traversal.
+private struct NavigationChromeModifier: ViewModifier {
+    @ObservedObject private var themeStore = ThemeStore.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .background {
+                NavigationChromeResolver(pageColor: UIColor(ConcordTheme.pageBackground),
+                                         colorScheme: colorScheme)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
+private struct NavigationChromeResolver: UIViewControllerRepresentable {
+    let pageColor: UIColor
+    let colorScheme: ColorScheme
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.isActive = true
+        controller.pageColor = pageColor
+        // Parent attachment and SwiftUI's toolbar preferences finish
+        // after this update; keep the application on the main queue.
+        DispatchQueue.main.async { [weak controller] in controller?.applyAppearance() }
+    }
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        // A queued update must not style a replacement destination.
+        // Do not restore a saved whole-item snapshot: another resolver
+        // or SwiftUI may have installed a newer appearance meanwhile.
+        controller.isActive = false
+    }
+
+    final class Controller: UIViewController {
+        var pageColor: UIColor = .clear
+        var isActive = true
+
+        override func loadView() {
+            view = UIView(frame: .zero)
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            applyAppearance()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            applyAppearance()
+        }
+
+        func applyAppearance() {
+            guard isActive else { return }
+            var owner: UIViewController = self
+            while let parent = owner.parent, !(parent is UINavigationController) {
+                owner = parent
+            }
+            guard let nav = owner.navigationController,
+                  nav.topViewController === owner else { return }
+            let item = owner.navigationItem
+            if let appearance = pageAppearance(from: item.standardAppearance) {
+                item.standardAppearance = appearance
+            }
+            if let appearance = pageAppearance(from: item.scrollEdgeAppearance) {
+                item.scrollEdgeAppearance = appearance
+            }
+            if let appearance = pageAppearance(from: item.compactAppearance) {
+                item.compactAppearance = appearance
+            }
+            if let appearance = pageAppearance(from: item.compactScrollEdgeAppearance) {
+                item.compactScrollEdgeAppearance = appearance
+            }
+        }
+
+        /// Repeated SwiftUI updates / duplicate callsites are no-ops
+        /// after sanitising. Copy existing title/button attributes; do
+        /// not repeatedly replace the whole appearance during layout.
+        private func pageAppearance(from existing: UINavigationBarAppearance?) -> UINavigationBarAppearance? {
+            let traits = traitCollection
+            if let existing,
+               existing.backgroundColor?.resolvedColor(with: traits)
+                .isEqual(pageColor.resolvedColor(with: traits)) == true,
+               existing.backgroundEffect == nil,
+               existing.shadowColor?.isEqual(UIColor.clear) == true,
+               existing.shadowImage?.size == CGSize.zero {
+                return nil
+            }
+            let appearance = (existing?.copy() as? UINavigationBarAppearance)
+                ?? NavBarAppearance.pageAppearance()
+            appearance.backgroundColor = pageColor
+            appearance.backgroundEffect = nil
+            appearance.shadowColor = .clear
+            appearance.shadowImage = UIImage()
+            return appearance
+        }
     }
 }
 
@@ -509,22 +619,14 @@ struct OpaqueNavBarBackgroundModifier: ViewModifier {
     }
 }
 
-/// Bare-arrow icon-only back button (upstream AppBarActionButton):
-/// 44pt tap target, no circle, no shadow — upstream's AppBar back
-/// is a bare IconButton. v0.2.245: the white circle is removed
-/// (the 2026-11-28 "circular" order is superseded by the
-/// 2026-12-02 white-circles-go directive; the General page video
-/// shows Flutter's bare arrow).
-/// v0.2.239 (M3/R4): the glyph is a LEFT ARROW with a shaft
-/// (`arrow.left`, ~17pt semibold), not the custom-drawn chevron
-/// (8pt wide, 15pt tall, 2.2pt stroke).
-/// Dismiss pops the NavigationStack path / sheet.
+/// Icon-only native-toolbar back action: 44pt target, no extra white
+/// disc or shadow. Keep the existing press feedback and dismissal /
+/// custom dirty-check action; only lighten the shafted arrow glyph.
+/// iOS 26 leading-group glass is suppressed by UpstreamNavBarModifier.
 struct UpstreamBackButton: View {
     @Environment(\.dismiss) private var dismiss
-    /// Optional custom tap action (v0.2.165 C): nil = dismiss, as
-    /// before. EditProfileView passes its dirty-check (discard
-    /// confirm when there are unsaved changes) so the circular
-    /// arrow keeps the page's behaviour.
+    /// Optional custom tap action: nil dismisses normally;
+    /// EditProfileView can retain its unsaved-change confirmation.
     let action: (() -> Void)?
 
     init(action: (() -> Void)? = nil) {
@@ -534,9 +636,10 @@ struct UpstreamBackButton: View {
     var body: some View {
         Button(action: { action?() ?? dismiss() }) {
             Image(systemName: "arrow.left")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(Color(.label))
                 .frame(width: 44, height: 44)
+                .contentShape(Circle())
         }
         // v0.2.216 C3: upstream's back button is an AppBarActionButton
         // (IconButton state layer + ElasticPress), so swell + tint.
@@ -1385,30 +1488,39 @@ struct UpstreamBarButtonGroup: View {
 private struct UpstreamNavBarModifier: ViewModifier {
     let title: String
 
+    private var leadingContent: some View {
+        HStack(spacing: 12) {
+            UpstreamBackButton()
+            Text(title)
+                .font(.body.weight(.regular))
+                .foregroundStyle(Color(.label))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
     func body(content: Content) -> some View {
         content
             .navigationBarBackButtonHidden(true)
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            // v0.2.191 (Filters white top, root fix): the system
-            // nav bar defaults to a translucent white background,
-            // so every pushed page showed a white band above the
-            // page background (2026-11-22 standing rule: the white
-            // strip at the top of every page goes away at the root,
-            // theme-aware). Paint it with the page background, the
-            // same as concordNavBarBackground() already does for
-            // the tab roots — this covers all ~25 .upstreamNavBar
-            // pages at once.
-            .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)
+            .concordNavBarBackground()
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    HStack(spacing: 16) {
-                        UpstreamBackButton()
-                        Text(title)
-                            .font(.headline)
-                            .foregroundStyle(Color(.label))
-                    }
+                // Apple's ToolbarContent API (iOS 26), not a View
+                // modifier. Hide ONLY this leading group's extra glass;
+                // trailing page actions and the native bar stay present.
+                // Compiler guard keeps Xcode 16 / iOS 17 builds viable.
+#if compiler(>=6.2)
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .topBarLeading) { leadingContent }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .topBarLeading) { leadingContent }
                 }
+#else
+                ToolbarItem(placement: .topBarLeading) { leadingContent }
+#endif
             }
     }
 }

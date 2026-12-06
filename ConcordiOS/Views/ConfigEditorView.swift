@@ -26,6 +26,7 @@ struct ConfigEditorView: View {
     @EnvironmentObject private var profileStore: ProfileStore
     @EnvironmentObject private var client: ConcordClient
     @EnvironmentObject private var tunnelManager: TunnelManager
+    @Environment(\.dismiss) private var dismiss
     // v0.2.211: refresh the Proxies page after a save. The page
     // only re-reads ProxyStore on mount / profile change, so an
     // edit saved with the VPN off left it showing the old groups
@@ -97,9 +98,6 @@ struct ConfigEditorView: View {
     /// parent visible behind the submenu, as in the shot.
     @State private var showOverflowMenu = false
     @State private var showFontSubmenu = false
-    /// Shared press state for the search+save capsule (upstream
-    /// TonalButtonGroup: one ElasticPress for the whole pill).
-    @State private var capsulePressed = false
 
     private var editorFontSize: EditorFontSize {
         EditorFontSize(rawValue: fontSizeRaw) ?? .standard
@@ -132,7 +130,7 @@ struct ConfigEditorView: View {
                 if showFind {
                     findBar
                 }
-                YamlEditorView(text: $text, selectedRange: $selectedRange, controller: yamlController, fontSize: editorFontSize.value, lineWrap: lineWrap)
+                YamlEditorView(text: $text, selectedRange: $selectedRange, controller: yamlController, fontSize: editorFontSize.value, lineWrap: lineWrap, compactLayout: true)
                     .onChange(of: text) { _, _ in saveDraft() }
                 if !completionSuggestions.isEmpty {
                     completionRow
@@ -143,61 +141,31 @@ struct ConfigEditorView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
-        // v0.2.230: the .toolbarBackground(pageBackground) that
-        // 228 added here is REMOVED. It made the bar white again:
-        // SwiftUI applies a pushed view's toolbarBackground after
-        // onAppear (and re-applies it on re-render), overwriting
-        // the opaque UIKit appearance with a translucent one, so
-        // the bar rendered pure white over the white window
-        // (IMG_1575, y=142-274 = 255,255,255). The opaque
-        // appearance from .applyOpaqueNavBarBackground (on appear
-        // + on theme change) is the single source of truth for
-        // this bar's colour — no SwiftUI override.
-        .applyOpaqueNavBarBackground()
-        .toolbar {
-            // v0.2.219 (upstream editor.dart:376-461 + scaffold.dart):
-            // the bar is a 44pt back circle + the editable title on
-            // the left, the search+save TonalButtonGroup capsule
-            // (88x44 — the first two actions grouped,
-            // scaffold_actions.dart _maxGroupedActions = 2) and the
-            // standalone ⋯ button on the right, all on the bar's
-            // centreline (56pt bar, title 24pt/30 semibold).
-            // iOS note: UINavigationBar's content height is 44pt,
-            // not upstream's 56pt — the buttons (44pt) and the 24pt
-            // title are exact; only the bar itself is 12pt shorter,
-            // so the capsule's top sits at the bar's top instead of
-            // 6pt below it. The centreline matches.
-            ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 16) {
-                    UpstreamBackButton()
-                    TextField("未命名", text: $editorTitle)
-                        .font(.system(size: 24, weight: .semibold))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: 150)
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                // 12pt between the capsule and the ⋯ button:
-                // upstream _searchFieldGap (scaffold_search.dart:33).
-                HStack(spacing: 12) {
-                    searchSaveCapsule
-                    Button { showOverflowMenu.toggle() } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color(.label))
-                            .frame(width: 44, height: 44)
-                            .background(ConcordTheme.tonalFill, in: Circle())
-                            .accessibilityLabel("更多")
-                    }
-                    .buttonStyle(UpstreamSwellTintButtonStyle())
-                }
-            }
-        }
+        .background(ConcordTheme.sheetBackground.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .overlay {
             if showOverflowMenu {
                 overflowMenuOverlay
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            ReferenceEditorTopBar(onBack: { dismiss() }) {
+                TextField("未命名", text: $editorTitle, prompt: Text("未命名").foregroundStyle(Color(.label)))
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(Color(.label))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(1)
+            } actions: {
+                ReferenceEditorActionGroup(canSearch: isLoaded, canSave: isDirty && !isWorking, onSearch: {
+                    showFind.toggle()
+                }, onSave: {
+                    Task { await validateBeforeSave() }
+                })
+                ReferenceEditorIcon(systemName: "ellipsis", label: "更多", rotation: 90) {
+                    showOverflowMenu.toggle()
+                }
             }
         }
         .onDisappear {
@@ -223,46 +191,6 @@ struct ConfigEditorView: View {
             }
         } message: {
             Text("上次离开编辑器时还有未保存的修改。")
-        }
-    }
-
-    /// The search+save capsule (v0.2.219): upstream groups the first
-    /// two bar actions into one TonalButtonGroup pill
-    /// (scaffold_actions.dart: _maxGroupedActions = 2,
-    /// _SelectionButtons / _foldBarActions) — 88x44, tonal fill, one
-    /// shared press. Modelled on UpstreamBarButtonGroup
-    /// (DesignSystem.swift), which cannot express the per-glyph dim
-    /// upstream shows (the ✓ is grey while the text is clean,
-    /// 1000086795_10_8hes.jpg) and lives in DesignSystem.swift,
-    /// frozen for this task — so the capsule lives here with the same
-    /// 44pt frames / 16pt glyphs / shared press. Selecting a size in
-    /// the ⋯ menu changes editorFontSize (16/18/20), which
-    /// YamlEditorView re-highlights at (C-35, unchanged).
-    private var searchSaveCapsule: some View {
-        MergedPressEffect(isPressed: capsulePressed, longestSide: 88) {
-            HStack(spacing: 0) {
-                Button { showFind.toggle() } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
-                        .accessibilityLabel("查找与替换")
-                }
-                .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $capsulePressed))
-                .disabled(!isLoaded)
-                .opacity(isLoaded ? 1 : 0.4)
-                Button { Task { await validateBeforeSave() } } label: {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
-                        .accessibilityLabel("保存")
-                }
-                .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $capsulePressed))
-                .disabled(!isDirty || isWorking)
-                .opacity(isDirty && !isWorking ? 1 : 0.4)
-            }
-            .background(ConcordTheme.tonalFill, in: Capsule())
         }
     }
 

@@ -1,6 +1,29 @@
 import Foundation
 import Combine
 
+/// Pure ordering policy shared by the real store and regression tests.
+/// A sheet is a snapshot: only IDs still present in live storage may survive.
+enum ProfileOrdering {
+    static func reconciledIDs(requested: [UUID], existing: [UUID]) -> [UUID] {
+        let available = Set(existing)
+        var seen = Set<UUID>()
+        return (requested + existing).filter { available.contains($0) && seen.insert($0).inserted }
+    }
+}
+
+enum ProfileImportValidation {
+    static func isHTTPURL(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty,
+              host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              components.url != nil else { return false }
+        return true
+    }
+}
+
 // MARK: - Profile store (FlClash: Profiles page)
 // A profile is a Clash/mihomo YAML subscription (remote URL) or a local
 // file. Applying a profile = writing its YAML to the App Group shared
@@ -1697,8 +1720,11 @@ final class ProfileStore: ObservableObject {
     /// Profiles missing from the new order keep their relative order
     /// at the end, so a concurrent add is never dropped.
     func reorderProfiles(_ newOrder: [Profile]) {
-        let ids = Set(newOrder.map(\.id))
-        profiles = newOrder + profiles.filter { !ids.contains($0.id) }
+        let current = profiles
+        let ids = ProfileOrdering.reconciledIDs(requested: newOrder.map(\.id), existing: current.map(\.id))
+        // Read the live row, not the sheet's stale snapshot: preserve updates,
+        // do not resurrect deleted profiles, and do not drop concurrent imports.
+        profiles = ids.compactMap { id in current.first { $0.id == id } }
         save()
     }
 

@@ -39,7 +39,22 @@ assert project.count('ABCD26061206000000000001') == 3
 assert project.count('ABCD26061206000000000002') == 2
 assert 'LibraryTextEditor.swift in Sources' in project
 assert 'WKWebView' not in page
-print('PASS: library native editor, dirty/name/error/save gates, search/replace/undo/redo, compact layout and Xcode membership')
+for required in [
+    'struct ReferenceEditorTopBar<Title: View, Actions: View>: View',
+    '.frame(height: 56)', '.padding(.horizontal, 16)',
+    '.font(.system(size: 20, weight: .regular))',
+    'ConcordTheme.sheetBackground.ignoresSafeArea(edges: .top)',
+    'ReferenceEditorIcon(systemName: "arrow.left", label: "返回", action: onBack)',
+    'struct ReferenceEditorActionGroup: View', 'struct ReferenceEditorMenu<Content: View>: View',
+    '.rotationEffect(.degrees(90))', '.toolbar(.hidden, for: .navigationBar)',
+    '.safeAreaInset(edge: .top, spacing: 0) { editorTopBar }',
+    'ReferenceEditorTopBar(onBack:', 'ReferenceEditorActionGroup(canSearch: !saving, canSave: canSave',
+    'prompt: Text(namePlaceholder).foregroundStyle(Color(.label))',
+]:
+    assert required in page, required
+assert '@ToolbarContentBuilder' not in page
+assert 'private var editorToolbar:' not in page
+print('PASS: library native editor, reference 56pt chrome, dirty/name/error/save gates, search/replace/undo/redo, compact layout and Xcode membership')
 if args.source_only:
     print('LIMITATION: source assertions only; no Swift compilation, UIKit execution or device visuals')
     raise SystemExit(0)

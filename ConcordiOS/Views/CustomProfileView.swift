@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 import Combine
 
 // MARK: - Custom profile editor (v0.2.247, Package C)
@@ -47,7 +46,7 @@ struct CustomProfileView: View {
     @State private var showRuntimeConfig = false
     @State private var showImportURL = false
     @State private var importURLText = ""
-    @State private var showFileImporter = false
+    @State private var dismissAfterRename = false
     @State private var pendingImport: CustomProfileYAMLImportResult?
     @State private var showReplaceConfirm = false
     @State private var showImportNotice = false
@@ -79,7 +78,9 @@ struct CustomProfileView: View {
         guard let profile else { return true }
         return profile.name == initialName
             && profile.groups.isEmpty && profile.rules.isEmpty
-            && profile.dialers.isEmpty && !profile.overrides.hasAnyOverride
+            && profile.dialers.isEmpty && profile.proxyProviders.isEmpty
+            && profile.ruleProviders.isEmpty && profile.exitTargets.isEmpty
+            && !profile.overrides.hasAnyOverride
     }
 
     private var issues: [CustomProfileIssue] {
@@ -145,22 +146,20 @@ struct CustomProfileView: View {
                (try? JSONEncoder().encode(fresh)) != initialProfileSnapshot {
                 Task { await profileStore.activateCustomProfile(fresh) }
             }
-            if isNew, isUntouched {
-                // v0.2.247 (Package F1): delete through
-                // ProfileStore, not the store directly — when
-                // the discarded profile is somehow the active
-                // one, the fallback (next custom → next
-                // url/file → minimal config) must run instead
-                // of leaving the tunnel on deleted config.
-                if let profile { Task { await profileStore.deleteCustomProfile(profile) } }
-            }
+            // Never discard onDisappear: pushing Rules/DNS/More also calls it.
+            // Only the explicit root back action may discard an untouched new
+            // draft. Deleting here used to invalidate the just-pushed editor.
         }
         .alert("重命名", isPresented: $showRename) {
             TextField("名称", text: $renameDraft)
             Button("保存") {
                 guard let profile else { return }
                 let name = renameDraft.trimmingCharacters(in: .whitespaces)
-                if !name.isEmpty { store.renameProfile(profile, to: name) }
+                if !name.isEmpty {
+                    store.renameProfile(profile, to: name)
+                    if dismissAfterRename { dismiss() }
+                }
+                dismissAfterRename = false
             }
             Button("取消", role: .cancel) {}
         }
@@ -219,15 +218,6 @@ struct CustomProfileView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("确定删除所选的 \(selectedGroupIDs.count) 个策略组吗？")
-        }
-        .fileImporter(isPresented: $showFileImporter,
-                      allowedContentTypes: customProfileImportTypes()) { result in
-            switch result {
-            case .success(let url):
-                Task { await importFromFile(url) }
-            case .failure(let error):
-                importError = error.localizedDescription
-            }
         }
         .sheet(isPresented: $showRuntimeConfig) {
             if let profile {
@@ -290,9 +280,13 @@ struct CustomProfileView: View {
             // 策略组 section (groups.dart CustomProxyGroupsSection).
             Section {
                 if profile.groups.isEmpty {
-                    ContentUnavailableView("暂无策略组", systemImage: "square.stack",
-                                           description: Text("点下面的「添加策略组」新建一个。"))
-                        .listRowBackground(Color.clear)
+                    VStack(spacing: 24) {
+                        ProfileGroupsEmptyIllustration()
+                        Text("策略组为空").font(.body).foregroundStyle(Color(.label))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 300)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
                 ForEach(profile.groups) { group in
                     groupRow(group, profile: profile)
@@ -301,35 +295,35 @@ struct CustomProfileView: View {
                     store.moveGroup(profile, fromOffsets: from, toOffset: to)
                 }
                 .onDelete { offsets in
-                    for index in offsets {
+                    for index in offsets where profile.groups.indices.contains(index) {
                         let target = profile.groups[index]
                         groupDeleteUsers = store.groupUsers(target, in: profile)
                         groupDeleteTarget = target
                     }
                 }
-                Button {
-                    showAddGroup = true
-                } label: {
-                    Label("添加策略组", systemImage: "plus")
-                }
-                .buttonStyle(UpstreamSwellButtonStyle(longestSide: 120))
+
             } header: {
                 HStack {
                     Text("策略组")
                     Spacer()
+                    Button { showAddGroup = true } label: {
+                        Image(systemName: "plus.circle").font(.system(size: 20))
+                            .foregroundStyle(Color(.label))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
                     if selectingGroups {
                         Button("取消") {
                             selectingGroups = false
                             selectedGroupIDs.removeAll()
                         }
                         .buttonStyle(UpstreamTintButtonStyle())
-                    } else {
-                        Button(showGroupsSort ? "完成" : "排序") {
-                            showGroupsSort.toggle()
+                    } else if !profile.groups.isEmpty {
+                        Menu("更多", systemImage: "ellipsis") {
+                            Button(showGroupsSort ? "完成排序" : "排序") { showGroupsSort.toggle() }
+                            Button("选择") { selectingGroups = true }
                         }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                        Button("选择") { selectingGroups = true }
-                            .buttonStyle(UpstreamTintButtonStyle())
+                        .foregroundStyle(Color(.label))
                     }
                 }
             }
@@ -344,17 +338,21 @@ struct CustomProfileView: View {
                 }
             }
         }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(16)
+        .scrollContentBackground(.hidden)
+        .background(ConcordTheme.pageBackground)
         .environment(\.editMode, .constant(showGroupsSort ? .active : .inactive))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
+                HStack(spacing: 0) {
                 UpstreamBackButton(action: handleBack)
-            }
-            ToolbarItem(placement: .principal) {
                 Menu {
                     Button("重命名") {
+                        dismissAfterRename = false
                         renameDraft = profile.name
                         showRename = true
                     }
@@ -362,7 +360,7 @@ struct CustomProfileView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(profile.name.isEmpty ? "未命名" : profile.name)
-                            .font(.headline)
+                            .font(.system(size: 20, weight: .regular))
                             .foregroundStyle(Color(.label))
                         Image(systemName: "chevron.down")
                             .font(.caption)
@@ -370,20 +368,25 @@ struct CustomProfileView: View {
                     }
                 }
             }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("导入链接") {
                         importURLText = ""
                         showImportURL = true
                     }
-                    Button("导入文件") { showFileImporter = true }
+                    Button("导入文件") {
+                        FileImportPresenter.shared.present { url in
+                            Task { await importFromFile(url) }
+                        }
+                    }
                 } label: {
                     Text("导入")
-                        .font(.headline)
-                        .foregroundStyle(Color(.label))
+                        .font(.body)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(ConcordTheme.tonalFill, in: Capsule())
+                        .background(ConcordTheme.accent, in: Capsule())
                 }
                 .buttonStyle(UpstreamSwellButtonStyle(longestSide: 60))
                 .disabled(isImporting)
@@ -406,11 +409,8 @@ struct CustomProfileView: View {
                 .font(.body)
                 .foregroundStyle(stateRed ? .red : Color(.secondaryLabel))
                 .lineLimit(1)
-            Image(systemName: "chevron.right")
-                .font(.caption)
-                .foregroundStyle(Color(.tertiaryLabel))
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder
@@ -499,6 +499,7 @@ struct CustomProfileView: View {
         }
         if let profile, profile.name == initialName {
             renameDraft = profile.name
+            dismissAfterRename = true
             showRename = true
             // The rename alert's 保存 path renames; leaving still
             // happens on the next back tap (upstream renames then
@@ -512,14 +513,18 @@ struct CustomProfileView: View {
 
     private func importFromURL(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), url.scheme != nil else {
+        guard ProfileImportValidation.isHTTPURL(trimmed), let url = URL(string: trimmed) else {
             importError = "链接无效"
             return
         }
         isImporting = true
         defer { isImporting = false }
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let response = response as? HTTPURLResponse, !(200...299).contains(response.statusCode) {
+                importError = "下载失败（HTTP \(response.statusCode)）"
+                return
+            }
             guard let text = String(data: data, encoding: .utf8) else {
                 importError = "文件不是有效的文本"
                 return
@@ -533,11 +538,10 @@ struct CustomProfileView: View {
     private func importFromFile(_ url: URL) async {
         isImporting = true
         defer { isImporting = false }
-        guard url.startAccessingSecurityScopedResource() else {
-            importError = "无法读取该文件"
-            return
-        }
-        defer { url.stopAccessingSecurityScopedResource() }
+        let accessing = url.startAccessingSecurityScopedResource()
+        // Inbox/asCopy URLs are app-owned: a false scoped-access result
+        // is NOT a read failure. Attempt the read and surface its actual error.
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         do {
             let data = try Data(contentsOf: url)
             guard let text = String(data: data, encoding: .utf8) else {
@@ -556,7 +560,9 @@ struct CustomProfileView: View {
             let result = try CustomProfileYAMLImporter.importText(text, into: profile)
             pendingImport = result
             if profile.groups.isEmpty && profile.rules.isEmpty
-                && profile.dialers.isEmpty && !profile.overrides.hasAnyOverride {
+                && profile.dialers.isEmpty && profile.proxyProviders.isEmpty
+                && profile.ruleProviders.isEmpty && profile.exitTargets.isEmpty
+                && !profile.overrides.hasAnyOverride {
                 applyPendingImport()
             } else {
                 showReplaceConfirm = true
@@ -593,13 +599,6 @@ struct CustomProfileView: View {
             showImportNotice = true
         }
     }
-}
-
-private func customProfileImportTypes() -> [UTType] {
-    var types: [UTType] = [.plainText]
-    if let yaml = UTType(filenameExtension: "yaml") { types.append(yaml) }
-    if let yml = UTType(filenameExtension: "yml") { types.append(yml) }
-    return types
 }
 
 // MARK: - Runtime config preview (upstream PreviewProfileView)
@@ -925,5 +924,29 @@ enum CustomProfileUI {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         return "更新于 \(formatter.string(from: date))"
+    }
+}
+
+/// Static vector approximation; device pixel/animation QA is still required.
+private struct ProfileGroupsEmptyIllustration: View {
+    var body: some View {
+        ZStack {
+            Circle().fill(ConcordTheme.accent.opacity(0.08)).frame(width: 116, height: 116)
+            RoundedRectangle(cornerRadius: 28).fill(ConcordTheme.accent.opacity(0.08))
+                .frame(width: 100, height: 104).rotationEffect(.degrees(18))
+            VStack(spacing: 5) {
+                Capsule().fill(ConcordTheme.accent).frame(width: 62, height: 19)
+                RoundedRectangle(cornerRadius: 12).fill(ConcordTheme.accent)
+                    .frame(width: 60, height: 40)
+                    .overlay { Capsule().fill(.white).frame(width: 20, height: 5) }
+            }
+            Circle().fill(ConcordTheme.accent).frame(width: 8, height: 8).offset(x: -49, y: -52)
+            Circle().fill(ConcordTheme.accent.opacity(0.45)).frame(width: 6, height: 6).offset(x: 47, y: -45)
+            Image(systemName: "plus").font(.system(size: 13, weight: .bold))
+                .foregroundStyle(ConcordTheme.accent).offset(x: 52, y: 43)
+            Circle().stroke(ConcordTheme.accent, lineWidth: 3)
+                .frame(width: 10, height: 10).offset(x: -42, y: 53)
+        }
+        .frame(width: 150, height: 150).accessibilityHidden(true)
     }
 }
