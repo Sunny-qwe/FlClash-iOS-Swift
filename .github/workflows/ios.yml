@@ -17,6 +17,11 @@ on:
         required: false
         default: false
         type: boolean
+      full_app_only:
+        description: 'Run isolated full production App Simulator smoke with real Core; no IPA/signing'
+        required: false
+        default: false
+        type: boolean
 
 env:
   XCODE_PROJECT: ConcordiOS.xcodeproj
@@ -33,9 +38,102 @@ env:
   FFI_LIB_DIR: rust/concord-ios-ffi/target/aarch64-apple-ios/release
 
 jobs:
+  full-app-navigation:
+    name: Full production App navigation (real Core; visual review required)
+    if: github.event_name == 'workflow_dispatch' && inputs.full_app_only == true
+    runs-on: macos-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    env:
+      FULL_APP_ARTIFACTS: ${{ runner.temp }}/full-app-navigation
+      FULL_APP_PRODUCTION_CANDIDATE: a102337410aad62cb7acd7b6dd9d153bfbabd524
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require Apple Silicon Xcode and record installed runtimes
+        run: |
+          mkdir -p "$FULL_APP_ARTIFACTS"
+          uname -m | tee "$FULL_APP_ARTIFACTS/runner-architecture.log"
+          test "$(uname -m)" = arm64 || { echo 'BLOCKED: Apple Silicon required'; exit 2; }
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          xcrun simctl list runtimes
+          df -h
+      - name: Verify exact production candidate and source-only facility contracts
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          base = os.environ['FULL_APP_PRODUCTION_CANDIDATE']
+          paths = ['ConcordiOS', 'PacketTunnel', 'ConcordiOS.xcodeproj', 'rust', 'patches', 'tools/build-tsnet-ios.sh']
+          def git(*args): return subprocess.check_output(['git', *args])
+          before = git('ls-tree', '-r', base, '--', *paths)
+          actual = git('ls-tree', '-r', 'HEAD', '--', *paths)
+          if not before or before != actual:
+              raise SystemExit('BLOCKED: production trees differ from frozen IPA candidate')
+          provenance = {'production_candidate': base, 'facility_commit': git('rev-parse', 'HEAD').decode().strip(),
+              'production_tree_listing_sha256': hashlib.sha256(actual).hexdigest(), 'production_trees_equal': True,
+              'scope': 'Full VPN-off App only; no extension/VPN/interactive-pop or visual PASS'}
+          (Path(os.environ['FULL_APP_ARTIFACTS']) / 'production-provenance.json').write_text(json.dumps(provenance, indent=2))
+          PY
+          python3 tools/fixture/FullAppNavigationContractTests.py
+          ruby -c tools/full_app_navigation_project.rb
+      - name: Install exact Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Install isolated build prerequisites
+        run: |
+          ruby -rxcodeproj -e 'puts Xcodeproj::VERSION' || gem install --user-install xcodeproj --no-document
+          for pair in cmake:cmake ninja:ninja rg:ripgrep; do
+            tool="${pair%%:*}"
+            package="${pair#*:}"
+            if ! which "$tool" > /dev/null 2>&1; then brew install "$package"; fi
+          done
+          rustup --version
+          cargo --version
+      - name: Build real Go Rust and FFI Simulator libraries
+        timeout-minutes: 100
+        run: >-
+          python3 tools/test_full_app_navigation.py --stage core
+          --expected-source-revision "$GITHUB_SHA"
+          --artifacts-dir "$FULL_APP_ARTIFACTS"
+      - name: Compile complete production App and actual UI test target
+        timeout-minutes: 40
+        run: >-
+          python3 tools/test_full_app_navigation.py --stage build
+          --expected-source-revision "$GITHUB_SHA"
+          --artifacts-dir "$FULL_APP_ARTIFACTS"
+      - name: Require real AppGroup Core startup and exercise light dark 11 plus 4 routes
+        timeout-minutes: 85
+        run: >-
+          python3 tools/test_full_app_navigation.py --stage test
+          --expected-source-revision "$GITHUB_SHA"
+          --artifacts-dir "$FULL_APP_ARTIFACTS"
+      - name: Upload complete App evidence including blockers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Full-App-navigation-evidence
+          path: |
+            ${{ runner.temp }}/full-app-navigation/manifest*.json
+            ${{ runner.temp }}/full-app-navigation/production-provenance.json
+            ${{ runner.temp }}/full-app-navigation/*.log
+            ${{ runner.temp }}/full-app-navigation/core/core.json
+            ${{ runner.temp }}/full-app-navigation/core/isolated-upstream.diff
+            ${{ runner.temp }}/full-app-navigation/build.json
+            ${{ runner.temp }}/full-app-navigation/real-core-boot-report.txt
+            ${{ runner.temp }}/full-app-navigation/light
+            ${{ runner.temp }}/full-app-navigation/dark
+          if-no-files-found: error
+          retention-days: 7
+
   ui-repair-diagnostics:
     name: Native UI repair diagnostics
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.full_app_only != true
     runs-on: macos-latest
     timeout-minutes: 35
     steps:
@@ -87,7 +185,7 @@ jobs:
 
   unsigned-ipa:
     name: Build unsigned IPA
-    if: github.event_name != 'workflow_dispatch' || inputs.ui_only != true
+    if: github.event_name != 'workflow_dispatch' || (inputs.ui_only != true && inputs.full_app_only != true)
     runs-on: macos-latest
     steps:
       - name: Checkout
