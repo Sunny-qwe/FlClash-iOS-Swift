@@ -46,7 +46,7 @@ jobs:
     permissions:
       contents: read
     env:
-      FULL_APP_ARTIFACTS: ${{ runner.temp }}/full-app-navigation
+      FULL_APP_ARTIFACTS: ${{ github.workspace }}/build/full-app-navigation
       FULL_APP_PRODUCTION_CANDIDATE: a102337410aad62cb7acd7b6dd9d153bfbabd524
     steps:
       - uses: actions/checkout@v4
@@ -119,15 +119,15 @@ jobs:
         with:
           name: Full-App-navigation-evidence
           path: |
-            ${{ runner.temp }}/full-app-navigation/manifest*.json
-            ${{ runner.temp }}/full-app-navigation/production-provenance.json
-            ${{ runner.temp }}/full-app-navigation/*.log
-            ${{ runner.temp }}/full-app-navigation/core/core.json
-            ${{ runner.temp }}/full-app-navigation/core/isolated-upstream.diff
-            ${{ runner.temp }}/full-app-navigation/build.json
-            ${{ runner.temp }}/full-app-navigation/real-core-boot-report.txt
-            ${{ runner.temp }}/full-app-navigation/light
-            ${{ runner.temp }}/full-app-navigation/dark
+            ${{ github.workspace }}/build/full-app-navigation/manifest*.json
+            ${{ github.workspace }}/build/full-app-navigation/production-provenance.json
+            ${{ github.workspace }}/build/full-app-navigation/*.log
+            ${{ github.workspace }}/build/full-app-navigation/core/core.json
+            ${{ github.workspace }}/build/full-app-navigation/core/isolated-upstream.diff
+            ${{ github.workspace }}/build/full-app-navigation/build.json
+            ${{ github.workspace }}/build/full-app-navigation/real-core-boot-report.txt
+            ${{ github.workspace }}/build/full-app-navigation/light
+            ${{ github.workspace }}/build/full-app-navigation/dark
           if-no-files-found: error
           retention-days: 7
 
