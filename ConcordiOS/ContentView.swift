@@ -977,7 +977,11 @@ private struct ReferenceNavigationDock: View {
                     .accessibilityAddTraits(selection == tab ? .isSelected : [])
                 }
             }
-            .frame(width: geometry.size.width, height: barHeight)
+            // Offsets do not enlarge the ZStack's layout bounds. Anchor its
+            // intrinsic-width content to the full-width frame's top-left;
+            // the default center alignment shifts every tab right by half
+            // the unused width and makes the trailing tabs unreachable.
+            .frame(width: geometry.size.width, height: barHeight, alignment: .topLeading)
             .contentShape(Capsule())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 8, coordinateSpace: .local)

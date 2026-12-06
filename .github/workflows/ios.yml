@@ -62,6 +62,22 @@ jobs:
           python3 tools/test_filters_video.py
           python3 tools/test_iconsets_video.py
 
+      - name: Verify rendered navigation dock in iOS Simulator
+        run: python3 tools/test_navigation_dock_render.py --artifacts-dir build/navigation-dock-render --verify-regression
+
+      - name: Upload navigation dock render evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NavigationDock-render-evidence
+          path: |
+            build/navigation-dock-render/manifest.json
+            build/navigation-dock-render/*.log
+            build/navigation-dock-render/harness
+            build/navigation-dock-render/screenshots
+            build/navigation-dock-render/Render.xcresult
+          if-no-files-found: warn
+
       - name: Install Rust targets for iOS
         run: |
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim

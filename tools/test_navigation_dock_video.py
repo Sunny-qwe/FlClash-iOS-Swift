@@ -43,6 +43,8 @@ for token in ['@ScaledMetric', 'Button { onSelect(tab) }', 'DragGesture(minimumD
               '.background(surface, in: Capsule())']:
     assert token in dock, token
 assert '.scaleEffect(selection == tab ? 1.16' not in dock
+assert '.frame(width: geometry.size.width, height: barHeight, alignment: .topLeading)' in dock, 'Offset children require a top-left anchored full-width container, not a default-centered intrinsic-width stack'
+assert '.frame(width: geometry.size.width, height: barHeight)\n            .contentShape(Capsule())' not in dock, 'Regression: default centering shifts buttons beyond the bar'
 for token in ['@GestureState private var dragGestureActive = false', '.updating($dragGestureActive)',
               '.onChange(of: dragGestureActive)', 'dragState.update(', 'dragState.canCommit(']:
     assert token in dock, token
