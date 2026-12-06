@@ -1,0 +1,125 @@
+{
+  "source_files": {
+    "ConcordiOS/Views/DesignSystem.swift": "b9c22129c9fc3f3a3bf36f6b35731b29395033e41006c11573f515c159ce2a0e",
+    "ConcordiOS/Models/ThemeStore.swift": "cf0166ec7e3f6b2ea48b7603ab09f936abf9814d3c1731760f32162a4aa87c45"
+  },
+  "declarations": [
+    {
+      "signature": "enum UpstreamLightPalette {",
+      "sha256": "30a26cd3e89c7a146560ed10de869a9b68aaa663d94e4decc69a82ef209eaa52",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 60
+    },
+    {
+      "signature": "enum ConcordTheme {",
+      "sha256": "02523e70f538d41efc7d4ba59833322b0eb255963ec039012bc0e76a65887479",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 76
+    },
+    {
+      "signature": "extension Color {",
+      "sha256": "36ec3860b0efd872fa6ab32cec57300a3fc7986a2533535604280bbb056491e6",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 366
+    },
+    {
+      "signature": "enum NavBarAppearance {",
+      "sha256": "4ca983be1ac8913575a5b1a0f2a20d7860d56cef5b7591fb4d828ec9a26a13f3",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 481
+    },
+    {
+      "signature": "private struct NavigationChromeModifier: ViewModifier {",
+      "sha256": "c2a58243a265a915dd4477e2ad74ce7600fa1b2dff40a189a5af571e1ed4fded",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 531
+    },
+    {
+      "signature": "private struct NavigationChromeResolver: UIViewControllerRepresentable {",
+      "sha256": "74491bfde07a6dab0072669cb57cc161c042b2228651aa44c00d31d759af1790",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 549
+    },
+    {
+      "signature": "struct OpaqueNavBarBackgroundModifier: ViewModifier {",
+      "sha256": "78c2838567c6ac5b7df07f869b340e6f1153064f444faa0d5510e0b6c5c37d61",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 644
+    },
+    {
+      "signature": "struct UpstreamBackButton: View {",
+      "sha256": "180cdffd87a0ffe01d9941a80a0af0e2214697f7454ed2df28f72d09c0b96a5e",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 662
+    },
+    {
+      "signature": "private struct UpstreamNavBarModifier: ViewModifier {",
+      "sha256": "13eef24f5bb9125753e70a3034b142136f105fa4a5949dc6c717cea3526c8f6f",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 1524
+    },
+    {
+      "signature": "enum MotionDuration {",
+      "sha256": "3691a4a516aa849f85fe1b5304d4123d0ab58c9dc52e2c49040b42df8b840380",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 711
+    },
+    {
+      "signature": "enum UpstreamMotion {",
+      "sha256": "02aac6d8f2c89dc10c560cd00f46c9eb1f727f5a50a0ca2968cc2f707b9e7298",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 765
+    },
+    {
+      "signature": "struct FullScreenDragBack: ViewModifier {",
+      "sha256": "b912362b645effeda3a01cfc5db8fc398f40260cc38fa3a34cf80ef675c051c2",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 808
+    },
+    {
+      "signature": "enum UpstreamHaptics {",
+      "sha256": "a2d7caffc85db5df4c4770810b97670a5fd34732b5e2dfd450218d88ce31a749",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 913
+    },
+    {
+      "signature": "struct UpstreamSwellTintButtonStyle: ButtonStyle {",
+      "sha256": "2bb0b88136a9ac07c5a7135c232f0ce75ae54f37d7831cb2a9254a9e0efe8f00",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 1131
+    },
+    {
+      "signature": "struct MergedPressEffect<Content: View>: View {",
+      "sha256": "7627231c29696c6d4e0bafb14c1cf15385a445ade419812456b1ff07de8bc671",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 1159
+    },
+    {
+      "signature": "func concordNavBarBackground() -> some View {",
+      "sha256": "6c9d1de8d8c3a0ca86f99e3b127ab3bbab761ac0d77272a26a90573550c41d4e",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 453
+    },
+    {
+      "signature": "func applyOpaqueNavBarBackground() -> some View {",
+      "sha256": "163f6e1f0ed17f95a78d98ef9ebea51c216d459b0c043ecc01e70ed89d603612",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 462
+    },
+    {
+      "signature": "func upstreamNavBar(title: String) -> some View {",
+      "sha256": "85a524d6fab8b4cd039ffb47c6aede9ccb7f27207df46f5b96c12a18839a352a",
+      "source": "ConcordiOS/Views/DesignSystem.swift",
+      "first_line": 469
+    }
+  ],
+  "theme_store": "Entire unmodified production file, not a preference stub",
+  "dependency_substitutions": [
+    "String.l10n returns its key: only unused ThemeStore preference labels; fixture titles are explicit Chinese text"
+  ],
+  "extracted_sha256": "27f55be274ae353dc2322f183d8275676c6e8b51139319c3c37578f8874cf041",
+  "remote_snapshot": "73df082",
+  "local_snapshot": "bcbc9fd281c79535b4135b344505bc2be55a48e5",
+  "snapshot_sha256": "27f55be274ae353dc2322f183d8275676c6e8b51139319c3c37578f8874cf041",
+  "generated_from": "git show pinned initial snapshot; never working-tree candidate"
+}

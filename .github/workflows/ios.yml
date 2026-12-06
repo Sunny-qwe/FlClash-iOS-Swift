@@ -11,6 +11,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      ui_only:
+        description: 'Run native UI repair diagnostics without building Rust or an IPA'
+        required: false
+        default: false
+        type: boolean
 
 env:
   XCODE_PROJECT: ConcordiOS.xcodeproj
@@ -27,8 +33,59 @@ env:
   FFI_LIB_DIR: rust/concord-ios-ffi/target/aarch64-apple-ios/release
 
 jobs:
+  ui-repair-diagnostics:
+    name: Native UI repair diagnostics
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode and report installed runtimes
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          xcrun simctl list runtimes
+      - name: Verify repaired presentation and protected production logic
+        run: |
+          python3 tools/test_navigation_chrome.py --source-only
+          python3 tools/test_dns_override_presentation.py
+          python3 tools/test_dns_profile_presentation.py
+          python3 tools/test_profile_menu_repair.py
+          python3 tools/test_profiles_video.py
+          python3 tools/test_profiles_reference_layout.py
+          python3 tools/test_custom_proxies_video.py
+          python3 tools/test_override_editors_chrome.py --source-only
+      - name: Render production actions, menus and both DNS empty states
+        run: python3 tools/test_ui_repair_render.py --artifacts-dir build/ui-repair-render
+      - name: Capture production navigation transitions and 73df082 controls
+        if: success() || failure()
+        run: python3 tools/test_navigation_chrome_render.py --verify-regression --artifacts-dir build/navigation-chrome-render
+      - name: Upload native UI repair evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: UI-repair-native-evidence
+          path: |
+            build/ui-repair-render/manifest.json
+            build/ui-repair-render/*.log
+            build/ui-repair-render/harness
+            build/ui-repair-render/screenshots
+            build/ui-repair-render/Render.xcresult
+            build/navigation-chrome-render/manifest.json
+            build/navigation-chrome-render/comparison.json
+            build/navigation-chrome-render/*/fixture
+            build/navigation-chrome-render/*/evidence
+            build/navigation-chrome-render/*/attachments
+            build/navigation-chrome-render/*/*.log
+            build/navigation-chrome-render/*/summary.json
+            build/navigation-chrome-render/*/*.xcresult
+            build/navigation-chrome-render/*/screen.mov
+          if-no-files-found: error
+          retention-days: 7
+
   unsigned-ipa:
     name: Build unsigned IPA
+    if: github.event_name != 'workflow_dispatch' || inputs.ui_only != true
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -43,6 +100,8 @@ jobs:
         run: |
           python3 tools/test_unified_delay.py
           python3 tools/test_dns_override_presentation.py
+          python3 tools/test_dns_profile_presentation.py
+          python3 tools/test_profile_menu_repair.py
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
           python3 tools/test_library_editor.py
@@ -231,6 +290,8 @@ jobs:
         run: |
           python3 tools/test_unified_delay.py
           python3 tools/test_dns_override_presentation.py
+          python3 tools/test_dns_profile_presentation.py
+          python3 tools/test_profile_menu_repair.py
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
           python3 tools/test_library_editor.py

@@ -70,10 +70,16 @@ def source_checks():
     for wire in ('await updateAll()', 'ProfileReorderDraft(', 'showAddMenu.toggle()', 'plus.circle'):
         assert wire in root_bar, wire
     assert 'Menu {' not in root_bar and 'Menu {' not in add
-    assert 'ReferenceScreenshotMenu(items: addProfileMenuItems, width: 168)' in profiles
-    assert '.overlayPreferenceValue(ProfileAddMenuAnchorKey.self)' in profiles
+    add_overlay = block(profiles, '.overlayPreferenceValue(ProfileAddMenuAnchorKey.self)')
+    assert 'ReferenceAnchoredMenuOverlay(anchor: rect, availableSize: geometry.size,' in add_overlay
+    assert 'items: addProfileMenuItems, identifier: "profiles.addMenu"' in add_overlay
+    assert 'showAddMenu = false' in add_overlay
     assert '.anchorPreference(key: ProfileAddMenuAnchorKey.self' in profiles
-    assert '.onTapGesture { showAddMenu = false }' in profiles
+    shared_overlay = block(profiles, 'struct ReferenceAnchoredMenuOverlay:')
+    assert 'ReferenceScreenshotMenu(items: items, width: width,' in shared_overlay
+    assert 'ReferenceMenuLayout.width(available: availableSize.width,' in shared_overlay
+    assert '.onTapGesture(perform: onDismiss)' in shared_overlay
+    assert 'static let rootWidth: CGFloat = 169' in block(profiles, 'enum ReferenceMenuLayout')
     for marker in ('private func customProfileCard(', 'private func profileCard('):
         card = block(profiles, marker)
         assert '.frame(minHeight: 64)' in card
@@ -121,7 +127,8 @@ def source_checks():
     assert 'HStack(spacing: 12)' in menu
     assert menu.index('Image(systemName: item.systemImage)') < menu.index('Text(item.title)')
     assert '.disabled(!item.isEnabled)' in menu and 'Button(action: item.action)' in menu
-    assert 'minHeight: 46' in menu and 'var width: CGFloat = 168' in menu
+    # Legacy content consumers retain width 168; calibrated root uses 169 above.
+    assert 'minHeight: 47' in menu and 'var width: CGFloat = 168' in menu
     assert 'item.dividerBefore' in menu and 'ConcordTheme.cardBackground' in menu
     assert 'Menu {' not in menu
     print('PASS source: all 3 shared component types exist exactly once; real menu actions, left icons, divider and disabled state')

@@ -135,44 +135,15 @@ struct DnsSettingsView: View {
     }
 
     private var emptyState: some View {
-        GeometryReader { geometry in
-            ScrollView {
-                VStack(spacing: 0) {
-                    DnsEmptyIllustration()
-                        .padding(.bottom, 32)
-                    Text("暂无覆写项")
-                        .font(.body.weight(.semibold))
-                        .padding(.bottom, 8)
-                    Text(DnsOverridePresentation.description)
-                        .font(.subheadline)
-                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
-                        .multilineTextAlignment(.center)
-                    addButton
-                        .padding(.top, 28)
-                }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 24)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: geometry.size.height)
-            }
-            .scrollBounceBehavior(.basedOnSize)
+        DnsEmptyState(title: "暂无覆写项", description: DnsOverridePresentation.description) {
+            addButton
         }
         .accessibilityIdentifier("dns.emptyState")
     }
 
     private var addButton: some View {
-        Button {
-            showAddSheet = true
-        } label: {
-            Label("添加覆写项", systemImage: "plus.circle")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color(.label))
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .background(ConcordTheme.cardBackground, in: Capsule())
-        }
-        .buttonStyle(UpstreamSwellButtonStyle(longestSide: 140))
-        .accessibilityIdentifier("dns.addOverride")
+        DnsAddButton(title: "添加覆写项") { showAddSheet = true }
+            .accessibilityIdentifier("dns.addOverride")
     }
 
     private var overrideList: some View {
@@ -211,9 +182,64 @@ struct DnsSettingsView: View {
     }
 }
 
-// MARK: - DNS illustration and add sheet
+// MARK: - Shared DNS presentation (no store, scope or apply dependencies)
 
-private struct DnsEmptyIllustration: View {
+struct DnsEmptyState<AddButton: View>: View {
+    let title: String
+    let description: String
+    let addButton: AddButton
+
+    init(title: String, description: String, @ViewBuilder addButton: () -> AddButton) {
+        self.title = title
+        self.description = description
+        self.addButton = addButton()
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 0) {
+                    DnsEmptyIllustration()
+                        .padding(.bottom, 32)
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                        .padding(.bottom, 8)
+                    Text(description)
+                        .font(.subheadline)
+                        .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                        .multilineTextAlignment(.center)
+                    addButton
+                        .padding(.top, 28)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: geometry.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+}
+
+struct DnsAddButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: "plus.circle")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color(.label))
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .background(ConcordTheme.cardBackground, in: Capsule())
+        }
+        .buttonStyle(UpstreamSwellButtonStyle(longestSide: 140))
+        .accessibilityIdentifier("dns.shared.addButton")
+    }
+}
+
+struct DnsEmptyIllustration: View {
     var body: some View {
         ZStack {
             Cookie12Shape()
@@ -241,6 +267,7 @@ private struct DnsEmptyIllustration: View {
         }
         .foregroundStyle(ConcordTheme.accent)
         .frame(width: 180, height: 160)
+        .accessibilityIdentifier("dns.emptyIllustration")
         .accessibilityHidden(true)
     }
 

@@ -555,21 +555,29 @@ private struct NavigationChromeResolver: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.isActive = true
         controller.pageColor = pageColor
-        // Parent attachment and SwiftUI's toolbar preferences finish
-        // after this update; keep the application on the main queue.
-        DispatchQueue.main.async { [weak controller] in controller?.applyAppearance() }
+        // Apply on the current layout pass, before UIKit snapshots the
+        // incoming item for a push/pop. The queued retry is only for an
+        // update that ran before this child was attached to its owner.
+        controller.applyAppearance()
+        controller.observeTransitionIfNeeded()
+        DispatchQueue.main.async { [weak controller] in
+            controller?.applyAppearance()
+            controller?.observeTransitionIfNeeded()
+        }
     }
 
     static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
         // A queued update must not style a replacement destination.
         // Do not restore a saved whole-item snapshot: another resolver
         // or SwiftUI may have installed a newer appearance meanwhile.
-        controller.isActive = false
+        controller.deactivate()
     }
 
     final class Controller: UIViewController {
         var pageColor: UIColor = .clear
         var isActive = true
+        private var transitionDisplayLink: CADisplayLink?
+        private var observedTransitionID: ObjectIdentifier?
 
         override func loadView() {
             view = UIView(frame: .zero)
@@ -577,24 +585,122 @@ private struct NavigationChromeResolver: UIViewControllerRepresentable {
             view.isUserInteractionEnabled = false
         }
 
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent == nil {
+                stopObservingTransition()
+            } else {
+                applyAppearance()
+                observeTransitionIfNeeded()
+            }
+        }
+
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             applyAppearance()
+            observeTransitionIfNeeded()
+        }
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            applyAppearance()
+            observeTransitionIfNeeded()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            // The outgoing item still participates in UIKit's bar snapshot.
+            // Styling only topViewController leaves its shadow in that snapshot.
+            applyAppearance()
+            observeTransitionIfNeeded()
+        }
+
+        override func viewWillLayoutSubviews() {
+            super.viewWillLayoutSubviews()
+            applyAppearance()
+            observeTransitionIfNeeded()
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            // SwiftUI may replace an item's appearances while resolving toolbar
+            // preferences. Sanitise that replacement in this same layout pass.
+            applyAppearance()
+            observeTransitionIfNeeded()
         }
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             applyAppearance()
+            if transitionCoordinator == nil { stopObservingTransition() }
         }
 
-        func applyAppearance() {
-            guard isActive else { return }
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            stopObservingTransition()
+        }
+
+        func deactivate() {
+            isActive = false
+            stopObservingTransition()
+        }
+
+        private var navigationOwner: UIViewController {
             var owner: UIViewController = self
             while let parent = owner.parent, !(parent is UINavigationController) {
                 owner = parent
             }
+            return owner
+        }
+
+        func observeTransitionIfNeeded() {
+            guard isActive else { return }
+            let owner = navigationOwner
             guard let nav = owner.navigationController,
-                  nav.topViewController === owner else { return }
+                  let coordinator = nav.transitionCoordinator ?? owner.transitionCoordinator,
+                  coordinator.isAnimated else { return }
+            let identifier = ObjectIdentifier(coordinator as AnyObject)
+            guard observedTransitionID != identifier else { return }
+            stopObservingTransition()
+            observedTransitionID = identifier
+            // Only live for the active push/pop, including interactive cancel.
+            // No permanent timer, delegate replacement, private view walk,
+            // hidden navigation bar or altered safe-area/translucency settings.
+            let link = CADisplayLink(target: self, selector: #selector(refreshTransition(_:)))
+            transitionDisplayLink = link
+            link.add(to: .main, forMode: .common)
+            let accepted = coordinator.animate(alongsideTransition: { [weak self] _ in
+                self?.applyAppearance()
+            }, completion: { [weak self] _ in
+                guard let self, self.observedTransitionID == identifier else { return }
+                self.stopObservingTransition()
+                self.applyAppearance()
+            })
+            if !accepted { stopObservingTransition() }
+        }
+
+        @objc private func refreshTransition(_ link: CADisplayLink) {
+            guard isActive else { stopObservingTransition(); return }
+            let owner = navigationOwner
+            guard let coordinator = owner.navigationController?.transitionCoordinator ?? owner.transitionCoordinator,
+                  coordinator.isAnimated else { stopObservingTransition(); return }
+            applyAppearance()
+        }
+
+        private func stopObservingTransition() {
+            transitionDisplayLink?.invalidate()
+            transitionDisplayLink = nil
+            observedTransitionID = nil
+        }
+
+        func applyAppearance() {
+            guard isActive else { return }
+            let owner = navigationOwner
+            guard let nav = owner.navigationController else { return }
+            let transition = nav.transitionCoordinator ?? owner.transitionCoordinator
+            let isTransitionParticipant = transition?.viewController(forKey: .from) === owner
+                || transition?.viewController(forKey: .to) === owner
+            guard nav.topViewController === owner || isTransitionParticipant else { return }
             let item = owner.navigationItem
             if let appearance = pageAppearance(from: item.standardAppearance) {
                 item.standardAppearance = appearance
@@ -1339,6 +1445,25 @@ struct UpstreamSharedPressButtonStyle: ButtonStyle {
 /// `plus` (not `plus.circle`) + a tonal pill at the call site —
 /// v0.2.196, user request (IMG_1509); see the
 /// UpstreamBarButtonGroup note.
+/// The containing surface matters: upstream raisedSurfaceLevel is page → card,
+/// card → block. Keep legacy callers (including card-contained controls) intact.
+/// Dark/custom themes deliberately retain their existing semantic tonal fill.
+enum UpstreamBarBackgroundRole {
+    case legacyTonal
+    case pageRaised
+    case cardRaised
+
+    var fill: Color {
+        guard !ThemeStore.shared.isDark, ConcordTheme.usesUpstreamDefaultPalette else {
+            return ConcordTheme.tonalFill
+        }
+        switch self {
+        case .pageRaised: return ConcordTheme.cardBackground
+        case .cardRaised, .legacyTonal: return ConcordTheme.tonalFill
+        }
+    }
+}
+
 struct UpstreamBarButton: View {
     let systemName: String
     let label: String
@@ -1356,14 +1481,16 @@ struct UpstreamBarButton: View {
     /// square frame Capsule() renders as a circle, so only the
     /// fill changes.
     let whiteCircle: Bool
+    let backgroundRole: UpstreamBarBackgroundRole
     let action: () -> Void
 
-    init(systemName: String, label: String, role: ButtonRole? = nil, tonal: Bool = false, whiteCircle: Bool = false, action: @escaping () -> Void) {
+    init(systemName: String, label: String, role: ButtonRole? = nil, tonal: Bool = false, whiteCircle: Bool = false, backgroundRole: UpstreamBarBackgroundRole = .legacyTonal, action: @escaping () -> Void) {
         self.systemName = systemName
         self.label = label
         self.role = role
         self.tonal = tonal
         self.whiteCircle = whiteCircle
+        self.backgroundRole = backgroundRole
         self.action = action
     }
 
@@ -1373,7 +1500,7 @@ struct UpstreamBarButton: View {
                 .font(.system(size: 16))
                 .foregroundStyle(ConcordTheme.onSurface)
                 .frame(width: 44, height: 44)
-                .background(whiteCircle ? ConcordTheme.cardBackground : (tonal ? ConcordTheme.tonalFill : Color.clear), in: Capsule())
+                .background(whiteCircle ? ConcordTheme.cardBackground : (tonal ? backgroundRole.fill : Color.clear), in: Capsule())
                 .accessibilityLabel(label)
         }
         // v0.2.216 C3: top-bar buttons are swell + tint together.
@@ -1440,8 +1567,8 @@ struct UpstreamBarButtonMenu<Content: View>: View {
 
 /// Shared-pill variant (v0.2.192): two glyphs in one tonal pill —
 /// upstream's `TonalButtonGroup`, the shape the Scaffold gives the
-/// first two shown actions when more than one is shown. Fill is
-/// `ConcordTheme.tonalFill` (light gray, never white). Use ONLY
+/// first two shown actions when more than one is shown. The containing surface
+/// chooses the raised fill; legacy callers keep their existing tonal fill. Use ONLY
 /// for a pair upstream actually groups (e.g. Profiles sync+sort,
 /// Proxies search+test-all, Logs search+filter); a lone action is
 /// a bare `UpstreamBarButton`, never a one-item pill — EXCEPT the
@@ -1464,6 +1591,7 @@ struct UpstreamBarButtonGroup: View {
     let secondLabel: String
     let secondAction: () -> Void
     let secondDisabled: Bool
+    let backgroundRole: UpstreamBarBackgroundRole
     /// v0.2.216 C3: shared pressed state for the whole capsule —
     /// either button held swells + tints the capsule as one unit.
     @State private var groupPressed = false
@@ -1476,7 +1604,8 @@ struct UpstreamBarButtonGroup: View {
         secondSystemName: String,
         secondLabel: String,
         secondAction: @escaping () -> Void,
-        secondDisabled: Bool = false
+        secondDisabled: Bool = false,
+        backgroundRole: UpstreamBarBackgroundRole = .legacyTonal
     ) {
         self.firstSystemName = firstSystemName
         self.firstLabel = firstLabel
@@ -1486,6 +1615,7 @@ struct UpstreamBarButtonGroup: View {
         self.secondLabel = secondLabel
         self.secondAction = secondAction
         self.secondDisabled = secondDisabled
+        self.backgroundRole = backgroundRole
     }
 
     var body: some View {
@@ -1516,7 +1646,7 @@ struct UpstreamBarButtonGroup: View {
                 .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $groupPressed))
                 .disabled(secondDisabled)
             }
-            .background(ConcordTheme.tonalFill, in: Capsule())
+            .background(backgroundRole.fill, in: Capsule())
         }
     }
 }

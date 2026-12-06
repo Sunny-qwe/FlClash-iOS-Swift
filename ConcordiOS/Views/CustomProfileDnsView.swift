@@ -40,7 +40,8 @@ struct CustomProfileDnsView: View {
         CustomProfileOverrideListView(
             title: "DNS",
             keys: stringKeys,
-            fields: CustomProfileDnsFields.fields(dns: $dns)
+            fields: CustomProfileDnsFields.fields(dns: $dns),
+            presentation: .dns
         )
         .onAppear {
             if !loaded, let profile {
@@ -286,10 +287,45 @@ struct CustomOverrideField: Identifiable {
 /// edit (YAML, schema = this section's keys). `keys` is the set
 /// of enabled key strings; `fields` is the full spec table in
 /// display order.
+enum CustomOverrideListPresentation: Equatable {
+    case standard, dns
+}
+
+/// DNS-only selection/search rules. The field table remains the source of
+/// defaults and bindings; this never addresses OverrideStore's global scope.
+enum CustomProfileDnsPresentation {
+    static let description = "覆盖只对该配置生效；没有覆盖的项用全局设置。"
+
+    static func matches(_ field: CustomOverrideField, query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+        return [field.label, field.key, field.description ?? ""]
+            .contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    static func availableFields(_ fields: [CustomOverrideField], excluding keys: Set<String>,
+                                query: String = "") -> [CustomOverrideField] {
+        fields.filter { !keys.contains($0.key) && matches($0, query: query) }
+    }
+
+    /// Returns whether the last *unfiltered* candidate was selected. Search
+    /// results must not decide dismissal, and a stale/duplicate tap is a no-op.
+    static func select(_ field: CustomOverrideField, from fields: [CustomOverrideField],
+                       keys: inout Set<String>) -> Bool {
+        let remaining = availableFields(fields, excluding: keys)
+        guard let candidate = remaining.first(where: { $0.key == field.key }) else { return false }
+        let isLastKey = remaining.count == 1
+        candidate.value.wrappedValue = candidate.defaultValue
+        keys.insert(candidate.key)
+        return isLastKey
+    }
+}
+
 struct CustomProfileOverrideListView: View {
     let title: String
     @Binding var keys: Set<String>
     var fields: [CustomOverrideField]
+    var presentation: CustomOverrideListPresentation = .standard
 
     @State private var showAddSheet = false
     @State private var showQuickEdit = false
@@ -303,6 +339,125 @@ struct CustomProfileOverrideListView: View {
     }
 
     var body: some View {
+        Group {
+            if presentation == .dns {
+                dnsPage
+            } else {
+                standardList
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                UpstreamBackButton()
+            }
+            if presentation == .standard {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showAddSheet = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Color(.label))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(UpstreamSwellTintButtonStyle())
+                    .disabled(remainingFields.isEmpty)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showQuickEdit = true
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color(.label))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(UpstreamSwellTintButtonStyle())
+            }
+        }
+        .sheet(isPresented: $showAddSheet) {
+            if presentation == .dns {
+                CustomProfileDnsAddSheet(remaining: remainingFields) { field in
+                    if CustomProfileDnsPresentation.select(field, from: fields, keys: &keys) {
+                        showAddSheet = false
+                    }
+                }
+                .formSheetChrome()
+                .presentationBackground(ConcordTheme.pageBackground)
+            } else {
+                CustomOverrideAddSheet(remaining: remainingFields) { field in
+                    field.value.wrappedValue = field.defaultValue
+                    keys.insert(field.key)
+                    if remainingFields.count <= 1 {
+                        // Upstream removeOnSelect: the sheet closes when
+                        // the last item is picked.
+                        showAddSheet = false
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showQuickEdit) {
+            CustomOverrideQuickEditSheet(title: title, keys: $keys, fields: fields)
+        }
+    }
+
+    // Only the explicit DNS policy opts into this presentation. NTP/sniffer
+    // keep the original List, toolbar and add-sheet implementation below.
+    private var dnsPage: some View {
+        ZStack {
+            ConcordTheme.pageBackground.ignoresSafeArea()
+            if enabledFields.isEmpty {
+                DnsEmptyState(title: "暂无设置项", description: CustomProfileDnsPresentation.description) {
+                    dnsAddButton
+                }
+                .accessibilityIdentifier("profileDns.emptyState")
+            } else {
+                dnsList
+            }
+        }
+        .font(.body)
+    }
+
+    private var dnsAddButton: some View {
+        DnsAddButton(title: "添加设置项") { showAddSheet = true }
+            .accessibilityIdentifier("profileDns.addSetting")
+    }
+
+    private var dnsList: some View {
+        List {
+            ForEach(enabledFields) { field in
+                fieldRow(field)
+            }
+            .onDelete { offsets in
+                for index in offsets {
+                    keys.remove(enabledFields[index].key)
+                }
+            }
+            if !remainingFields.isEmpty {
+                Section {
+                    dnsAddButton.frame(maxWidth: .infinity)
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+            Section {
+                Text(CustomProfileDnsPresentation.description)
+                    .font(.footnote)
+                    .foregroundStyle(ConcordTheme.onSurfaceVariant)
+            }
+            .listRowBackground(Color.clear)
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.top, 16)
+        .contentMargins(.bottom, ConcordTheme.pushedPageClearance)
+    }
+
+    private var standardList: some View {
         List {
             if enabledFields.isEmpty {
                 ContentUnavailableView("暂无设置项", systemImage: "square.stack",
@@ -330,51 +485,6 @@ struct CustomProfileOverrideListView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-        }
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                UpstreamBackButton()
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showAddSheet = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(UpstreamSwellTintButtonStyle())
-                .disabled(remainingFields.isEmpty)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showQuickEdit = true
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(UpstreamSwellTintButtonStyle())
-            }
-        }
-        .sheet(isPresented: $showAddSheet) {
-            CustomOverrideAddSheet(remaining: remainingFields) { field in
-                field.value.wrappedValue = field.defaultValue
-                keys.insert(field.key)
-                if remainingFields.count <= 1 {
-                    // Upstream removeOnSelect: the sheet closes when
-                    // the last item is picked.
-                    showAddSheet = false
-                }
-            }
-        }
-        .sheet(isPresented: $showQuickEdit) {
-            CustomOverrideQuickEditSheet(title: title, keys: $keys, fields: fields)
         }
     }
 
@@ -595,6 +705,85 @@ private struct CustomOverrideOptionsRow: View {
     private func currentText() -> String {
         if case .text(let value) = field.value.wrappedValue { return value }
         return ""
+    }
+}
+
+/// DNS-only add panel: read-only candidates/search until an explicit row tap.
+/// Unlike the global add panel, this receives all 31 profile-bound fields.
+private struct CustomProfileDnsAddSheet: View {
+    let remaining: [CustomOverrideField]
+    let onSelect: (CustomOverrideField) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var searchText = ""
+
+    private var visibleFields: [CustomOverrideField] {
+        CustomProfileDnsPresentation.availableFields(remaining, excluding: [], query: searchText)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("添加设置项")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                HStack {
+                    UpstreamWhiteCircleBarButton(systemName: "xmark", label: "关闭") {
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("profileDns.closeAddSheet")
+                    Spacer()
+                }
+            }
+            .frame(minHeight: 48)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if visibleFields.isEmpty {
+                        ContentUnavailableView.search(text: searchText)
+                            .padding(.top, 24)
+                    } else {
+                        UpstreamCardSection(header: nil) {
+                            ForEach(Array(visibleFields.enumerated()), id: \.element.key) { index, field in
+                                if index > 0 { UpstreamDivider(leading: 16) }
+                                Button {
+                                    onSelect(field)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(field.label).foregroundStyle(Color(.label))
+                                        if let description = field.description {
+                                            Text(description)
+                                                .font(.subheadline)
+                                                .foregroundStyle(ConcordTheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, field.description == nil ? 0 : 8)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(UpstreamInkButtonStyle(revealDelay: .milliseconds(150)))
+                                .accessibilityIdentifier("profileDns.add.\(field.key)")
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .font(.body)
+        .background(ConcordTheme.pageBackground)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            DockedSearchBar(text: $searchText)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(ConcordTheme.pageBackground.opacity(0.95))
+        }
+        .presentationContentInteraction(.resizes)
+        .accessibilityIdentifier("profileDns.addSheet")
     }
 }
 

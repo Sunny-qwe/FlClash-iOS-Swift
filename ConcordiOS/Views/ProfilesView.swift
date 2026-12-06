@@ -184,15 +184,10 @@ struct ProfilesView: View {
                 GeometryReader { geometry in
                     if showAddMenu, let anchor {
                         let rect = geometry[anchor]
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .ignoresSafeArea()
-                            .onTapGesture { showAddMenu = false }
-                            .accessibilityLabel("关闭添加菜单")
-                        ReferenceScreenshotMenu(items: addProfileMenuItems, width: 168)
-                            .accessibilityAddTraits(.isModal)
-                            .offset(x: max(16, min(rect.maxX - 168, geometry.size.width - 184)),
-                                    y: max(0, rect.minY))
+                        ReferenceAnchoredMenuOverlay(anchor: rect, availableSize: geometry.size,
+                                                     items: addProfileMenuItems, identifier: "profiles.addMenu") {
+                            showAddMenu = false
+                        }
                     }
                 }
             }
@@ -446,8 +441,10 @@ struct ProfilesView: View {
                     secondAction: {
                         reorderDraft = ProfileReorderDraft(profiles: profileStore.profiles,
                                                           customs: customStore.profiles)
-                    }
+                    },
+                    backgroundRole: .pageRaised
                 )
+                .accessibilityIdentifier("profiles.refreshSort")
                 Button { showAddMenu.toggle() } label: {
                     Image(systemName: "plus.circle")
                         .font(.system(size: 20, weight: .regular))
@@ -471,22 +468,25 @@ struct ProfilesView: View {
     // only; a native Menu/popover would restore the wide, right-icon iOS menu.
     private var addProfileMenuItems: [ReferenceScreenshotMenuItem] {
         [
-            ReferenceScreenshotMenuItem(title: "二维码", systemImage: "qrcode") {
+            ReferenceScreenshotMenuItem(title: "二维码", systemImage: "qrcode", accessibilityID: "profiles.addMenu.qr") {
                 showAddMenu = false
                 navPath.append(ProfileNavDestination.scan)
             },
-            ReferenceScreenshotMenuItem(title: "profiles.addMenu.file".l10n, systemImage: "doc.badge.arrow.up") {
+            ReferenceScreenshotMenuItem(title: "profiles.addMenu.file".l10n, systemImage: "doc.badge.arrow.up",
+                                        accessibilityID: "profiles.addMenu.file") {
                 showAddMenu = false
                 FileImportPresenter.shared.present { [weak store = profileStore] url in
                     guard store != nil else { return }
                     self.handlePickedFile(.success(url))
                 }
             },
-            ReferenceScreenshotMenuItem(title: "profiles.addMenu.link".l10n, systemImage: "icloud.and.arrow.down") {
+            ReferenceScreenshotMenuItem(title: "profiles.addMenu.link".l10n, systemImage: "icloud.and.arrow.down",
+                                        accessibilityID: "profiles.addMenu.link") {
                 showAddMenu = false
                 unifiedImportDraft = UnifiedImportDraft(text: "", autoImport: false)
             },
-            ReferenceScreenshotMenuItem(title: "自定义", systemImage: "square.grid.2x2", dividerBefore: true) {
+            ReferenceScreenshotMenuItem(title: "自定义", systemImage: "square.grid.2x2", dividerBefore: true,
+                                        accessibilityID: "profiles.addMenu.custom", gridPlus: true) {
                 showAddMenu = false
                 let profile = customStore.addProfile(name: "未命名")
                 navPath.append(ProfileNavDestination.customProfile(profile.id, true))
@@ -1540,14 +1540,21 @@ struct ReferenceScreenshotMenuItem {
     let systemImage: String
     let dividerBefore: Bool
     let isEnabled: Bool
+    let accessibilityID: String?
+    let gridPlus: Bool
+    let hasSubmenu: Bool
     let action: () -> Void
 
     init(title: String, systemImage: String, dividerBefore: Bool = false,
-         isEnabled: Bool = true, action: @escaping () -> Void) {
+         isEnabled: Bool = true, accessibilityID: String? = nil, gridPlus: Bool = false,
+         hasSubmenu: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.systemImage = systemImage
         self.dividerBefore = dividerBefore
         self.isEnabled = isEnabled
+        self.accessibilityID = accessibilityID
+        self.gridPlus = gridPlus
+        self.hasSubmenu = hasSubmenu
         self.action = action
     }
 }
@@ -1557,45 +1564,140 @@ struct ReferenceScreenshotMenuItem {
 struct ReferenceScreenshotMenu: View {
     let items: [ReferenceScreenshotMenuItem]
     var width: CGFloat = 168
+    var maxHeight: CGFloat? = nil
+    var identifier: String = "reference.menu"
+    @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 16
+    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(items.indices, id: \.self) { index in
-                let item = items[index]
-                if item.dividerBefore && index > 0 {
-                    Rectangle()
-                        .fill(ConcordTheme.onSurface.opacity(0.14))
-                        .frame(height: 0.5)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 8)
-                }
-                Button(action: item.action) {
-                    HStack(spacing: 12) {
-                        Image(systemName: item.systemImage)
-                            .font(.system(size: 19, weight: .regular))
-                            .frame(width: 22, height: 22)
+        ScrollView(.vertical) {
+            VStack(spacing: 0) {
+                ForEach(items.indices, id: \.self) { index in
+                    let item = items[index]
+                    if item.dividerBefore && index > 0 {
+                        Rectangle()
+                            .fill(ConcordTheme.onSurface.opacity(0.14))
+                            .frame(height: 1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 8)
                             .accessibilityHidden(true)
-                        Text(item.title)
-                            .font(.system(size: 16, weight: .regular))
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
                     }
-                    .foregroundStyle(ConcordTheme.onSurface)
-                    .padding(.horizontal, 20)
-                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                    .contentShape(Rectangle())
+                    Button(action: item.action) {
+                        HStack(spacing: 12) {
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: item.systemImage)
+                                    .font(.system(size: 20, weight: .regular))
+                                if item.gridPlus {
+                                    // Reference: three grid cells + a top-right plus,
+                                    // not a four-cell grid with a bottom badge.
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .frame(width: 10, height: 10)
+                                        .background(ConcordTheme.cardBackground)
+                                }
+                            }
+                            .frame(width: 20, height: 20)
+                            .accessibilityHidden(true)
+                            Text(item.title)
+                                .font(.system(size: textSize, weight: .regular))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                            if item.hasSubmenu {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12))
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .foregroundStyle(ConcordTheme.onSurface)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 47, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!item.isEnabled)
+                    .opacity(item.isEnabled ? 1 : 0.38)
+                    .accessibilityIdentifier(item.accessibilityID ?? "\(identifier).item.\(index)")
                 }
-                .buttonStyle(.plain)
-                .disabled(!item.isEnabled)
-                .opacity(item.isEnabled ? 1 : 0.38)
+            }
+            .padding(.vertical, 8)
+            .background {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: ReferenceMenuContentHeightKey.self, value: geometry.size.height)
+                }
             }
         }
-        .padding(.vertical, 8)
-        .frame(width: width)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: width, height: min(maxHeight ?? .greatestFiniteMagnitude,
+                                       contentHeight > 0 ? contentHeight : ReferenceMenuLayout.minimumHeight(items)))
+        .onPreferenceChange(ReferenceMenuContentHeightKey.self) { contentHeight = $0 }
         .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28))
         .clipShape(RoundedRectangle(cornerRadius: 28))
         .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 8)
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct ReferenceMenuContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// popup.dart: card inset 8, item icon 20, divider 17, overAnchorEnd overlap 8.
+/// 169/390 = 43.33%; four default-size rows total 4*47 + 17 + 16 = 221pt.
+/// 168 remains the legacy content API default; roots opt into calibrated 169.
+enum ReferenceMenuLayout {
+    static let rootWidth: CGFloat = 169
+    static let screenMargin: CGFloat = 16
+    static let anchorOverlap: CGFloat = 8
+
+    static func width(available: CGFloat, expanded: Bool) -> CGFloat {
+        min(expanded ? 280 : rootWidth, max(0, available - 2 * screenMargin))
+    }
+
+    static func minimumHeight(_ items: [ReferenceScreenshotMenuItem]) -> CGFloat {
+        CGFloat(items.count) * 47 + CGFloat(items.dropFirst().filter(\.dividerBefore).count) * 17 + 16
+    }
+
+    static func origin(anchor: CGRect, size: CGSize, width: CGFloat, height: CGFloat) -> CGPoint {
+        let margin = min(screenMargin, max(0, size.width / 2))
+        return CGPoint(x: max(margin, min(anchor.maxX - width, size.width - margin - width)),
+                       y: max(0, min(anchor.minY - anchorOverlap, size.height - screenMargin - height)))
+    }
+}
+
+/// Both pages resolve an Anchor<CGRect> from the real button in the same view
+/// tree. Cover the trigger (not rect.maxY); bound long/AX menus and scroll them.
+struct ReferenceAnchoredMenuOverlay: View {
+    let anchor: CGRect
+    let availableSize: CGSize
+    let items: [ReferenceScreenshotMenuItem]
+    let identifier: String
+    var expanded = false
+    let onDismiss: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var measuredHeight: CGFloat = 0
+
+    var body: some View {
+        let width = ReferenceMenuLayout.width(available: availableSize.width,
+                                             expanded: expanded || dynamicTypeSize.isAccessibilitySize)
+        let height = min(max(0, availableSize.height - 16),
+                         measuredHeight > 0 ? measuredHeight : ReferenceMenuLayout.minimumHeight(items))
+        let origin = ReferenceMenuLayout.origin(anchor: anchor, size: availableSize, width: width, height: height)
+        ZStack(alignment: .topLeading) {
+            Color.clear.contentShape(Rectangle()).ignoresSafeArea()
+                .onTapGesture(perform: onDismiss)
+                .accessibilityLabel("关闭菜单")
+                .accessibilityIdentifier("\(identifier).dismiss")
+            ReferenceScreenshotMenu(items: items, width: width,
+                                    maxHeight: max(0, availableSize.height - origin.y - 16), identifier: identifier)
+                .onPreferenceChange(ReferenceMenuContentHeightKey.self) { measuredHeight = $0 }
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape, onDismiss)
+                .offset(x: origin.x, y: origin.y)
+        }
     }
 }
 

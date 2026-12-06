@@ -41,8 +41,8 @@ def source_checks(source: str, model: str) -> None:
     require("!store.proxies.isEmpty || !store.rawProxies.isEmpty" in main,
             "empty state must include BOTH real node tracks")
     for token in ["if hasNodes", 'Text("暂无代理")', "ProxyGlobeIllustration()",
-                  'prompt: "搜索"', 'Label("添加", systemImage: "plus")',
-                  'Label("快速编辑", systemImage: "square.and.pencil")',
+                  'prompt: "搜索"', 'ReferenceScreenshotMenuItem(title: "添加", systemImage: "plus",',
+                  'ReferenceScreenshotMenuItem(title: "快速编辑", systemImage: "square.and.pencil",',
                   "visibleRawIndices", "editingRawItem = RawProxyEditItem(index: index)",
                   'toggleSelection("raw:', 'ids.contains("raw:',
                   "store.rawProxies.remove(atOffsets:", "deleteRawProxies(at:",

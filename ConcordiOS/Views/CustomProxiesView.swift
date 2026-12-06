@@ -103,7 +103,15 @@ private struct ProxyGlobeIllustration: View {
     }
 }
 
+private struct ProxyAddMenuAnchorKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct CustomProxiesView: View {
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var profileStore: ProfileStore
     @EnvironmentObject private var client: ConcordClient
     @StateObject private var store = CustomProxyStore()
@@ -131,6 +139,8 @@ struct CustomProxiesView: View {
     /// link per line) and its presentation state.
     @State private var showQuickEdit = false
     @State private var quickEditText = ""
+    private enum ProxyMenuPage: Equatable { case root, more }
+    @State private var presentedProxyMenu: ProxyMenuPage?
 
     private var isSelecting: Bool { !selectedProxyIDs.isEmpty }
 
@@ -171,56 +181,30 @@ struct CustomProxiesView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
         }
-        .upstreamNavBar(title: "代理")
-        .toolbar {
-            if isSelecting {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("取消选择") { selectedProxyIDs.removeAll() }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showDeleteSelectedConfirm = true } label: {
-                        Image(systemName: "trash").foregroundStyle(.red)
-                            .frame(width: 44, height: 44)
+        // Page-local bar keeps the real trigger and overlay in ONE view tree.
+        // A toolbar preference cannot reliably escape UIKit's toolbar host, and
+        // a content overlay underneath that bar cannot cover its trigger.
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) { proxyPageBar }
+        .overlayPreferenceValue(ProxyAddMenuAnchorKey.self) { anchor in
+            GeometryReader { geometry in
+                if let presentedProxyMenu, let anchor {
+                    ReferenceAnchoredMenuOverlay(anchor: geometry[anchor], availableSize: geometry.size,
+                                                 items: proxyMenuItems(for: presentedProxyMenu),
+                                                 identifier: "proxies.addMenu", expanded: presentedProxyMenu == .more) {
+                        self.presentedProxyMenu = nil
                     }
-                    .accessibilityLabel("删除所选")
-                    .buttonStyle(UpstreamSwellButtonStyle())
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        let visible = visibleSelectionIDs
-                        selectedProxyIDs = selectedProxyIDs.isSuperset(of: visible)
-                            ? selectedProxyIDs.subtracting(visible) : selectedProxyIDs.union(visible)
-                    } label: {
-                        Image(systemName: "checkmark.square").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("全选可见代理")
-                    .buttonStyle(UpstreamSwellButtonStyle())
-                }
-            } else {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button { addProxy() } label: { Label("添加", systemImage: "plus") }
-                        Button { Task { await openQuickEdit() } } label: {
-                            Label("快速编辑", systemImage: "square.and.pencil")
-                        }
-                        // The video menu stays two rows. Less frequent, existing
-                        // functionality remains reachable in its secondary menu.
-                        if hasNodes {
-                            Menu { auxiliaryActions } label: { Label("更多", systemImage: "ellipsis") }
-                        }
-                    } label: {
-                        Image(systemName: "plus.circle")
-                            .font(.system(size: 21, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: 44, height: 44)
-                            .background(ProxyVideoStyle.card, in: Circle())
-                    }
-                    .accessibilityLabel("添加代理菜单")
                 }
             }
         }
-        .onDisappear { selectedProxyIDs.removeAll() }
+        .onChange(of: isSelecting) { _, selecting in
+            if selecting { presentedProxyMenu = nil }
+        }
+        .onDisappear {
+            presentedProxyMenu = nil
+            selectedProxyIDs.removeAll()
+        }
         .alert("删除所选的 \(selectedProxyIDs.count) 个代理？", isPresented: $showDeleteSelectedConfirm) {
             Button("删除", role: .destructive) {
                 let ids = selectedProxyIDs
@@ -287,6 +271,113 @@ struct CustomProxiesView: View {
                 .background(ProxyVideoStyle.card, in: RoundedRectangle(cornerRadius: 20))
                 .padding(16)
             }
+        }
+    }
+
+    private var proxyPageBar: some View {
+        HStack(spacing: 8) {
+            if isSelecting {
+                Button("取消选择") { selectedProxyIDs.removeAll() }
+                    .buttonStyle(UpstreamTintButtonStyle())
+            } else {
+                UpstreamBackButton { dismiss() }
+            }
+            Text("代理")
+                .font(.body.weight(.regular))
+                .foregroundStyle(ConcordTheme.onSurface)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            if isSelecting {
+                Button { showDeleteSelectedConfirm = true } label: {
+                    Image(systemName: "trash").foregroundStyle(.red)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("删除所选")
+                .buttonStyle(UpstreamSwellButtonStyle())
+                Button {
+                    let visible = visibleSelectionIDs
+                    selectedProxyIDs = selectedProxyIDs.isSuperset(of: visible)
+                        ? selectedProxyIDs.subtracting(visible) : selectedProxyIDs.union(visible)
+                } label: {
+                    Image(systemName: "checkmark.square").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("全选可见代理")
+                .buttonStyle(UpstreamSwellButtonStyle())
+            } else {
+                Button { presentedProxyMenu = presentedProxyMenu == nil ? .root : nil } label: {
+                    Image(systemName: "plus.circle")
+                        .font(.system(size: 21, weight: .medium))
+                        .foregroundStyle(ConcordTheme.onSurface)
+                        .frame(width: 44, height: 44)
+                        .background(ProxyVideoStyle.card, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("添加代理菜单")
+                .accessibilityIdentifier("proxies.add")
+                .anchorPreference(key: ProxyAddMenuAnchorKey.self, value: .bounds) { $0 }
+            }
+        }
+        .frame(height: 56)
+        .padding(.horizontal, 16)
+        .background(ProxyVideoStyle.background)
+        .accessibilityIdentifier("proxies.pageBar")
+    }
+
+    private func proxyMenuItems(for page: ProxyMenuPage) -> [ReferenceScreenshotMenuItem] {
+        switch page {
+        case .root:
+            var items = [
+                ReferenceScreenshotMenuItem(title: "添加", systemImage: "plus", accessibilityID: "proxies.addMenu.add") {
+                    presentedProxyMenu = nil
+                    addProxy()
+                },
+                ReferenceScreenshotMenuItem(title: "快速编辑", systemImage: "square.and.pencil", accessibilityID: "proxies.addMenu.quickEdit") {
+                    presentedProxyMenu = nil
+                    Task { await openQuickEdit() }
+                }
+            ]
+            if hasNodes {
+                items.append(ReferenceScreenshotMenuItem(title: "更多", systemImage: "ellipsis",
+                                                        accessibilityID: "proxies.addMenu.more", hasSubmenu: true) {
+                    presentedProxyMenu = .more
+                })
+            }
+            return items
+        case .more:
+            var items = [
+                ReferenceScreenshotMenuItem(title: "返回", systemImage: "arrow.left", accessibilityID: "proxies.addMenu.back") {
+                    presentedProxyMenu = .root
+                },
+                ReferenceScreenshotMenuItem(title: "完整自定义配置编辑器", systemImage: "doc.badge.gearshape", dividerBefore: true,
+                                            accessibilityID: "proxies.addMenu.customEditor") {
+                    presentedProxyMenu = nil
+                    let created = customStore.addProfile(name: "profiles.new.defaultName".l10n)
+                    createdProfileID = created.id
+                    showCreatedEditor = true
+                },
+                ReferenceScreenshotMenuItem(title: "复制全部分享链接", systemImage: "link", isEnabled: !store.proxies.isEmpty,
+                                            accessibilityID: "proxies.addMenu.copyLinks") {
+                    presentedProxyMenu = nil
+                    Task { await copyShareLinks(for: store.proxies) }
+                },
+                ReferenceScreenshotMenuItem(title: "导入 OpenVPN 链接", systemImage: "link", accessibilityID: "proxies.addMenu.openVPNLink") {
+                    presentedProxyMenu = nil
+                    showOpenVPNImportSheet = true
+                },
+                ReferenceScreenshotMenuItem(title: "导入 .ovpn 文件", systemImage: "doc.badge.plus", accessibilityID: "proxies.addMenu.openVPNFile") {
+                    presentedProxyMenu = nil
+                    FileImportPresenter.shared.present { url in handleOvpnPickedFile(.success([url])) }
+                }
+            ]
+            if hasNodes {
+                items.append(ReferenceScreenshotMenuItem(title: "选择代理", systemImage: "checkmark.circle", isEnabled: !visibleSelectionIDs.isEmpty,
+                                                        accessibilityID: "proxies.addMenu.select") {
+                    presentedProxyMenu = nil
+                    selectedProxyIDs = visibleSelectionIDs
+                })
+            }
+            return items
         }
     }
 
