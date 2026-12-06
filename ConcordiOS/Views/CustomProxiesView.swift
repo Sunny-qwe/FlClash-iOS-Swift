@@ -2493,7 +2493,7 @@ struct CustomProxyFormView: View {
             } label: {
                 HStack { Text(type); Spacer(); if proxy.type == type { Image(systemName: "checkmark") } }
             }.foregroundStyle(.primary)
-        }.navigationTitle("代理类型").navigationBarTitleDisplayMode(.inline)
+        }.upstreamNavBar(title: "代理类型")
     }
 
     private var cipherPickerPage: some View {
@@ -2507,7 +2507,7 @@ struct CustomProxyFormView: View {
                     HStack { Text(cipher); Spacer(); if proxy.cipher == cipher { Image(systemName: "checkmark") } }
                 }.foregroundStyle(.primary)
             }
-        }.navigationTitle("加密方式").navigationBarTitleDisplayMode(.inline)
+        }.upstreamNavBar(title: "加密方式")
     }
 
     // The full non-ss form is retained, including all OpenVPN PEM,

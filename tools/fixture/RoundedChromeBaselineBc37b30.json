@@ -1,0 +1,183 @@
+{
+  "baseline_commit": "bc37b30772ff2488e00228f12902f61abf280f0e",
+  "source_archive_sha256": "fce2d7277f8fcb101b70608b54d78e9c7b53698fd33855a4e5aa6bf570d6c31b",
+  "scope": "Explicit menu measurement and rounded button backgrounds only; no business or visual acceptance claimed",
+  "files": [
+    {
+      "path": "ConcordiOS/Views/CustomProfileDnsView.swift",
+      "baseline_sha256": "41904fad63cf9c777a7281f8b24c89e5b68a49bb35fe7a85864abb3b7c739153",
+      "reviewed_sha256": "a5f018d60ddd04d76060c0731656896c6fb82ada99f8336e45d23e7a84853874",
+      "reverse_edits": [
+        {
+          "before": "                        .font(.system(size: 17, weight: .semibold))\n                        .foregroundStyle(Color(.label))\n                        .frame(width: 44, height: 44)\n                }\n                .buttonStyle(UpstreamSwellTintButtonStyle())\n            }\n",
+          "after": "                        .font(.system(size: 17, weight: .semibold))\n                        .foregroundStyle(Color(.label))\n                        .frame(width: 44, height: 44)\n                        .background(presentation == .dns ? ConcordTheme.cardBackground : Color.clear, in: Circle())\n                }\n                .buttonStyle(UpstreamSwellTintButtonStyle())\n            }\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/CustomProxiesView.swift",
+      "baseline_sha256": "e335d4024561dc5a138077c9d8131f62176a30573a2f677a2f7ea42aacb1bf81",
+      "reviewed_sha256": "1b0c52e3b99e19da20e8c9fb8855fba7be91a2dd55029093a351f0f1bcc48abb",
+      "reverse_edits": [
+        {
+          "before": "                    HStack { Text(cipher); Spacer(); if proxy.cipher == cipher { Image(systemName: \"checkmark\") } }\n                }.foregroundStyle(.primary)\n            }\n        }.navigationTitle(\"加密方式\").navigationBarTitleDisplayMode(.inline)\n    }\n\n    // The full non-ss form is retained, including all OpenVPN PEM,\n",
+          "after": "                    HStack { Text(cipher); Spacer(); if proxy.cipher == cipher { Image(systemName: \"checkmark\") } }\n                }.foregroundStyle(.primary)\n            }\n        }.upstreamNavBar(title: \"加密方式\")\n    }\n\n    // The full non-ss form is retained, including all OpenVPN PEM,\n"
+        },
+        {
+          "before": "            } label: {\n                HStack { Text(type); Spacer(); if proxy.type == type { Image(systemName: \"checkmark\") } }\n            }.foregroundStyle(.primary)\n        }.navigationTitle(\"代理类型\").navigationBarTitleDisplayMode(.inline)\n    }\n\n    private var cipherPickerPage: some View {\n",
+          "after": "            } label: {\n                HStack { Text(type); Spacer(); if proxy.type == type { Image(systemName: \"checkmark\") } }\n            }.foregroundStyle(.primary)\n        }.upstreamNavBar(title: \"代理类型\")\n    }\n\n    private var cipherPickerPage: some View {\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/DesignSystem.swift",
+      "baseline_sha256": "e655e6e163d6a43019f7ae229a10f81f892970b11140fb6f39ec36a3cab74d44",
+      "reviewed_sha256": "47e037bbfabab14311434cc63cf7b1ad54e7fff9c6e41c377cd8e9d52448d241",
+      "reverse_edits": [
+        {
+          "before": "                .font(.system(size: 17, weight: .regular))\n                .foregroundStyle(ConcordTheme.onSurface)\n                .frame(width: 44, height: 44)\n                .contentShape(Circle())\n        }\n        // v0.2.216 C3: upstream's back button is an AppBarActionButton\n",
+          "after": "                .font(.system(size: 17, weight: .regular))\n                .foregroundStyle(ConcordTheme.onSurface)\n                .frame(width: 44, height: 44)\n                .background(ConcordTheme.cardBackground, in: Circle())\n                .contentShape(Circle())\n        }\n        // v0.2.216 C3: upstream's back button is an AppBarActionButton\n"
+        },
+        {
+          "before": "    }\n}\n\n/// Icon-only native-toolbar back action: 44pt target, no extra white\n/// disc or shadow. Keep the existing press feedback and dismissal /\n/// custom dirty-check action; only lighten the shafted arrow glyph.\n/// iOS 26 leading-group glass is suppressed by UpstreamNavBarModifier.\nstruct UpstreamBackButton: View {\n    @Environment(\\.dismiss) private var dismiss\n    /// Optional custom tap action: nil dismisses normally;\n",
+          "after": "    }\n}\n\n/// Shared back action: a 44pt target on the theme's raised card surface.\n/// Paint the circle INSIDE the label so native toolbars and page-owned bars\n/// render the same rounded background. Keep press feedback, dismissal and\n/// custom dirty-check actions unchanged; no extra shadow or system glass.\nstruct UpstreamBackButton: View {\n    @Environment(\\.dismiss) private var dismiss\n    /// Optional custom tap action: nil dismisses normally;\n"
+        }
+      ]
+    },
+    {
+      "path": "ConcordiOS/Views/ProfilesView.swift",
+      "baseline_sha256": "8edf3f998489559946ba520a9152d203b00617a920a172b430534bffc75cddc1",
+      "reviewed_sha256": "919d59adec914ac9cbdbd5b142c8628e02431d5dbe2387968d453a844ce5db42",
+      "reverse_edits": [
+        {
+          "before": "                .accessibilityLabel(\"关闭菜单\")\n                .accessibilityIdentifier(\"\\(identifier).dismiss\")\n            ReferenceScreenshotMenu(items: items, width: width,\n                                    maxHeight: max(0, availableSize.height - origin.y - 16), identifier: identifier)\n                .onPreferenceChange(ReferenceMenuContentHeightKey.self) { measuredHeight = $0 }\n                .accessibilityAddTraits(.isModal)\n                .accessibilityAction(.escape, onDismiss)\n                .offset(x: origin.x, y: origin.y)\n",
+          "after": "                .accessibilityLabel(\"关闭菜单\")\n                .accessibilityIdentifier(\"\\(identifier).dismiss\")\n            ReferenceScreenshotMenu(items: items, width: width,\n                                    maxHeight: max(0, availableSize.height - origin.y - 16), identifier: identifier,\n                                    onContentHeightChange: { measuredHeight = $0 })\n                .accessibilityAddTraits(.isModal)\n                .accessibilityAction(.escape, onDismiss)\n                .offset(x: origin.x, y: origin.y)\n"
+        },
+        {
+          "before": "                }\n            }\n            .padding(.vertical, 8)\n            .background {\n                GeometryReader { geometry in\n                    Color.clear.preference(key: ReferenceMenuContentHeightKey.self, value: geometry.size.height)\n                }\n            }\n        }\n        .scrollBounceBehavior(.basedOnSize)\n        .frame(width: width, height: min(maxHeight ?? .greatestFiniteMagnitude,\n                                       contentHeight > 0 ? contentHeight : ReferenceMenuLayout.minimumHeight(items)))\n        .onPreferenceChange(ReferenceMenuContentHeightKey.self) { contentHeight = $0 }\n        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28))\n        .clipShape(RoundedRectangle(cornerRadius: 28))\n        .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 8)\n        .accessibilityElement(children: .contain)\n        .accessibilityIdentifier(identifier)\n    }\n}\n\n",
+          "after": "                }\n            }\n            .padding(.vertical, 8)\n    }\n}\n\n"
+        },
+        {
+          "before": "    var width: CGFloat = 168\n    var maxHeight: CGFloat? = nil\n    var identifier: String = \"reference.menu\"\n    @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 16\n    @State private var contentHeight: CGFloat = 0\n\n    var body: some View {\n        ScrollView(.vertical) {\n            VStack(spacing: 0) {\n                ForEach(items.indices, id: \\.self) { index in\n                    let item = items[index]\n",
+          "after": "    var width: CGFloat = 168\n    var maxHeight: CGFloat? = nil\n    var identifier: String = \"reference.menu\"\n    var onContentHeightChange: (CGFloat) -> Void = { _ in }\n    @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 16\n    @State private var contentHeight: CGFloat = 0\n\n    var body: some View {\n        ScrollView(.vertical) {\n            menuContent\n                .fixedSize(horizontal: false, vertical: true)\n        }\n        .scrollBounceBehavior(.basedOnSize)\n        .frame(width: width, height: min(maxHeight ?? .greatestFiniteMagnitude,\n                                       contentHeight > 0 ? contentHeight : ReferenceMenuLayout.minimumHeight(items)))\n        .background(alignment: .top) {\n            // Measure the same rows at their real width, but with an unbounded\n            // vertical proposal, independently of the scroll viewport/cap.\n            menuContent\n                .frame(width: width)\n                .fixedSize(horizontal: false, vertical: true)\n                .background {\n                    GeometryReader { geometry in\n                        Color.clear.preference(key: ReferenceMenuContentHeightKey.self, value: geometry.size.height)\n                    }\n                }\n                .hidden()\n                .allowsHitTesting(false)\n                .accessibilityHidden(true)\n        }\n        .onPreferenceChange(ReferenceMenuContentHeightKey.self) { height in\n            guard height.isFinite, height > 0 else { return }\n            let height = ceil(height)\n            // The measurement never depends on contentHeight or maxHeight;\n            // round upward and ignore unchanged values to avoid layout churn.\n            guard contentHeight != height else { return }\n            contentHeight = height\n            onContentHeightChange(height)\n        }\n        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28))\n        .clipShape(RoundedRectangle(cornerRadius: 28))\n        .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 8)\n        .accessibilityElement(children: .contain)\n        .accessibilityIdentifier(identifier)\n    }\n\n    private var menuContent: some View {\n            VStack(spacing: 0) {\n                ForEach(items.indices, id: \\.self) { index in\n                    let item = items[index]\n"
+        }
+      ]
+    }
+  ],
+  "unchanged_swift_sha256": {
+    "ConcordiOS/ConcordiOSApp.swift": "8c24aab4cd0fbcf6e914b7e05b064304273201640310d0d564faadcc8f3ec0cf",
+    "ConcordiOS/ContentView.swift": "7d301395dad07c4a20850036b745430e7c5c03fdbe98838e52adfa7cae583d7a",
+    "ConcordiOS/Models/AddedRulesStore.swift": "cf5f5e29e069f365d88f55509b35286fdd2ae1bbedf41eb313e8e479c2b41fa7",
+    "ConcordiOS/Models/AppCore.swift": "864e75a8d59227cdd4dc4f778b81c78b0bb6912f964f5d63dc76ebb729c6ab9b",
+    "ConcordiOS/Models/BackupStore.swift": "b7f0208fc331ff195d5f9fd55257a7c9e373dd71ba21e1c069c0152d316d6abf",
+    "ConcordiOS/Models/BrandIconData.swift": "3d30c84e1ec6bec039180d42dd50ad282e069fa97204a7d4dfa86e9c4120cdc5",
+    "ConcordiOS/Models/BrandIcons.swift": "18267d9cc167531fca94826d95c7dc4434b88a74d0eaf0ec59fd93cc89664ded",
+    "ConcordiOS/Models/ClashProviderStore.swift": "f7e3642a0eebbd9513b264971c34f242d8b99186ce16750ff694f98e1bff2b8c",
+    "ConcordiOS/Models/CombineDiagnostics.swift": "c2a3aba733d352c2337c2d40f7e1b58739ba64e692225c80946b10dec08901ca",
+    "ConcordiOS/Models/ConcordClient.swift": "174f9809433448f91ed64d44d421daad3f518d05921c40b691735e4f9d3e0df8",
+    "ConcordiOS/Models/ConcordIntents.swift": "2c9bed7c7f3440d43d4b19fa6ddcb9e3576a4ad1e5857e80586448a875285ecb",
+    "ConcordiOS/Models/ConcordSampleData.swift": "6118eda19ca79895ea2783f477f80b3696a1ffc57f5f98e670e8292d4897e78b",
+    "ConcordiOS/Models/ConfigStore.swift": "58abc2ed3e4dc0bd2f3ce448c4ccc0df3ad117a8dcf892d4dfaea4c0af791a4f",
+    "ConcordiOS/Models/ConnectionStore.swift": "afd6a67d50660f214fcefde56993e902e6734ec1e5d0d7cf510bb15d35ccd058",
+    "ConcordiOS/Models/CustomProfile.swift": "9a7802227028d4aab00dbc4c3b9ceb170702f201f6daa3220e099bf393bf12f5",
+    "ConcordiOS/Models/CustomProfileMigration.swift": "8102fa6c58150e37be83370a8b86ebd213b05fb790e3cb10010fca4a34fe0997",
+    "ConcordiOS/Models/CustomProfileStore.swift": "21452854fd6450ca2e999cb46a33186ec65d567c21d06ff91299899a1a9c66cd",
+    "ConcordiOS/Models/CustomProxyStore.swift": "0b1031b9e2896a811e4b2505a48f8f214124d400f98a17c48f40518dfdf6cbac",
+    "ConcordiOS/Models/DefaultConfig.swift": "4fbaea3816c5a39647543e4ae5526fb719ef266b30e442b6eaf3a142d7dba368",
+    "ConcordiOS/Models/DnsStore.swift": "b3ce889373501a7c2e833fdbae1d5a3082080cbf6f9c097ae5b115207a139e1b",
+    "ConcordiOS/Models/EventStore.swift": "61a8713206613257dacf93d18f03235973a4416c842ba3b9080b733117ffd4a0",
+    "ConcordiOS/Models/ExtendConfigStore.swift": "adff1edb70bed2aacc94097485819b5bad15126617b27c18b2ffc887038ff371",
+    "ConcordiOS/Models/FlClashBackup.swift": "17a8ad7eb46710d91bcfb5f7e353a4f500abf0d3bb2bb92aa531d3b422aa4fbe",
+    "ConcordiOS/Models/FontStore.swift": "e91ed496e65716c30caa0c855568f1b95aff5e4e209999b196e183b005c9db99",
+    "ConcordiOS/Models/GeoSeed.swift": "2e7fa5bfe7d9f67ca6fe32a717438919a26020d479c34960155d7597c34afc5e",
+    "ConcordiOS/Models/LaunchHeartbeat.swift": "8e9ed6e5cb39bf6fb6f81b66395645bfeb3357f31b99a020d0918077f27f3788",
+    "ConcordiOS/Models/Localization.swift": "587303cc1f5f489d26fe684e848d7a6a958cf1c207198f06db04bac2ac7e2f9d",
+    "ConcordiOS/Models/LogStore.swift": "b1aba534c37b8f992996b96875006bc0d0bb1524959186eb3b9a28a26250cf8a",
+    "ConcordiOS/Models/MainThreadWatchdog.swift": "ee071e3e32dd8a8543ac80a352c605ab8b10d200b5335d821266855fbfc89c89",
+    "ConcordiOS/Models/MetricKitHangDiagnostics.swift": "24b1577589fb148824d71f05f27248b641e8db1e9cb5389a88eaefd89df5ee2c",
+    "ConcordiOS/Models/MinimalConfig.swift": "280a49e8f3b7fbcfb9ef687ac334da9e21a4f828b5f798238f1348f47cbdfbb5",
+    "ConcordiOS/Models/MitmModuleParser.swift": "81960c1b567e0c0ccdc44345e9190e0e456970c037fc3e6571527cc0a2d094d9",
+    "ConcordiOS/Models/MitmModuleStore.swift": "0ce316a1c2645b9ca9425987afc6ba329c2fcbe6eb806710b83b7dd725bd2784",
+    "ConcordiOS/Models/MitmScriptStore.swift": "ca84093087746955e4aee321d4168327953c78714fa0ab173dbd278071a1b599",
+    "ConcordiOS/Models/MitmStore.swift": "a366455152035ff16fb21cc8c8f7eca1602076decb1a9bb2f454cd318aa9efc2",
+    "ConcordiOS/Models/MobileConfigInstaller.swift": "9ef69ddaa535ce69d940b184a454e8c7fe40355ce00c82604b16245a2b845572",
+    "ConcordiOS/Models/NodeLinkParser.swift": "573377d6ff51abd494354542c5d52692925dcc8a353e5dc2c26d7b126a29018e",
+    "ConcordiOS/Models/NtpStore.swift": "5c3be119012ca3f22a12cc14c55efc6a85f0960357a3d0d73f0da2b74ad73565",
+    "ConcordiOS/Models/OnDemandStore.swift": "3c4e34a21a53883114a10eb05ccbb9cbe6721404107dfad40f645b1a0e391d5c",
+    "ConcordiOS/Models/OverrideStore.swift": "815741af62ed47e92d0a8fe88fddf913bf08c5c821846d4f0ade7b6c41e384a2",
+    "ConcordiOS/Models/ProfileStore.swift": "c7c8bf7cf6ac3249ff37dc404d81ec3f5a463f68411c5441c4229cc2c7e9b71f",
+    "ConcordiOS/Models/ProxyGroupOrderStore.swift": "00005cef8f9ca41737c52d5bc33ed902b95fa8df80c013f31b4729b299f93be0",
+    "ConcordiOS/Models/ProxyStore.swift": "72948fa37e0c6ab3e7372d20285fb61f2089935379a526b305bd27753f68ea89",
+    "ConcordiOS/Models/ProxyStyleStore.swift": "61b7dfdcaf72e8ed32fe0865952f2377b59a3c04c56577174866c18a199eec24",
+    "ConcordiOS/Models/RuleStore.swift": "11b1c009bd8212aec40b5c4ebdd43df79c627071a035b833b578dd077b2069aa",
+    "ConcordiOS/Models/ServiceProbeLocal.swift": "87ff37720e4c94b8cafc2ecc817abaa081743102189b0e7a91c23c2a58d592d6",
+    "ConcordiOS/Models/ServiceProbeStore.swift": "bc823b10dc5d305da91c68508699049368fe15251b14e91ee39c40a3b2ff67a1",
+    "ConcordiOS/Models/SettingsStore.swift": "1bbc1cd03c06a15e0ac52a3b330d9e6d50bd96ccd0ebbb567d44f4b51bdbf801",
+    "ConcordiOS/Models/SnifferStore.swift": "cf6f1a5ff131d9ab6d8b2bdbcf10b10e5f075f81a47f76ad1da305c3ac09999f",
+    "ConcordiOS/Models/SsidDirectStore.swift": "285e7309434e7f0641859e72d585a45870bc4822a7249663c1f7fba2e175bed0",
+    "ConcordiOS/Models/ThemeStore.swift": "cf0166ec7e3f6b2ea48b7603ab09f936abf9814d3c1731760f32162a4aa87c45",
+    "ConcordiOS/Models/TrafficStore.swift": "88b3d25ce7daeb19946043280cc37a92e0fa45f0361c7e712de16b82d41bc1d9",
+    "ConcordiOS/Models/TunnelController.swift": "e4d2dc174f70923db396c9ab2f2d1eafd3ea3d089931f4c7ddad719755507966",
+    "ConcordiOS/Models/TunnelManager.swift": "c101d37e1ab1fefcb4e95807563d7f425d449b611df6fc36686d75869d56005d",
+    "ConcordiOS/Models/UnifiedImport.swift": "aa81bad2d0208bae990b64edaa353a1b15b7e51af16c2f15e0747f8d388255a4",
+    "ConcordiOS/Models/WebDAVClient.swift": "d764d68061fc1a28e90f2f3336b3813b661554008e1182dae18a0e69378a2b81",
+    "ConcordiOS/Models/YAMLValue.swift": "e03e251bb79acd6972587d2ddc192674f01200799c3a302f8e5c2cde4213e304",
+    "ConcordiOS/Models/YamlFormatter.swift": "05bc9b14ab0b93883ce2eb4ba6ca223bea5aacd692a290141bc59ccb177895e2",
+    "ConcordiOS/Models/YamlParser.swift": "7488d1965a0ab100a321c928ce8f5e4cd752900d146ff86e1b1f630e1446d240",
+    "ConcordiOS/Views/AboutView.swift": "384963cb04abbab24dc63e70734ded42e98ccdef123530e9a0ce57ba63370415",
+    "ConcordiOS/Views/AddedRulesView.swift": "d53836ea93fbc186c4e531f7ab9c6bd32d91853039043d14d24aac8beb933a0d",
+    "ConcordiOS/Views/AdvancedConfigView.swift": "279efdbaaa229368f795aa3bc0640f725b03544c822f3101d214e505ee163d72",
+    "ConcordiOS/Views/BackupView.swift": "9de2fe2d77dac5ab7be5c5768b262cb02dea1bc74fabdc389f0c235e95616277",
+    "ConcordiOS/Views/ConfigEditorView.swift": "eb43c605adb65e53e3a9c768c6e02078b59c133bc22b90992d6a0985348b8572",
+    "ConcordiOS/Views/ConfigWarningsDeck.swift": "58a6e9b8be7429d2e8521a3c8febce516ed406573ed01ef2b4394bc8035c6ad2",
+    "ConcordiOS/Views/ConnectionTimelineView.swift": "8f2485addac65e0a18fdbd6c467be88f579c5ad593f8bdb373e6850cbfbf397c",
+    "ConcordiOS/Views/ConnectionsView.swift": "5d3eeb09440cc473c84c45c8d35d51cd04acffb4d651f8988fdd622ce87ed26c",
+    "ConcordiOS/Views/CustomGlyphs.swift": "e1f3637b259043d97692fb28996b62ab066d0d59002532b9e01c6bf4ada1a767",
+    "ConcordiOS/Views/CustomProfileMigrationReportView.swift": "bf7a9a29b19c5dfb6fed30d6770ea89ae6099631fa5a191ff56d5616b7ff4b42",
+    "ConcordiOS/Views/CustomProfileMoreView.swift": "35729efe3f88764ce64c35f0f835b02012021a36e12be8cbe5aa61889592e719",
+    "ConcordiOS/Views/CustomProfileView.swift": "0d14e57298e2c5fadcc827a3594b415736fbc29131d9a3f51db07ba6bc40867c",
+    "ConcordiOS/Views/CustomProvidersView.swift": "94a54938387271d10b94ecfe511c3d6265dd43800e9f11d1fc1b42d46bd4f699",
+    "ConcordiOS/Views/CustomProxyGroupFormView.swift": "f4ec08665bd51b114ffb5fa7af00387254606d6a25f440d9300536a0d1cbeba2",
+    "ConcordiOS/Views/CustomRulesView.swift": "68b00aa1f9bf94fa97b0ec37e1186393d65895c8b3d9e7e9f8bc9a13de4eb40e",
+    "ConcordiOS/Views/DashboardSheets.swift": "3257e44cac12bc1b85855666f43deddd9ea8db9ad67cb383ed8eeca3c69da059",
+    "ConcordiOS/Views/DashboardView.swift": "5baca353167258530d0e19b3ca96b29d58266b48093f4cc49929511f915f70f9",
+    "ConcordiOS/Views/DeveloperView.swift": "f97a52f47054634245565bb71013ce7b8bd1ac72b1b11cb51c8ca4d73dcebe49",
+    "ConcordiOS/Views/DnsQueriesView.swift": "188b97d3a0355fb6d0ebb515b7adee76b5162a4981b7a8318fc5115aba89e585",
+    "ConcordiOS/Views/DnsSettingsView.swift": "cbd66beb5f04154ffd0d227e7924220fbdcfba0f75407832ced1695c89022ff3",
+    "ConcordiOS/Views/EditProfileView.swift": "c596e9818913063d82a4f64e5372d01ed7fb7a93eec85ea1ddbdbb7c19755317",
+    "ConcordiOS/Views/EditProviderView.swift": "8ea85b21e387b94b8856ec0076f48dbee8043b79d7d1f392b3c5accde766c225",
+    "ConcordiOS/Views/ExtendConfigView.swift": "419a160c56b282f23032515eabea0e4f483cf405559c4f8af67905e23c87665a",
+    "ConcordiOS/Views/FiltersView.swift": "1fbd58789d08ac5d3a21aac1eac86eb7fab69501ca20bf7bf6bfdd7a9eb47cea",
+    "ConcordiOS/Views/FontPickerView.swift": "e623e06b279ee6e8fcdb1b7978c6b4b828eab5ecd5394f3ab22486dfb3dc3cf9",
+    "ConcordiOS/Views/GeneralAuthView.swift": "226d28956e0d6bef1d41d3ec5294eb3f66ba82180c9150ac6185f36fd0326b53",
+    "ConcordiOS/Views/HostsView.swift": "22f960de72e2b86b66f2763846cb1f1e69329f4fefc9d096c01f3806cd5c127a",
+    "ConcordiOS/Views/IPQualityView.swift": "b37610aaaad9904591abfbb6dd2c9dc27b1f26105d56226989d19512c2bdbc89",
+    "ConcordiOS/Views/IconSetsView.swift": "e86a6cb01ef572e51771e577a73b1884faf8adb75a40c86a6fe14fb3490d4d86",
+    "ConcordiOS/Views/LibraryTextEditor.swift": "9938279a67a505085163487b9e5cc192ed712d441f113b14faaa7fdacff4fa8f",
+    "ConcordiOS/Views/LogsView.swift": "6d8eecadb41c6940178d5a1f705fc38dbff6e2a70fe8e247a19b0190a7513e80",
+    "ConcordiOS/Views/MitmCertificateView.swift": "3964db9be2fb6f4f37ea5c9c96c05433e64e4c919976643407ab9b4f4907692f",
+    "ConcordiOS/Views/MitmModulesView.swift": "e54f5c3e90dac802bd77c48d31b13f90e1d45216c647fd9214361d19851b3eb9",
+    "ConcordiOS/Views/MitmView.swift": "f34fcc1a6b2a20b25d253e76a6a50ad00a59d2c9cb5d8cd3a890fdb47a15ad42",
+    "ConcordiOS/Views/NetworkSettingsView.swift": "e7b8497e7fcd86e2bdde7ef8be6147ce3e03efd5c820e159219d2154c94e3c99",
+    "ConcordiOS/Views/NodeSourcesView.swift": "2c6e2a8c8e98a6de8675c502cd327dcfe96f799e287f84c3631db5b9409526c5",
+    "ConcordiOS/Views/OnDemandView.swift": "a8c0954c7167a17d43f870482b4a5787c99040dc5f8fad7d10a0faff1ac3ccb2",
+    "ConcordiOS/Views/OverrideView.swift": "e7091d5ff1f2f12d35f53c6da8635706ac68026286d0f760c7e2dbc4ac72e5ff",
+    "ConcordiOS/Views/ProviderDetailView.swift": "7549d1eac85c2b858eae04516aa058120ab78bebe71ff6f75f8d44c7bde3d3b3",
+    "ConcordiOS/Views/ProxiesView.swift": "c3ead9d9b0afd7ac893a622c6e90be83795e61da166c5e1992c90055dfaf15c8",
+    "ConcordiOS/Views/ScanImportView.swift": "bd89338c5bb57e25c621d5befae5cd18e94e214a8cc58110d80dd3a2b18d691e",
+    "ConcordiOS/Views/ScriptNotificationBanner.swift": "3c9799b028e5feea11647a31d94a5e1cd2df397c81cdff0003ee09e50432aa08",
+    "ConcordiOS/Views/ScriptsView.swift": "db58cb0007734f95688ab5203a376c442e11fc1e9ca2614d960cbfcbe0d3557c",
+    "ConcordiOS/Views/SettingsView.swift": "5da32d49e6d78b7743b2d6b2132c50d7850f4a18fe8bc22754671021c4c1dacd",
+    "ConcordiOS/Views/SharedViews.swift": "ed9843ac458bf451cfbbe766fd8b9d154a9afc1da9cf8af3bc88e6652e4bfb21",
+    "ConcordiOS/Views/SheetListDragPan.swift": "c05a53385d2a2ec7a87b9a88897edcad9edee4bc5f403678d6f2c0f8ec428c15",
+    "ConcordiOS/Views/ShortcutsView.swift": "ab6da945739c115c73e6aeb5c3fcae7ecbf49fb8fc8895da434da5fe53a7f6d2",
+    "ConcordiOS/Views/ThemeLivePreview.swift": "a684cd9fd265c67e62e1513464a94a8414f7db51118d33a2011c6009a8375b53",
+    "ConcordiOS/Views/ThemePickerView.swift": "12006d2c641ff87e918ad21ed20f1e1e0974f0cd909c1b7e505bf2fa193f475c",
+    "ConcordiOS/Views/ToolsView.swift": "740126d5b7e212a4c83ce60eae728af29d9bfb0422fa5e12a91137ff9d35dfc9",
+    "ConcordiOS/Views/UnifiedImportView.swift": "f2c8937c781b7160e442c0ca2a995c0ad4cef5fbc7c7a4980e65eec148a715fb",
+    "ConcordiOS/Views/UserAgentsView.swift": "5ffd752e3e1f075269e553201a1b14c491f845bbe3ad2a1d792d240bf34d3b28",
+    "ConcordiOS/Views/VisualConfigView.swift": "58a700a6da5a4cfe3bf3549bff017b2baf1b62100cbb7d7bee813ccdb6b3fa2e",
+    "PacketTunnel/PacketTunnelProvider.swift": "a31d514c315862a8926e2d6dd4cb3dcb9e3135e9729854c915ca6f8ff3466a3b",
+    "PacketTunnel/SsidDirectController.swift": "26a3ba0b5b52a328a2b9571b503f3968e3227324f05b6174508a19fa5d911197"
+  }
+}

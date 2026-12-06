@@ -25,17 +25,27 @@ def required_steps():
              'script-dirty-back-cancel-return', 'script-discard-post-back', 'script-clean-post-back',
              'hostname-quick-clean', 'hostname-quick-clean-post-back',
              'hostname-invalid-back-confirm', 'hostname-invalid-cancel-return',
-             'hostname-invalid-discard-post-back', 'hostname-quick-reopened-post-back'}
+             'hostname-invalid-discard-post-back', 'hostname-quick-reopened-post-back',
+             'advanced-hub-pre-back', 'custom-editor-root-pre-back',
+             'network-mtu-dialog', 'global-dns-add', 'added-rule-form', 'script-url-alert',
+             'proxy-add-form', 'ruleset-url-sheet', 'filter-add-form', 'iconset-url-sheet',
+             'module-url-dialog', 'hostname-add-dialog', 'custom-rule-form',
+             'custom-provider-form', 'custom-provider-menu', 'custom-rule-provider-form',
+             'custom-dns-add', 'custom-more-1-native', 'custom-more-2-native'}
     for prefix, count in [('A', 11), ('C', 4)]:
         for i in range(1, count + 1):
             steps.add(f'{prefix}{i}-cancelled')
             for attempt in (1, 2):
                 steps.update(f'{prefix}{i}-{action}-{attempt}' for action in ['enter', 'back', 'post-back'])
+                if not (prefix == 'A' and i == 10 and attempt == 1):
+                    steps.add(f'{prefix}{i}-pre-back-{attempt}')
     for i in range(2):
+        steps.update(f'proxy-picker-{i}-{action}' for action in ['entered', 'returned'])
         steps.update(f'network-route-{i}-{action}' for action in [
             'add-dialog', 'add-cancel-return', 'quick-editor', 'quick-cancel-return',
             'post-back', 'reentered', 'reentered-post-back'])
     for i in range(3):
+        steps.add(f'custom-more-{i}-pre-back')
         steps.add(f'custom-more-{i}-post-back')
     return steps
 
@@ -75,6 +85,8 @@ def summarize_navigation_evidence(records):
             for attempt in (1, 2):
                 for action in ['enter', 'return-boundary', 'post-back']:
                     require(f'T{i}-{action}-{attempt}' in by_step, 'Missing Tools two-way checkpoint')
+                if not (i == 2 and attempt == 1):
+                    require(f'T{i}-pre-back-{attempt}' in by_step, 'Missing Tools pre-back checkpoint')
             tools[f'T{i}'] = 'TWO_ROUNDS_OBSERVED'
     provider = by_step['provider-detail-unavailable']
     require(provider.get('status') == 'BLOCKED' and provider.get('reason'), 'Provider live/VPN-off gate must remain explicit')
@@ -87,6 +99,7 @@ def summarize_navigation_evidence(records):
         require(name + '-pre-drag' in by_step, 'Missing pre-touch evidence: ' + name)
         require(name + '-mid-drag' in by_step or name + '-mid-drag-unavailable' in by_step,
                 'Missing held-touch evidence or blocker: ' + name)
+        mid = by_step.get(name + '-mid-drag') or by_step[name + '-mid-drag-unavailable']
         record = by_step.get(name + '-cancel-return', {})
         state = record.get('status')
         require(state in ['OBSERVED_CANCEL_RETURN', 'BLOCKED'], 'Missing cancellation outcome: ' + name)
@@ -98,9 +111,36 @@ def summarize_navigation_evidence(records):
             start, finish = record.get('touch_start_wallTimeUnix'), record.get('mid_screenshot_finished_wallTimeUnix')
             require(isinstance(start, (int, float)) and isinstance(finish, (int, float)) and start < finish < start + 5,
                     'Screenshot was not completed in held-touch window: ' + name)
+            returned, captured, ax_finished = (record.get('touch_command_return_wallTimeUnix'),
+                mid.get('wallTimeUnix'), record.get('mid_AX_finished_wallTimeUnix'))
+            require(record.get('mid_capture_complete') is True and mid.get('mid_capture_complete') is True
+                    and mid.get('status') == 'MOVED_CANCEL_RETURN_REQUIRES_SAME_PAGE_CHECK'
+                    and mid.get('capture_during_held_touch') is True and mid.get('movement_observed') is True,
+                    'Incomplete/missing mid-capture cannot pass cancellation: ' + name)
+            require(all(isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)
+                        for t in [start, finish, returned, captured, ax_finished])
+                    and start <= captured <= finish < start + 5 <= returned and ax_finished >= finish,
+                    'Inconsistent held-touch capture/AX timeline: ' + name)
+            for key in ['gesture_kind', 'touch_start_wallTimeUnix', 'touch_command_return_wallTimeUnix',
+                        'mid_screenshot_finished_wallTimeUnix', 'mid_AX_finished_wallTimeUnix']:
+                require(mid.get(key) == record.get(key), 'Mid/final gesture identity mismatch: ' + name)
         gestures[name] = state
+    completed = {}
+    completed_names = ['network-route-0', 'network-route-1', 'iconset-preview', 'hostname-fullscreen']
+    if tools['T2'] != 'BLOCKED':
+        completed_names.append('tools-about')
+    for name in completed_names:
+        for suffix in ['-pre-completed-drag', '-drag-release-boundary']:
+            require(name + suffix in by_step, 'Missing completed-drag boundary: ' + name)
+        observed = name + '-completed-drag-post-back' in by_step
+        blocked = by_step.get(name + '-completed-drag-blocked')
+        require(observed != bool(blocked), 'Missing/contradictory completed-drag outcome: ' + name)
+        if blocked:
+            require(blocked.get('status') == 'BLOCKED' and blocked.get('reason')
+                    and name + '-button-post-back' in by_step, 'Missing drag fallback blocker/return: ' + name)
+        completed[name] = 'POST_BACK_OBSERVED_NOT_PERCENT_DRIVEN_PROOF' if observed else 'BLOCKED_BUTTON_RETURN'
     return {'status': 'EXTENDED_CHECKPOINTS_COMPLETED_REVIEW_REQUIRED', 'checkpoint_count': len(records),
-            'tools_routes': tools, 'gesture_evidence': gestures,
+            'tools_routes': tools, 'gesture_evidence': gestures, 'completed_drag_evidence': completed,
             'blocked': [{'step': r['step'], 'reason': r.get('reason', 'See checkpoint evidence')}
                         for r in records if r.get('status') == 'BLOCKED'],
             'visual_acceptance': 'REVIEW_REQUIRED', 'black_line_fix_verified': False,

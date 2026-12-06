@@ -17,7 +17,8 @@ def extract():
     dns=(ROOT/'ConcordiOS/Views/DnsSettingsView.swift').read_text()
     parts={}
     for source, signatures in [(ds,['enum UpstreamLightPalette {','enum ConcordTheme {','extension Color {',
-        'enum MotionDuration {','enum UpstreamHaptics {','struct MergedPressEffect<Content: View>: View {',
+        'enum MotionDuration {','enum UpstreamHaptics {','struct UpstreamBackButton: View {',
+        'struct UpstreamSwellTintButtonStyle: ButtonStyle {','struct MergedPressEffect<Content: View>: View {',
         'struct UpstreamSharedPressButtonStyle: ButtonStyle {','struct UpstreamSwellButtonStyle: ButtonStyle {',
         'enum UpstreamBarBackgroundRole {','struct UpstreamBarButtonGroup: View {',
         'enum FlClashShapes {','struct Cookie12Shape: Shape {']),
@@ -37,7 +38,11 @@ def main():
     a=p.parse_args();out=a.artifacts_dir.resolve();out.mkdir(parents=True,exist_ok=True)
     m={'status':'STARTED','rendered':False,'source_only':a.source_only,
        'coverage':['320/390/430 production group+menu','native menu selection/outside dismiss',
-       'profile/global shared DNS empty state and add','accessibility text','dark mode','legacy same-color control'],
+       'profile/global shared DNS empty state and add','accessibility text','dark mode','legacy same-color control',
+       'production two-line provider labels at 168/169pt, normal/AX3, 320/390/430 logical widths',
+       'production provider overlay bounds and capped ScrollView last-item native taps',
+       'production UpstreamBackButton 44pt circle samples, native/page-owned hosts, custom action/default dismiss'],
+       'pass_scope':'Only named extracted-component assertions and screenshot capture; NOT full-app or exhaustive visual acceptance',
        'limitations':['Standalone extracted components, not full app or DNS persistence.',
        'Localization and preference storage are explicit dependency stubs; actual production theme/geometry/press are extracted.',
        'One >=430pt Simulator with centered logical width variants; not separate device models.']}
@@ -52,6 +57,11 @@ def main():
         (generated/'Harness.swift').write_text('import SwiftUI\nimport UIKit\n'+production+'\n'+harness)
         shutil.copyfile(FIXTURE/'UIRepairRenderUITests.swift',generated/'RenderTests.swift')
         m['generated_sha256']=hashlib.sha256((generated/'Harness.swift').read_bytes()).hexdigest()
+        m['tests_sha256']=hashlib.sha256((generated/'RenderTests.swift').read_bytes()).hexdigest()
+        m['required_screenshot_count']=41  # original 11 retained; 30 new scoped captures
+        if extract() != (production,hashes):
+            raise RuntimeError('Production declarations changed during extraction; rerun against a stable tree')
+        m['extraction_consistent']=True
         if a.source_only:
             m['status']='SOURCE_ONLY_NOT_RENDERED'
             print('SOURCE-ONLY: no Swift compilation, simulator, pixels or taps verified.')
@@ -71,6 +81,8 @@ def main():
             run(['xcrun','simctl','boot',udid]);run(['xcrun','simctl','bootstatus',udid,'-b'],timeout=240,log=out/'simulator-boot.log')
             result=out/'Render.xcresult'
             if result.exists():result.rename(out/('Render.previous-'+uuid.uuid4().hex[:8]+'.xcresult'))
+            screenshots=out/'screenshots'
+            if screenshots.exists():screenshots.rename(out/('screenshots.previous-'+uuid.uuid4().hex[:8]))
             error=None
             try:
                 run(['xcodebuild','test','-project',str(project),'-scheme','DockRender','-configuration','Debug',
@@ -84,9 +96,11 @@ def main():
                     if error is None:error=e
             if error:raise error
             pngs=list((out/'screenshots').rglob('*.png'));m['screenshot_count']=len(pngs)
-            if len(pngs)<8:raise RuntimeError('Missing component screenshots: '+str(len(pngs)))
+            if len(pngs)<41:raise RuntimeError('Missing component screenshots (11 original + 30 new required): '+str(len(pngs)))
+            if extract() != (production,hashes):
+                raise RuntimeError('Production declarations changed during runtime verification; rerun')
             m.update(status='PASS',rendered=True)
-            print('PASS: production component frames/colors, native taps, DNS state and legacy color control')
+            print('PASS: scoped production component assertions/taps and 41 screenshots; NOT full-app or exhaustive visual acceptance')
     except Exception as e:
         m.update(status='FAIL',error=str(e));code=1;print('FAIL:',e,file=sys.stderr)
     finally:

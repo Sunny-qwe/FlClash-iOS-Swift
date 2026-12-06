@@ -1569,11 +1569,50 @@ struct ReferenceScreenshotMenu: View {
     var width: CGFloat = 168
     var maxHeight: CGFloat? = nil
     var identifier: String = "reference.menu"
+    var onContentHeightChange: (CGFloat) -> Void = { _ in }
     @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 16
     @State private var contentHeight: CGFloat = 0
 
     var body: some View {
         ScrollView(.vertical) {
+            menuContent
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: width, height: min(maxHeight ?? .greatestFiniteMagnitude,
+                                       contentHeight > 0 ? contentHeight : ReferenceMenuLayout.minimumHeight(items)))
+        .background(alignment: .top) {
+            // Measure the same rows at their real width, but with an unbounded
+            // vertical proposal, independently of the scroll viewport/cap.
+            menuContent
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear.preference(key: ReferenceMenuContentHeightKey.self, value: geometry.size.height)
+                    }
+                }
+                .hidden()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .onPreferenceChange(ReferenceMenuContentHeightKey.self) { height in
+            guard height.isFinite, height > 0 else { return }
+            let height = ceil(height)
+            // The measurement never depends on contentHeight or maxHeight;
+            // round upward and ignore unchanged values to avoid layout churn.
+            guard contentHeight != height else { return }
+            contentHeight = height
+            onContentHeightChange(height)
+        }
+        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28))
+        .clipShape(RoundedRectangle(cornerRadius: 28))
+        .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var menuContent: some View {
             VStack(spacing: 0) {
                 ForEach(items.indices, id: \.self) { index in
                     let item = items[index]
@@ -1625,21 +1664,6 @@ struct ReferenceScreenshotMenu: View {
                 }
             }
             .padding(.vertical, 8)
-            .background {
-                GeometryReader { geometry in
-                    Color.clear.preference(key: ReferenceMenuContentHeightKey.self, value: geometry.size.height)
-                }
-            }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: width, height: min(maxHeight ?? .greatestFiniteMagnitude,
-                                       contentHeight > 0 ? contentHeight : ReferenceMenuLayout.minimumHeight(items)))
-        .onPreferenceChange(ReferenceMenuContentHeightKey.self) { contentHeight = $0 }
-        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28))
-        .clipShape(RoundedRectangle(cornerRadius: 28))
-        .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 8)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -1695,8 +1719,8 @@ struct ReferenceAnchoredMenuOverlay: View {
                 .accessibilityLabel("关闭菜单")
                 .accessibilityIdentifier("\(identifier).dismiss")
             ReferenceScreenshotMenu(items: items, width: width,
-                                    maxHeight: max(0, availableSize.height - origin.y - 16), identifier: identifier)
-                .onPreferenceChange(ReferenceMenuContentHeightKey.self) { measuredHeight = $0 }
+                                    maxHeight: max(0, availableSize.height - origin.y - 16), identifier: identifier,
+                                    onContentHeightChange: { measuredHeight = $0 })
                 .accessibilityAddTraits(.isModal)
                 .accessibilityAction(.escape, onDismiss)
                 .offset(x: origin.x, y: origin.y)

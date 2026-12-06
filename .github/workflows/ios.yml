@@ -89,6 +89,7 @@ jobs:
           python3 tools/fixture/FullAppNavigationContractTests.py
           python3 tools/fixture/FullAppNavigationEvidenceContractTests.py
           python3 tools/test_all_pages_business_guard.py --source-only
+          python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           ruby -c tools/full_app_navigation_project.rb
       - name: Install exact Go toolchain
@@ -163,6 +164,7 @@ jobs:
           python3 tools/test_custom_profile_pages_repair.py
           python3 tools/test_advanced_page_chrome.py --source-only
           python3 tools/test_all_pages_business_guard.py --source-only
+          python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_profiles_video.py
           python3 tools/test_profiles_reference_layout.py
@@ -218,6 +220,7 @@ jobs:
           python3 tools/test_custom_profile_pages_repair.py
           python3 tools/test_advanced_page_chrome.py --source-only
           python3 tools/test_all_pages_business_guard.py --source-only
+          python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
@@ -412,6 +415,7 @@ jobs:
           python3 tools/test_custom_profile_pages_repair.py
           python3 tools/test_advanced_page_chrome.py --source-only
           python3 tools/test_all_pages_business_guard.py --source-only
+          python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py

@@ -31,9 +31,17 @@ final class FullAppNavigationUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [e], timeout: timeout), .completed, message)
     }
     private func button(_ token: String, exact: Bool = true) -> XCUIElement? {
-        let all = app.buttons.allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
-        return all.first { $0.identifier == token } ?? all.first { $0.label == token }
-            ?? (exact ? nil : all.first { $0.label.contains(token) })
+        // Filter in the AX query BEFORE resolving hittability. The real first
+        // dashboard exposes off-screen tab trees; checking every indexed
+        // button exhausted the wait before reaching its visible Tools button.
+        var predicates = [NSPredicate(format: "identifier == %@", token),
+                          NSPredicate(format: "label == %@", token)]
+        if !exact { predicates.append(NSPredicate(format: "label CONTAINS %@", token)) }
+        for predicate in predicates {
+            let matches = app.buttons.matching(predicate).allElementsBoundByIndex
+            if let match = matches.first(where: { $0.exists && $0.isHittable }) { return match }
+        }
+        return nil
     }
     private func tap(_ token: String, exact: Bool = true) {
         wait("Real visible button missing: \(token)") { self.button(token, exact: exact) != nil }
@@ -448,6 +456,13 @@ final class FullAppNavigationUITests: XCTestCase {
             tap("proxies.add"); tap("proxies.addMenu.add")
             title("添加代理")
             checkpoint("proxy-add-form", heading: "添加代理")
+            for (index, child) in ["代理类型", "加密方式"].enumerated() {
+                show(child); nativeBar(child)
+                checkpoint("proxy-picker-\(index)-entered", heading: child)
+                back()
+                title("添加代理")
+                checkpoint("proxy-picker-\(index)-returned", heading: "添加代理")
+            }
             tap("关闭")
         case "规则集":
             tap("添加规则集"); tap("通过URL导入")
@@ -512,9 +527,17 @@ final class FullAppNavigationUITests: XCTestCase {
             checkpoint("custom-rule-form", heading: "添加规则")
             tap("取消")
         case "外部资源":
-            tap("customProviders.add"); tap("customProviders.menu.proxy")
+            tap("customProviders.add")
+            XCTAssertNotNil(button("customProviders.menu.proxy"))
+            XCTAssertNotNil(button("customProviders.menu.rule"), "Last wrapped menu item must remain tappable")
+            checkpoint("custom-provider-menu", heading: "外部资源")
+            tap("customProviders.menu.proxy")
             wait("Custom provider form absent") { self.button("取消") != nil && self.button("保存") != nil }
             checkpoint("custom-provider-form", heading: "添加代理提供方")
+            tap("取消")
+            tap("customProviders.add"); tap("customProviders.menu.rule")
+            wait("Custom rule-provider form absent") { self.button("取消") != nil && self.button("保存") != nil }
+            checkpoint("custom-rule-provider-form", heading: "添加规则提供方")
             tap("取消")
         case "DNS":
             tap("profileDns.addSetting")

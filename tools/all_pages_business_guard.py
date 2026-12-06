@@ -19,6 +19,10 @@ def load_manifest():
 
 
 def reverse_all_page_navigation(path, source):
+    # Only historical hash checks see the exact delivered bc37b30 source.
+    # Real extraction, SDK compilation and pixels still use current Swift.
+    from rounded_chrome_business_guard import reverse_rounded_chrome
+    source=reverse_rounded_chrome(path, source)
     manifest=load_manifest()
     rows=[row for row in manifest['files'] if row['path']==path]
     assert len(rows)<=1, 'ambiguous reviewed navigation path'

@@ -92,4 +92,14 @@ session 命名为 `w<width>-h<height>-<empty|populated>-<dark|light>-<controlled
 
 严格过滤后upper-median >50ms仍失败（不是平均数，不放宽阈值），OLD_A/FIXED/OLD_B、原pixel/controlled算法和失败语义保留。候选抽取额外包含真实 `NavigationChromeColors` 与 `concordNativeNavigationChrome()`；冻结OLD字节与SHA不变。12项纯Python契约及三工程生成/语法通过不代表Swift SDK、cadence、吞吐、内存或黑线PASS；仍以云端真实结果和视频为准。
 
+## bc37b30 队列满载实测与等价像素扫描优化
+
+run47643392136 / native job146062660284 的OLD_A在frame26发生 `evidence queue saturated (8/8)`，callbacks26、records/PNGs25，不是FIXED视觉回归。artifact15986011553 (99,111,196 bytes) 25帧侧车实测analysis中位53.952ms/最高100.514ms，encode中位15.367ms，worker中位78.178ms，queue最终585.715ms；analysis累计占worker约71.4%。主线程capture中位49.209ms/最高413.089ms，仍可能成为独立cadence瓶颈。
+
+设施仅将 `chromeAnalyze` 的每像素RGB数组/zip/map/重复距离运算改为同RGBA缓冲上的标量最大通道差；完整扫描原有所有行与像素，保留>12/>6、>=0.80/>=0.50、PNG与指标字段，新增RGBA转换/扫描分项计时。不换JPEG/编码器、不降图质、不扩8帧/32MiB、不跳帧、不放宽50ms或ABA。
+
+25张真实PNG新旧算法的Python模型指标全部一致并匹配已存证据；160组随机/6-7及12-13阈值对抗缓冲一致。该等价检查与12项契约、三路source-only工程生成/语法通过不是Swift优化后SDK/typecheck或原生吞吐实测；真实rerun必须继续核验capacity、cadence、PNG/record数及中间帧，不能提前记PASS。
+
+## 根因建议（非唯一断言）
+
 精确 OLD 的生产结构确实同时存在 bar/UIAppearance 默认 appearance 与 SwiftUI destination item-specific appearance；resolver 只处理当时 top owner，而且 update 走异步队列、主要依赖 appear 回调。因而可证伪的候选机制是：SwiftUI toolbar preference/item 重新安装与 transition 的 from/to ownership 切换，让某个中间帧使用未经 sanitize 的 item appearance。父线程的同步 attachment/layout + 双 transition item + bounded display-link 候选是针对这一生命周期机制，fixture 的 controlled ABA 可以检查它是否真正改善恢复能力。录像的下移灰带、title 双影、普通 navigation transition shadow 还可能另有正常动画成分；不能仅凭录像 y207 或结构 shadow 非空就断言唯一根因。

@@ -910,10 +910,10 @@ struct OpaqueNavBarBackgroundModifier: ViewModifier {
     }
 }
 
-/// Icon-only native-toolbar back action: 44pt target, no extra white
-/// disc or shadow. Keep the existing press feedback and dismissal /
-/// custom dirty-check action; only lighten the shafted arrow glyph.
-/// iOS 26 leading-group glass is suppressed by UpstreamNavBarModifier.
+/// Shared back action: a 44pt target on the theme's raised card surface.
+/// Paint the circle INSIDE the label so native toolbars and page-owned bars
+/// render the same rounded background. Keep press feedback, dismissal and
+/// custom dirty-check actions unchanged; no extra shadow or system glass.
 struct UpstreamBackButton: View {
     @Environment(\.dismiss) private var dismiss
     /// Optional custom tap action: nil dismisses normally;
@@ -930,6 +930,7 @@ struct UpstreamBackButton: View {
                 .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(ConcordTheme.onSurface)
                 .frame(width: 44, height: 44)
+                .background(ConcordTheme.cardBackground, in: Circle())
                 .contentShape(Circle())
         }
         // v0.2.216 C3: upstream's back button is an AppBarActionButton

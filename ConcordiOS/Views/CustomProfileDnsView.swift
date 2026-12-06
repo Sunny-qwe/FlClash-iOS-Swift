@@ -376,6 +376,7 @@ struct CustomProfileOverrideListView: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Color(.label))
                         .frame(width: 44, height: 44)
+                        .background(presentation == .dns ? ConcordTheme.cardBackground : Color.clear, in: Circle())
                 }
                 .buttonStyle(UpstreamSwellTintButtonStyle())
             }

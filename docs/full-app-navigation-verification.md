@@ -174,3 +174,11 @@ python3 tools/test_full_app_navigation.py --stage all \
 - 取消拖动只在held窗口内完成系统截图、标题纹理实际移动、释放后同页控件和位置恢复都成立时记 `OBSERVED_CANCEL_RETURN`；无真实运动/截图排队/标题不可判定均BLOCKED。自定义content-offset+dismiss不等于原生percent-driven pop。汇总保留 `native_percent_driven_pop_verified:false`、`black_line_fix_verified:false` 和 `visual_acceptance:REVIEW_REQUIRED`。
 - 每主题保留 `coverage-summary.json`、系统PNG/AX/JSON、xcresult与compositor视频。逐路smoke完成不等于所有页面/有数据详情/主题修改/VPN/真机黑线通过；背景均值不是动画黑线检测器。必须审阅实际中间帧，并列明未覆盖项。
 
+## bc37b30 首次完整 App 运行及设施重跑
+
+run47643348742 / job146062526399 的真实 Go/Rust/FFI、App/UI target SDK build、实际可执行文件权限、AppGroup容器和预启动Core门禁已通过；之后light在首次“工具”按钮查找超时，零导航checkpoint，dark未执行。artifact15985104233 (87,063,488 bytes；SHA-256 `7b16f474ea378616904d67a070f5ee8d2ce93a22854b4f37de9ba81331b0c5a2`) 的失败截图为正常中文仪表盘，无欢迎页/权限框；真实AX第211行已有屏内“工具”Button。原查询先遍历整个App的buttons并逐一解析hittability，屏外tab页也在AX中；log记录大量无关元素查找耗尽等待窗口。只将 `button()` 改为先按identifier/exact label/可选contains过滤AX query，再对命中元素保留原 `exists && isHittable`；不猜坐标、不延长时间、不改生产或添加hook。截图是teardown时刻，不能提前证明超时瞬间hittability或修补有效，必须真实重跑。
+
+13项纯Python逐路证据契约保留原8项并收紧：所有原有弹窗/取消、pre-back及更多native子页不可缺；中途截图必须与最终取消记录是同一触摸、capture/AX worker已完成且时间线真实一致；完成拖返须有明确post-back或BLOCKED+按钮fallback。仍不将内容偏移视作native percent-driven pop，不以终态回到原页当手势成功。
+
+生产候选冻结为 `bc37b30772ff2488e00228f12902f61abf280f0e`；设施提交只重跑验证，不改该IPA或以新设施SHA冒充新包。预启动boot报告成功不证明setup重启后的Core持续运行；失败首屏“未运行”及屏外 `IPC failed` 另作未决背景，证据不足以把它定为此次按钮查询超时根因，也未因此修改生产Core。
+

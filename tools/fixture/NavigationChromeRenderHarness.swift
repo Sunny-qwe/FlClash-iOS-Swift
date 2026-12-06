@@ -198,39 +198,51 @@ private final class ChromeEvidencePipeline {
 private func chromeAnalyze(_ snapshot: ChromePixelSnapshot) throws -> (metrics: [String: Any], failed: Bool) {
     let image = snapshot.image, crop = snapshot.crop, barRect = snapshot.barRect
     let scale = snapshot.scale, expected = snapshot.expected
-        let w = image.width, h = image.height
-        let bytesPerRow = w * 4
-        var bytes = [UInt8](repeating: 0, count: bytesPerRow * h)
-        let ok = bytes.withUnsafeMutableBytes { raw -> Bool in
-            guard let context = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8,
-                bytesPerRow: bytesPerRow, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
-            context.draw(image, in: CGRect(x: CGFloat.zero, y: CGFloat.zero, width: CGFloat(w), height: CGFloat(h)))
-            return true
+    let w = image.width, h = image.height
+    let bytesPerRow = w * 4
+    var bytes = [UInt8](repeating: 0, count: bytesPerRow * h)
+    let normalizeStart = CACurrentMediaTime()
+    let ok = bytes.withUnsafeMutableBytes { raw -> Bool in
+        guard let context = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+        context.draw(image, in: CGRect(x: CGFloat.zero, y: CGFloat.zero, width: CGFloat(w), height: CGFloat(h)))
+        return true
+    }
+    guard ok else { throw NSError(domain: "ChromeCapture", code: 2) }
+    let normalizeSeconds = CACurrentMediaTime() - normalizeStart
+    let edge = Int(((Double(barRect.maxY - crop.minY)) * scale).rounded())
+    let left = max(1, Int(5 * scale)), right = min(w - 1, w - Int(5 * scale))
+    let expectedRGB = expected.prefix(3).map { Int(($0 * 255).rounded()) }
+    let span = max(1, right - left)
+    let rowStart = CACurrentMediaTime()
+    // Exact old RGB max-distance arithmetic, without per-pixel RGB arrays,
+    // zip/map closures or temporary Double collections in this Debug fixture.
+    return bytes.withUnsafeBufferPointer { pixels in
+        let expectedR = expectedRGB[0], expectedG = expectedRGB[1], expectedB = expectedRGB[2]
+        func offset(_ x: Int, _ y: Int) -> Int {
+            min(max(y, 0), h - 1) * bytesPerRow + min(max(x, 0), w - 1) * 4
         }
-        guard ok else { throw NSError(domain: "ChromeCapture", code: 2) }
-        let edge = Int(((Double(barRect.maxY - crop.minY)) * scale).rounded())
-        let left = max(1, Int(5 * scale)), right = min(w - 1, w - Int(5 * scale))
-        func rgb(_ x: Int, _ y: Int) -> [Int] {
-            let offset = min(max(y, 0), h - 1) * bytesPerRow + min(max(x, 0), w - 1) * 4
-            return [Int(bytes[offset]), Int(bytes[offset + 1]), Int(bytes[offset + 2])]
+        func mismatch(_ at: Int) -> Int {
+            max(abs(Int(pixels[at]) - expectedR),
+                max(abs(Int(pixels[at + 1]) - expectedG), abs(Int(pixels[at + 2]) - expectedB)))
         }
-        func distance(_ a: [Int], _ b: [Int]) -> Double {
-            zip(a, b).map { abs(Double($0.0 - $0.1)) }.max() ?? 0
+        func contrast(_ a: Int, _ b: Int) -> Int {
+            max(abs(Int(pixels[a]) - Int(pixels[b])),
+                max(abs(Int(pixels[a + 1]) - Int(pixels[b + 1])), abs(Int(pixels[a + 2]) - Int(pixels[b + 2]))))
         }
-        let expectedRGB = expected.prefix(3).map { Int(($0 * 255).rounded()) }
-        let span = max(1, right - left)
         var longestLineRatio = 0.0
         var edgeRows: [[String: Any]] = []
         for y in max(2, edge - 2)...min(h - 3, edge + 2) {
             var linePixels = 0
             var mismatchPixels = 0
+            let row = y * bytesPerRow
             for x in left..<right {
-                let value = rgb(x, y)
-                if distance(value, expectedRGB) > 12 { mismatchPixels += 1 }
-                // Narrow high-contrast line at the stationary bar boundary only.
-                // Broad/diagonally moving transition shadows are separately logged.
-                if distance(value, expectedRGB) > 12 && distance(value, rgb(x, y - 2)) > 6 && distance(value, rgb(x, y + 2)) > 6 { linePixels += 1 }
+                let at = row + x * 4
+                let isMismatch = mismatch(at) > 12
+                if isMismatch { mismatchPixels += 1 }
+                // Same stationary-boundary test; no pixel/row subsampling.
+                if isMismatch && contrast(at, at - 2 * bytesPerRow) > 6 && contrast(at, at + 2 * bytesPerRow) > 6 { linePixels += 1 }
             }
             let ratio = Double(linePixels) / Double(span)
             longestLineRatio = max(longestLineRatio, ratio)
@@ -239,16 +251,28 @@ private func chromeAnalyze(_ snapshot: ChromePixelSnapshot) throws -> (metrics: 
         }
         let topRow = max(0, edge - Int(6 * scale))
         let belowRow = min(h - 1, edge + Int(8 * scale))
-        let topMismatch = Double((left..<right).filter { distance(rgb($0, topRow), expectedRGB) > 12 }.count) / Double(span)
-        let belowMismatch = Double((left..<right).filter { distance(rgb($0, belowRow), expectedRGB) > 12 }.count) / Double(span)
+        var topCount = 0, belowCount = 0
+        for x in left..<right {
+            if mismatch(offset(x, topRow)) > 12 { topCount += 1 }
+            if mismatch(offset(x, belowRow)) > 12 { belowCount += 1 }
+        }
+        let topMismatch = Double(topCount) / Double(span)
+        let belowMismatch = Double(belowCount) / Double(span)
         let metrics: [String: Any] = ["cropWindowRect": chromeRect(crop), "pixelDimensions": [w, h],
             "barBottomPixelY": edge, "edgeRows": edgeRows,
             "longSeparatorFraction": longestLineRatio, "topBackgroundMismatchFraction": topMismatch,
             "belowBarBandMismatchFraction": belowMismatch,
-            "rawEdgeRGBSamples": stride(from: left, to: right, by: max(1, span / 16)).map { x -> [String: Any] in ["x": x, "rgb": rgb(x, edge)] },
+            "rawEdgeRGBSamples": stride(from: left, to: right, by: max(1, span / 16)).map { x -> [String: Any] in
+                let at = offset(x, edge)
+                return ["x": x, "rgb": [Int(pixels[at]), Int(pixels[at + 1]), Int(pixels[at + 2])]]
+            },
+            "analysisDiagnostics": ["rgbaNormalizeSeconds": normalizeSeconds,
+                                    "rowScanSeconds": CACurrentMediaTime() - rowStart,
+                                    "algorithm": "exact scalar max-RGB distance; all original rows/pixels"],
             "classification": "long thin stationary edge != broad moving content shadow"]
         return (metrics, longestLineRatio >= 0.80 || topMismatch >= 0.50)
     }
+}
 
 // Read-only diagnostics except for the explicitly enabled controlled override.
 // No navigation delegate replacement, swizzling, private view traversal, display

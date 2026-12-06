@@ -11,6 +11,9 @@ final class UIRepairRenderTests: XCTestCase {
         let ready=NSPredicate { _,_ in
             guard let frames=self.measurements(app)["frames"] as? [String:[Double]],
                   let viewport=frames["viewport"], viewport[2]>0 else { return false }
+            if extra.contains("providers") { return frames["providerMenu"] != nil }
+            if extra.contains("providers-overlay") { return frames["group"] != nil }
+            if extra.contains("back-native") || extra.contains("back-page") { return frames["back"] != nil }
             return extra.contains("--mode") ? frames["dns"] != nil : frames["group"] != nil
         }
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:ready,object:nil)],timeout:10),.completed)
@@ -40,7 +43,17 @@ final class UIRepairRenderTests: XCTestCase {
     }
     func capture(_ app:XCUIApplication,_ name:String) {
         let image=XCTAttachment(screenshot:app.screenshot());image.name=name;image.lifetime = .keepAlways;add(image)
-        let text=String(data:try! JSONSerialization.data(withJSONObject:measurements(app),options:.prettyPrinted),encoding:.utf8)!
+        var evidence=measurements(app)
+        let mode=evidence["mode"] as? String ?? ""
+        let ids=mode.hasPrefix("back-") ? ["back-control"] : (mode.hasPrefix("providers") ? ["provider.proxy","provider.rule"] : [])
+        evidence["accessibility"]=ids.compactMap { id -> [String:Any]? in
+            let element=app.buttons[id]
+            guard element.exists else { return nil }
+            let frame=element.frame
+            return ["id":id,"label":element.label,"hittable":element.isHittable,
+                    "frame":[Double(frame.minX),Double(frame.minY),Double(frame.width),Double(frame.height)]]
+        }
+        let text=String(data:try! JSONSerialization.data(withJSONObject:evidence,options:.prettyPrinted),encoding:.utf8)!
         let stats=XCTAttachment(string:text);stats.name=name+".frames.json";stats.lifetime = .keepAlways;add(stats)
     }
     func waitAction(_ app:XCUIApplication,_ name:String) {
@@ -94,6 +107,146 @@ final class UIRepairRenderTests: XCTestCase {
             XCTAssertEqual(app.buttons.matching(identifier:"dns-add").count,1)
             capture(app,mode+"-shared-production-empty")
             add.tap();waitAction(app,"dns-add");app.terminate()
+        }
+    }
+    // Geometry comes from the actual production menu's enclosing probe or AX
+    // container, never from a copied row-height/layout formula.
+    func assertContained(_ inner:CGRect,in outer:CGRect,file:StaticString=#filePath,line:UInt=#line) {
+        XCTAssertGreaterThanOrEqual(inner.minX,outer.minX-1,file:file,line:line)
+        XCTAssertGreaterThanOrEqual(inner.minY,outer.minY-1,file:file,line:line)
+        XCTAssertLessThanOrEqual(inner.maxX,outer.maxX+1,file:file,line:line)
+        XCTAssertLessThanOrEqual(inner.maxY,outer.maxY+1,file:file,line:line)
+    }
+    func testProductionTwoLineProviderMenusAtBothWidths() throws {
+        for width in [320,390,430] {
+            for menuWidth in [168,169] {
+                for large in [false,true] {
+                    let app=launch(width,["--mode","providers","--menu-width",String(menuWidth)]+(large ? ["--large-text"] : []))
+                    let first=app.buttons["provider.proxy"],last=app.buttons["provider.rule"]
+                    XCTAssertTrue(last.waitForExistence(timeout:5))
+                    let measured=NSPredicate { _,_ in
+                        (self.measurements(app)["menuContentHeight"] as? Double ?? 0)>0
+                    }
+                    XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:measured,object:nil)],timeout:5),.completed)
+                    let menu=try rect(app,"providerMenu"),viewport=try rect(app,"viewport")
+                    let intrinsic=try XCTUnwrap(measurements(app)["menuContentHeight"] as? Double)
+                    XCTAssertEqual(menu.width,CGFloat(menuWidth),accuracy:0.6)
+                    XCTAssertEqual(menu.height,CGFloat(intrinsic),accuracy:1)
+                    XCTAssertEqual(first.label,"添加代理提供方");XCTAssertEqual(last.label,"添加规则提供方")
+                    // Both seven-character labels MUST wrap at 168/169pt; the
+                    // old 2*47+16 viewport must not hide the second row.
+                    XCTAssertGreaterThan(first.frame.height,47)
+                    XCTAssertGreaterThan(last.frame.height,47)
+                    assertContained(menu,in:viewport)
+                    assertContained(first.frame,in:menu);assertContained(last.frame,in:menu)
+                    XCTAssertGreaterThanOrEqual(menu.maxY-last.frame.maxY,7)
+                    XCTAssertTrue(first.isHittable);XCTAssertTrue(last.isHittable)
+                    capture(app,"providers-\(width)-menu\(menuWidth)-\(large ? "AX3" : "normal")")
+                    last.tap();waitAction(app,"rule-provider")
+                    XCTAssertEqual(measurements(app)["count"] as? Int,1)
+                    app.terminate()
+                }
+            }
+        }
+    }
+    func testProductionProviderOverlayBoundsAndLastAction() throws {
+        for width in [320,390,430] {
+            for large in [false,true] {
+                let app=launch(width,["--mode","providers-overlay"]+(large ? ["--large-text"] : []))
+                let viewport=try rect(app,"viewport")
+                app.buttons["trigger"].tap()
+                let first=app.buttons["provider.proxy"],last=app.buttons["provider.rule"]
+                XCTAssertTrue(last.waitForExistence(timeout:5))
+                let menu=app.descendants(matching:.any).matching(identifier:"render.menu").firstMatch
+                XCTAssertTrue(menu.waitForExistence(timeout:5))
+                let fits=NSPredicate { _,_ in
+                    let bounds=menu.frame
+                    return first.frame.minY>=bounds.minY && last.frame.maxY<=bounds.maxY-7
+                }
+                XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:fits,object:nil)],timeout:5),.completed)
+                XCTAssertEqual(menu.frame.width,large ? 280 : 169,accuracy:1)
+                assertContained(menu.frame,in:viewport)
+                assertContained(first.frame,in:menu.frame);assertContained(last.frame,in:menu.frame)
+                XCTAssertEqual(first.label,"添加代理提供方");XCTAssertEqual(last.label,"添加规则提供方")
+                XCTAssertTrue(last.isHittable)
+                capture(app,"providers-overlay-\(width)-\(large ? "AX3" : "normal")")
+                last.tap();waitAction(app,"rule-provider")
+                XCTAssertEqual(measurements(app)["count"] as? Int,1)
+                XCTAssertFalse(last.exists);app.terminate()
+            }
+        }
+    }
+    func testProductionProviderMenuActuallyScrollsWhenCapped() throws {
+        for menuWidth in [168,169] {
+            let app=launch(320,["--mode","providers","--menu-width",String(menuWidth),"--large-text","--scroll-menu"])
+            let last=app.buttons["provider.rule"]
+            XCTAssertTrue(last.waitForExistence(timeout:5))
+            let overflow=NSPredicate { _,_ in
+                (self.measurements(app)["menuContentHeight"] as? Double ?? 0)>240
+            }
+            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:overflow,object:nil)],timeout:5),.completed)
+            let menu=try rect(app,"providerMenu")
+            XCTAssertEqual(menu.height,240,accuracy:1)
+            XCTAssertGreaterThan(last.frame.maxY,menu.maxY)
+            capture(app,"providers-capped-\(menuWidth)-before-scroll")
+            let scroll=app.scrollViews.firstMatch
+            XCTAssertTrue(scroll.exists)
+            for _ in 0..<4 {
+                if last.frame.minY>=menu.minY && last.frame.maxY<=menu.maxY-7 { break }
+                scroll.swipeUp()
+            }
+            assertContained(last.frame,in:menu)
+            XCTAssertGreaterThanOrEqual(menu.maxY-last.frame.maxY,7)
+            XCTAssertTrue(last.isHittable)
+            capture(app,"providers-capped-\(menuWidth)-after-scroll")
+            last.tap();waitAction(app,"rule-provider")
+            XCTAssertEqual(measurements(app)["count"] as? Int,1);app.terminate()
+        }
+    }
+    func testProductionBackCircleInNativeAndPageOwnedHosts() throws {
+        for width in [320,390,430] {
+            for mode in ["back-native","back-page"] {
+                let app=launch(width,["--mode",mode]),back=app.buttons["back-control"]
+                XCTAssertTrue(back.waitForExistence(timeout:5));XCTAssertTrue(back.isHittable)
+                let label=try rect(app,"back"),frame=back.frame
+                XCTAssertEqual(label.width,44,accuracy:0.6);XCTAssertEqual(label.height,44,accuracy:0.6)
+                XCTAssertEqual(frame.width,44,accuracy:0.6);XCTAssertEqual(frame.height,44,accuracy:0.6)
+                let shot=app.screenshot()
+                // Circle-only paint: raised fill away from the arrow glyph;
+                // all four label corners must remain the page surface.
+                for point in [CGPoint(x:frame.minX+6,y:frame.midY),CGPoint(x:frame.midX,y:frame.minY+4)] {
+                    for (actual,expected) in zip(try rgb(shot,point,app),[252,248,249]) {
+                        XCTAssertEqual(Double(actual),Double(expected),accuracy:3)
+                    }
+                }
+                for x in [frame.minX+1,frame.maxX-2] {
+                    for y in [frame.minY+1,frame.maxY-2] {
+                        for (actual,expected) in zip(try rgb(shot,CGPoint(x:x,y:y),app),[239,237,240]) {
+                            XCTAssertEqual(Double(actual),Double(expected),accuracy:3)
+                        }
+                    }
+                }
+                capture(app,"\(mode)-\(width)-production-circle")
+                XCTAssertEqual(measurements(app)["count"] as? Int,0)
+                back.tap();waitAction(app,"back-custom")
+                XCTAssertEqual(measurements(app)["count"] as? Int,1)
+                // A dirty-check/custom callback must NOT be replaced by dismiss.
+                XCTAssertTrue(app.staticTexts["back-detail"].exists)
+                XCTAssertTrue(back.exists);app.terminate()
+            }
+        }
+    }
+    func testProductionBackDefaultDismissStillPopsBothHosts() throws {
+        for mode in ["back-native","back-page"] {
+            let app=launch(390,["--mode",mode,"--back-default"]),back=app.buttons["back-control"]
+            XCTAssertTrue(back.isHittable)
+            capture(app,"\(mode)-default-dismiss-before-tap")
+            back.tap()
+            XCTAssertTrue(app.staticTexts["back-root"].waitForExistence(timeout:5))
+            XCTAssertFalse(back.exists)
+            XCTAssertEqual(measurements(app)["action"] as? String,"none")
+            XCTAssertEqual(measurements(app)["count"] as? Int,0)
+            app.terminate()
         }
     }
     func testDarkAndAccessibilityMenu() throws {
