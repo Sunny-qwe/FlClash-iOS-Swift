@@ -195,16 +195,15 @@ enum ConcordTheme {
     static var isDefaultBlueTheme: Bool {
         ThemeStore.shared.accent == .blue && ThemeStore.shared.customAccentHex == nil
     }
-    /// Selected-tab capsule fill in the floating bar (v0.2.103):
-    /// ALWAYS a light tint of the accent — accent at 25% opacity,
-    /// compositing over the bar background in both light and dark
-    /// mode — in EVERY theme including the default blue. MuYu
-    /// IMG_1281 is a blue-theme screenshot (blue play button, blue
-    /// 规则 pill) whose selected tab pill is light with a blue
-    /// icon, so the v0.2.82 special case that kept a solid accent
-    /// capsule for the default blue theme was wrong and is removed.
+    /// The new Android reference uses a neutral resting lens (#EDEBEE),
+    /// not the old 25% blue fill. Only the glyph/label use the accent;
+    /// dark mode keeps a visible, neutral system fill.
     static var tabSelectedFill: Color {
-        accent.opacity(0.25)
+        Color(UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.tertiarySystemFill
+                : UIColor(red: 237.0 / 255, green: 235.0 / 255, blue: 238.0 / 255, alpha: 1)
+        })
     }
     /// Selected-tab icon/label colour in the floating bar
     /// (v0.2.103): ALWAYS the solid accent on the light-tint
@@ -214,8 +213,8 @@ enum ConcordTheme {
     static var tabSelectedForeground: Color {
         accent
     }
-    /// Unselected tab icon/label grey.
-    static let tabUnselected = Color(red: 0.25, green: 0.25, blue: 0.28)
+    /// Neutral unselected destinations remain legible in light/dark themes.
+    static var tabUnselected: Color { onSurfaceVariant }
     /// Bottom content clearance for the floating tab bar (v0.2.59,
     /// IMG_1191): the total bottom padding every tab-page scroll
     /// view must carry so its last row can scroll fully above the

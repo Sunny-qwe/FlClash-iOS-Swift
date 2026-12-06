@@ -79,18 +79,14 @@ final class ProxyStyleStore: ObservableObject {
         hideTimeout = Self.defaults.bool(forKey: "ConcordiOS.proxies.hideTimeout")
     }
 
-    /// MuYu's default icon style is plain (bare logos), and its
-    /// config migrates a stored 'filled'/'standard' to 'plain'
-    /// (config.dart:494-496). Ours defaulted to filled （色块 grey
-    /// tiles), so the user never saw the bare logos in the MuYu
-    /// screenshots. v0.2.81: default plain, and a stored filled
-    /// （色块 — plus the old English keys, defensively) migrates
-    /// to plain on load. The user can switch back to 色块 in the
-    /// ⋯ menu (图标样式）.
-    private static func migratedIconStyle(from stored: String?) -> IconStyle {
+    /// Decode both the persisted Chinese values and older English keys.
+    /// A user-selected filled icon must survive reopening the page/app.
+    static func migratedIconStyle(from stored: String?) -> IconStyle {
         switch stored {
-        case "色块", "filled", "standard": return .plain
-        default: return IconStyle(rawValue: stored ?? "") ?? .plain
+        case "色块", "filled", "standard": return .filled
+        case "纯图标", "plain": return .plain
+        case "隐藏", "hidden": return .hidden
+        default: return .plain
         }
     }
 
@@ -103,18 +99,37 @@ final class ProxyStyleStore: ObservableObject {
         Self.defaults.set(hideTimeout, forKey: "ConcordiOS.proxies.hideTimeout")
     }
 
-    /// Re-reads the persisted keys (audit B8: after a backup restore
-    /// the keys change behind this instance's back; the Proxies page
-    /// must show the restored style without restarting the app).
-    /// The didSet save() on each property writes the same values
-    /// back — harmless.
+    /// Read the entire snapshot BEFORE assigning: each didSet saves all six
+    /// keys, so interleaving reads and assignments would destroy restored values.
     func reload() {
-        style = Style(rawValue: Self.defaults.string(forKey: "ConcordiOS.proxies.style") ?? "") ?? .list
-        sort = ProxySort(rawValue: Self.defaults.string(forKey: "ConcordiOS.proxies.sort") ?? "") ?? .default
-        layout = Layout(rawValue: Self.defaults.string(forKey: "ConcordiOS.proxies.layout") ?? "") ?? .standard
-        cardType = CardType(rawValue: Self.defaults.string(forKey: "ConcordiOS.proxies.cardType") ?? "") ?? .standard
-        iconStyle = Self.migratedIconStyle(from: Self.defaults.string(forKey: "ConcordiOS.proxies.iconStyle"))
-        hideTimeout = Self.defaults.bool(forKey: "ConcordiOS.proxies.hideTimeout")
+        let storedStyle = Style(rawValue: Self.defaults.string(forKey: "ConcordiOS.proxies.style") ?? "") ?? .list
+        let storedSort = ProxySort(rawValue: Self.defaults.string(forKey: "ConcordiOS.proxies.sort") ?? "") ?? .default
+        let storedLayout = Layout(rawValue: Self.defaults.string(forKey: "ConcordiOS.proxies.layout") ?? "") ?? .standard
+        let storedCardType = CardType(rawValue: Self.defaults.string(forKey: "ConcordiOS.proxies.cardType") ?? "") ?? .standard
+        let storedIconStyle = Self.migratedIconStyle(from: Self.defaults.string(forKey: "ConcordiOS.proxies.iconStyle"))
+        let storedHideTimeout = Self.defaults.bool(forKey: "ConcordiOS.proxies.hideTimeout")
+        style = storedStyle
+        sort = storedSort
+        layout = storedLayout
+        cardType = storedCardType
+        iconStyle = storedIconStyle
+        hideTimeout = storedHideTimeout
+    }
+
+    /// Pure presentation metrics shared by the real grid and regression tests.
+    /// A fixed name slot reserves exactly one/two lines even for short labels.
+    struct NodeMetrics: Equatable {
+        let nameLines: Int
+        let nameHeight: CGFloat
+        let height: CGFloat
+    }
+
+    static func nodeMetrics(for type: CardType) -> NodeMetrics {
+        switch type {
+        case .compact: return NodeMetrics(nameLines: 1, nameHeight: 20, height: 66)
+        case .standard: return NodeMetrics(nameLines: 2, nameHeight: 40, height: 86)
+        case .loose: return NodeMetrics(nameLines: 2, nameHeight: 40, height: 110)
+        }
     }
 
     /// Grid columns for the node cards (FlClash common/layout.dart

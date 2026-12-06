@@ -57,6 +57,10 @@ jobs:
           python3 tools/test_mitm_ca_identity.py
           python3 tools/test_mitm_ca_trust.py
           python3 tools/test_profiles_video.py
+          python3 tools/test_navigation_dock_video.py
+          python3 tools/test_proxies_main_video.py
+          python3 tools/test_filters_video.py
+          python3 tools/test_iconsets_video.py
 
       - name: Install Rust targets for iOS
         run: |
@@ -223,6 +227,10 @@ jobs:
           python3 tools/test_mitm_ca_identity.py
           python3 tools/test_mitm_ca_trust.py
           python3 tools/test_profiles_video.py
+          python3 tools/test_navigation_dock_video.py
+          python3 tools/test_proxies_main_video.py
+          python3 tools/test_filters_video.py
+          python3 tools/test_iconsets_video.py
 
       - name: Install Rust targets for iOS
         if: steps.check.outputs.has_secrets == 'true'

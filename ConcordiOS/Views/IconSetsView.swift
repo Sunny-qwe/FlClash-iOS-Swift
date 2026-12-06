@@ -371,8 +371,6 @@ final class IconSetStore: ObservableObject {
 
 struct IconSetsView: View {
     @ObservedObject private var iconSetStore = IconSetStore.shared
-    @State private var importName = ""
-    @State private var importURL = ""
     /// Local-pack rename dialog (upstream showCommonDialog
     /// InputDialog, icon_sets.dart:67) — the item itself is the
     /// source; the name field binds to it.
@@ -385,105 +383,10 @@ struct IconSetsView: View {
     /// Pushed searchable preview page (upstream _IconSetPreviewView):
     /// nil = no preview open.
     @State private var previewTarget: IconSetPreviewTarget?
-    /// URL import dialog (B-107: the + menu's link import is a
-    /// dialog, always enabled — it no longer depends on the inline
-    /// import section's fields).
-    @State private var showURLImportDialog = false
-    @State private var urlImportText = ""
+    @State private var showURLImportSheet = false
 
     var body: some View {
         List {
-            Section {
-                ForEach(IconSetStore.packs) { pack in
-                    HStack(spacing: 12) {
-                        Button {
-                            iconSetStore.selectedPackID = pack.id
-                        } label: {
-                            HStack(spacing: 12) {
-                                HStack(spacing: 6) {
-                                    ForEach(["shadowsocks", "vmess", "trojan", "direct"], id: \.self) { type in
-                                        Image(systemName: pack.symbols[type] ?? "circle.fill")
-                                            .font(.system(size: 14))
-                                            .foregroundStyle(pack.colors?[type] ?? ConcordTheme.accent)
-                                            .frame(width: 22, height: 22)
-                                    }
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(pack.name)
-                                        .font(.body)
-                                        .foregroundStyle(Color(.label))
-                                    Text(pack.description)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if iconSetStore.selectedPackID == pack.id {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(ConcordTheme.accent)
-                                }
-                            }
-                        }
-                        .buttonStyle(UpstreamInkButtonStyle())
-                        // B-111/B-115: the chevron pushes the preview
-                        // (upstream: tap = preview); the pack name
-                        // still selects it (B-110, unchanged).
-                        Button {
-                            previewTarget = .builtin
-                        } label: {
-                            UpstreamChevron()
-                        }
-                        .buttonStyle(UpstreamInkButtonStyle())
-                        .accessibilityLabel("预览 \(pack.name)")
-                    }
-                }
-            } footer: {
-                Text("图标集只影响本 App 内代理列表里节点类型旁的小图标。核心没有图标集接口，所以这里是纯客户端设置。")
-                    .font(.footnote)
-            }
-
-            // FlClash icon_sets.dart _handleImportFromUrl /
-            // _handleImportFromFile: import a pack from a link or a
-            // file. The format is the upstream one (Quantumult X /
-            // Loon gallery JSON); an already-imported link syncs
-            // instead of duplicating.
-            Section(header: Text("导入图标集").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                TextField("名称（可选，留空用文件里的名字）", text: $importName)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                TextField("图标集链接（JSON）", text: $importURL)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                HStack {
-                    Button("导入") {
-                        Task { await iconSetStore.importFromURL(importURL, name: importName) }
-                    }
-                    // v0.2.234: upstream import rows are TextButtons
-                    // (Tint); the haptic comes from the style.
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    .disabled(importURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Spacer()
-                    Button("从文件导入…") {
-                        FileImportPresenter.shared.present { url in
-                            handleIconSetPickedFile(.success([url]))
-                        }
-                    }
-                    .buttonStyle(UpstreamTintButtonStyle())
-                }
-                if let error = iconSetStore.lastError {
-                    Text(error)
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                } else if let message = iconSetStore.actionMessage {
-                    Text(message)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Text("上游格式：Quantumult X / Loon 图标库 JSON（{\"name\": ..., \"icons\": [{\"name\": ..., \"url\": ...}]}），按名称匹配代理类型。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
             if !iconSetStore.importedPacks.isEmpty {
                 Section(header: Text("已导入").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
                     ForEach(iconSetStore.importedPacks) { pack in
@@ -576,6 +479,14 @@ struct IconSetsView: View {
                         }
                     }
                 }
+                Section {
+                    Button("使用默认图标") {
+                        iconSetStore.selectedPackID = "default"
+                    }
+                    .buttonStyle(UpstreamTintButtonStyle())
+                    Button("预览默认图标") { previewTarget = .builtin }
+                        .buttonStyle(UpstreamTintButtonStyle())
+                }
             }
         }
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
@@ -584,24 +495,45 @@ struct IconSetsView: View {
         .scrollContentBackground(.hidden)
         .listStyle(.insetGrouped)
         .background(ConcordTheme.pageBackground)
+        .overlay {
+            if iconSetStore.importedPacks.isEmpty {
+                GeometryReader { geometry in
+                    Button { previewTarget = .builtin } label: {
+                        VStack(spacing: 22) {
+                            IconSetEmptyIllustration()
+                            Text("暂无图标集")
+                                .font(.body)
+                                .foregroundStyle(Color(.label))
+                        }
+                    }
+                    .buttonStyle(UpstreamInkButtonStyle())
+                    .accessibilityHint("轻点预览默认图标")
+                    .position(x: geometry.size.width / 2, y: geometry.size.height * 0.35)
+                }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !showURLImportSheet {
+                if let error = iconSetStore.lastError {
+                    UpstreamErrorBanner(message: error) { iconSetStore.lastError = nil }
+                        .padding(.horizontal, 16)
+                } else if let message = iconSetStore.actionMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 16)
+                }
+            }
+        }
         .upstreamNavBar(title: "图标集")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // v0.2.198: tonal pill via tonal: true (painted
-                // inside the label by the component — a background
-                // on the Menu container does not render in a
-                // toolbar, which is why the v0.2.196 pill never
-                // showed on-device). User request, IMG_1509.
-                UpstreamBarButtonMenu(systemName: "plus", label: "添加", tonal: true) {
-                    // B-107: always enabled — the link import is a
-                    // dialog now, not gated on the inline section's
-                    // fields (that section stays: B-108 is deferred).
+                UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加", whiteCircle: true) {
                     Button {
                         UpstreamHaptics.tap()
-                        urlImportText = ""
-                        showURLImportDialog = true
+                        showURLImportSheet = true
                     } label: {
-                        Label("从链接导入", systemImage: "link")
+                        Label("通过URL导入", systemImage: "link")
                     }
                     Button {
                         UpstreamHaptics.tap()
@@ -609,7 +541,7 @@ struct IconSetsView: View {
                             handleIconSetPickedFile(.success([url]))
                         }
                     } label: {
-                        Label("从文件导入", systemImage: "doc.badge.plus")
+                        Label("通过文件导入", systemImage: "doc.badge.plus")
                     }
                 }
             }
@@ -617,20 +549,9 @@ struct IconSetsView: View {
         .navigationDestination(item: $previewTarget) { target in
             IconSetPreviewView(target: target)
         }
-        // B-107: link import is an input dialog (upstream
-        // importUrl), not the inline section's fields.
-        .alert("从链接导入", isPresented: $showURLImportDialog) {
-            TextField("图标集链接（JSON）", text: $urlImportText)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
-            Button("导入") {
-                UpstreamHaptics.tap()
-                Task { await iconSetStore.importFromURL(urlImportText) }
-            }
-        } message: {
-            Text("上游格式：Quantumult X / Loon 图标库 JSON。已导入过的链接会改为同步。")
+        .sheet(isPresented: $showURLImportSheet) {
+            IconSetURLImportSheet()
+                .formSheetChrome()
         }
         // v0.2.186: the pack file is picked through
         // FileImportPresenter (v0.2.177) — SwiftUI's .fileImporter
@@ -925,5 +846,206 @@ private struct IconSetEditSheet: View {
             }
         }
         .discardChangesGuard(isDirty: isDirty, showConfirm: $showDiscardConfirm) { dismiss() }
+    }
+}
+// MARK: - Icon-set video presentation (local only)
+
+/// The empty library is not the absence of the built-in SF Symbol fallback.
+/// Keep that fallback in IconSetStore; this illustration is presentation only.
+private struct IconSetEmptyIllustration: View {
+    private let blue = Color(red: 0, green: 0.49, blue: 1)
+
+    var body: some View {
+        ZStack {
+            Path { path in
+                let center = CGPoint(x: 82, y: 82)
+                for index in 0...120 {
+                    let angle = Double(index) * .pi / 60
+                    let radius = 55 + 3 * cos(angle * 10)
+                    let point = CGPoint(x: center.x + CGFloat(cos(angle) * radius),
+                                        y: center.y + CGFloat(sin(angle) * radius))
+                    if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
+                path.closeSubpath()
+            }
+            .fill(blue.opacity(0.13))
+            RoundedRectangle(cornerRadius: 16)
+                .fill(blue)
+                .frame(width: 56, height: 56)
+            Path { path in
+                path.move(to: CGPoint(x: 64, y: 95))
+                path.addLines([CGPoint(x: 75, y: 83), CGPoint(x: 84, y: 91),
+                               CGPoint(x: 90, y: 86), CGPoint(x: 101, y: 98)])
+            }
+            .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+            Circle().fill(Color.white.opacity(0.9))
+                .frame(width: 8, height: 8).offset(x: 9, y: -9)
+            Circle().fill(blue).frame(width: 5, height: 5).offset(x: 64, y: 29)
+            Circle().fill(blue).frame(width: 8, height: 8).offset(x: 52, y: 49)
+            Image(systemName: "plus")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(blue)
+                .rotationEffect(.degrees(20))
+                .offset(x: -57, y: 34)
+            Path { path in
+                path.move(to: CGPoint(x: 11, y: 22))
+                path.addCurve(to: CGPoint(x: 25, y: 22), control1: CGPoint(x: 18, y: 1), control2: CGPoint(x: 18, y: 43))
+                path.addCurve(to: CGPoint(x: 39, y: 22), control1: CGPoint(x: 32, y: 1), control2: CGPoint(x: 32, y: 43))
+            }
+            .stroke(blue.opacity(0.35), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+        }
+        .frame(width: 164, height: 164)
+        .accessibilityHidden(true)
+    }
+}
+
+// ICONSET_URL_VALIDATION_BEGIN
+/// Sheet-only validation. The store's persisted format and parser stay untouched.
+private enum IconSetURLValidation {
+    enum Failure: LocalizedError {
+        case empty, invalid
+        var errorDescription: String? {
+            switch self {
+            case .empty: return "URL不能为空"
+            case .invalid: return "链接无效，应为 http(s) 链接"
+            }
+        }
+    }
+
+    static func validatedURL(_ input: String) throws -> String {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { throw Failure.empty }
+        guard value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              let components = URLComponents(string: value),
+              let scheme = components.scheme,
+              ["http", "https"].contains(scheme.lowercased()),
+              let host = components.host, !host.isEmpty,
+              components.url != nil else { throw Failure.invalid }
+        // The existing store uses a lowercase http-prefix guard. Normalize only
+        // that prefix here; leave the source path, query and persisted format alone.
+        return scheme.lowercased() + String(value.dropFirst(scheme.count))
+    }
+}
+// ICONSET_URL_VALIDATION_END
+
+/// URL import keeps validation, progress and download/parse errors in the sheet.
+/// Only a successful store operation dismisses it; cancel never saves a draft.
+private struct IconSetURLImportSheet: View {
+    @ObservedObject private var store = IconSetStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var url = ""
+    @State private var error: String?
+    @State private var invalidURL = false
+    @State private var isImporting = false
+    @FocusState private var urlFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("通过URL导入")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                HStack {
+                    UpstreamWhiteCircleBarButton(systemName: "xmark", label: "取消") {
+                        urlFocused = false
+                        dismiss()
+                    }
+                    .disabled(isImporting)
+                    Spacer()
+                    if isImporting {
+                        ProgressView()
+                            .frame(width: 44, height: 44)
+                            .accessibilityLabel("正在导入图标集")
+                    } else {
+                        UpstreamWhiteCircleBarButton(systemName: "checkmark", label: "导入") {
+                            submit()
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
+            ScrollView {
+                VStack(spacing: 16) {
+                    if let error {
+                        UpstreamErrorBanner(message: error)
+                    }
+                    VStack(spacing: 0) {
+                        HStack(spacing: 16) {
+                            Text("名称")
+                            TextField("可选", text: $name)
+                                .multilineTextAlignment(.trailing)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .accessibilityLabel("名称（可选）")
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 52)
+                        Divider().padding(.leading, 16)
+                        HStack(spacing: 16) {
+                            Text("URL")
+                            TextField("必填", text: $url)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .multilineTextAlignment(.trailing)
+                                .focused($urlFocused)
+                                .submitLabel(.done)
+                                .onSubmit { submit() }
+                                .accessibilityLabel("URL（必填）")
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 52)
+                        .background(invalidURL ? Color.red.opacity(0.12) : Color.clear)
+                    }
+                    .background(ConcordTheme.cardBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .disabled(isImporting)
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(ConcordTheme.sheetBackground)
+        .interactiveDismissDisabled(isImporting)
+        .task {
+            await Task.yield()
+            urlFocused = true
+        }
+        .onChange(of: url) { _, _ in
+            error = nil
+            invalidURL = false
+        }
+    }
+
+    @MainActor
+    private func submit() {
+        guard !isImporting else { return }
+        // Even an empty checkmark tap resigns the default URL keyboard.
+        urlFocused = false
+        let validated: String
+        do {
+            validated = try IconSetURLValidation.validatedURL(url)
+        } catch {
+            self.error = error.localizedDescription
+            invalidURL = true
+            return
+        }
+        error = nil
+        invalidURL = false
+        isImporting = true
+        Task { @MainActor in
+            await store.importFromURL(validated, name: name)
+            isImporting = false
+            if let failure = store.lastError {
+                error = failure
+            } else {
+                dismiss()
+            }
+        }
     }
 }

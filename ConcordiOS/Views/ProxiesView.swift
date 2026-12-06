@@ -1,45 +1,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Proxies (FlClash: ProxiesView, lib/views/proxies/)
-// FlClash proxies page, reproduced in SwiftUI:
-// - Top bar: ONE capsule (FlClash TonalButtonGroup) holding search
-//   (magnifier, presents the search field) + bolt. In tab style the
-//   bolt tests the current group; in list / card style it tests ALL
-//   groups (MuYu iOS build _delayTestAllGroups). The ⋯ opens a white
-//   card menu (FlClash PopupMenu, lib/views/proxies/proxies.dart:
-//   40-110): 风格/排序/布局/尺寸/图标样式 each open a SUBMENU with
-//   a checkmark on the current value, plus 隐藏超时代理 as a direct
-//   toggle row. No test-all and no refresh in the menu (FlClash
-//   has neither there). 滚动到已选 is the ⋯ menu's first row in
-//   tab style — upstream folds the locate iconAction into the
-//   overflow menu (proxies.dart:91-99 + scaffold fold, v0.2.192
-//   P2/P3); re-tapping the active group pill scrolls to the
-//   selected node too. The page
-//   title is the 24pt pageTitle (FlClash
-//   scaffold: compactTitle is false on a tab page — only sheets and
-//   pushed pages use the 17pt headline), rendered as a leading
-//   toolbar item because SwiftUI's inline title is fixed at 17pt.
-// - Style 标签页： group pills on top, one group's nodes as cards in
-//   a grid. Style 列表 (v0.2.68, video f_040): every group an
-//   independent rounded card (brand icon, name + selected node,
-//   type + gray-circle chevron); tapping expands the group inline,
-//   nodes inside the same card. Style 卡片
-//   (MuYu-only, FlClash 0.9.3 does not have it): groups as a
-//   two-column grid of brand-icon cards with a folder bar
-//   （全部/策略组/节点组/节点） on top; an expanded card spans the
-//   full width and shows its nodes below it.
-// - Layout 紧凑/标准/宽松 sets the grid columns (3/2/1 on a phone);
-//   size 紧凑/标准/宽松 sets the card content (1-line name / 2-line
-//   name / + description row). Icon style applies to the list
-//   headers and the card-style brand icons. Hide-timeout keeps the
-//   selected node, group nodes and untested nodes, and never empties
-//   a group.
-// - Tap a card to select it (Selector) or pin/unpin it as 首选
-//   (url-test / fallback); load-balance / relay cannot be chosen by
-//   hand. Long-press opens the card menu: 选择/设为首选 + 添加到本地
-//   节点 only (v0.2.146 P-D11 — the ours-only 测速 / 节点详情 rows
-//   are gone). Tapping the delay chip tests that node.
+// MARK: - Proxies main page (Android video presentation)
+// Tab: group pills + current-group test capsule. List: search-only header,
+// 60pt group headers, locate/test pill and triangular expand control. Existing
+// card mode remains available and all three layouts use the persisted columns.
+// Node names use regular 15pt text in a reserved one/two-line slot; types use
+// 13pt and real delay values retain the existing queued/running/error states.
+// The overflow keeps its root behind section-anchored option panels. Long-press
+// more for the retained group-order sheet; long-press list-header text for the
+// retained per-group search. No profile/core/VPN routing is changed here.
 
 /// Card-style folder bar (MuYu-only, lib/enum/enum.dart
 /// ProxyFolder + lib/views/proxies/list.dart _FolderBar): filters
@@ -749,18 +719,9 @@ struct ProxiesView: View {
         return Array(repeating: GridItem(.flexible(), spacing: 8), count: count)
     }
 
-    /// Card heights (FlClash common.dart getItemHeight, with the
-    /// measured leadings subheadline 20 / footnote 18 / caption2 13):
-    /// base = 16 + 2×20 + 18 + 8 + 4 = 86; loose adds caption2 + 6
-    /// (105); compact drops one subheadline line (66). The v0.2.51
-    /// values 68/88/112 were +2/+2/+7 off (the old formula used a
-    /// wrong base).
+    /// Fixed name slots match Android; loose adds one footnote row + 6pt.
     private var cardHeight: CGFloat {
-        switch styleStore.cardType {
-        case .compact: return 66
-        case .standard: return 86
-        case .loose: return 105
-        }
+        ProxyStyleStore.nodeMetrics(for: styleStore.cardType).height
     }
 
     var body: some View {
@@ -956,10 +917,8 @@ struct ProxiesView: View {
                             isPresented: menuBinding,
                             onScrollToSelected: { scrollToSelected(in: selectedGroup) },
                             canScrollToSelected: selectedGroup?.selectedNodeName != nil,
-                            onReorderGroups: { showGroupOrderSheet = true }
+                            cornerRadius: dropletCornerRadius
                         )
-                        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: dropletCornerRadius))
-                        .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
                         .scaleEffect(0.85 + 0.15 * menuProgress, anchor: .topTrailing)
                         .opacity(menuProgress)
                         .padding(.top, geo.safeAreaInsets.top + 5)
@@ -1043,7 +1002,7 @@ struct ProxiesView: View {
 
     /// The bolt's width in the open search row: 44pt in the tab
     /// header (the bar button size), 36pt in the picker sheet.
-    private var leadWidth: CGFloat { picker ? 36 : 44 }
+    private var leadWidth: CGFloat { picker ? 36 : (styleStore.style == .tab ? 44 : 0) }
 
     /// The field pill's rect in the header row's coordinates: lerps
     /// from the magnifier's closed frame to the open slot (between
@@ -1053,7 +1012,8 @@ struct ProxiesView: View {
     /// closed rect computed from the layout (pill trailing, ⋯ 44,
     /// gap 8) when the frame has not been captured yet.
     private func fieldRect(rowWidth: CGFloat) -> CGRect {
-        let slot = CGRect(x: leadWidth + 12, y: 0, width: rowWidth - 56 - (leadWidth + 12), height: 44)
+        let leading = leadWidth == 0 ? 0 : leadWidth + 12
+        let slot = CGRect(x: leading, y: 0, width: max(44, rowWidth - 56 - leading), height: 44)
         let start: CGRect
         if magnifierFrame != .zero {
             start = magnifierFrame
@@ -1203,11 +1163,13 @@ struct ProxiesView: View {
         let cancelX = min(rowWidth - 44, field.maxX + 12)
         return ZStack {
             // Bolt at the field's front (upstream searchActions).
-            searchRowBolt
-                .frame(width: lead, height: lead)
-                .position(x: boltX + lead / 2, y: 22)
-                .opacity(contentOpacity)
-                .scaleEffect(0.8 + 0.2 * contentOpacity)
+            if lead > 0 {
+                searchRowBolt
+                    .frame(width: lead, height: lead)
+                    .position(x: boltX + lead / 2, y: 22)
+                    .opacity(contentOpacity)
+                    .scaleEffect(0.8 + 0.2 * contentOpacity)
+            }
             // The field pill itself.
             searchFieldPill
                 .frame(width: field.width, height: 44)
@@ -1391,7 +1353,7 @@ struct ProxiesView: View {
     /// its glyph fades fast (glyphOpacity) as the search morphs
     /// in; the frame is the morph origin (MagnifierFrameKey).
     private var topBarPill: some View {
-        MergedPressEffect(isPressed: pillPressed, longestSide: 88) {
+        MergedPressEffect(isPressed: pillPressed, longestSide: styleStore.style == .tab ? 88 : 44) {
             HStack(spacing: 0) {
                 Button {
                     // v0.2.123 discriminator: if the group headers
@@ -1425,11 +1387,21 @@ struct ProxiesView: View {
                 // testLatency() existed but had no UI caller).
                 if styleStore.style == .tab {
                     topBarBoltButton(for: selectedGroup)
-                } else {
-                    topBarTestAllButton()
                 }
             }
             .background(ConcordTheme.cardBackground, in: Capsule())
+        }
+        // Android list mode has only search in the bar. Keep the existing
+        // real all-groups test as a secondary action, never a fake delay.
+        .contextMenu {
+            if styleStore.style != .tab {
+                Button {
+                    Task { await proxyStore.testLatency(nodeNames: searchMatchedAllNodeNames) }
+                } label: {
+                    Label("proxies.testAll".l10n, systemImage: "bolt.fill")
+                }
+                .disabled(proxyStore.displayGroups.isEmpty || !proxyStore.testingGroups.isEmpty)
+            }
         }
     }
 
@@ -1546,6 +1518,15 @@ struct ProxiesView: View {
         }
         .buttonStyle(UpstreamSwellButtonStyle())
         .accessibilityLabel("common.more".l10n)
+        .accessibilityHint("proxies.options.reorderGroups".l10n)
+        .contextMenu {
+            Button {
+                closeMenu()
+                showGroupOrderSheet = true
+            } label: {
+                Label("proxies.options.reorderGroups".l10n, systemImage: "arrow.up.arrow.down")
+            }
+        }
     }
 
     /// The bolt: in tab style it tests the current group (FlClash
@@ -1717,10 +1698,7 @@ struct ProxiesView: View {
         /// disabled when the group has no selected node.
         let onScrollToSelected: () -> Void
         let canScrollToSelected: Bool
-        /// v0.2.209: opens the group reorder sheet. The menu
-        /// dismisses itself first (the sheet is presented by the
-        /// page, not by the menu overlay).
-        let onReorderGroups: () -> Void
+        let cornerRadius: CGFloat
 
         /// The section currently drilled into (v0.2.146 P-D2):
         /// rs.1's PopupMenu opens each section as a SUBMENU,
@@ -1732,31 +1710,24 @@ struct ProxiesView: View {
         @State private var activeSection: MenuSection?
 
         var body: some View {
-            VStack(spacing: 0) {
+            ZStack(alignment: .topTrailing) {
+                rootMenu
                 if let section = activeSection {
-                    // Back row: returns to the root list, labelled
-                    // with the section's own name — rs.1's submenu
-                    // title is the same section name.
-                    Button {
-                        withAnimation { activeSection = nil }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "chevron.left")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 22)
-                            Text(sectionLabel(section))
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(UpstreamInkButtonStyle())
-                    Divider()
-                        .padding(.vertical, 4)
-                    submenuOptions(for: section)
-                } else {
+                    submenuPanel(section)
+                        .offset(y: submenuOffset(section))
+                        .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
+                        .zIndex(1)
+                }
+            }
+            .frame(width: 180, alignment: .trailing)
+            .font(.system(size: 15, weight: .regular))
+            .foregroundStyle(Color(.label))
+            .onDisappear { activeSection = nil }
+        }
+
+        private var rootMenu: some View {
+            VStack(spacing: 0) {
+                    // The root stays behind the section-anchored submenu.
                     // Root: the folded locate action first in tab
                     // style (v0.2.192 P3: upstream proxies.dart
                     // :91-99 + scaffold fold), then one row per
@@ -1770,13 +1741,13 @@ struct ProxiesView: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "scope")
-                                    .font(.system(size: 19, weight: .semibold))
+                                    .font(.system(size: 17, weight: .regular))
                                     .frame(width: 22)
                                 Text("proxies.scrollToSelected".l10n)
                                 Spacer()
                             }
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 12)
+                            .frame(height: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(UpstreamInkButtonStyle())
@@ -1786,7 +1757,7 @@ struct ProxiesView: View {
                     }
                     menuSectionRow(
                         icon: Image(systemName: "list.bullet")
-                            .font(.system(size: 19, weight: .semibold)),
+                            .font(.system(size: 17, weight: .regular)),
                         label: "proxies.options.style".l10n
                     ) { activeSection = .style }
                     // 排序 (MuYu: three horizontal lines, decreasing —
@@ -1794,12 +1765,12 @@ struct ProxiesView: View {
                     // arrow.up.arrow.down up/down arrows do not match).
                     menuSectionRow(
                         icon: Image(systemName: "line.3.horizontal.decrease")
-                            .font(.system(size: 19, weight: .semibold)),
+                            .font(.system(size: 17, weight: .regular)),
                         label: "proxies.options.sort".l10n
                     ) { activeSection = .sort }
                     menuSectionRow(
                         icon: Image(systemName: "square.grid.2x2")
-                            .font(.system(size: 19, weight: .semibold)),
+                            .font(.system(size: 17, weight: .regular)),
                         label: "proxies.options.layout".l10n
                     ) { activeSection = .layout }
                     // 尺寸 (MuYu: a "Tt" glyph — SF Symbols has none,
@@ -1811,7 +1782,7 @@ struct ProxiesView: View {
                     if styleStore.style != .tab {
                         menuSectionRow(
                             icon: Image(systemName: "photo")
-                                .font(.system(size: 19, weight: .semibold)),
+                                .font(.system(size: 17, weight: .regular)),
                             label: "proxies.options.iconStyle".l10n
                         ) { activeSection = .iconStyle }
                     }
@@ -1822,53 +1793,72 @@ struct ProxiesView: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "eye.slash")
-                                .font(.system(size: 19, weight: .semibold))
+                                .font(.system(size: 17, weight: .regular))
                                 .frame(width: 22)
                             Text("proxies.options.hideTimeout".l10n)
                             Spacer()
                             if styleStore.hideTimeout {
                                 Image(systemName: "checkmark")
-                                    .foregroundStyle(ConcordTheme.accent)
+                                    .foregroundStyle(.primary)
                             }
                         }
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 12)
+                        .frame(height: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(UpstreamInkButtonStyle())
-                    // v0.2.209: reorder groups — a direct row (ours,
-                    // upstream has none), not a submenu. Opens the
-                    // reorder sheet; the menu dismisses itself.
-                    Divider()
-                        .padding(.vertical, 4)
-                    Button {
-                        isPresented = false
-                        onReorderGroups()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "arrow.up.arrow.down")
-                                .font(.system(size: 19, weight: .semibold))
-                                .frame(width: 22)
-                            Text("proxies.options.reorderGroups".l10n)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(UpstreamInkButtonStyle())
-                }
             }
-            // v0.2.74: maxWidth 200 (was 280) — the menu expanded
-            // to the full 280pt and looked far wider than MuYu's
-            // (~160pt, IMG_1214); the longest row needs ~163pt, so
-            // 200pt gives it room without the bulk. Row height /
-            // padding unchanged (the ~44pt pitch already matches
-            // MuYu's ~43pt).
-            .frame(minWidth: 160, maxWidth: 200)
-            .font(.subheadline)
-            .foregroundStyle(Color(.label))
-            .onDisappear { activeSection = nil }
+            .padding(.vertical, 8)
+            .frame(width: 160)
+            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: cornerRadius))
+            .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 6)
+        }
+
+        private func submenuOffset(_ section: MenuSection) -> CGFloat {
+            let index: CGFloat
+            switch section {
+            case .style: index = 0
+            case .sort: index = 1
+            case .layout: index = 2
+            case .size: index = 3
+            case .iconStyle: index = 4
+            }
+            return 8 + index * 44 + (styleStore.style == .tab ? 53 : 0)
+        }
+
+        private func sectionIcon(_ section: MenuSection) -> String {
+            switch section {
+            case .style: return "list.bullet"
+            case .sort: return "line.3.horizontal.decrease"
+            case .layout: return "square.grid.2x2"
+            case .size: return "textformat.size"
+            case .iconStyle: return "photo"
+            }
+        }
+
+        private func submenuPanel(_ section: MenuSection) -> some View {
+            VStack(spacing: 0) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { activeSection = nil }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: sectionIcon(section)).frame(width: 22)
+                        Text(sectionLabel(section))
+                        Spacer()
+                        Image(systemName: "chevron.down").font(.caption)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(UpstreamInkButtonStyle())
+                Divider().padding(.horizontal, 8).padding(.vertical, 8)
+                submenuOptions(for: section)
+            }
+            .padding(.vertical, 8)
+            .frame(width: 180)
+            .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: cornerRadius))
+            .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 6)
         }
 
         private func sectionLabel(_ section: MenuSection) -> String {
@@ -1945,7 +1935,7 @@ struct ProxiesView: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 12)
+                .frame(height: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(UpstreamInkButtonStyle())
@@ -1961,11 +1951,11 @@ struct ProxiesView: View {
                     Spacer()
                     if selected {
                         Image(systemName: "checkmark")
-                            .foregroundStyle(ConcordTheme.accent)
+                            .foregroundStyle(.primary)
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 12)
+                .frame(height: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(UpstreamInkButtonStyle())
@@ -2074,8 +2064,7 @@ struct ProxiesView: View {
                                             .frame(maxWidth: 240)
                                     }
                                     .id("pill:\(group.name)")
-                                    .font(.subheadline)
-                                    .fontWeight(.semibold)
+                                    .font(.system(size: 15, weight: .regular))
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
                                     .background(selectedVisibleGroup?.id == group.id ? ConcordTheme.accent : ConcordTheme.softFill, in: Capsule())
@@ -2343,14 +2332,14 @@ struct ProxiesView: View {
                     SearchNoMatchView()
                 } else if iconFolder == .leafNodes && leafNodeEntries.isEmpty {
                     noGroupsView
-                } else if folderGroups.isEmpty && searching {
+                } else if iconFolder != .leafNodes && folderGroups.isEmpty && searching {
                     SearchNoMatchView()
-                } else if folderGroups.isEmpty {
+                } else if iconFolder != .leafNodes && folderGroups.isEmpty {
                     noGroupsView
                 } else if iconFolder == .leafNodes {
                     ScrollViewReader { reader in
                         ScrollView {
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+                            LazyVGrid(columns: gridColumns(width: width), spacing: 8) {
                                 ForEach(leafNodeEntries) { entry in
                                     nodeCard(entry.node, in: entry.group, groupsByName: groupsByName)
                                         .id(scrollID(nodeName: entry.node.name, groupName: entry.group.name))
@@ -2378,18 +2367,18 @@ struct ProxiesView: View {
                             // between card and nodes, and between
                             // rows — unchanged.
                             LazyVStack(spacing: 8, pinnedViews: [.sectionHeaders]) {
-                                ForEach(iconSegments) { segment in
+                                ForEach(iconSegments(width: width)) { segment in
                                     switch segment {
-                                    case .pair(let first, let second):
+                                    case .row(let groups):
                                         HStack(spacing: 8) {
-                                            iconGroupCard(first, groupsByName: groupsByName)
-                                                .id(groupHeaderID(first.name))
-                                            if let second {
-                                                iconGroupCard(second, groupsByName: groupsByName)
-                                                    .id(groupHeaderID(second.name))
-                                            } else {
-                                                Color.clear
+                                            ForEach(groups) { group in
+                                                iconGroupCard(group, groupsByName: groupsByName)
+                                                    .id(groupHeaderID(group.name))
                                                     .frame(maxWidth: .infinity)
+                                            }
+                                            let missing = max(0, ProxyStyleStore.columns(for: styleStore.layout, width: width) - groups.count)
+                                            ForEach(0..<missing, id: \.self) { _ in
+                                                Color.clear.frame(maxWidth: .infinity)
                                             }
                                         }
                                     case .expanded(let group):
@@ -2484,13 +2473,13 @@ struct ProxiesView: View {
     /// "u…"/"vl…"/"D…". Explicit rows make the full width
     /// structural instead of relying on the spanning modifier.
     private enum IconSegment: Identifiable {
-        case pair(ProxyGroup, ProxyGroup?)
+        case row([ProxyGroup])
         case expanded(ProxyGroup)
 
         var id: String {
             switch self {
-            case .pair(let first, let second):
-                return "pair:\(first.name)|\(second?.name ?? "")"
+            case .row(let groups):
+                return "row:" + groups.map(\.name).joined(separator: "|")
             case .expanded(let group):
                 return "expanded:\(group.name)"
             }
@@ -2502,25 +2491,21 @@ struct ProxiesView: View {
     /// pair two collapsed groups (a trailing single pairs with
     /// nothing). Same order as the group list — an expanded group
     /// never moves.
-    private var iconSegments: [IconSegment] {
+    private func iconSegments(width: CGFloat) -> [IconSegment] {
+        let groups = folderGroups
+        let columns = ProxyStyleStore.columns(for: styleStore.layout, width: width)
         var out: [IconSegment] = []
-        var index = 0
-        while index < folderGroups.count {
-            let group = folderGroups[index]
+        var pending: [ProxyGroup] = []
+        for group in groups {
             if proxyStore.expandedGroups.contains(group.name) {
+                if !pending.isEmpty { out.append(.row(pending)); pending = [] }
                 out.append(.expanded(group))
-                index += 1
-                continue
-            }
-            let next = index + 1
-            if next < folderGroups.count, !proxyStore.expandedGroups.contains(folderGroups[next].name) {
-                out.append(.pair(group, folderGroups[next]))
-                index = next + 1
             } else {
-                out.append(.pair(group, nil))
-                index = next
+                pending.append(group)
+                if pending.count == columns { out.append(.row(pending)); pending = [] }
             }
         }
+        if !pending.isEmpty { out.append(.row(pending)) }
         return out
     }
 
@@ -2684,6 +2669,7 @@ struct ProxiesView: View {
             typeDisplay: Self.typeDisplayName(group.type),
             selectedName: group.selectedNodeName,
             expanded: expanded,
+            testing: proxyStore.testingGroups.contains(group.name),
             iconStyle: styleStore.iconStyle,
             searchKeyword: groupSearchKeywords[group.name] ?? "",
             searchOpen: groupSearchOpen.contains(group.name),
@@ -3017,7 +3003,7 @@ private struct GroupIconImageView: View {
     /// v0.2.182 32pt MuYu size (the v0.2.181 60% factor left the
     /// emoji visibly smaller than the brand); never below the
     /// 15pt the 16pt slots already used.
-    private var fallbackFontSize: CGFloat { max(15, size * 0.9) }
+    private var fallbackFontSize: CGFloat { max(15, size * 0.7) }
 
     var body: some View {
         let monogram = String(name.prefix(1))
@@ -3351,8 +3337,7 @@ private struct IconGroupCard: View {
     private func nameRow(m: CardMetrics) -> some View {
         HStack(alignment: .top, spacing: m.nameIconGap) {
             Text(displayGroupName(name))
-                .font(.callout)
-                .fontWeight(.bold)
+                .font(.system(size: 16, weight: .semibold))
                 .lineLimit(1)
             Spacer()
             if iconStyle != .hidden {
@@ -3482,6 +3467,7 @@ private struct ListGroupHeader: View {
     let typeDisplay: String
     let selectedName: String?
     let expanded: Bool
+    let testing: Bool
     let iconStyle: ProxyStyleStore.IconStyle
     /// Per-group search (MuYu GroupSearchControl, common.dart),
     /// rendered only while expanded: the keyword filters only
@@ -3513,6 +3499,7 @@ private struct ListGroupHeader: View {
         typeDisplay: String,
         selectedName: String?,
         expanded: Bool,
+        testing: Bool,
         iconStyle: ProxyStyleStore.IconStyle,
         searchKeyword: String,
         searchOpen: Bool,
@@ -3530,6 +3517,7 @@ private struct ListGroupHeader: View {
         self.typeDisplay = typeDisplay
         self.selectedName = selectedName
         self.expanded = expanded
+        self.testing = testing
         self.iconStyle = iconStyle
         self.searchKeyword = searchKeyword
         self.searchOpen = searchOpen
@@ -3554,12 +3542,18 @@ private struct ListGroupHeader: View {
         // as before.
         Group {
             if expanded {
-                HStack(spacing: 10) {
+                VStack(spacing: 8) {
+                    HStack(spacing: 10) {
                     Button(action: { tapAction() }) {
                         leftContent
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(UpstreamInkButtonStyle())
+                    .contextMenu {
+                        Button(action: onSearchOpen) {
+                            Label("proxies.search.thisGroup".l10n, systemImage: "magnifyingglass")
+                        }
+                    }
                     // The middle gap collapses too (v0.2.123: the
                     // whole header used to be one Button, and the
                     // old split left the centre dead). It cannot be
@@ -3569,8 +3563,10 @@ private struct ListGroupHeader: View {
                         .contentShape(Rectangle())
                         .onTapGesture { tapAction() }
                     expandedHeaderActions
+                    }
+                    if searchOpen { groupSearchControl }
                 }
-                .padding(6)
+                .padding(10)
             } else {
                 Button(action: { tapAction() }) {
                     HStack(spacing: 10) {
@@ -3578,12 +3574,13 @@ private struct ListGroupHeader: View {
                         Spacer()
                         collapsedRight
                     }
-                    .padding(6)
+                    .padding(10)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(UpstreamInkButtonStyle())
             }
         }
+        .frame(minHeight: 60)
         .background(
             ConcordTheme.cardBackground,
             in: expanded
@@ -3612,11 +3609,12 @@ private struct ListGroupHeader: View {
     /// the icon, so the row is text-driven).
     private var leftContent: some View {
         HStack(spacing: 10) {
-            groupIconView(icon: icon, name: name, iconStyle: iconStyle)
+            if iconStyle != .hidden {
+                groupIconView(icon: icon, name: name, iconStyle: iconStyle)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(displayGroupName(name))
-                    .font(.callout)
-                    .fontWeight(.bold)
+                    .font(.system(size: 16, weight: .regular))
                     .lineLimit(1)
                 Text(selectedName ?? "")
                     .font(.caption)
@@ -3636,11 +3634,11 @@ private struct ListGroupHeader: View {
             Text(typeDisplay)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(.black)
-                .frame(width: 36, height: 36)
-                .background(Color(.systemGray4), in: Circle())
+            Image(systemName: "arrowtriangle.right.fill")
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(.primary)
+                .frame(width: 32, height: 32)
+                .background(ConcordTheme.pageBackground, in: Circle())
         }
     }
 
@@ -3667,37 +3665,44 @@ private struct ListGroupHeader: View {
     /// rotated 180° (200 ms), the same glyph as the collapsed
     /// chevron — it points up while expanded.
     private var expandedHeaderActions: some View {
-        HStack(spacing: 12) {
-            MergedPressEffect(isPressed: actionsPressed, longestSide: 120) {
-                HStack(spacing: 14) {
+        HStack(spacing: 8) {
+            MergedPressEffect(isPressed: actionsPressed, longestSide: 64) {
+                HStack(spacing: 0) {
                     Button(action: onScrollToSelected) {
                         Image(systemName: "scope")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 16, weight: .regular))
                             .foregroundStyle(.primary)
+                            .frame(width: 32, height: 32)
                     }
                     .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $actionsPressed))
                     .accessibilityLabel("proxies.scrollToSelected".l10n)
                     Button(action: onTestAll) {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
+                        Group {
+                            if testing {
+                                ProgressView().scaleEffect(0.75)
+                            } else {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 16, weight: .regular))
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .frame(width: 32, height: 32)
                     }
                     .buttonStyle(UpstreamSharedPressButtonStyle(pressed: $actionsPressed))
                     .accessibilityLabel("proxies.testGroup".l10n)
-                    groupSearchControl
+                    .disabled(testing)
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 36)
+                .frame(height: 32)
                 .background(ConcordTheme.pageBackground, in: RoundedRectangle(cornerRadius: 18))
             }
             Button(action: onToggleExpand) {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.black)
-                    .rotationEffect(.degrees(180))
+                Image(systemName: "arrowtriangle.down.fill")
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.primary)
+                    .rotationEffect(.degrees(0))
                     .animation(.easeInOut(duration: 0.2), value: expanded)
-                    .frame(width: 36, height: 36)
-                    .background(Color(.systemGray4), in: Circle())
+                    .frame(width: 32, height: 32)
+                    .background(ConcordTheme.pageBackground, in: Circle())
             }
             .buttonStyle(UpstreamTintButtonStyle())
             .accessibilityLabel("proxies.collapse".l10n)
@@ -3769,26 +3774,24 @@ private struct ListGroupHeader: View {
 // tile radius left the logo visibly smaller than MuYu's and the
 // tile almost square ("有的都没有圆角").
 private func groupIconView(icon: String, name: String, iconStyle: ProxyStyleStore.IconStyle) -> some View {
-    // v0.2.182: the content frame differs by style (plain = 32,
-    // filled = 20) — the fallback glyph scales with it.
-    let contentSize: CGFloat = iconStyle == .filled ? 20 : 32
+    let contentSize: CGFloat = iconStyle == .filled ? 28 : 40
     let content: some View = GroupIconImageView(icon: icon, name: name, size: contentSize)
     switch iconStyle {
     case .hidden:
-        return AnyView(Color.clear.frame(width: 4, height: 32))
+        return AnyView(EmptyView())
     case .plain:
         return AnyView(
             content
                 .foregroundStyle(ConcordTheme.accent)
-                .frame(width: 32, height: 32)
+                .frame(width: 40, height: 40)
         )
     case .filled:
         return AnyView(
             content
-                .frame(width: 20, height: 20)
-                .frame(width: 32, height: 32)
-                .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 9))
-                .clipShape(RoundedRectangle(cornerRadius: 9))
+                .frame(width: 28, height: 28)
+                .frame(width: 40, height: 40)
+                .background(ConcordTheme.softFill, in: RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
         )
     }
 }
@@ -3903,10 +3906,11 @@ private struct ProxyNodeCard: View, Equatable {
                     GroupBrandIconView(icon: memberIcon, name: name, size: 16, iconStyle: .plain)
                 }
                 Text(name)
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
-                    .lineLimit(cardType == .compact ? 1 : 2)
-                Spacer()
+                    .font(.system(size: 15, weight: .regular))
+                    .lineLimit(ProxyStyleStore.nodeMetrics(for: cardType).nameLines)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: ProxyStyleStore.nodeMetrics(for: cardType).nameHeight, alignment: .topLeading)
                 if pinned {
                     // FlClash SelectionBadge: a 22pt circle —
                     // solid primary + white pin when in use, tonal
@@ -3941,18 +3945,20 @@ private struct ProxyNodeCard: View, Equatable {
             if cardType == .loose {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(description)
-                        .font(.footnote)
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Button(action: onTest) {
                         DelayText(latencyMs: latencyMs, testing: testing, queued: queued)
                     }
                     .buttonStyle(UpstreamInkButtonStyle())
+                    .disabled(testing || queued)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             } else {
                 HStack {
                     Text(type)
-                        .font(.footnote)
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer()
@@ -3960,6 +3966,8 @@ private struct ProxyNodeCard: View, Equatable {
                         DelayText(latencyMs: latencyMs, testing: testing, queued: queued)
                     }
                     .buttonStyle(UpstreamInkButtonStyle())
+                    .disabled(testing || queued)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
         }
@@ -4043,15 +4051,16 @@ private struct DelayText: View {
                 }
             } else {
                 Image(systemName: "bolt")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ConcordTheme.accent)
             }
         }
         // S2 (v0.2.145, upstream rs.1 card.dart:258-400): the
         // delay indicator (bolt / spinner / text) is caption2
         // (11pt), emphasized — the textHeight(caption2) slot
         // upstream sizes the spinner and glyphs by.
+        .lineLimit(1)
         .font(.caption2)
-        .fontWeight(.semibold)
+        .fontWeight(.medium)
     }
 }
 

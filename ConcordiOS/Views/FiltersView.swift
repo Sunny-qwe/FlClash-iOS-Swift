@@ -1,20 +1,7 @@
 import SwiftUI
 
-// MARK: - Filters (FlClash: Tools -> 进阶配置 -> 过滤器)
-//
-// Two features share this page, kept on separate tabs:
-// 1. 全局过滤器 — upstream FiltersView (config/filters.dart):
-//    the GLOBAL named-filter list (app settings): label + regex
-//    pairs, add/edit (label uniqueness + regex validated, core
-//    checkFilters when reachable, local NSRegularExpression
-//    otherwise), delete (multi-select), drag reorder, search by
-//    label/regex, empty state. These named filters are the presets
-//    offered in group-member pickers (custom/members.dart).
-// 2. 代理组过滤器 — ours-only: per-group `filter:` regexes in the
-//    active profile's YAML (alert-based edit, local regex
-//    validation, override recording so updates re-apply it).
-//    Upstream has no page of its own for this; group filters live
-//    in the group editor (groups.dart filter/exclude-filter).
+// Filters: Android video layout, local presentation only. Named filters remain
+// persisted group-editor presets; per-group YAML/RPC tools live in the add-button menu.
 
 /// One global named filter (FlClash models Filter: label + regex).
 struct NamedFilter: Codable, Equatable, Identifiable {
@@ -71,36 +58,78 @@ final class NamedFilterStore: ObservableObject {
     }
 }
 
-private enum FiltersTab: String, CaseIterable {
-    case named = "全局过滤器"
-    case perGroup = "代理组过滤器"
+// BEGIN FILTER VIDEO LOGIC
+// Foundation-only; compiled by tools/test_filters_video.py.
+// Public defaults, NOT subscription/user records: FlClash deba70d80d2af509171f9c6465de9d14719f0399
+// lib/models/config.dart SHA256 dfcd62590f1504a3e3f693665d8560a0e77a4d1a11659e7e900ffa21964d22a9
+// lib/views/config/filters.dart SHA256 e4630ab320bbb2674c57ad5413d98a8d6b39024f3909d6ef7d83198e300a6e7f
+// Checkboxes select records for deletion; these are group-editor presets, NOT global enable switches.
+enum FiltersVideoLogic {
+    enum Field: Hashable { case label, regex }
+    struct Issue {
+        let field: Field
+        let message: String
+    }
+
+    static func shouldInstallDefaults(hasPersistedFile: Bool, isEmpty: Bool) -> Bool {
+        !hasPersistedFile && isEmpty
+    }
+
+    static func inputIssue(label: String, regex: String, reservedLabels: Set<String>) -> Issue? {
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return Issue(field: .label, message: "请填写标签") }
+        if reservedLabels.contains(name) { return Issue(field: .label, message: "名称「\(name)」已被使用") }
+        if regex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return Issue(field: .regex, message: "请填写正则")
+        }
+        return nil
+    }
+
+    static let upstreamDefaults: [NamedFilter] = [
+        NamedFilter(label: "Hong Kong", regex: #"(?i)🇭🇰|港|(?<![a-z])hk(?![a-z])|hong\s*kong"#),
+        NamedFilter(label: "Taiwan", regex: #"(?i)🇹🇼|台湾|台灣|台北|新北|彰化|(?<![a-z])tw(?![a-z])|taiwan"#),
+        NamedFilter(label: "Japan", regex: #"(?i)🇯🇵|日本|东京|東京|大阪|埼玉|(?<![a-z])jp(?![a-z])|japan|tokyo|osaka"#),
+        NamedFilter(label: "Singapore", regex: #"(?i)🇸🇬|新加坡|狮城|獅城|(?<![a-z])sg(?![a-z])|singapore"#),
+        NamedFilter(label: "United States", regex: #"(?i)🇺🇸|美国|美國|美西|美东|美東|洛杉矶|圣何塞|西雅图|硅谷|纽约|(?<![a-z])usa?(?![a-z])|united\s*states"#),
+        NamedFilter(label: "South Korea", regex: #"(?i)🇰🇷|韩国|韓國|首尔|首爾|(?<![a-z])kr(?![a-z])|korea|seoul"#),
+        NamedFilter(label: "United Kingdom", regex: #"(?i)🇬🇧|英国|英國|伦敦|倫敦|(?<![a-z])(uk|gb)(?![a-z])|united\s*kingdom|britain|london"#),
+        NamedFilter(label: "Remaining Traffic", regex: #"(?i)剩余|剩餘|已用|流量\s*[:：]|traffic|remaining"#),
+        NamedFilter(label: "Expiry Date", regex: #"(?i)到期|过期|過期|有效期|expir"#),
+        NamedFilter(label: "Traffic Reset", regex: #"(?i)重置|reset"#),
+        NamedFilter(label: "Website & Notices", regex: #"(?i)官网|官網|网址|網址|域名|公告|套餐|客服|群组|群組|频道|頻道|website|telegram|(?<![a-z])tg(?![a-z])"#),
+    ]
+}
+// END FILTER VIDEO LOGIC
+
+private enum FiltersVideoStyle {
+    static var background: Color {
+        ThemeStore.shared.isDark ? ConcordTheme.pageBackground : Color(red: 238 / 255, green: 236 / 255, blue: 239 / 255)
+    }
+    static var card: Color { ConcordTheme.sheetBackground }
+    static var regex: Color {
+        ThemeStore.shared.isDark ? Color(red: 204 / 255, green: 166 / 255, blue: 226 / 255) : Color(red: 120 / 255, green: 65 / 255, blue: 143 / 255)
+    }
 }
 
 struct FiltersView: View {
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var profileStore: ProfileStore
     @EnvironmentObject private var ruleStore: RuleStore
     @StateObject private var proxyStore = CustomProxyStore()
     @ObservedObject private var namedStore = NamedFilterStore.shared
-    @State private var tab: FiltersTab = .named
     @State private var filters: [(group: String, filter: String)] = []
     @State private var loadError: String?
     @State private var editingGroup: String?
     @State private var editingFilter = ""
     @State private var message: String?
-    // Named-filter editing state.
     @State private var editingNamed: NamedFilter?
     @State private var namedSearch = ""
-    /// B-25 (P3): the docked search pill is hidden until the
-    /// toolbar search button opens it (upstream iOS: the search
-    /// field docks at the bottom only after tapping search).
-    @State private var showNamedSearch = false
     @State private var selectedNamed: Set<String> = []
     @State private var showNamedDeleteConfirm = false
-    /// v0.2.234: the named-filter row whose long-press is
-    /// currently held (grey hold fill while held, G0-6).
-    @State private var longPressingFilterID: String?
+    @State private var showGroupFilters = false
+    @State private var showReorder = false
+    @State private var showHelp = false
 
-    /// B-26: select-all toggles the whole named-filter list.
     private func toggleSelectAllNamed() {
         if selectedNamed.count == namedStore.filters.count {
             selectedNamed.removeAll()
@@ -118,99 +147,38 @@ struct FiltersView: View {
     }
 
     var body: some View {
-        // v0.2.165 (B): the docked search pill lives in this
-        // ZStack; it only shows on the 全局过滤器 tab, the only
-        // tab the search filters.
-        ZStack(alignment: .bottom) {
         VStack(spacing: 0) {
-            Picker("过滤器", selection: $tab) {
-                ForEach(FiltersTab.allCases, id: \.self) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            // v0.2.234 (G0-1): haptics on selection change only —
-            // the visual stays the system segmented control
-            // (upstream's selected segment is PressLook.none).
-            .onChange(of: tab) { _, _ in UpstreamHaptics.tap() }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            if tab == .named {
-                namedFiltersList
-            } else {
-                perGroupFiltersList
-            }
+            pageHeader
+            namedFiltersList
         }
-        if tab == .named && showNamedSearch {
-            DockedSearchBar(text: $namedSearch, prompt: "搜索名称或正则")
+        .background(FiltersVideoStyle.background)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            DockedSearchBar(text: $namedSearch, prompt: "搜索")
                 .padding(.horizontal, 16)
-                .padding(.bottom, ConcordTheme.dockedSearchBottomMargin)
+                .padding(.bottom, 8)
         }
+        .task {
+            installUpstreamDefaultsIfNeeded()
+            await load()
         }
-        // v0.2.191 (Filters white top): the 40pt clearance MUST
-        // come before .background — the old order painted the
-        // background first, leaving the 40pt strip above the
-        // segmented picker unpainted (white), under a nav bar that
-        // was itself translucent white (now fixed at the root in
-        // UpstreamNavBarModifier). Same order as NetworkSettings /
-        // IconSets, which were already correct.
-        .padding(.top, 40)
-        .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "筛选")
-        .toolbar {
-            // B-25/B-26 (list_editor_page.dart:193-208, 336-368):
-            // at most two actions, sharing one tonal capsule per
-            // the scaffold fold rule — search + ⊕ add normally,
-            // delete + select-all in selection mode. No "取消"
-            // text button (P6); tapping select-all again clears
-            // the selection, and deleting clears it too.
-            ToolbarItem(placement: .topBarTrailing) {
-                if tab == .named {
-                    if selectedNamed.isEmpty {
-                        UpstreamBarButtonGroup(
-                            firstSystemName: "magnifyingglass",
-                            firstLabel: "搜索",
-                            firstAction: {
-                                showNamedSearch.toggle()
-                                if !showNamedSearch { namedSearch = "" }
-                            },
-                            secondSystemName: "plus",
-                            secondLabel: "添加过滤器",
-                            secondAction: { editingNamed = NamedFilter() }
-                        )
-                    } else {
-                        UpstreamBarButtonGroup(
-                            firstSystemName: "trash",
-                            firstLabel: "删除所选",
-                            firstAction: { showNamedDeleteConfirm = true },
-                            secondSystemName: "checkmark.circle",
-                            secondLabel: "全选",
-                            secondAction: { toggleSelectAllNamed() }
-                        )
-                    }
-                }
-            }
-        }
-        .task { await load() }
         .sheet(item: $editingNamed) { filter in
-            NamedFilterFormView(filter: filter, reservedLabels: Set(namedStore.filters.map { $0.label }).subtracting([filter.label])) { saved in
+            NamedFilterFormView(filter: filter, reservedLabels: Set(namedStore.filters.filter { $0.id != filter.id }.map(\.label))) { saved in
                 namedStore.upsert(saved)
             }
-            .formSheetChrome()
+            .presentationDetents([.height(220), .fraction(0.5625), .fraction(0.9)])
+            .presentationBackground(FiltersVideoStyle.background)
+            .presentationCornerRadius(32)
+            .presentationDragIndicator(.visible)
+            .presentationContentInteraction(.resizes)
         }
-        .alert("编辑过滤器", isPresented: Binding(
-            get: { editingGroup != nil },
-            set: { if !$0 { editingGroup = nil } }
-        )) {
-            TextField("正则表达式", text: $editingFilter)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-            Button("保存") { UpstreamHaptics.tap(); saveFilter() }
-            Button("取消", role: .cancel) { UpstreamHaptics.tap() }
+        .sheet(isPresented: $showGroupFilters) { groupFiltersSheet }
+        .sheet(isPresented: $showReorder) { reorderSheet }
+        .alert("筛选", isPresented: $showHelp) {
+            Button("好", role: .cancel) {}
         } message: {
-            if let group = editingGroup {
-                Text("代理组 \(group) 的过滤器（正则，匹配节点名）。")
-            }
+            Text("筛选是可在自定义订阅的代理组编辑器中选择应用的正则预设，不会自动启用。点击条目编辑；右侧圆圈用于多选删除。长按右上角加号可打开代理组过滤器和调整顺序。验证优先使用核心；核心不可用时进行本地正则检查。")
         }
         .alert("删除所选的 \(selectedNamed.count) 个过滤器？", isPresented: $showNamedDeleteConfirm) {
             Button("删除", role: .destructive) {
@@ -222,141 +190,186 @@ struct FiltersView: View {
         }
     }
 
-    // MARK: - Global named filters (FlClash config/filters.dart)
+    private var pageHeader: some View {
+        HStack(spacing: 8) {
+            headerButton("arrow.left", label: selectedNamed.isEmpty ? "返回" : "取消选择") {
+                if selectedNamed.isEmpty { dismiss() } else { selectedNamed.removeAll() }
+            }
+            Text("筛选")
+                .font(.system(size: 18))
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            if selectedNamed.isEmpty {
+                // A primary-action menu preserves the reference's single ⊕;
+                // long press exposes non-upstream per-group tools, without a permanent segment/card.
+                Menu {
+                    Button("添加筛选", systemImage: "plus") { editingNamed = NamedFilter() }
+                    Button("代理组过滤器", systemImage: "line.3.horizontal.decrease.circle") { showGroupFilters = true }
+                    Button("调整顺序", systemImage: "arrow.up.arrow.down") { showReorder = true }
+                    Button("筛选说明", systemImage: "info.circle") { showHelp = true }
+                } label: {
+                    headerIcon("plus.circle")
+                } primaryAction: {
+                    UpstreamHaptics.tap()
+                    editingNamed = NamedFilter()
+                }
+                .menuIndicator(.hidden)
+                .accessibilityLabel("添加筛选")
+                .accessibilityHint("轻点添加，长按打开更多操作")
+            } else {
+                headerButton("trash", label: "删除所选") { showNamedDeleteConfirm = true }
+                headerButton("checkmark.circle", label: "全选或取消全选") { toggleSelectAllNamed() }
+            }
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 16)
+        .frame(height: 64)
+    }
+
+    private func headerIcon(_ systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 21, weight: .regular))
+            .frame(width: 44, height: 44)
+            .background(FiltersVideoStyle.card, in: Circle())
+    }
+
+    private func headerButton(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {
+        Button { UpstreamHaptics.tap(); action() } label: { headerIcon(systemName) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+    }
 
     private var namedFiltersList: some View {
-        List {
-            Section {
-                Text("全局命名过滤器：名称 + 正则表达式。在自定义订阅的分组编辑器里，这些过滤器会作为预设出现，一点就能把正则填进分组的 filter。")
-                    .font(.footnote)
+        ScrollView {
+            if visibleNamed.isEmpty {
+                Text(namedStore.filters.isEmpty ? "暂无筛选" : "没有匹配的过滤器")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
-            }
-            if namedStore.filters.isEmpty {
-                Section {
-                    // B-30: upstream NullStatus label is
-                    // nullTip(filters) = "暂无筛选" (l10n_zh:1692-1693
-                    // + filters:2800) — label only, no hint text.
-                    ContentUnavailableView(
-                        "暂无筛选",
-                        systemImage: "line.3.horizontal.decrease.circle"
-                    )
-                }
+                    .frame(maxWidth: .infinity, minHeight: 180)
+                    .accessibilityIdentifier("filters.empty")
             } else {
-                Section(header: Text("全局过滤器（\(namedStore.filters.count) 个）").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                    if namedSearch.isEmpty {
-                        ForEach(namedStore.filters) { filter in
-                            namedFilterRow(filter)
-                        }
-                        .onDelete { offsets in
-                            namedStore.filters.remove(atOffsets: offsets)
-                            namedStore.save()
-                        }
-                        .onMove { from, to in
-                            namedStore.filters.move(fromOffsets: from, toOffset: to)
-                            namedStore.save()
-                        }
-                    } else {
-                        if visibleNamed.isEmpty {
-                            Text("没有匹配的过滤器")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(visibleNamed) { filter in
-                            namedFilterRow(filter)
-                        }
-                        .onDelete { offsets in
-                            for index in offsets {
-                                namedStore.delete([visibleNamed[index].id])
-                            }
+                LazyVStack(spacing: 0) {
+                    ForEach(visibleNamed) { filter in
+                        namedFilterRow(filter)
+                        if filter.id != visibleNamed.last?.id {
+                            Divider().padding(.horizontal, 16)
                         }
                     }
                 }
+                .background(FiltersVideoStyle.card)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(ConcordTheme.pageBackground)
-        // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
-        // v0.2.165 (B): 64 for the docked search pill (16 + 48).
-        .contentMargins(.bottom, ConcordTheme.dockedSearchContentInset)
+        .scrollDismissesKeyboard(.interactively)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
     }
 
     private func namedFilterRow(_ filter: NamedFilter) -> some View {
-        // B-27 (filters.dart:120-128): the round checkbox is
-        // ALWAYS visible. Tapping it toggles selection (entering
-        // selection mode); tapping the text edits when nothing is
-        // selected, otherwise toggles selection too.
-        // v0.2.218 P2-5: the round checkbox is a real Checkbox —
-        // the check scales in 0→1 over 150 ms instead of popping.
-        // The filled disc + white check reproduce
-        // checkmark.circle.fill, so the checkmark itself can scale
-        // independently (was Tint). v0.2.234 (G0-7): NO press layer
-        // on the checkbox itself (upstream PressLook.none) — plain
-        // style + haptics only, 48pt tap area.
         let selected = selectedNamed.contains(filter.id)
         return HStack(spacing: 8) {
             Button {
                 UpstreamHaptics.tap()
-                if selected { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
+                if selectedNamed.isEmpty { editingNamed = filter } else { toggleSelection(filter.id) }
             } label: {
-                Image(systemName: "circle")
-                    .foregroundStyle(selected ? ConcordTheme.accent : .secondary)
-                    .background {
-                        if selected { Circle().fill(ConcordTheme.accent) }
-                    }
-                    .overlay {
-                        if selected {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.white)
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                    }
-                    .animation(.easeOut(duration: 0.15), value: selected)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(filter.label)
+                        .font(.system(size: 17))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(filter.regex)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(FiltersVideoStyle.regex)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
             }
-            // v0.2.234 (G0-7): checkboxes have NO press layer
-            // (upstream PressLook.none) — plain style + haptics
-            // only; the 48pt frame is the tap area, and the
-            // 150ms easeOut check animation above is unchanged.
-            .frame(minWidth: 48, minHeight: 48)
-            .contentShape(Rectangle())
             .buttonStyle(.plain)
             Button {
-                if !selectedNamed.isEmpty {
-                    if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
-                } else {
-                    editingNamed = filter
-                }
+                UpstreamHaptics.tap()
+                toggleSelection(filter.id)
             } label: {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(filter.label)
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        Text(filter.regex)
-                            .font(.system(.subheadline, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 19))
+                    .foregroundStyle(selected ? FiltersVideoStyle.regex : ConcordTheme.onSurfaceVariant)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("选择 \(filter.label)")
+            .accessibilityValue(selected ? "已选择" : "未选择")
+            .animation(.easeOut(duration: 0.15), value: selected)
+        }
+        .frame(minHeight: 63)
+        .padding(.leading, 16)
+        .padding(.trailing, 2)
+        .background(selected ? FiltersVideoStyle.regex.opacity(0.08) : Color.clear)
+        .contextMenu {
+            Button("编辑", systemImage: "pencil") { editingNamed = filter }
+            Button("调整顺序", systemImage: "arrow.up.arrow.down") { showReorder = true }
+            Button("删除", systemImage: "trash", role: .destructive) {
+                selectedNamed = [filter.id]
+                showNamedDeleteConfirm = true
+            }
+        }
+    }
+
+    private func toggleSelection(_ id: String) {
+        if selectedNamed.contains(id) { selectedNamed.remove(id) } else { selectedNamed.insert(id) }
+    }
+
+    private func installUpstreamDefaultsIfNeeded() {
+        // File absence is first-use; an existing [] (intentional deletion), malformed file,
+        // or an unavailable App Group must NEVER be replaced or reseeded.
+        guard let url = ConfigStore.sharedFileURL(name: "named-filters.json"),
+              FiltersVideoLogic.shouldInstallDefaults(
+                hasPersistedFile: FileManager.default.fileExists(atPath: url.path),
+                isEmpty: namedStore.filters.isEmpty
+              ) else { return }
+        namedStore.filters = FiltersVideoLogic.upstreamDefaults
+        namedStore.save()
+    }
+
+    private var reorderSheet: some View {
+        NavigationStack {
+            List {
+                ForEach(namedStore.filters) { filter in Text(filter.label) }
+                    .onMove { from, to in
+                        namedStore.filters.move(fromOffsets: from, toOffset: to)
+                        namedStore.save()
                     }
-                    Spacer()
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("调整顺序")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { showReorder = false } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var groupFiltersSheet: some View {
+        NavigationStack {
+            perGroupFiltersList
+                .navigationTitle("代理组过滤器")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { showGroupFilters = false } } }
+                .alert("编辑过滤器", isPresented: Binding(
+                    get: { editingGroup != nil },
+                    set: { if !$0 { editingGroup = nil } }
+                )) {
+                    TextField("正则表达式", text: $editingFilter)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Button("保存") { UpstreamHaptics.tap(); saveFilter() }
+                    Button("取消", role: .cancel) { UpstreamHaptics.tap() }
+                } message: {
+                    if let group = editingGroup { Text("代理组 \(group) 的过滤器（正则，匹配节点名）。") }
                 }
-            }
-            .buttonStyle(UpstreamInkButtonStyle())
         }
-        .overlay {
-            if longPressingFilterID == filter.id {
-                Color(red: 188 / 255, green: 188 / 255, blue: 188 / 255)
-                    .opacity(102 / 255)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .allowsHitTesting(false)
-            }
-        }
-        .onLongPressGesture(minimumDuration: 0.5, pressing: { pressing in
-            longPressingFilterID = pressing ? filter.id : nil
-        }) {
-            UpstreamHaptics.tap()
-            if selectedNamed.contains(filter.id) { selectedNamed.remove(filter.id) } else { selectedNamed.insert(filter.id) }
-        }
+        .presentationDetents([.large])
     }
 
     // MARK: - Per-group filters (ours-only, unchanged behaviour)
@@ -452,13 +465,10 @@ struct FiltersView: View {
 
 // MARK: - Named-filter form (FlClash _FilterForm)
 
-/// Add/edit one named filter. Label must be unique (reservedLabels
-/// excludes the label being edited); the regex is validated through
-/// the core's checkFilters when reachable (RuleStore.validateFilters)
-/// and locally otherwise — never saved invalid.
+/// Small draggable sheet: one X / title / check row, then the two white grouped fields.
+/// Upstream form checks empty/unique label first; errors do not dismiss or persist.
 private struct NamedFilterFormView: View {
     @State private var filter: NamedFilter
-    /// The filter as opened (dirty = changed since open).
     private let original: NamedFilter
     @State private var showDiscardConfirm = false
     let reservedLabels: Set<String>
@@ -466,7 +476,9 @@ private struct NamedFilterFormView: View {
     @EnvironmentObject private var ruleStore: RuleStore
     @Environment(\.dismiss) private var dismiss
     @State private var errorMessage: String?
+    @State private var issueField: FiltersVideoLogic.Field?
     @State private var isChecking = false
+    @FocusState private var focusedField: FiltersVideoLogic.Field?
 
     init(filter: NamedFilter, reservedLabels: Set<String>, onSave: @escaping (NamedFilter) -> Void) {
         _filter = State(initialValue: filter)
@@ -476,83 +488,139 @@ private struct NamedFilterFormView: View {
     }
 
     private var isDirty: Bool { filter != original }
-
-    private var isNew: Bool { filter.label.isEmpty && filter.regex.isEmpty }
+    private var isNew: Bool { original.label.isEmpty && original.regex.isEmpty }
 
     var body: some View {
-        NavigationStack {
-            // B-28 (form_page.dart:33-40): a form sheet keeps ✓ out
-            // of the toolbar — bottom "取消 + 保存" text buttons.
-            VStack(spacing: 0) {
-                Form {
-                    Section(header: Text("过滤器").font(.headline).foregroundStyle(ConcordTheme.onSurfaceVariant)) {
-                        TextField("名称（唯一）", text: $filter.label)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                        TextField("正则表达式", text: $filter.regex)
-                            .font(.system(.body, design: .monospaced))
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                        Text("名称在列表里唯一；正则匹配节点名，例如 (?i)港|hk。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let errorMessage {
-                        Section {
-                            Text(errorMessage)
-                                .font(.footnote)
-                                .foregroundStyle(.red)
-                        }
-                    }
+        VStack(spacing: 0) {
+            HStack {
+                formAction("xmark", label: "取消") {
+                    focusedField = nil
+                    if isDirty { showDiscardConfirm = true } else { dismiss() }
                 }
-                HStack {
-                    Button("取消") {
-                        if isDirty { showDiscardConfirm = true } else { dismiss() }
-                    }
-                    // v0.2.234: form-sheet bottom buttons are
-                    // TextButtons upstream — Tint, not Ink.
-                    .buttonStyle(UpstreamTintButtonStyle())
-                    Spacer()
-                    Button("保存") { Task { await save() } }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                        .foregroundStyle(ConcordTheme.accent)
-                        .disabled(isChecking || filter.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter.regex.isEmpty)
+                Spacer()
+                Text(isNew ? "添加" : "编辑")
+                    .font(.system(size: 17, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if isChecking {
+                    ProgressView().frame(width: 44, height: 44)
+                } else {
+                    formAction("checkmark", label: "保存") { Task { await save() } }
                 }
-                .font(.body)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
             }
-            .navigationTitle(isNew ? "添加过滤器" : "编辑过滤器")
-            .navigationBarTitleDisplayMode(.inline)
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+            .disabled(isChecking)
+
+            ScrollView {
+                VStack(spacing: 0) {
+                    HStack(spacing: 16) {
+                        Text("标签")
+                            .foregroundStyle(issueField == .label ? Color.red : Color.primary)
+                        TextField("必填", text: $filter.label)
+                            .multilineTextAlignment(.trailing)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .focused($focusedField, equals: .label)
+                            .submitLabel(.next)
+                            .onSubmit { focusedField = .regex }
+                            .accessibilityLabel("标签，必填")
+                    }
+                    .frame(minHeight: 52)
+                    Divider()
+                    HStack(spacing: 16) {
+                        Text("正则")
+                            .foregroundStyle(issueField == .regex ? Color.red : Color.primary)
+                        TextField(#"(?i)hk|hong\s*kong"#, text: $filter.regex)
+                            .multilineTextAlignment(.trailing)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .focused($focusedField, equals: .regex)
+                            .submitLabel(.done)
+                            .onSubmit { Task { await save() } }
+                            .accessibilityLabel("正则表达式")
+                    }
+                    .frame(minHeight: 52)
+                }
+                .font(.system(size: 16))
+                .padding(.horizontal, 16)
+                .background(FiltersVideoStyle.card)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .disabled(isChecking)
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("filters.form.error")
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .padding(.horizontal, 16)
         }
-        .discardChangesGuard(isDirty: isDirty, showConfirm: $showDiscardConfirm) { dismiss() }
+        .background(FiltersVideoStyle.background)
+        .task { if isNew { focusedField = .label } }
+        .onChange(of: filter.label) { _, _ in clearIssue() }
+        .onChange(of: filter.regex) { _, _ in clearIssue() }
+        .discardChangesGuard(isDirty: isDirty || isChecking, showConfirm: $showDiscardConfirm) { dismiss() }
     }
 
+    private func formAction(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button { UpstreamHaptics.tap(); action() } label: {
+            Image(systemName: icon)
+                .font(.system(size: 21))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .background(FiltersVideoStyle.card, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func clearIssue() {
+        errorMessage = nil
+        issueField = nil
+    }
+
+    @MainActor
     private func save() async {
+        guard !isChecking else { return }
+        if let issue = FiltersVideoLogic.inputIssue(label: filter.label, regex: filter.regex, reservedLabels: reservedLabels) {
+            errorMessage = issue.message
+            issueField = issue.field
+            focusedField = issue.field
+            return
+        }
         let label = filter.label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty else { errorMessage = "请填写名称"; return }
-        guard !reservedLabels.contains(label) else { errorMessage = "名称「\(label)」已被使用"; return }
-        // Core-backed check (FlClash checkFilters) when the core is
-        // reachable; local NSRegularExpression otherwise.
+        let regex = filter.regex.trimmingCharacters(in: .whitespacesAndNewlines)
+        clearIssue()
         isChecking = true
         defer { isChecking = false }
-        await ruleStore.validateFilters([filter.regex])
+        // Preserve RPC validation and its offline fallback; these are expressions,
+        // never a global enable list and never applied just by selecting a circle.
+        await ruleStore.validateFilters([regex])
         if ruleStore.lastError != nil {
-            // Core unreachable (filterIssues may be stale from an
-            // earlier check) — fall back to local validation.
             do {
-                _ = try NSRegularExpression(pattern: filter.regex)
+                _ = try NSRegularExpression(pattern: regex)
             } catch {
+                issueField = .regex
                 errorMessage = "正则表达式无效：\(error.localizedDescription)"
                 return
             }
         } else if !ruleStore.filterIssues.isEmpty {
+            issueField = .regex
             errorMessage = ruleStore.filterIssues.map { $0.message }.joined(separator: "\n")
             return
         }
         var saved = filter
         saved.label = label
+        saved.regex = regex
         onSave(saved)
+        focusedField = nil
         dismiss()
     }
 }

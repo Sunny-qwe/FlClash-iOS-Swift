@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import UIKit
 
 // MARK: - Main navigation (reference screenshots IMG_1082 / IMG_1083)
 // Four tabs — 仪表盘 / 代理 / 配置 / 工具 — in a floating
@@ -7,6 +8,137 @@ import Combine
 // MuYu IMG_1281). The native tab bar is hidden; the bar below is the
 // only tab UI. Rules / Logs / IP quality / Shortcuts live under
 // the 工具 → 常规 page (see ToolsView.swift / SettingsView.swift).
+
+// BEGIN REFERENCE_DOCK_LOGIC
+/// Layout follows the pinned NavigationDock contract; values are points, not
+/// video pixels. Pure Foundation so the same production code is tested by CI.
+enum ReferenceDockGeometry {
+    static let height = 62.0
+    static let padding = 4.0
+    static let edgeMargin = 21.0
+    static let maximumWidth = 360.0
+    struct Slot {
+        let center: Double
+        let lensWidth: Double
+        let hitWidth: Double
+    }
+    static func bottomPadding(safeArea: Double) -> Double {
+        max(0, edgeMargin - max(0, safeArea))
+    }
+    static func layout(width: Double, labelWidths: [Double]) -> [Slot] {
+        guard !labelWidths.isEmpty else { return [] }
+        let count = labelWidths.count
+        let span = max(0, width - padding * 2)
+        if count == 1 { return [Slot(center: width / 2, lensWidth: span, hitWidth: span)] }
+        let widest = labelWidths.max() ?? 0
+        let rooms = labelWidths.map { max(54, $0 + 12) }
+        let shortTitles = widest + 12 <= 54
+        let rest = shortTitles ? 40.0 / 3 : 28.0 / 3
+        let wanted = rooms.reduce(0, +)
+        var lens = max((span + rest * Double(count - 1)) / Double(count), widest + 40)
+        // Upstream chooses the crowded/titled branch before applying the
+        // four-short-title 94pt floor; applying it early changes 310pt bars.
+        let initialOverlap = (lens * Double(count) - span) / Double(count - 1)
+        let crowded = span < wanted + 82
+        if crowded || initialOverlap > 22 {
+            let overlap = min(crowded ? 8.25 : 28, span)
+            let room = max(0, span - overlap)
+            let cells: [Double]
+            if wanted <= room {
+                cells = rooms.map { $0 * room / wanted }
+            } else {
+                let floor = min(room / Double(count), 32)
+                let sorted = rooms.sorted(by: >)
+                var taken = 0.0, cut = 0.0
+                for index in sorted.indices {
+                    taken += sorted[index]
+                    cut = (taken - (room - Double(count - index - 1) * floor)) / Double(index + 1)
+                    if index == count - 1 || sorted[index + 1] - cut <= floor { break }
+                }
+                cells = rooms.map { max($0 - cut, floor) }
+            }
+            var start = padding + overlap / 2
+            return cells.map { cell in
+                defer { start += cell }
+                return Slot(center: start + cell / 2, lensWidth: cell + overlap, hitWidth: cell)
+            }
+        }
+        if count == 4 && shortTitles { lens = max(94, lens) }
+        let overlap = (lens * Double(count) - span) / Double(count - 1)
+        let cell = max(0, lens - overlap)
+        return (0..<count).map { index in
+            Slot(center: padding + overlap / 2 + (Double(index) + 0.5) * cell,
+                 lensWidth: lens, hitWidth: cell)
+        }
+    }
+    static func position(x: Double, slots: [Slot]) -> Double {
+        guard slots.count > 1 else { return 0 }
+        if x <= slots[0].center { return 0 }
+        for index in 0..<(slots.count - 1) where x <= slots[index + 1].center {
+            let pitch = max(1, slots[index + 1].center - slots[index].center)
+            return Double(index) + (x - slots[index].center) / pitch
+        }
+        return Double(slots.count - 1)
+    }
+    static func lens(at position: Double, slots: [Slot]) -> (center: Double, width: Double) {
+        guard let first = slots.first else { return (0, 0) }
+        guard slots.count > 1 else { return (first.center, first.lensWidth) }
+        let value = min(max(0, position), Double(slots.count - 1))
+        let lower = min(Int(value), slots.count - 2)
+        let fraction = value - Double(lower)
+        return (slots[lower].center + (slots[lower + 1].center - slots[lower].center) * fraction,
+                slots[lower].lensWidth + (slots[lower + 1].lensWidth - slots[lower].lensWidth) * fraction)
+    }
+}
+
+/// A vertical drag or any excursion outside the actual bar cancels this
+/// sequence permanently, even if the finger comes back before release.
+/// SwiftUI owns recognition/cancellation; this pure state is shared with CI.
+struct ReferenceDockDrag {
+    enum Direction { case pending, horizontal, cancelled }
+    private(set) var direction: Direction = .pending
+
+    mutating func update(dx: Double, dy: Double, y: Double, height: Double) -> Bool {
+        guard direction != .cancelled else { return false }
+        guard y >= 0 && y <= height else {
+            direction = .cancelled
+            return false
+        }
+        if direction == .pending {
+            if abs(dx) >= 8 && abs(dx) > abs(dy) {
+                direction = .horizontal
+            } else if abs(dy) >= 8 && abs(dy) >= abs(dx) {
+                direction = .cancelled
+            }
+        }
+        return direction == .horizontal
+    }
+
+    func canCommit(y: Double, height: Double) -> Bool {
+        direction == .horizontal && y >= 0 && y <= height
+    }
+}
+
+enum ReferenceTabSlide {
+    struct Plan {
+        let order: [Int]
+        let start: Int
+        let target: Int
+    }
+    /// Swap the SOURCE next to the destination; do not select an unrelated
+    /// intermediate tab or wake its lifecycle just to cross a large distance.
+    static func plan(from source: Int, to target: Int, count: Int) -> Plan {
+        precondition((0..<count).contains(source) && (0..<count).contains(target))
+        var order = Array(0..<count)
+        var start = source
+        if abs(target - source) > 1 {
+            start = target > source ? target - 1 : target + 1
+            order.swapAt(source, start)
+        }
+        return Plan(order: order, start: start, target: target)
+    }
+}
+// END REFERENCE_DOCK_LOGIC
 
 /// The four main tabs.
 enum AppTab: Int, CaseIterable {
@@ -185,6 +317,10 @@ struct ContentView: View {
     @EnvironmentObject private var localization: LocalizationManager
 
     @State private var selectedTab: AppTab = .dashboard
+    /// Stable tab identities occupy temporary slots during a non-adjacent
+    /// slide. Selection remains the requested destination, never a waypoint.
+    @State private var pageOrder = AppTab.allCases.map(\.rawValue)
+    @State private var pagePosition: CGFloat = 0
     /// v0.2.193 (J7): the lifecycle action channel — the tick
     /// start/stop and auto-run closures the
     /// ContentTickLifecycleView leaf fills in .onAppear. A class,
@@ -218,30 +354,6 @@ struct ContentView: View {
     /// tapped tab inside the same 0.3 s ease-out transaction that
     /// slides the page, like FlClash's PageView + dock indicator.
     @Namespace private var tabPillNamespace
-    /// v0.2.203 (dock bounce): jelly + lift pulse for the floating
-    /// pill. Upstream _wobble() (navigation_dock.dart) stretches
-    /// the lens while it travels (_jellyStretch 0.2, _jellySquash
-    /// 0.15, aspect 1.4) and the _jellySpring (stiffness 100,
-    /// ratio 0.4) settles it; SwiftUI has no velocity-driven
-    /// spring, so the pulse is triggered when the selection
-    /// actually changes (.onChange below): stretch at launch,
-    /// spring back as the pill arrives. The token drops a stale
-    /// return when the user taps a second tab before the first
-    /// pulse settles.
-    @State private var pillJelly: CGFloat = 0
-    @State private var pillJellyToken = 0
-
-    private func pulsePillJelly() {
-        pillJellyToken += 1
-        let token = pillJellyToken
-        withAnimation(.easeOut(duration: 0.15)) { pillJelly = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            guard token == self.pillJellyToken else { return }
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.4)) {
-                self.pillJelly = 0
-            }
-        }
-    }
     // T1: the TrafficStore 1 s timer had no stop() caller and ran
     // forever, even in the background — waking the app every
     // second to RPC a (usually dead) core.
@@ -371,7 +483,7 @@ struct ContentView: View {
                             // pill (user: 底栏的位置不是搜索框的位置吗).
                             if !isTabBarHidden {
                                 floatingTabBar
-                                    .padding(.horizontal, 21)
+                                    .padding(.horizontal, CGFloat(ReferenceDockGeometry.edgeMargin))
                                     // Upstream NavigationDock._bottomMarginOf:
                                 // max(_edgeMargin = 21, system bottom
                                 // padding), measured from the SCREEN
@@ -383,7 +495,7 @@ struct ContentView: View {
                                 // max(21, safeArea) - safeArea =
                                 // max(0, 21 - safeArea). Notched
                                 // (34): 0, bar bottom 810, margin 34.
-                                .padding(.bottom, max(0, 21 - geo.safeAreaInsets.bottom))
+                                .padding(.bottom, CGFloat(ReferenceDockGeometry.bottomPadding(safeArea: Double(geo.safeAreaInsets.bottom))))
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
                         }
@@ -397,12 +509,16 @@ struct ContentView: View {
         // T-D1 (v0.2.138): remount the tab container on a language
         // change — see the localization property above.
         .id(localization.language)
-        // v0.2.203 (dock bounce): pulse the pill jelly when the
-        // selection actually changes — covers tap, fade, and
-        // programmatic switches, and fires in sync with the pill
-        // (in fade mode the pill moves 0.15 s after the tap, when
-        // selectedTab changes, not when selectTab is called).
-        .onChange(of: selectedTab) { _, _ in pulsePillJelly() }
+        .onChange(of: themeStore.tabAnimation) { _, _ in
+            fadeToken += 1
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                fadeOpacity = 1
+                pageOrder = AppTab.allCases.map(\.rawValue)
+                pagePosition = CGFloat(selectedTab.rawValue)
+            }
+        }
         .preferredColorScheme(themeStore.colorScheme)
         // v0.2.228 (white-strip root fix): the opaque nav-bar
         // background for EVERY bar in the app — applied once at
@@ -637,34 +753,21 @@ struct ContentView: View {
     /// (upstream tabAnimation == fade).
     private var slidingTabView: some View {
         GeometryReader { geo in
-            if tabAnimationFade {
-                // v0.2.136 (re-do of v0.2.128): NO per-page
-                // .background here. The container's own background
-                // (below, after .clipped()) already paints the
-                // status-bar strip edge-to-edge, and a background
-                // placed AFTER .opacity escapes the fade — the
-                // hidden pages would keep a fully opaque background
-                // and the topmost one (Tools, last in ForEach
-                // order) would cover the incoming page. The opacity
-                // applies to the whole page subtree, so the fade
-                // below is the only per-page modifier needed.
-                ZStack {
-                    ForEach(AppTab.allCases, id: \.self) { tab in
-                        pageView(for: tab)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .opacity(selectedTab == tab ? fadeOpacity : 0)
-                            .disabled(selectedTab != tab)
-                    }
+            // One structural page tree in both modes. Switching slide/fade
+            // changes values, not parent identity, so local navigation and
+            // per-page tasks are not torn down by that setting alone.
+            ZStack(alignment: .topLeading) {
+                ForEach(AppTab.allCases, id: \.self) { tab in
+                    pageView(for: tab)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .offset(x: tabAnimationFade ? 0 : (CGFloat(pageOrder.firstIndex(of: tab.rawValue) ?? tab.rawValue) - pagePosition) * geo.size.width)
+                        // No opaque per-page background after opacity: the
+                        // container below already paints the status-bar strip.
+                        .opacity(tabAnimationFade ? (selectedTab == tab ? fadeOpacity : 0) : 1)
+                        .disabled(selectedTab != tab)
+                        .allowsHitTesting(selectedTab == tab)
+                        .accessibilityHidden(selectedTab != tab)
                 }
-            } else {
-                HStack(spacing: 0) {
-                    ForEach(AppTab.allCases, id: \.self) { tab in
-                        pageView(for: tab)
-                            .frame(width: geo.size.width)
-                            .disabled(selectedTab != tab)
-                    }
-                }
-                .offset(x: -CGFloat(selectedTab.rawValue) * geo.size.width)
             }
         }
         .clipped()
@@ -682,84 +785,51 @@ struct ContentView: View {
         .background(ConcordTheme.pageBackground.ignoresSafeArea())
     }
 
-    /// FlClash _HomePageView._toPage: animateToPage with a 300 ms
-    /// ease-out. A jump of more than one page first parks (no
-    /// animation) on the adjacent page so no intermediate page
-    /// flashes past, then slides to the target — the async hop lets
-    /// the parked frame paint before the slide starts. A fade needs
-    /// no parking: the pages fade sequentially in place (out 0.15 s,
-    /// switch with no animation, in 0.15 s). v0.2.107: the async
-    /// hop is guarded — it only completes the slide while the
-    /// selection is still the parked page, so a second tap before
-    /// it fires cannot be overwritten by the stale block (that
-    /// landed the user on the wrong page).
+    /// Commit only the requested tab. Non-adjacent slides temporarily put the
+    /// source beside the destination, as PageView does, without selecting the
+    /// intervening page or firing its tab lifecycle. Every deferred action is
+    /// token-bound so quick repeated taps cannot land on an old destination.
     private func selectTab(_ tab: AppTab) {
-        guard tab != selectedTab else { return }
+        guard tab != selectedTab || fadeOpacity < 1 else { return }
+        fadeToken += 1
+        let token = fadeToken
         if tabAnimationFade {
-            // v0.2.136 (re-do of v0.2.128): sequential fade. The
-            // old cross-fade animated both pages at once, so
-            // mid-transition both were half-visible — the double
-            // exposure. Here the current page fades out first
-            // (fadeOpacity is shared: it is 1 for the selected
-            // page, 0 for the rest), the switch happens with no
-            // animation while everything is invisible, then the
-            // new page fades in. The token guard supersedes a
-            // stale fade when the user taps a second tab before
-            // the first fade's switch fires; the fade-mode guard
-            // drops the pending switch if the user changed the
-            // animation to slide mid-fade (a no-animation switch
-            // would jump the slide offset instead).
-            fadeToken += 1
-            let token = fadeToken
-            withAnimation(.easeInOut(duration: 0.15)) {
-                fadeOpacity = 0
-            }
+            withAnimation(.easeInOut(duration: 0.15)) { fadeOpacity = 0 }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                guard token == self.fadeToken else { return }
-                guard self.tabAnimationFade else {
-                    // The user switched to slide mid-fade: the
-                    // slide branch ignores fadeOpacity, but restore
-                    // it so a later switch back to fade does not
-                    // start with an invisible page. (A superseded
-                    // fade — token mismatch above — must NOT restore:
-                    // the newer fade owns fadeOpacity.)
-                    self.fadeOpacity = 1
-                    return
-                }
+                guard token == self.fadeToken, self.tabAnimationFade else { return }
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
-                withTransaction(transaction) { self.selectedTab = tab }
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    self.fadeOpacity = 1
+                withTransaction(transaction) {
+                    self.selectedTab = tab
+                    self.pageOrder = AppTab.allCases.map(\.rawValue)
+                    self.pagePosition = CGFloat(tab.rawValue)
                 }
+                withAnimation(.easeInOut(duration: 0.15)) { self.fadeOpacity = 1 }
             }
             return
         }
-        let distance = abs(tab.rawValue - selectedTab.rawValue)
-        if distance > 1 {
-            let adjacentRaw = tab.rawValue > selectedTab.rawValue
-                ? selectedTab.rawValue + 1
-                : selectedTab.rawValue - 1
-            let adjacent = AppTab(rawValue: adjacentRaw) ?? tab
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { selectedTab = adjacent }
-            DispatchQueue.main.async {
-                // v0.2.107: only complete the parked slide while
-                // the selection is still the parked page. If the
-                // user tapped another tab before this block fired,
-                // that tap already moved selectedTab elsewhere and
-                // this stale block must do nothing — unguarded it
-                // overwrote the newer selection and landed the user
-                // on the wrong page.
-                guard self.selectedTab == adjacent else { return }
-                withAnimation(.easeOut(duration: 0.3)) {
-                    self.selectedTab = tab
+        let plan = ReferenceTabSlide.plan(from: selectedTab.rawValue, to: tab.rawValue, count: AppTab.allCases.count)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            fadeOpacity = 1
+            pageOrder = plan.order
+            pagePosition = CGFloat(plan.start)
+        }
+        // The indicator travels directly to the requested tab. Page placement
+        // is independent, so it no longer hops through a third tab first.
+        selectedTab = tab
+        DispatchQueue.main.async {
+            guard token == self.fadeToken, !self.tabAnimationFade, self.selectedTab == tab else { return }
+            withAnimation(.easeOut(duration: 0.3)) { self.pagePosition = CGFloat(plan.target) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) {
+                guard token == self.fadeToken, !self.tabAnimationFade, self.selectedTab == tab else { return }
+                var settled = Transaction()
+                settled.disablesAnimations = true
+                withTransaction(settled) {
+                    self.pageOrder = AppTab.allCases.map(\.rawValue)
+                    self.pagePosition = CGFloat(tab.rawValue)
                 }
-            }
-        } else {
-            withAnimation(.easeOut(duration: 0.3)) {
-                selectedTab = tab
             }
         }
     }
@@ -770,7 +840,18 @@ struct ContentView: View {
     /// controller to 0 (tools.dart:41-48); only the Tools listener
     /// was verified upstream, so only Tools re-taps scroll.
     private func tapTab(_ tab: AppTab) {
+        UpstreamHaptics.tap()
         if tab == selectedTab {
+            // A re-tap also cancels an in-flight fade/queued slide; stale
+            // completions must not override this newest user intent.
+            fadeToken += 1
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                fadeOpacity = 1
+                pageOrder = AppTab.allCases.map(\.rawValue)
+                pagePosition = CGFloat(tab.rawValue)
+            }
             if tab == .tools {
                 NotificationCenter.default.post(name: .toolsScrollToTop, object: nil)
             }
@@ -828,103 +909,131 @@ struct ContentView: View {
         .overlay(Divider(), alignment: .top)
     }
 
-    /// Floating bar (reference bottom bar): intentionally
-    /// transparent — no container background, no shadow — so the
-    /// page background shows through and the bar blends with the
-    /// page like the MuYu reference (IMG_1281: bar #FCF8F9 vs
-    /// page #F9F5F6, ~3/255 apart, looks transparent to the eye).
-    /// A pure-white container was tried in v0.2.105 and rejected
-    /// by the user (IMG_1288: pure-white bar #FFFFFF vs page
-    /// #EBEAF0, ~20/255 apart, a clearly visible white box).
-    /// The selected tab gets a LIGHT tint of the accent with a
-    /// solid-accent icon + label in EVERY theme, including the
-    /// default blue (MuYu IMG_1281 is a blue-theme screenshot
-    /// whose selected tab pill is still light with a blue icon —
-    /// the v0.2.82 inference that default blue kept a solid
-    /// capsule + white icon was wrong; see
-    /// ConcordTheme.tabSelectedFill / tabSelectedForeground).
-    /// The sliding matchedGeometryEffect pill and the page
-    /// slide/fade switching are untouched.
+    /// Reference: 62pt high, 4pt lens inset, 21pt screen-edge margin,
+    /// max 360pt for four destinations. The neutral lens is wider than its
+    /// hit cell; neither labels nor the page root pulse during a switch.
     private var floatingTabBar: some View {
-        HStack(spacing: 0) {
-            ForEach(AppTab.allCases, id: \.self) { tab in
-                Button { tapTab(tab) } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: tab.icon)
-                            .font(.system(size: 22, weight: .semibold))
-                        Text(tab.title)
-                            .font(.system(size: 10, weight: .semibold))
+        ReferenceNavigationDock(selection: selectedTab, onSelect: tapTab)
+            .frame(maxWidth: CGFloat(ReferenceDockGeometry.maximumWidth))
+    }
+}
+
+/// Rendering state lives in the dock, not in the page/timer root. A resting
+/// destination is not permanently enlarged; only a press/drag lifts its lens.
+private struct ReferenceNavigationDock: View {
+    let selection: AppTab
+    let onSelect: (AppTab) -> Void
+    @ScaledMetric(relativeTo: .caption2) private var labelSize: CGFloat = 10
+    @State private var lensPosition: Double
+    @State private var dragging = false
+    @State private var dragState = ReferenceDockDrag()
+    @GestureState private var dragGestureActive = false
+
+    init(selection: AppTab, onSelect: @escaping (AppTab) -> Void) {
+        self.selection = selection
+        self.onSelect = onSelect
+        _lensPosition = State(initialValue: Double(selection.rawValue))
+    }
+    private var barHeight: CGFloat { CGFloat(ReferenceDockGeometry.height) + max(0, labelSize - 10) }
+    private var surface: Color {
+        ThemeStore.shared.isDark ? ConcordTheme.cardBackground : Color(red: 251.0 / 255, green: 246.0 / 255, blue: 247.0 / 255)
+    }
+    private var labelWidths: [Double] {
+        let font = UIFont.systemFont(ofSize: labelSize, weight: .medium)
+        return AppTab.allCases.map { Double(($0.title as NSString).size(withAttributes: [.font: font]).width) }
+    }
+    var body: some View {
+        GeometryReader { geometry in
+            let slots = ReferenceDockGeometry.layout(width: Double(geometry.size.width), labelWidths: labelWidths)
+            let lens = ReferenceDockGeometry.lens(at: lensPosition, slots: slots)
+            ZStack(alignment: .topLeading) {
+                Capsule()
+                    .fill(ConcordTheme.tabSelectedFill)
+                    .frame(width: CGFloat(lens.width) + (dragging ? 16 : 0), height: barHeight - 8 + (dragging ? 16 : 0))
+                    .offset(x: CGFloat(lens.center - lens.width / 2) - (dragging ? 8 : 0), y: dragging ? -4 : 4)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                ForEach(AppTab.allCases, id: \.self) { tab in
+                    let slot = slots[tab.rawValue]
+                    Button { onSelect(tab) } label: {
+                        VStack(spacing: 1) {
+                            Image(systemName: tab.icon)
+                                .font(.system(size: 22, weight: .regular))
+                                .frame(height: 28)
+                            Text(tab.title)
+                                .font(.system(size: labelSize, weight: .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.9)
+                                .frame(height: labelSize * 1.2)
+                        }
+                        .foregroundStyle(selection == tab ? ConcordTheme.tabSelectedForeground : ConcordTheme.tabUnselected)
+                        .scaleEffect(dragging && Int(lensPosition.rounded()) == tab.rawValue ? 1.16 : 1)
+                        .frame(width: CGFloat(slot.hitWidth), height: barHeight)
+                        .contentShape(Rectangle())
                     }
-                    // v0.2.203 (dock bounce): upstream _lensMagnify
-                    // 0.16 — the destination under the lens magnifies
-                    // 16% as the lens lifts. The scale is on the
-                    // content only (before .background), so the pill
-                    // itself does not grow; the underdamped spring
-                    // gives the pop its bounce.
-                    .scaleEffect(selectedTab == tab ? 1.16 : 1.0)
-                    .animation(.spring(response: 0.3, dampingFraction: 0.5), value: selectedTab)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                    .background {
-                        if selectedTab == tab {
-                            RoundedRectangle(cornerRadius: 24)
-                                .fill(ConcordTheme.tabSelectedFill)
-                                .matchedGeometryEffect(id: "tabPill", in: tabPillNamespace)
-                                // v0.2.203 (dock bounce): upstream's
-                                // lens travels on _travelSpring
-                                // (navigation_dock.dart, 400 ms,
-                                // bounce 0.15) — the pill OVERSHOOTS
-                                // 15% past the target tab and springs
-                                // back. A SwiftUI spring with
-                                // dampingFraction 0.5 overshoots ~16%
-                                // (exp(-pi*0.5/sqrt(1-0.25))); the
-                                // 201 value 0.75 overshoots only ~3%,
-                                // invisible. The page still slides
-                                // 300 ms easeOut.
-                                .animation(.spring(response: 0.4, dampingFraction: 0.5, blendDuration: 0), value: selectedTab)
-                                // v0.2.203 (dock bounce): jelly +
-                                // lift. Upstream _wobble() stretches
-                                // the lens up to 20% longer and
-                                // squashes it up to 15% while it
-                                // travels, and _liftSpring grows it
-                                // 8pt per side while pressed; the
-                                // pulse (pillJelly, see above)
-                                // stretches it 18% longer and
-                                // squashes it 5% shorter — the lift
-                                // growth offsets most of the squash,
-                                // as upstream's does — then springs
-                                // it back. The scale is on the pill
-                                // only, driven by pillJelly's own
-                                // withAnimation, not by selectedTab.
-                                .scaleEffect(x: 1 + 0.18 * pillJelly, y: 1 - 0.05 * pillJelly)
+                    .buttonStyle(ReferenceDockPressStyle())
+                    .offset(x: CGFloat(slot.center - slot.hitWidth / 2), y: 0)
+                    .accessibilityLabel(tab.title)
+                    .accessibilityAddTraits(selection == tab ? .isSelected : [])
+                }
+            }
+            .frame(width: geometry.size.width, height: barHeight)
+            .contentShape(Capsule())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 8, coordinateSpace: .local)
+                    .updating($dragGestureActive) { _, active, _ in active = true }
+                    .onChanged { value in
+                        let follows = dragState.update(dx: Double(value.translation.width),
+                                                       dy: Double(value.translation.height),
+                                                       y: Double(value.location.y), height: Double(barHeight))
+                        withAnimation(.interactiveSpring(response: 0.12, dampingFraction: 0.9)) {
+                            dragging = follows
+                            lensPosition = follows
+                                ? ReferenceDockGeometry.position(x: Double(value.location.x), slots: slots)
+                                : Double(selection.rawValue)
                         }
                     }
-                    .foregroundStyle(selectedTab == tab ? ConcordTheme.tabSelectedForeground : ConcordTheme.tabUnselected)
-                }
-                .buttonStyle(UpstreamSwellButtonStyle())
+                    .onEnded { value in
+                        let commit = dragState.canCommit(y: Double(value.location.y), height: Double(barHeight))
+                        let position = ReferenceDockGeometry.position(x: Double(value.predictedEndLocation.x), slots: slots)
+                        let target = commit ? AppTab(rawValue: Int(position.rounded())) ?? selection : selection
+                        // Clear before committing; the GestureState reset is
+                        // also delivered on normal completion, and must not
+                        // undo the new selection or dispatch a second action.
+                        dragState = ReferenceDockDrag()
+                        withAnimation(.spring(duration: 0.4, bounce: 0.15)) {
+                            dragging = false
+                            lensPosition = Double(target.rawValue)
+                        }
+                        if commit { onSelect(target) }
+                    }
+            )
+        }
+        .frame(height: barHeight)
+        .background(surface, in: Capsule())
+        .onChange(of: dragGestureActive) { _, active in
+            guard !active else { return }
+            // GestureState resets for system cancellation too, unlike
+            // onEnded. This path never commits or invokes tab lifecycle.
+            dragState = ReferenceDockDrag()
+            guard dragging else { return }
+            withAnimation(.spring(duration: 0.4, bounce: 0.15)) {
+                dragging = false
+                lensPosition = Double(selection.rawValue)
             }
         }
-        // Upstream NavigationDock: pill 62pt (_barHeight), inner
-        // padding 4 (_barPadding); label 10, gap 2. The icon font
-        // is 22, NOT upstream's _iconSize 28: Flutter's GlyphIcon
-        // at size 28 renders the visible glyph at only ~22pt (the
-        // glyph path has internal padding inside its 28pt box),
-        // while an SF Symbol at font size 28 renders at ~28.6pt
-        // visual — so matching the number made ours ~7pt bigger
-        // than MuYu's (~21.8pt measured). 22pt font renders at
-        // ~22.4pt visual (20pt font measured ~20.4pt), matching
-        // MuYu's visual size. The frame pins the pill to exactly
-        // 62 regardless of font metrics; the content centers
-        // inside it.
-        .padding(4)
-        .frame(height: 62)
-        // White floating container, no shadow (v0.2.107): the bar
-        // background is white like the MuYu reference; the
-        // light-gray layer behind it is removed — no shadow, no
-        // blur, no extra background. The page shows around the
-        // container. (A fully transparent bar was tried in
-        // v0.2.106 and rejected by the user.)
-        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 30))
+        .onChange(of: selection) { _, tab in
+            guard !dragging else { return }
+            withAnimation(.spring(duration: 0.4, bounce: 0.15)) { lensPosition = Double(tab.rawValue) }
+        }
+    }
+}
+
+private struct ReferenceDockPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 1.08 : 1)
+            .animation(.spring(duration: 0.25), value: configuration.isPressed)
     }
 }
 
