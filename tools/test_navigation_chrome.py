@@ -89,11 +89,12 @@ for path in sorted(views.glob('*.swift')):
 # migrate away from native bars. Guard the real ordinary-page entry points
 # rather than forcing redundant native modifiers to satisfy a stale total.
 for filename in ['AdvancedConfigView.swift', 'DnsSettingsView.swift', 'AddedRulesView.swift',
-                 'ScriptsView.swift', 'SettingsView.swift']:
-    assert any(path == filename for path, _ in counts['upstreamNavBar']), filename
-# The advanced-proxy page deliberately owns its bar so its real button anchor
-# and covering menu overlay stay in one view tree (not a UIKit toolbar host).
-# This exception is ONLY for CustomProxiesView; ordinary-page checks stay above.
+                 'ScriptsView.swift']:
+    assert '.upstreamPageBar(' in (views / filename).read_text(), filename
+assert any(path == 'SettingsView.swift' for path, _ in counts['upstreamNavBar'])
+# The complete Advanced subtree now owns its chrome, not just Proxies.
+# Native fallback contracts above remain for all pages not migrated here.
+# Proxies keeps its real button anchor and menu overlay in the same tree.
 proxies = (views / 'CustomProxiesView.swift').read_text()
 proxy_bar = proxies.split('    private var proxyPageBar:', 1)[1].split('    private func proxyMenuItems(', 1)[0]
 for token in ['.navigationBarBackButtonHidden(true)',

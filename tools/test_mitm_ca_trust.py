@@ -73,8 +73,12 @@ assert 'client.mitmCertificate()' in running
 assert 'recordMitmTrust' not in running
 assert 'Task.detached(priority: .utility)' in bridge
 # Literal hashes captured from the pre-edit HEAD; not derived from new source.
+from advanced_page_chrome_guards import reverse_reviewed_page_chrome
+# Only the hash snapshot reverses reviewed page-bar metadata. Real trust helpers
+# and the Swift/Security runtime harness above/below still use unmodified swift.
+protected_swift = reverse_reviewed_page_chrome('ConcordiOS/Views/MitmCertificateView.swift', swift)
 protected = {
-    'hostname/editors': (swift.split('// MARK: - MITM hostname list editor', 1)[1].split('struct MitmOptionsView: View {', 1)[0],
+    'hostname/editors': (protected_swift.split('// MARK: - MITM hostname list editor', 1)[1].split('struct MitmOptionsView: View {', 1)[0],
                         '0a7558456456087e36f9d4b5dd1a1f16eb836c9a57bfc16bdd5f5ac00a9e9df4', '// MARK: - MITM hostname list editor'),
     'shared-enable-toggle': (swift.split('// MARK: - Shared MITM enable toggle', 1)[1],
                              'be4a4a4b26a88254b9bcdd88a3b1c2d6392907d5a8ed78e3d12c50e3515a0931', '// MARK: - Shared MITM enable toggle'),

@@ -103,7 +103,11 @@ FROZEN = {
 
 
 def source_checks(custom, page, model, custom_store, override_store, more, profile):
-    regions = protected_regions(custom, page, model, custom_store, override_store, more, profile)
+    # Restore only fixed reviewed bar metadata for historical business hashes.
+    # Live UI contracts and runtime Swift below still read the real page.
+    from advanced_page_chrome_guards import reverse_reviewed_page_chrome
+    global_page_for_hash = reverse_reviewed_page_chrome('ConcordiOS/Views/DnsSettingsView.swift', page)
+    regions = protected_regions(custom, global_page_for_hash, model, custom_store, override_store, more, profile)
     assert set(regions) == set(FROZEN)
     for name, text in regions.items():
         assert sha(text) == FROZEN[name], 'pre-existing business source changed: ' + name

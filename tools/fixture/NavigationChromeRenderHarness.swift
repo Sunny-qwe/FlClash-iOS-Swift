@@ -113,7 +113,7 @@ private final class ChromeRecorder: NSObject, ObservableObject {
         guard !recordedWindowAttachment else { return }
         recordedWindowAttachment = true
         begin("launch-baseline", seconds: 1)
-        event("windowAttached", NSStringFromCGRect(window.bounds))
+        event("windowAttached", NSCoder.string(for: window.bounds))
         flush()
     }
     func begin(_ name: String, seconds: Double = 2.5) {

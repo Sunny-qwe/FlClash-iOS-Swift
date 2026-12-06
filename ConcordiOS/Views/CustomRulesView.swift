@@ -36,6 +36,7 @@ struct CustomRulesView: View {
     @State private var showQuickEdit = false
     @State private var deleteTarget: CustomProfileRule?
     @State private var showDeleteSelectedConfirm = false
+    @State private var showPageMenu = false
 
     private var profile: CustomProfile? { store.profile(id: profileID) }
 
@@ -54,6 +55,12 @@ struct CustomRulesView: View {
         }
     }
 
+    /// A filtered list's indices are not indices in the stored rule array.
+    /// Keep the existing store operation, but never call it from a filtered UI.
+    private var isRuleReorderAllowed: Bool {
+        query.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     private func issues(for rule: CustomProfileRule) -> [CustomProfileIssue] {
         guard let profile else { return [] }
         return store.validate(profile).filter { $0.subjectId == rule.id }
@@ -65,76 +72,61 @@ struct CustomRulesView: View {
                 ContentUnavailableView("配置不存在", systemImage: "doc",
                                        description: Text("该自定义配置已被删除。"))
             } else if rules.isEmpty {
-                ContentUnavailableView("暂无规则", systemImage: "list.bullet",
-                                       description: Text("点右上角 ＋ 添加一条规则，或用快捷操作批量添加。"))
+                CustomProfilePagesEmptyState(title: "规则为空", artwork: .rules) {
+                    showPageMenu = true
+                }
             } else {
                 List {
                     ForEach(filteredRules) { rule in
                         ruleRow(rule)
                     }
                     .onMove { from, to in
-                        guard let profile else { return }
+                        guard isRuleReorderAllowed, let profile else { return }
                         store.moveRule(profile, fromOffsets: from, toOffset: to)
                     }
+                    .moveDisabled(!isRuleReorderAllowed)
                 }
                 .environment(\.editMode, .constant(sorting ? .active : .inactive))
-                .searchable(text: $query, prompt: "搜索规则")
+                .scrollContentBackground(.hidden)
+                .background(ConcordTheme.pageBackground)
             }
         }
-        .navigationTitle("规则")
-        .navigationBarTitleDisplayMode(.inline)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ConcordTheme.pageBackground.ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                UpstreamBackButton()
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                if selecting {
-                    Button("取消") {
-                        selecting = false
-                        selectedIDs.removeAll()
-                    }
-                    .buttonStyle(UpstreamTintButtonStyle())
-                } else {
-                    Button(sorting ? "完成" : "排序") { sorting.toggle() }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                if !selecting {
-                    Button("选择") { selecting = true }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("添加规则") { showAddRule = true }
-                    Button("快捷操作") { showPresets = true }
-                    Button("快速编辑") { showQuickEdit = true }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(UpstreamSwellTintButtonStyle())
-            }
-        }
-        .toolbar {
-            if selecting, !selectedIDs.isEmpty {
-                ToolbarItem(placement: .bottomBar) {
-                    HStack {
-                        Button("复制 (\(selectedIDs.count))") { duplicateSelected() }
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) { pageBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if profile != nil {
+                VStack(spacing: 8) {
+                    if selecting, !selectedIDs.isEmpty {
+                        HStack {
+                            Button("复制 (\(selectedIDs.count))") { duplicateSelected() }
+                                .buttonStyle(UpstreamTintButtonStyle())
+                            Spacer()
+                            Button("删除 (\(selectedIDs.count))", role: .destructive) {
+                                showDeleteSelectedConfirm = true
+                            }
                             .buttonStyle(UpstreamTintButtonStyle())
-                        Spacer()
-                        Button("删除 (\(selectedIDs.count))", role: .destructive) {
-                            showDeleteSelectedConfirm = true
                         }
-                        .buttonStyle(UpstreamTintButtonStyle())
+                        .frame(minHeight: 44)
                     }
+                    DockedSearchBar(text: $query, prompt: "搜索规则")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(ConcordTheme.pageBackground)
+            }
+        }
+        .overlayPreferenceValue(CustomProfilePagesMenuAnchorKey.self) { anchor in
+            GeometryReader { geometry in
+                if showPageMenu, let anchor {
+                    ReferenceAnchoredMenuOverlay(anchor: geometry[anchor], availableSize: geometry.size,
+                        items: pageMenuItems, identifier: "customRules.menu", onDismiss: { showPageMenu = false })
                 }
             }
         }
+        .onDisappear { showPageMenu = false }
         .sheet(isPresented: $showAddRule) {
             CustomRuleFormView(profileID: profileID, rule: nil)
         }
@@ -175,6 +167,60 @@ struct CustomRulesView: View {
         } message: {
             Text("确定删除所选的 \(selectedIDs.count) 条规则吗？")
         }
+    }
+
+    private var pageBar: some View {
+        ReferenceWhitePageBar(title: "规则", onBack: { dismiss() }) {
+            if selecting {
+                Button("取消") {
+                    selecting = false
+                    selectedIDs.removeAll()
+                }
+                .buttonStyle(UpstreamTintButtonStyle())
+            } else if sorting {
+                Button("完成") { sorting = false }
+                    .buttonStyle(UpstreamTintButtonStyle())
+            }
+            CustomProfilePagesAddButton(label: "添加规则菜单", identifier: "customRules.add") {
+                showPageMenu.toggle()
+            }
+            .disabled(profile == nil)
+        }
+        .accessibilityIdentifier("customRules.pageBar")
+    }
+
+    private var pageMenuItems: [ReferenceScreenshotMenuItem] {
+        var items = [
+            ReferenceScreenshotMenuItem(title: "添加", systemImage: "plus", isEnabled: profile != nil,
+                                        accessibilityID: "customRules.menu.add") {
+                showPageMenu = false
+                showAddRule = true
+            },
+            ReferenceScreenshotMenuItem(title: "快捷操作", systemImage: "tray.full", isEnabled: profile != nil,
+                                        accessibilityID: "customRules.menu.presets") {
+                showPageMenu = false
+                showPresets = true
+            },
+            ReferenceScreenshotMenuItem(title: "快速编辑", systemImage: "square.and.pencil", isEnabled: profile != nil,
+                                        accessibilityID: "customRules.menu.quickEdit") {
+                showPageMenu = false
+                showQuickEdit = true
+            }
+        ]
+        if !rules.isEmpty {
+            items.append(ReferenceScreenshotMenuItem(title: sorting ? "完成排序" : "排序", systemImage: "arrow.up.arrow.down",
+                         dividerBefore: true, accessibilityID: "customRules.menu.sort") {
+                showPageMenu = false
+                sorting.toggle()
+            })
+            items.append(ReferenceScreenshotMenuItem(title: selecting ? "取消选择" : "选择", systemImage: "checkmark.circle",
+                         accessibilityID: "customRules.menu.select") {
+                showPageMenu = false
+                selecting.toggle()
+                if !selecting { selectedIDs.removeAll() }
+            })
+        }
+        return items
     }
 
     @ViewBuilder
@@ -312,7 +358,7 @@ struct CustomRuleFormView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("基本信息") {
+                Section("基础信息") {
                     typeRow
                     if draft.action != .match {
                         if draft.action == .ruleSet {
@@ -348,17 +394,13 @@ struct CustomRuleFormView: View {
                     }
                 }
             }
-            .navigationTitle(isNew ? "添加规则" : "编辑规则")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") { save() }
-                        .buttonStyle(UpstreamTintButtonStyle())
-                }
+            .scrollContentBackground(.hidden)
+            .background(ConcordTheme.pageBackground.ignoresSafeArea())
+            .font(.system(size: 16, weight: .regular))
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                CustomProfilePagesSheetBar(title: isNew ? "添加规则" : "编辑规则",
+                                          onClose: { dismiss() }, onSave: save)
             }
             .alert("删除规则", isPresented: $showDeleteConfirm) {
                 Button("删除", role: .destructive) {
@@ -399,12 +441,14 @@ struct CustomRuleFormView: View {
             }
         }
         .formSheetChrome()
+        .presentationDetents([.fraction(0.5625), .fraction(0.9)])
+        .presentationDragIndicator(.visible)
     }
 
     private var typeRow: some View {
         Button { showTypePicker = true } label: {
             HStack {
-                Text("类型").foregroundStyle(Color(.label))
+                Text("代理类型").foregroundStyle(Color(.label))
                 Spacer()
                 Text(draft.action.rawValue)
                     .foregroundStyle(Color(.label))
@@ -706,5 +750,156 @@ private struct CustomRulesQuickEditSheet: View {
         copy.rules = rules
         store.updateProfile(copy)
         dismiss()
+    }
+}
+
+// MARK: - Configuration-only presentation
+// Actual reference: video_44A4EB1E.mov 27s / 43s (archive), 46s (globe).
+// Static vectors, not an animation or a claimed pixel-identical asset. No store IO.
+enum CustomProfilePagesArtwork: Equatable { case rules, providers }
+
+struct CustomProfilePagesMenuAnchorKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+struct CustomProfilePagesAddButton: View {
+    let label: String
+    let identifier: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "plus.circle")
+                .font(.system(size: 21, weight: .regular))
+                .foregroundStyle(ConcordTheme.onSurface)
+                .frame(width: 44, height: 44)
+                .background(ConcordTheme.cardBackground, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+        .anchorPreference(key: CustomProfilePagesMenuAnchorKey.self, value: .bounds) { $0 }
+    }
+}
+
+struct CustomProfilePagesEmptyState: View {
+    let title: String
+    let artwork: CustomProfilePagesArtwork
+    let onAdd: () -> Void
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 24) {
+                    CustomProfilePagesIllustration(artwork: artwork)
+                    Text(title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(ConcordTheme.onSurface)
+                        .multilineTextAlignment(.center)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, max(24, geometry.size.height * 0.36 - 82))
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onAdd)
+                .accessibilityElement(children: .combine)
+                .accessibilityAction(named: Text("添加"), onAdd)
+                .accessibilityHint("也可以使用右上角添加菜单")
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+}
+
+struct CustomProfilePagesIllustration: View {
+    let artwork: CustomProfilePagesArtwork
+    var body: some View {
+        ZStack {
+            if artwork == .rules {
+                CustomProfilePagesScallop()
+                    .fill(ConcordTheme.accent.opacity(0.16))
+                    .frame(width: 118, height: 118)
+                VStack(spacing: 3) {
+                    Capsule().fill(ConcordTheme.accent).frame(width: 56, height: 19)
+                    RoundedRectangle(cornerRadius: 11).fill(ConcordTheme.accent)
+                        .frame(width: 48, height: 34)
+                        .overlay { Capsule().fill(ConcordTheme.pageBackground.opacity(0.8)).frame(width: 17, height: 5) }
+                }
+                Circle().frame(width: 11, height: 11).offset(x: -55, y: -64)
+                Circle().frame(width: 5, height: 5).offset(x: -76, y: -34)
+                Capsule().fill(ConcordTheme.accent.opacity(0.4)).frame(width: 4, height: 16)
+                    .rotationEffect(.degrees(-45)).offset(x: 61, y: -62)
+                Image(systemName: "plus").font(.system(size: 16, weight: .bold))
+                    .rotationEffect(.degrees(20)).offset(x: 70, y: 57)
+            } else {
+                Circle().fill(ConcordTheme.accent.opacity(0.16)).frame(width: 124, height: 124)
+                Circle().fill(ConcordTheme.accent).frame(width: 56, height: 56)
+                Circle().stroke(ConcordTheme.pageBackground.opacity(0.85), lineWidth: 3)
+                    .frame(width: 43, height: 43)
+                Ellipse().stroke(ConcordTheme.pageBackground.opacity(0.85), lineWidth: 3)
+                    .frame(width: 20, height: 43)
+                Capsule().fill(ConcordTheme.pageBackground.opacity(0.85)).frame(width: 43, height: 3)
+                Image(systemName: "plus").font(.system(size: 17, weight: .bold)).offset(x: -70, y: -57)
+                Circle().frame(width: 6, height: 6).offset(x: -75, y: 48)
+                Circle().stroke(lineWidth: 3).frame(width: 10, height: 10).offset(x: 69, y: 61)
+                Path { path in
+                    path.move(to: CGPoint(x: 132, y: 15))
+                    path.addCurve(to: CGPoint(x: 157, y: 17),
+                                  control1: CGPoint(x: 144, y: -3), control2: CGPoint(x: 143, y: 35))
+                }
+                .stroke(ConcordTheme.accent.opacity(0.4), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+            }
+        }
+        .foregroundStyle(ConcordTheme.accent)
+        .frame(width: 164, height: 164)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct CustomProfilePagesScallop: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            for step in 0...240 {
+                let angle = CGFloat(step) / 240 * .pi * 2
+                let radius: CGFloat = 0.47 + 0.025 * cos(angle * 10)
+                let point = CGPoint(x: rect.midX + cos(angle) * rect.width * radius,
+                                    y: rect.midY + sin(angle) * rect.height * radius)
+                if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            path.closeSubpath()
+        }
+    }
+}
+
+/// The target form has close / centered regular title / confirm, not a native
+/// toolbar. This changes chrome only; the caller retains validation and save.
+struct CustomProfilePagesSheetBar: View {
+    let title: String
+    let onClose: () -> Void
+    let onSave: () -> Void
+    var body: some View {
+        HStack(spacing: 8) {
+            sheetButton("xmark", label: "取消", action: onClose)
+            Text(title).font(.system(size: 17, weight: .regular))
+                .frame(maxWidth: .infinity).lineLimit(2)
+            sheetButton("checkmark", label: "保存", action: onSave)
+        }
+        .foregroundStyle(ConcordTheme.onSurface)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 56)
+        .background(ConcordTheme.pageBackground)
+    }
+    private func sheetButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 20, weight: .regular))
+                .frame(width: 44, height: 44)
+                .background(ConcordTheme.cardBackground, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }

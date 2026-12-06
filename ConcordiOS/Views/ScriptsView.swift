@@ -68,9 +68,8 @@ struct ScriptsView: View {
         }
         .background(ConcordTheme.pageBackground)
         .environment(\.editMode, .constant(isSorting ? .active : .inactive))
-        .upstreamNavBar(title: "脚本")
-        .toolbar {
-            toolbarContent
+        .upstreamPageBar(title: "脚本") {
+            HStack(spacing: 4) { toolbarContent }
         }
         // Entry animation: while the list is empty, show the
         // loading indicator briefly, then the empty state. The id
@@ -243,9 +242,9 @@ struct ScriptsView: View {
         .fill(ConcordTheme.cardBackground)
     }
 
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+    @ViewBuilder
+    private var toolbarContent: some View {
+        Group {
             // v0.2.198: tonal pill via tonal: true (painted
             // inside the label — a background on the Menu
             // container does not render in a toolbar).
@@ -281,7 +280,7 @@ struct ScriptsView: View {
         // menu takes its OWN tonal pill (v0.2.196) and the sort
         // button stays bare, as upstream's add IconButton does.
         if scriptStore.scripts.count > 1 {
-            ToolbarItem(placement: .topBarTrailing) {
+            Group {
                 UpstreamBarButton(systemName: "line.3.horizontal.decrease", label: "排序") {
                     isSorting.toggle()
                 }

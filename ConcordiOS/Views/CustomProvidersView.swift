@@ -33,6 +33,8 @@ struct CustomProvidersView: View {
     /// (ref, isRule) pending a delete confirm.
     @State private var deleteTarget: CustomProfileProviderRef?
     @State private var deleteTargetIsRule = false
+    @State private var showPageMenu = false
+    @Environment(\.dismiss) private var dismiss
 
     private var profile: CustomProfile? { store.profile(id: profileID) }
 
@@ -73,8 +75,9 @@ struct CustomProvidersView: View {
                 ContentUnavailableView("配置不存在", systemImage: "doc",
                                        description: Text("该自定义配置已被删除。"))
             } else if isEmpty {
-                ContentUnavailableView("暂无", systemImage: "square.stack",
-                                       description: Text("暂无外部资源，点右上角 + 添加提供方。"))
+                CustomProfilePagesEmptyState(title: "暂无外部资源", artwork: .providers) {
+                    showPageMenu = true
+                }
             } else {
                 List {
                     if !definedProxyProviders.isEmpty || !missingProxyNames.isEmpty {
@@ -110,35 +113,32 @@ struct CustomProvidersView: View {
                         }
                     }
                 }
+                .scrollContentBackground(.hidden)
+                .background(ConcordTheme.pageBackground)
             }
         }
-        .navigationTitle("外部资源")
-        .navigationBarTitleDisplayMode(.inline)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ConcordTheme.pageBackground.ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                UpstreamBackButton()
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("添加代理提供方") {
-                        editingProvider = CustomProviderEditDraft(
-                            ref: CustomProfileProviderRef(name: "代理提供方"),
-                            isRule: false, isNew: true)
-                    }
-                    Button("添加规则提供方") {
-                        editingProvider = CustomProviderEditDraft(
-                            ref: CustomProfileProviderRef(name: "规则提供方"),
-                            isRule: true, isNew: true)
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .foregroundStyle(Color(.label))
-                        .frame(width: 44, height: 44)
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            ReferenceWhitePageBar(title: "外部资源", onBack: { dismiss() }) {
+                CustomProfilePagesAddButton(label: "添加提供方菜单", identifier: "customProviders.add") {
+                    showPageMenu.toggle()
                 }
                 .disabled(profile == nil)
             }
+            .accessibilityIdentifier("customProviders.pageBar")
         }
+        .overlayPreferenceValue(CustomProfilePagesMenuAnchorKey.self) { anchor in
+            GeometryReader { geometry in
+                if showPageMenu, let anchor {
+                    ReferenceAnchoredMenuOverlay(anchor: geometry[anchor], availableSize: geometry.size,
+                        items: pageMenuItems, identifier: "customProviders.menu", onDismiss: { showPageMenu = false })
+                }
+            }
+        }
+        .onDisappear { showPageMenu = false }
         .alert("提供方不存在", isPresented: Binding(
             get: { invalidInfoName != nil },
             set: { if !$0 { invalidInfoName = nil } }
@@ -168,6 +168,25 @@ struct CustomProvidersView: View {
         .sheet(item: $editingProvider) { draft in
             CustomProviderEditView(profileID: profileID, draft: draft)
         }
+    }
+
+    private var pageMenuItems: [ReferenceScreenshotMenuItem] {
+        [
+            ReferenceScreenshotMenuItem(title: "添加代理提供方", systemImage: "globe", isEnabled: profile != nil,
+                                        accessibilityID: "customProviders.menu.proxy") {
+                showPageMenu = false
+                editingProvider = CustomProviderEditDraft(
+                    ref: CustomProfileProviderRef(name: "代理提供方"),
+                    isRule: false, isNew: true)
+            },
+            ReferenceScreenshotMenuItem(title: "添加规则提供方", systemImage: "list.bullet.rectangle", isEnabled: profile != nil,
+                                        accessibilityID: "customProviders.menu.rule") {
+                showPageMenu = false
+                editingProvider = CustomProviderEditDraft(
+                    ref: CustomProfileProviderRef(name: "规则提供方"),
+                    isRule: true, isNew: true)
+            }
+        ]
     }
 
     /// Where a provider is referenced, for the delete confirm

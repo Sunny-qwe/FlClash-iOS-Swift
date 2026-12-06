@@ -110,7 +110,7 @@ struct DnsSettingsView: View {
             }
         }
         .font(.body)
-        .upstreamNavBar(title: "DNS")
+        .upstreamPageBar(title: "DNS")
         .sheet(isPresented: $showAddSheet) {
             DnsOverrideAddSheet()
                 .formSheetChrome()

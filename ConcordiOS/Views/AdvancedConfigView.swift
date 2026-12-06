@@ -76,21 +76,21 @@ struct AdvancedConfigView: View {
                     .frame(minHeight: 56)
                     UpstreamDivider()
                     NavigationLink {
-                        MitmModulesView().concordNavBarBackground().modifier(FullScreenDragBack())
+                        MitmModulesView().modifier(FullScreenDragBack())
                     } label: {
                         UpstreamNavRowContent(icon: "puzzlepiece", title: "advanced.modules".l10n, subtitle: moduleSubtitle)
                     }
                     .buttonStyle(RowOpenMorphButtonStyle())
                     UpstreamDivider()
                     NavigationLink {
-                        MitmHostnameEditorView().concordNavBarBackground().modifier(FullScreenDragBack())
+                        MitmHostnameEditorView().modifier(FullScreenDragBack())
                     } label: {
                         UpstreamNavRowContent(icon: "scope", title: "advanced.hostnames".l10n, subtitle: hostnameSubtitle)
                     }
                     .buttonStyle(RowOpenMorphButtonStyle())
                     UpstreamDivider()
                     NavigationLink {
-                        MitmOptionsView().concordNavBarBackground().modifier(FullScreenDragBack())
+                        MitmOptionsView().modifier(FullScreenDragBack())
                     } label: {
                         UpstreamNavRowContent(icon: "slider.horizontal.3", title: "advanced.options".l10n)
                     }
@@ -110,6 +110,6 @@ struct AdvancedConfigView: View {
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "tools.advanced".l10n)
+        .upstreamPageBar(title: "tools.advanced".l10n)
     }
 }

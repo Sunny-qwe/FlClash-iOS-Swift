@@ -61,8 +61,16 @@ for filename, (sheet, save, binding, parser_hash, outside_hash) in BASELINES.ite
     save_match = re.search(r"^    private func " + save + r"\(\) \{.*?^    \}", section, re.M | re.S)
     require(save_match is not None, f"{sheet}: missing original save method")
     require(sha256(save_match.group()) == parser_hash, f"{sheet}: parser/save bytes changed")
-    require(sha256(source[:start] + source[end:]) == outside_hash,
-            f"{sheet}: changes outside the authorized standalone sheet")
+    hash_source = source
+    if filename in {'NetworkSettingsView.swift', 'CustomRulesView.swift'}:
+        # Only reviewed literal page chrome is reversed; all historical hashes
+        # remain unchanged. Parser/UI assertions above/below use actual source.
+        from advanced_page_chrome_guards import reverse_reviewed_page_chrome
+        hash_source = reverse_reviewed_page_chrome('ConcordiOS/Views/' + filename, source)
+    hash_start = hash_source.index("private struct " + sheet + ": View {")
+    hash_end = hash_source.index("\n}\n", hash_start) + len("\n}\n")
+    require(sha256(hash_source[:hash_start] + hash_source[hash_end:]) == outside_hash,
+            f"{sheet}: changes outside the authorized standalone sheet / reviewed page chrome")
     body_start = section.index("    var body: some View {")
     body = section[body_start:save_match.start()]
     require(body.count("ReferenceTextEditorSurface(") == 1, f"{sheet}: one shared surface required")
@@ -72,7 +80,7 @@ for filename, (sheet, save, binding, parser_hash, outside_hash) in BASELINES.ite
                       ".navigationTitle(", ".navigationBarTitleDisplayMode(", "Divider("]:
         require(forbidden not in body, f"{sheet}: legacy editor/chrome remains: {forbidden}")
     sheets[sheet] = section
-    print(f"PASS: {sheet}: shared surface/back/save binding, no native toolbar; parser SHA-256 {parser_hash}; outside-sheet bytes unchanged")
+    print(f"PASS: {sheet}: shared surface/back/save binding, no native toolbar; parser SHA-256 {parser_hash}; original outside-sheet bytes protected after reviewed UI-only reversal where applicable")
 
 for sheet, initializer, title in [
     ("HostsQuickEditSheet", 'text = hosts.map { "\\($0.host): \\($0.ip)" }.joined(separator: "\\n")', 'title: "快速编辑"'),

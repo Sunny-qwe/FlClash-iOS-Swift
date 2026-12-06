@@ -1213,10 +1213,8 @@ struct ProvidersView: View {
                     .padding(.horizontal, 16).padding(.top, 8)
             }
         }
-        .upstreamNavBar(title: "规则集")
-        .concordNavBarBackground()
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+        .upstreamPageBar(title: "规则集") {
+            Group {
                 HStack(spacing: 4) {
                     if !items.isEmpty {
                         libraryMenu

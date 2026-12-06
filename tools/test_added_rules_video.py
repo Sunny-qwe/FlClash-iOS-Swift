@@ -40,8 +40,8 @@ presentation = block(page, 'enum AddedRulesVideoPresentation')
 draft = block(page, 'struct RuleFormDraft: Identifiable')
 assert '在脚本之后插入' not in main
 assert '附加规则（' not in main and 'ContentUnavailableView(' not in main
-assert '.upstreamNavBar(title: "附加规则")' in main
-assert 'ToolbarItem(placement: .topBarTrailing)' in main
+assert '.upstreamPageBar(title: "附加规则")' in main
+assert 'rulesToolbarActions' in main and 'ToolbarItem(placement: .topBarTrailing)' not in main
 assert 'symbol: "archivebox.fill"' in main and 'symbol: "plus.circle"' in main
 assert 'DockedSearchBar(text: $searchText)' in main
 assert '.safeAreaInset(edge: .bottom, spacing: 0)' in main

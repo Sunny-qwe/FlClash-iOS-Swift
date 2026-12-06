@@ -143,10 +143,8 @@ struct MitmModulesView: View {
         }
         .background(ConcordTheme.pageBackground)
         .environment(\.editMode, .constant(isSorting ? .active : .inactive))
-        .upstreamNavBar(title: "模块")
-        .concordNavBarBackground()
-        .toolbar {
-            modulesToolbar
+        .upstreamPageBar(title: "模块") {
+            HStack(spacing: 4) { modulesToolbar }
         }
         // Entry animation: while the list is empty, show the
         // loading indicator briefly, then the empty state. The id
@@ -503,9 +501,9 @@ struct MitmModulesView: View {
         }
     }
 
-    @ToolbarContentBuilder
-    private var modulesToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+    @ViewBuilder
+    private var modulesToolbar: some View {
+        Group {
             // B-62: the + menu's 3 items carry icons (upstream
             // mitm_modules.dart:246-274 — compose / cloudDownload /
             // importFile); the white circle is gone with the shared
@@ -543,7 +541,7 @@ struct MitmModulesView: View {
             }
         }
         if moduleStore.modules.count > 1 {
-            ToolbarItem(placement: .topBarTrailing) {
+            Group {
                 UpstreamBarButton(systemName: "line.3.horizontal.decrease", label: "排序") {
                     isSorting.toggle()
                 }

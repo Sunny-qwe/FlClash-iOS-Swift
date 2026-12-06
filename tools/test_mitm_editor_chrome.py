@@ -63,6 +63,10 @@ PALETTE_ONLY = {
     '.background((!ThemeStore.shared.isDark && ConcordTheme.usesUpstreamDefaultPalette) ? ConcordTheme.tonalFill : Color(.systemGray5), in: Capsule())':
         '.background(Color(.systemGray5), in: Capsule())',
 }
+from advanced_page_chrome_guards import reverse_reviewed_page_chrome
+# Fixed complete-file reversal is only for historical hash regions. The editor
+# and UI/runtime assertions continue to inspect the actual production source.
+prefix = reverse_reviewed_page_chrome('ConcordiOS/Views/MitmModulesView.swift', source).split(START, 1)[0]
 for changed, original in PALETTE_ONLY.items():
     assert prefix.count(changed) == 1, 'Reviewed palette change drifted: ' + changed
     prefix = prefix.replace(changed, original, 1)

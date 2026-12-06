@@ -51,13 +51,15 @@ jobs:
           python3 tools/test_dns_override_presentation.py
           python3 tools/test_dns_profile_presentation.py
           python3 tools/test_profile_menu_repair.py
+          python3 tools/test_custom_profile_pages_repair.py
+          python3 tools/test_advanced_page_chrome.py --source-only
           python3 tools/test_profiles_video.py
           python3 tools/test_profiles_reference_layout.py
           python3 tools/test_custom_proxies_video.py
           python3 tools/test_override_editors_chrome.py --source-only
       - name: Render production actions, menus and both DNS empty states
         run: python3 tools/test_ui_repair_render.py --artifacts-dir build/ui-repair-render
-      - name: Capture production navigation transitions and 73df082 controls
+      - name: Check legacy native-bar fallback ABA (not Advanced page-owned acceptance)
         if: success() || failure()
         run: python3 tools/test_navigation_chrome_render.py --verify-regression --artifacts-dir build/navigation-chrome-render
       - name: Upload native UI repair evidence
@@ -102,6 +104,8 @@ jobs:
           python3 tools/test_dns_override_presentation.py
           python3 tools/test_dns_profile_presentation.py
           python3 tools/test_profile_menu_repair.py
+          python3 tools/test_custom_profile_pages_repair.py
+          python3 tools/test_advanced_page_chrome.py --source-only
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
           python3 tools/test_library_editor.py
@@ -292,6 +296,8 @@ jobs:
           python3 tools/test_dns_override_presentation.py
           python3 tools/test_dns_profile_presentation.py
           python3 tools/test_profile_menu_repair.py
+          python3 tools/test_custom_profile_pages_repair.py
+          python3 tools/test_advanced_page_chrome.py --source-only
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
           python3 tools/test_library_editor.py

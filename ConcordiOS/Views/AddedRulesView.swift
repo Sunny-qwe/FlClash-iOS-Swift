@@ -170,9 +170,8 @@ struct AddedRulesView: View {
                 .padding(.top, 8)
             }
         }
-        .upstreamNavBar(title: "附加规则")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { rulesToolbarActions }
+        .upstreamPageBar(title: "附加规则") {
+            rulesToolbarActions
         }
         .onDisappear { selectedRules.removeAll() }
         .sheet(item: $editingRule) { draft in

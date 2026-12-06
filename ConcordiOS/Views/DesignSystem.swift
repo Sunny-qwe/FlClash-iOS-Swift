@@ -469,6 +469,98 @@ extension View {
     func upstreamNavBar(title: String) -> some View {
         modifier(UpstreamNavBarModifier(title: title))
     }
+
+    /// A pushed page whose entire bar travels with its content. Unlike a
+    /// native ToolbarItem, these actions are explicit views and stay available
+    /// while the native bar is hidden. Used by the Advanced hub and its
+    /// first-level destinations; nested editors retain their own bar policy.
+    func upstreamPageBar(title: String) -> some View {
+        modifier(UpstreamPageBarModifier(title: title, actions: EmptyView()))
+    }
+
+    func upstreamPageBar<Actions: View>(title: String,
+                                      @ViewBuilder actions: () -> Actions) -> some View {
+        modifier(UpstreamPageBarModifier(title: title, actions: actions()))
+    }
+
+    /// Do not install native appearance preferences on page-owned chrome.
+    @ViewBuilder
+    func concordNavBarBackground(enabled: Bool) -> some View {
+        if enabled { concordNavBarBackground() } else { self }
+    }
+}
+
+/// Page-owned chrome avoids a native bar show/hide transition between the
+/// Advanced hub and its destinations. Only BACKGROUNDS ignore safe areas;
+/// content and the 56pt minimum bar continue to respect the real top inset.
+/// This is not an appearance retry/timer, nor a screen-covering separator mask.
+struct UpstreamPageBar<Actions: View>: View {
+    let title: String
+    let actions: Actions
+    let pageBackground: Color
+    let foreground: Color
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack(spacing: 12) {
+            UpstreamBackButton { dismiss() }
+                .accessibilityLabel("返回")
+                .accessibilityIdentifier("pageChrome.back")
+            Text(title)
+                .font(.body.weight(.regular))
+                .foregroundStyle(foreground)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            actions.fixedSize(horizontal: true, vertical: false)
+        }
+        .foregroundStyle(foreground)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 56)
+        .background(pageBackground.ignoresSafeArea(edges: .top))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pageChrome.bar")
+    }
+}
+
+private struct UpstreamPageBarModifier<Actions: View>: ViewModifier {
+    let title: String
+    let actions: Actions
+    @ObservedObject private var themeStore = ThemeStore.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Resolve the existing semantic roles under the actual SwiftUI scheme.
+    /// Reading only UITraitCollection.current could miss a system-style change
+    /// or an explicitly preferred scheme in the surrounding hosting controller.
+    /// This changes no stored preference and preserves custom/pure-black roles.
+    private var resolvedColors: (background: Color, foreground: Color) {
+        let scheme = themeStore.colorScheme ?? colorScheme
+        let traits = UITraitCollection(traitsFrom: [
+            .current, UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
+        ])
+        var background = UIColor.clear
+        var foreground = UIColor.clear
+        traits.performAsCurrent {
+            background = UIColor(ConcordTheme.pageBackground).resolvedColor(with: traits)
+            foreground = UIColor(ConcordTheme.onSurface).resolvedColor(with: traits)
+        }
+        return (Color(uiColor: background), Color(uiColor: foreground))
+    }
+
+    func body(content: Content) -> some View {
+        let colors = resolvedColors
+        return content
+            .background(colors.background.ignoresSafeArea())
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                UpstreamPageBar(title: title, actions: actions,
+                                pageBackground: colors.background, foreground: colors.foreground)
+            }
+    }
 }
 
 /// Opaque SAME-COLOUR fallback for native bars, not a transparent

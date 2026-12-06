@@ -453,10 +453,8 @@ struct MitmHostnameEditorView: View {
         // v0.2.66: bottom clearance for the floating tab bar on pushed pages.
         .contentMargins(.bottom, ConcordTheme.dockedSearchContentInset)
         .contentMargins(.top, 40)
-        .upstreamNavBar(title: "主机名")
-        .concordNavBarBackground()
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+        .upstreamPageBar(title: "主机名") {
+            Group {
                 if isSelecting {
                     // v0.2.234: bare delete + select-all icons, not
                     // the tonal capsule (upstream selectionActions).
@@ -486,7 +484,7 @@ struct MitmHostnameEditorView: View {
                     }
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            Group {
                 if isSelecting {
                     UpstreamBarButton(systemName: "checkmark.circle", label: "全选") {
                         toggleSelectAll()
@@ -1681,8 +1679,7 @@ struct MitmOptionsView: View {
                 .padding(.top, 8)
             }
         }
-        .upstreamNavBar(title: "选项")
-        .concordNavBarBackground()
+        .upstreamPageBar(title: "选项")
         .task {
             await refreshAndCheckTrust()
             // Entry animation hold (same 600ms as the Scripts empty

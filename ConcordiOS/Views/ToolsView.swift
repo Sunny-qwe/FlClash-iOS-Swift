@@ -58,6 +58,20 @@ enum ToolsDestination: Hashable {
     case developer
     case about
     case shortcuts
+
+    /// The Advanced hub and every one of its routed pages own their bars.
+    /// Mixing native and page-owned chrome can retain a native show/hide or
+    /// outgoing-bar snapshot in the transition; avoid that mixed first-level path.
+    var usesPageOwnedChrome: Bool {
+        switch self {
+        case .config, .advancedNetwork, .advancedDns, .advancedRules,
+             .advancedScripts, .advancedProxies, .advancedProviders,
+             .advancedFilters, .iconSets:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 /// Posted when the Tools tab is re-tapped while already selected:
@@ -244,7 +258,7 @@ struct ToolsView: View {
                 case .shortcuts: ShortcutsView()
                     }
                 }
-                .concordNavBarBackground()
+                .concordNavBarBackground(enabled: !destination.usesPageOwnedChrome)
             }
         }
         .toolbarBackground(ConcordTheme.pageBackground, for: .navigationBar)

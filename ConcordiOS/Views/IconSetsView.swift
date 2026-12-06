@@ -525,9 +525,8 @@ struct IconSetsView: View {
                 }
             }
         }
-        .upstreamNavBar(title: "图标集")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+        .upstreamPageBar(title: "图标集") {
+            Group {
                 UpstreamBarButtonMenu(systemName: "plus.circle", label: "添加", whiteCircle: true) {
                     Button {
                         UpstreamHaptics.tap()

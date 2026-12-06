@@ -382,7 +382,7 @@ struct NetworkSettingsView: View {
             .padding(.bottom, ConcordTheme.pushedPageClearance)
         }
         .background(ConcordTheme.pageBackground)
-        .upstreamNavBar(title: "network.title".l10n)
+        .upstreamPageBar(title: "network.title".l10n)
         // B-49 (P2): no save button — every discrete control saves
         // in its own onChange (above), text fields save on submit,
         // and leaving the page saves once more as a backstop
