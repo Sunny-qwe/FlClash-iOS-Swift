@@ -296,5 +296,40 @@ class SimulatorEntitlementContracts(unittest.TestCase):
         self.assertIn('Real Core successful boot report absent after 300s; no sample fallback', source)
 
 
+class FullAppNativeBackQueryContracts(unittest.TestCase):
+    """Source contracts only; actual native-bar uniqueness still needs XCTest."""
+    def back_source(self):
+        source = (ROOT/'tools/fixture/FullAppNavigationUITests.swift').read_text()
+        return source.split('    private func back() {', 1)[1].split('    private func hub()', 1)[0]
+
+    def test_native_back_is_scoped_before_body_geometry(self):
+        source = self.back_source()
+        self.assertIn('app.navigationBars.allElementsBoundByIndex.filter', source)
+        self.assertIn('$0.exists && $0.isHittable && !$0.frame.isEmpty', source)
+        self.assertIn('nativeBars[0].buttons.matching(NSPredicate(', source)
+        self.assertIn('"identifier == %@ OR label == %@", "arrow.left", "返回"', source)
+        self.assertLess(source.index('nativeBars[0].buttons'), source.index('app.buttons.allElementsBoundByIndex'))
+        self.assertNotIn('"连接"', source[source.index('let nativeBars'):])
+
+    def test_native_ambiguity_fails_closed_before_any_tap(self):
+        source = self.back_source()
+        branch = source.split('if !nativeBars.isEmpty {', 1)[1].split('if let labelled', 1)[0]
+        for token in ['XCTAssertEqual(nativeBars.count, 1,', 'guard nativeBars.count == 1 else { return }',
+                      'XCTAssertEqual(candidates.count, 1,', 'guard candidates.count == 1 else { return }']:
+            self.assertIn(token, branch)
+        self.assertLess(branch.index('guard nativeBars.count == 1'), branch.index('nativeBars[0].buttons'))
+        self.assertLess(branch.index('guard candidates.count == 1'), branch.index('candidates[0].tap()'))
+        self.assertIn('candidates[0].tap()\n            return', branch)
+        self.assertNotIn('.firstMatch', branch)
+        self.assertNotIn('coordinate(', branch)
+
+    def test_page_owned_fallback_keeps_original_unique_target_requirement(self):
+        source = self.back_source().split('if let labelled', 1)[1]
+        self.assertIn('button("返回")', source)
+        self.assertIn('$0.exists && $0.isHittable && $0.frame.minX < 40 && $0.frame.midY < 150', source)
+        self.assertIn('$0.frame.width >= 40 && $0.frame.height >= 40', source)
+        self.assertIn('XCTAssertEqual(candidates.count, 1, "Ambiguous real back target; inspect AX attachment")', source)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

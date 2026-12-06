@@ -91,6 +91,7 @@ jobs:
           python3 tools/test_all_pages_business_guard.py --source-only
           python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_runtime_chrome_repair.py --source-only
+          python3 tools/test_single_tree_menu_repair.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           ruby -c tools/full_app_navigation_project.rb
       - name: Install exact Go toolchain
@@ -167,6 +168,7 @@ jobs:
           python3 tools/test_all_pages_business_guard.py --source-only
           python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_runtime_chrome_repair.py --source-only
+          python3 tools/test_single_tree_menu_repair.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_profiles_video.py
           python3 tools/test_profiles_reference_layout.py
@@ -174,6 +176,19 @@ jobs:
           python3 tools/test_override_editors_chrome.py --source-only
       - name: Render production actions, menus and both DNS empty states
         run: python3 tools/test_ui_repair_render.py --artifacts-dir build/ui-repair-render
+      - name: Upload component evidence before legacy ABA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: UI-repair-component-evidence
+          path: |
+            build/ui-repair-render/manifest.json
+            build/ui-repair-render/*.log
+            build/ui-repair-render/harness
+            build/ui-repair-render/screenshots
+            build/ui-repair-render/Render.xcresult
+          if-no-files-found: warn
+          retention-days: 7
       - name: Check legacy native-bar fallback ABA (not Advanced page-owned acceptance)
         if: success() || failure()
         run: python3 tools/test_navigation_chrome_render.py --verify-regression --artifacts-dir build/navigation-chrome-render
@@ -224,6 +239,7 @@ jobs:
           python3 tools/test_all_pages_business_guard.py --source-only
           python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_runtime_chrome_repair.py --source-only
+          python3 tools/test_single_tree_menu_repair.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
@@ -420,6 +436,7 @@ jobs:
           python3 tools/test_all_pages_business_guard.py --source-only
           python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_runtime_chrome_repair.py --source-only
+          python3 tools/test_single_tree_menu_repair.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py

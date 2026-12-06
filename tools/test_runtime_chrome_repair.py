@@ -28,19 +28,10 @@ def assert_runtime_contract(root):
     """Inspect CURRENT production directly, not any reconstructed Swift."""
     profiles = (root/'ConcordiOS/Views/ProfilesView.swift').read_text()
     menu = declaration(profiles, 'struct ReferenceScreenshotMenu: View {')
-    measuring = menu.split('.background(alignment: .top)', 1)[1].split(
-        '.background(ConcordTheme.cardBackground, in: RoundedRectangle', 1)[0]
-    for token in ['menuContent', '.frame(width: width)',
-                  '.fixedSize(horizontal: false, vertical: true)',
-                  'GeometryReader { geometry in',
-                  '.onAppear { updateContentHeight(geometry.size.height) }',
-                  '.onChange(of: geometry.size.height) { _, height in',
-                  'updateContentHeight(height)', '.opacity(0)',
-                  '.allowsHitTesting(false)', '.accessibilityHidden(true)']:
-        assert token in measuring, 'Missing real menu geometry chain: '+token
-    assert 'contentHeight' not in measuring and 'maxHeight' not in measuring, 'Measurement reads viewport state'
-    assert '.hidden()' not in measuring and '.preference(' not in measuring, 'Old hidden preference dependency returned'
-    assert '.onPreferenceChange(' not in menu, 'Menu height must use the actual geometry lifecycle'
+    # Direct LIVE source contract: measurement now belongs to the single real
+    # ScrollView row tree, never an invisible second copy of menuContent.
+    from test_single_tree_menu_repair import assert_menu_contract
+    assert_menu_contract(profiles)
     update = declaration(menu, 'private func updateContentHeight(_ measuredHeight: CGFloat) {')
     for token in ['guard measuredHeight.isFinite, measuredHeight > 0',
                   'let height = ceil(measuredHeight)', 'guard contentHeight != height',
@@ -126,19 +117,26 @@ def main():
         dependency = source[:imported.start()]+'import MissingFramework'+source[imported.end():] if imported else 'import MissingFramework\n'+source
         reject(path, dependency, 'dependency mutation')
         mutations += 2
+    # Restore the real published 0d85f6c source first, then isolate the old
+    # runtime stage. Each original fragment must exist exactly once BEFORE
+    # mutation; the new outer guard must not turn these tests into no-ops.
+    from single_tree_menu_business_guard import reverse_single_tree_menu
     for row in m['files']:
         path = row['path']
-        source = (ROOT/path).read_text()
+        source = reverse_single_tree_menu(path, (ROOT/path).read_text())
         assert sha(inverse[path].encode()) == row['baseline_sha256']
-        reject(path, inverse[path], 'old unpatched runtime source')
-        mutations += 1
-        for e in row['reverse_edits']:
-            assert source.count(e['after']) == 1
-            for changed, label in [(source.replace(e['after'], '', 1), 'missing UI fragment'),
-                                   (source+e['after'], 'duplicate UI fragment'),
-                                   (source.replace(e['after'], e['after']+'\n// tampered reviewed fragment\n', 1), 'tampered UI fragment')]:
-                reject(path, changed, label)
-                mutations += 1
+        with patch('single_tree_menu_business_guard.reverse_single_tree_menu', side_effect=lambda path, text: text):
+            assert runtime.reverse_runtime_chrome(path, source) == inverse[path]
+            reject(path, inverse[path], 'old unpatched runtime source')
+            mutations += 1
+            for e in row['reverse_edits']:
+                assert source.count(e['after']) == 1, 'Missing original runtime fragment'
+                for changed, label in [(source.replace(e['after'], '', 1), 'missing UI fragment'),
+                                       (source+e['after'], 'duplicate UI fragment'),
+                                       (source.replace(e['after'], e['after']+'\n// tampered reviewed fragment\n', 1), 'tampered UI fragment')]:
+                    assert changed != source, 'No-op original runtime negative'
+                    reject(path, changed, label)
+                    mutations += 1
     business_mutations = [
         ('ConcordiOS/Views/ProfilesView.swift', 'Button(action: item.action)', 'Button(action: {})'),
         ('ConcordiOS/Views/DesignSystem.swift', 'UpstreamBackButton()', 'UpstreamBackButton { }'),

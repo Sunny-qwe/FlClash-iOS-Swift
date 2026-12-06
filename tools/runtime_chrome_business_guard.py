@@ -41,6 +41,10 @@ def load_manifest():
 
 
 def reverse_runtime_chrome(path, source):
+    # Historical hashes only: first restore the exact real 0d85f6c file.
+    # Local import keeps this inverse chain acyclic; load_manifest is unchanged.
+    from single_tree_menu_business_guard import reverse_single_tree_menu
+    source = reverse_single_tree_menu(path, source)
     manifest = load_manifest()
     rows = [r for r in manifest['files'] if r['path'] == path]
     assert len(rows) <= 1, 'Ambiguous runtime source path'

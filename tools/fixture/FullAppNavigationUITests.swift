@@ -78,6 +78,23 @@ final class FullAppNavigationUITests: XCTestCase {
         tap(row, exact: false)
     }
     private func back() {
+        // A body control can also be top-left (Requests' "连接" segment).
+        // Resolve the actual visible native bar first; never choose by index
+        // from the whole App's geometric candidates or silently take firstMatch.
+        let nativeBars = app.navigationBars.allElementsBoundByIndex.filter {
+            $0.exists && $0.isHittable && !$0.frame.isEmpty
+        }
+        if !nativeBars.isEmpty {
+            XCTAssertEqual(nativeBars.count, 1, "Ambiguous active native bar; inspect AX attachment")
+            guard nativeBars.count == 1 else { return }
+            let candidates = nativeBars[0].buttons.matching(NSPredicate(
+                format: "identifier == %@ OR label == %@", "arrow.left", "返回"
+            )).allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+            XCTAssertEqual(candidates.count, 1, "Ambiguous real native back target; inspect AX attachment")
+            guard candidates.count == 1 else { return }
+            candidates[0].tap()
+            return
+        }
         if let labelled = button("返回") { labelled.tap(); return }
         // UpstreamBackButton does not promise an AX label. Do not pick an
         // arbitrary trailing control: require a real top-left 40pt+ hit target.

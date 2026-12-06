@@ -1575,15 +1575,9 @@ struct ReferenceScreenshotMenu: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            menuContent
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: width, height: min(maxHeight ?? .greatestFiniteMagnitude,
-                                       contentHeight > 0 ? contentHeight : ReferenceMenuLayout.minimumHeight(items)))
-        .background(alignment: .top) {
-            // Measure the same rows at their real width, but with an unbounded
-            // vertical proposal, independently of the scroll viewport/cap.
+            // The vertical scroll content receives an unbounded height proposal.
+            // Measure this single, real row tree at the menu's actual width;
+            // never add a second set of interactive/accessible menu buttons.
             menuContent
                 .frame(width: width)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1596,12 +1590,10 @@ struct ReferenceScreenshotMenu: View {
                             }
                     }
                 }
-                // Keep the natural-size measuring subtree laid out without
-                // depending on preference propagation through hidden content.
-                .opacity(0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: width, height: min(maxHeight ?? .greatestFiniteMagnitude,
+                                       contentHeight > 0 ? contentHeight : ReferenceMenuLayout.minimumHeight(items)))
         .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28))
         .clipShape(RoundedRectangle(cornerRadius: 28))
         .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 8)

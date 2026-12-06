@@ -1,0 +1,29 @@
+{
+  "baseline_commit": "0d85f6ca648b2291ad5c6eaf2fad3c6d3a2b90c7",
+  "production_manifest_sha256": "079b7d65283969306e75afa9587e22c744d27341afe3f59452c4f34d31c9d61b",
+  "scope": "Exactly two authorized additive FullApp fixture repairs; historical fixture SHA assertions only; SDK/XCTest always uses live files",
+  "files": [
+    {
+      "path": "tools/fixture/FullAppNavigationContractTests.py",
+      "baseline_sha256": "af8b3322c019cbee3814628c866d0cccf27dabbe18b712370b5ee9ccd1fee98c",
+      "reviewed_sha256": "cff2caf4e91fedc78ceb541c8aa197e0ace214812f0ff011ae03aa805f2615d7",
+      "reverse_edits": [
+        {
+          "before": "",
+          "after": "class FullAppNativeBackQueryContracts(unittest.TestCase):\n    \"\"\"Source contracts only; actual native-bar uniqueness still needs XCTest.\"\"\"\n    def back_source(self):\n        source = (ROOT/'tools/fixture/FullAppNavigationUITests.swift').read_text()\n        return source.split('    private func back() {', 1)[1].split('    private func hub()', 1)[0]\n\n    def test_native_back_is_scoped_before_body_geometry(self):\n        source = self.back_source()\n        self.assertIn('app.navigationBars.allElementsBoundByIndex.filter', source)\n        self.assertIn('$0.exists && $0.isHittable && !$0.frame.isEmpty', source)\n        self.assertIn('nativeBars[0].buttons.matching(NSPredicate(', source)\n        self.assertIn('\"identifier == %@ OR label == %@\", \"arrow.left\", \"返回\"', source)\n        self.assertLess(source.index('nativeBars[0].buttons'), source.index('app.buttons.allElementsBoundByIndex'))\n        self.assertNotIn('\"连接\"', source[source.index('let nativeBars'):])\n\n    def test_native_ambiguity_fails_closed_before_any_tap(self):\n        source = self.back_source()\n        branch = source.split('if !nativeBars.isEmpty {', 1)[1].split('if let labelled', 1)[0]\n        for token in ['XCTAssertEqual(nativeBars.count, 1,', 'guard nativeBars.count == 1 else { return }',\n                      'XCTAssertEqual(candidates.count, 1,', 'guard candidates.count == 1 else { return }']:\n            self.assertIn(token, branch)\n        self.assertLess(branch.index('guard nativeBars.count == 1'), branch.index('nativeBars[0].buttons'))\n        self.assertLess(branch.index('guard candidates.count == 1'), branch.index('candidates[0].tap()'))\n        self.assertIn('candidates[0].tap()\\n            return', branch)\n        self.assertNotIn('.firstMatch', branch)\n        self.assertNotIn('coordinate(', branch)\n\n    def test_page_owned_fallback_keeps_original_unique_target_requirement(self):\n        source = self.back_source().split('if let labelled', 1)[1]\n        self.assertIn('button(\"返回\")', source)\n        self.assertIn('$0.exists && $0.isHittable && $0.frame.minX < 40 && $0.frame.midY < 150', source)\n        self.assertIn('$0.frame.width >= 40 && $0.frame.height >= 40', source)\n        self.assertIn('XCTAssertEqual(candidates.count, 1, \"Ambiguous real back target; inspect AX attachment\")', source)\n\n\n"
+        }
+      ]
+    },
+    {
+      "path": "tools/fixture/FullAppNavigationUITests.swift",
+      "baseline_sha256": "f916cdc7a2ace9144a88c9b8503ec5818e13cc72d1db1c7068846aa073ecc039",
+      "reviewed_sha256": "34940a683e9c2e7479697dfe56c0bc1207dbe6272ccd3f40a77eadd99e273473",
+      "reverse_edits": [
+        {
+          "before": "",
+          "after": "        // A body control can also be top-left (Requests' \"连接\" segment).\n        // Resolve the actual visible native bar first; never choose by index\n        // from the whole App's geometric candidates or silently take firstMatch.\n        let nativeBars = app.navigationBars.allElementsBoundByIndex.filter {\n            $0.exists && $0.isHittable && !$0.frame.isEmpty\n        }\n        if !nativeBars.isEmpty {\n            XCTAssertEqual(nativeBars.count, 1, \"Ambiguous active native bar; inspect AX attachment\")\n            guard nativeBars.count == 1 else { return }\n            let candidates = nativeBars[0].buttons.matching(NSPredicate(\n                format: \"identifier == %@ OR label == %@\", \"arrow.left\", \"返回\"\n            )).allElementsBoundByIndex.filter { $0.exists && $0.isHittable }\n            XCTAssertEqual(candidates.count, 1, \"Ambiguous real native back target; inspect AX attachment\")\n            guard candidates.count == 1 else { return }\n            candidates[0].tap()\n            return\n        }\n"
+        }
+      ]
+    }
+  ]
+}

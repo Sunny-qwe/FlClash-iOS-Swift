@@ -64,14 +64,9 @@ for title in ['代理类型','加密方式']:
 
 profiles=(R/'ConcordiOS/Views/ProfilesView.swift').read_text()
 menu=declaration(profiles,'struct ReferenceScreenshotMenu: View {')
-measuring=menu.split('.background(alignment: .top)',1)[1].split('.background(ConcordTheme.cardBackground, in: RoundedRectangle',1)[0]
-for token in ['menuContent','.frame(width: width)','.fixedSize(horizontal: false, vertical: true)',
-              '.onAppear { updateContentHeight(geometry.size.height) }',
-              '.onChange(of: geometry.size.height) { _, height in','updateContentHeight(height)',
-              '.opacity(0)','.allowsHitTesting(false)','.accessibilityHidden(true)']:
-    assert token in measuring,token
-assert 'maxHeight' not in measuring and 'contentHeight' not in measuring,'Measurement must not depend on viewport height'
-assert '.onPreferenceChange(' not in menu and '.hidden()' not in measuring
+# This assertion reads the live, single-tree production, not historical Swift.
+from test_single_tree_menu_repair import assert_menu_contract
+assert_menu_contract(profiles)
 update=declaration(menu,'private func updateContentHeight(_ measuredHeight: CGFloat) {')
 assert 'guard measuredHeight.isFinite, measuredHeight > 0' in update and 'ceil(measuredHeight)' in update
 assert 'guard contentHeight != height' in update and update.count('onContentHeightChange(height)')==1
