@@ -230,7 +230,7 @@ def swift_geometry():
         'struct ReferenceScreenshotMenuItem', 'enum ReferenceMenuLayout'])
     with tempfile.TemporaryDirectory(prefix='profile-menu-repair-') as folder:
         source, binary = Path(folder) / 'main.swift', Path(folder) / 'check'
-        source.write_text('import Foundation\n' + production + '\n' + SWIFT_CASES)
+        source.write_text('import Foundation\nimport CoreGraphics\n' + production + '\n' + SWIFT_CASES)
         subprocess.run(['swiftc', str(source), '-o', str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
 

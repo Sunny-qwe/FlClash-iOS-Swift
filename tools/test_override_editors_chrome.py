@@ -36,6 +36,9 @@ def check_profile_dns_business():
     # region checks, including fields/defaults, onChange/setDns and the old
     # standard List/add sheet. All CASES save/validator hashes remain below.
     rules = runpy.run_path(str(ROOT / 'tools/test_dns_profile_presentation.py'))
+    source = rules['read']('ConcordiOS/Views/CustomProfileDnsView.swift')
+    identity = source.split('struct CustomProfileDnsView: View {', 1)[1].split('    var body: some View {', 1)[0]
+    assert sha(identity) == '21832d8c8fa7504d4ac436300ef9327d1afea2eb8d519cf73aa04697ac72c7be', 'profile identity/store/initial values changed'
     required = {
         'dns_fields_metadata': '71224e9b0697b21a5146b99188ab973cde06c3be58387f043e1bfe9793fabe74',
         'profile_load_save': '287a357d78ca24a1681218ed3a8cbda9eb5cb79cf6bd3050280d48f0fefe47c3',
