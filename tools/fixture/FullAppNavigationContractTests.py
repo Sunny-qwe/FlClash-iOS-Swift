@@ -142,6 +142,40 @@ class FullAppNavigationContracts(unittest.TestCase):
         with self.assertRaisesRegex(nav.Blocked,'tool table'):
             self.gate(bytes(data))
 
+    def test_disposable_app_disables_debug_stub_without_relaxing_core_link_gate(self):
+        generator = (ROOT/'tools/full_app_navigation_project.rb').read_text()
+        app_config = generator.split('app.build_configurations.each do |c|', 1)[1].split('\nui = ', 1)[0]
+        # CI e7243e4 built successfully, but otool on the Xcode Debug stub saw
+        # only ConcordiOS.debug.dylib. Put app code back in the executable in
+        # the disposable project, rather than allowing an unlinked/fake Core.
+        self.assertIn("b['ENABLE_DEBUG_DYLIB'] = 'NO'", app_config)
+        runner = (ROOT/'tools/test_full_app_navigation.py').read_text()
+        self.assertIn("deps = self.run(['xcrun','otool','-L',app/'ConcordiOS'])", runner)
+        self.assertIn('require_direct_core_link(deps)', runner)
+
+    def test_exact_direct_core_dependency_passes_link_gate(self):
+        nav.require_direct_core_link('ConcordiOS:\n\t@rpath/ConcordCore.framework/ConcordCore (compatibility version 0.0.0, current version 0.0.0)\n')
+
+    def test_debug_stub_graph_does_not_satisfy_direct_link_gate(self):
+        # The real failed job's main-executable graph: a Debug dylib edge is
+        # not accepted in place of the required direct Core edge.
+        deps = ('ConcordiOS:\n'
+                '\t@rpath/ConcordiOS.debug.dylib (compatibility version 0.0.0, current version 0.0.0)\n'
+                '\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)\n')
+        with self.assertRaisesRegex(nav.Blocked, 'Real app not linked to Core framework'):
+            nav.require_direct_core_link(deps)
+
+    def test_missing_wrong_or_embedded_only_core_cannot_pass_link_gate(self):
+        for path in ['', '@rpath/OtherCore.framework/OtherCore',
+                     '@rpath/ConcordCore.framework/ConcordCore.backup',
+                     '/tmp/ConcordCore.framework/ConcordCore']:
+            with self.subTest(path=path), self.assertRaises(nav.Blocked):
+                nav.require_direct_core_link('ConcordiOS:\n\t'+path+' (compatibility version 0.0.0, current version 0.0.0)\n')
+
+    def test_core_name_in_otool_header_is_not_a_dependency(self):
+        with self.assertRaises(nav.Blocked):
+            nav.require_direct_core_link('@rpath/ConcordCore.framework/ConcordCore:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)\n')
+
     def test_ui_uses_real_app_no_fixture_entry_point(self):
         source = (ROOT/'tools/fixture/FullAppNavigationUITests.swift').read_text()
         self.assertIn('XCUIApplication(bundleIdentifier: "com.lumen.ios")',source)

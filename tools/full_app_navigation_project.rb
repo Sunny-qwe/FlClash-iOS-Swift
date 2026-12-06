@@ -25,6 +25,10 @@ app.build_configurations.each do |c|
   b['SUPPORTED_PLATFORMS'] = 'iphonesimulator'
   b['ARCHS'] = 'arm64'
   b['ONLY_ACTIVE_ARCH'] = 'YES'
+  # Xcode 16+ Debug otherwise puts the app code (and Core dependency) in a
+  # .debug.dylib behind a stub executable. Keep the strict post-build check of
+  # the real app's direct Core dependency; disable that layout in this copy only.
+  b['ENABLE_DEBUG_DYLIB'] = 'NO'
   b['FRAMEWORK_SEARCH_PATHS'] = ['$(inherited)', '$(SRCROOT)/build/Frameworks']
   b['LIBRARY_SEARCH_PATHS'] = ['$(inherited)', '$(SRCROOT)/rust/concord-ios-ffi/target/aarch64-apple-ios-sim/release']
   b['CODE_SIGN_STYLE'] = 'Manual'

@@ -22,6 +22,11 @@ on:
         required: false
         default: false
         type: boolean
+      production_candidate:
+        description: 'Exact production commit whose complete tree must match the full App build'
+        required: false
+        default: 'a102337410aad62cb7acd7b6dd9d153bfbabd524'
+        type: string
 
 env:
   XCODE_PROJECT: ConcordiOS.xcodeproj
@@ -47,7 +52,7 @@ jobs:
       contents: read
     env:
       FULL_APP_ARTIFACTS: ${{ github.workspace }}/build/full-app-navigation
-      FULL_APP_PRODUCTION_CANDIDATE: a102337410aad62cb7acd7b6dd9d153bfbabd524
+      FULL_APP_PRODUCTION_CANDIDATE: ${{ inputs.production_candidate }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,6 +72,8 @@ jobs:
           import hashlib, json, os, subprocess
           from pathlib import Path
           base = os.environ['FULL_APP_PRODUCTION_CANDIDATE']
+          if len(base) != 40 or any(c not in '0123456789abcdef' for c in base):
+              raise SystemExit('BLOCKED: production candidate must be one exact 40-character commit')
           paths = ['ConcordiOS', 'PacketTunnel', 'ConcordiOS.xcodeproj', 'rust', 'patches', 'tools/build-tsnet-ios.sh']
           def git(*args): return subprocess.check_output(['git', *args])
           before = git('ls-tree', '-r', base, '--', *paths)

@@ -44,6 +44,19 @@ def require(ok, why):
     if not ok:
         raise Blocked(why)
 
+def require_direct_core_link(deps):
+    """Require an exact otool dependency entry, never a stub/header/substring.
+
+    The disposable App disables Xcode's Debug dylib layout so its executable
+    must link Core directly. Embedding Core alone is not evidence of linkage.
+    """
+    paths = {line.strip().split(' (compatibility version ', 1)[0]
+             for line in deps.splitlines()
+             if line.startswith(('\t', ' ')) and ' (compatibility version ' in line}
+    require('@rpath/ConcordCore.framework/ConcordCore' in paths,
+            'Real app not linked to Core framework')
+
+
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -328,7 +341,7 @@ class Runner:
         embedded = app/'Frameworks/ConcordCore.framework/ConcordCore'
         self.platform_gate(embedded); self.symbols(embedded,ABI)
         deps = self.run(['xcrun','otool','-L',app/'ConcordiOS'])
-        require('@rpath/ConcordCore.framework/ConcordCore' in deps, 'Real app not linked to Core framework')
+        require_direct_core_link(deps)
         self.run(['xcrun','codesign','-d','--entitlements',':-',app],log='app-entitlements.log')
         require(GROUP in (self.out/'app-entitlements.log').read_text(), 'AppGroup entitlement lost in simulator app')
         build_stamp = {'app':str(app),'core':stamp,'production_hashes':self.before,
