@@ -1,7 +1,7 @@
-From 21843b30311896f4b655c4ed2b7bdf23bcc0d725 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 12:00:51 +0000
-Subject: [PATCH] 14-memory-release.patch
+From 0db9015c52969fc93d74549680cb0234d7161aff Mon Sep 17 00:00:00 2001
+From: Sunny <gmlg138888@gmail.com>
+Date: Sat, 5 Dec 2026 03:47:59 +0000
+Subject: [PATCH 14/14] patch 14: memory release
 
 ---
  crates/api/src/control/lifecycle.rs | 14 ++++++++++++++
@@ -33,10 +33,10 @@ index 0bc19c53..f232bfc3 100644
 +    }
  }
 diff --git a/crates/engine/src/oom/host.rs b/crates/engine/src/oom/host.rs
-index 0cf7d5ae..178e8c4e 100644
+index 1ae8439f..87c36597 100644
 --- a/crates/engine/src/oom/host.rs
 +++ b/crates/engine/src/oom/host.rs
-@@ -279,6 +279,9 @@ impl Drop for Engine {
+@@ -55,6 +55,9 @@ impl Drop for Engine {
  impl Engine {
      pub fn release_memory(&self) {
          self.reset_outbound_sessions();
@@ -47,10 +47,10 @@ index 0cf7d5ae..178e8c4e 100644
      }
  
 diff --git a/schema/api.json b/schema/api.json
-index bc12d9bc..6c0b7e7d 100644
+index a3a14c85..55806d25 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -667,6 +667,17 @@
+@@ -700,6 +700,17 @@
          "$ref": "#/$defs/Empty"
        }
      },

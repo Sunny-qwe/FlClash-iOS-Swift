@@ -1,15 +1,15 @@
-From bef6047308e7f71ea02a4222f48dcb7ca265e1e4 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 11:57:17 +0000
-Subject: [PATCH] ios: gate TunDevice::create off iOS with Unsupported
- stub
+From f200914adb5eff7500d70353491a08c5fda42224 Mon Sep 17 00:00:00 2001
+From: Sunny <gmlg138888@gmail.com>
+Date: Sat, 5 Dec 2026 03:44:12 +0000
+Subject: [PATCH 06/14] patch 06
 
 ---
  crates/tun/src/device/mod.rs | 21 +++++++++++++++++++--
- 1 file changed, 19 insertions(+), 2 deletions(-)
+ e.txt                        | 12 ------------
+ 2 files changed, 19 insertions(+), 14 deletions(-)
 
 diff --git a/crates/tun/src/device/mod.rs b/crates/tun/src/device/mod.rs
-index 8bfa871a..7ddb7d54 100644
+index 1f8659c3..6499f103 100644
 --- a/crates/tun/src/device/mod.rs
 +++ b/crates/tun/src/device/mod.rs
 @@ -243,7 +243,13 @@ impl TunDevice {
@@ -54,6 +54,23 @@ index 8bfa871a..7ddb7d54 100644
      /// Adopts the descriptor of a `VpnService` interface. The descriptor is closed on every
      /// failure path, including the ones before tun-rs takes it over.
      #[cfg(unix)]
+diff --git a/e.txt b/e.txt
+index b901eebd..e69de29b 100644
+--- a/e.txt
++++ b/e.txt
+@@ -1,12 +0,0 @@
+-/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:12207: trailing whitespace.
+-    
+-/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:23998: trailing whitespace.
+-        value.0 
+-/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:24684: trailing whitespace.
+-    ///   if present and ignored if not. For variable-width types it is required 
+-/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:24685: trailing whitespace.
+-    ///   and must be the total length of valid data. For example, if `addr` 
+-/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:29095: trailing whitespace.
+-/// * Type that implements the `Set` trait for the type from the previous item 
+-warning: squelched 7 whitespace errors
+-warning: 12 lines add whitespace errors.
 -- 
 2.43.0
 

@@ -1,26 +1,33 @@
-From b092bc175fe40c0e6427ad646a1a42a1076fb0d8 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 11:57:17 +0000
-Subject: [PATCH] ios: controller services route
+From 44951029fb49e1b968d2fcc656c77030b797847b Mon Sep 17 00:00:00 2001
+From: Sunny <gmlg138888@gmail.com>
+Date: Sat, 5 Dec 2026 03:44:41 +0000
+Subject: [PATCH 10/14] =?UTF-8?q?patch=2010:=20controller=20services=20rou?=
+ =?UTF-8?q?te=20(reworked:=20import=20re-anchored=20=E2=80=94=20upstream?=
+ =?UTF-8?q?=2029f2f929=20rewrote=20the=20types=20import=20block,=20TunPatc?=
+ =?UTF-8?q?h/ConfigPatchParams/DelayTestParams=20gone;=20dispatch=20+=20al?=
+ =?UTF-8?q?low-list=20+=20method=20body=20applied=20clean)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 ---
  crates/controller/src/routes.rs | 43 +++++++++++++++++++++++++++++++--
  1 file changed, 41 insertions(+), 2 deletions(-)
 
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index 2677e352..36a266ef 100644
+index b7c34aac..4b32cdd4 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
-@@ -8,7 +8,7 @@ use concord_proto::types::{
-     ConfigPatchParams, ConnectionCloseParams, CoreEvent, DelayRunEvent, DelayRunParams,
-     DelayTestParams, DnsQueryParams, Empty, EventsWatchParams, GeoUpdateParams, ProviderKind,
-     ProviderNameParams, ProxySelectParams, ProxyStatesParams, ResourceKind, ResourcePhase,
--    TunPatch,
-+    ServicesParams, TunPatch,
+@@ -7,7 +7,7 @@ use concord_common::Tasks;
+ use concord_proto::types::{
+     ConnectionCloseParams, CoreEvent, DelayRunEvent, DnsQueryParams, Empty, EventsWatchParams,
+     GeoUpdateParams, ProviderKind, ProviderNameParams, ProxySelectParams, ProxyStatesParams,
+-    ResourceKind, ResourcePhase,
++    ResourceKind, ResourcePhase, ServicesParams,
  };
  use concord_proto::{ApiError, ErrorData, MAX_MESSAGE};
  use futures_util::StreamExt;
-@@ -52,6 +52,7 @@ impl Routes {
+@@ -54,6 +54,7 @@ impl Routes {
                  stream::respond(request, values, &self.sessions)
              }
              (&Method::GET, ["logs"]) => self.logs(request).await,
@@ -28,7 +35,7 @@ index 2677e352..36a266ef 100644
              (_, ["configs", ..]) => self.configs(request, &method, &path[1..]).await,
              (_, ["proxies", rest @ ..]) => self.proxies(request, &method, rest).await,
              (&Method::GET, ["group", rest @ ..]) => self.groups(request, rest).await,
-@@ -77,7 +78,7 @@ impl Routes {
+@@ -79,7 +80,7 @@ impl Routes {
              (
                  _,
                  []
@@ -37,7 +44,7 @@ index 2677e352..36a266ef 100644
                  | ["group", _]
                  | ["group", _, "delay"]
                  | ["rules", "disable"]
-@@ -98,6 +99,44 @@ impl Routes {
+@@ -100,6 +101,44 @@ impl Routes {
          stream::respond(request, values, &self.sessions)
      }
  

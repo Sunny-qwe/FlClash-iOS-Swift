@@ -1,11 +1,11 @@
-From 8e692a942bb6367522607f8bdea04f765ab8307f Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 11:57:16 +0000
-Subject: [PATCH] ios: vendor nix 0.31.3 with macOS-only
- utun/kern-control
+From dc099ba7d22a9d445a52a82a9b16abd3eb67f8af Mon Sep 17 00:00:00 2001
+From: Sunny <gmlg138888@gmail.com>
+Date: Sat, 5 Dec 2026 03:44:04 +0000
+Subject: [PATCH 04/14] patch 04
 
 ---
  Cargo.toml                                    |    7 +-
+ e.txt                                         |   12 +
  vendor/PATCHES.md                             |   13 +
  vendor/UPSTREAM.sha256                        |  126 +
  vendor/nix-0.31.3-ios/.cargo_vcs_info.json    |    6 +
@@ -134,7 +134,7 @@ Subject: [PATCH] ios: vendor nix 0.31.3 with macOS-only
  vendor/nix-0.31.3-ios/test/test_syslog.rs     |   38 +
  vendor/nix-0.31.3-ios/test/test_time.rs       |   66 +
  vendor/nix-0.31.3-ios/test/test_unistd.rs     | 1445 ++++++
- 129 files changed, 52954 insertions(+), 1 deletion(-)
+ 130 files changed, 52966 insertions(+), 1 deletion(-)
  create mode 100644 vendor/nix-0.31.3-ios/.cargo_vcs_info.json
  create mode 100644 vendor/nix-0.31.3-ios/CHANGELOG.md
  create mode 100644 vendor/nix-0.31.3-ios/Cargo.lock
@@ -263,7 +263,7 @@ Subject: [PATCH] ios: vendor nix 0.31.3 with macOS-only
  create mode 100644 vendor/nix-0.31.3-ios/test/test_unistd.rs
 
 diff --git a/Cargo.toml b/Cargo.toml
-index 8f7d5483..cc96c4e2 100644
+index ed4eee1f..f7523b2e 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -34,7 +34,7 @@ members = [
@@ -275,7 +275,7 @@ index 8f7d5483..cc96c4e2 100644
  
  [workspace.package]
  version = "0.1.0"
-@@ -321,5 +321,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
+@@ -322,5 +322,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
  shadowsocks = { path = "vendor/shadowsocks" }
  mio = { path = "vendor/mio" }
  tokio = { path = "vendor/tokio" }
@@ -286,8 +286,25 @@ index 8f7d5483..cc96c4e2 100644
 +nix = { path = "vendor/nix-0.31.3-ios" }
  
  rustls = { path = "vendor/rustls" }
+diff --git a/e.txt b/e.txt
+index e69de29b..b901eebd 100644
+--- a/e.txt
++++ b/e.txt
+@@ -0,0 +1,12 @@
++/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:12207: trailing whitespace.
++    
++/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:23998: trailing whitespace.
++        value.0 
++/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:24684: trailing whitespace.
++    ///   if present and ignored if not. For variable-width types it is required 
++/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:24685: trailing whitespace.
++    ///   and must be the total length of valid data. For example, if `addr` 
++/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:29095: trailing whitespace.
++/// * Type that implements the `Set` trait for the type from the previous item 
++warning: squelched 7 whitespace errors
++warning: 12 lines add whitespace errors.
 diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
-index ec2a206d..c3ca764b 100644
+index c2c59782..20216f1f 100644
 --- a/vendor/PATCHES.md
 +++ b/vendor/PATCHES.md
 @@ -52,6 +52,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
@@ -298,7 +315,7 @@ index ec2a206d..c3ca764b 100644
  | quinn | `MAX_TRANSMIT_DATAGRAMS` 80 (`MAX_TRANSMIT_SEGMENTS` stays at upstream's 10) | n0-computer/noq#636 (noq) | Propose raising the driver pass limit to quinn-rs/quinn with the bulk-upload yield and context-switch measurement |
  | quinn | Stamp each received batch with its own read time | None; quinn `main` `8fe66c3` passes one `now` | PR with `crates/proxy/tests/quinn_recv_time.rs` as the regression |
  | quinn | Lease receive scratch for a socket poll instead of an endpoint lifetime | None | Propose to quinn-rs/quinn with the endpoint sharing regression and receive-buffer lease contracts |
-@@ -302,6 +303,18 @@ wire order byte-for-byte). `test-h2` skips only known intentional divergences an
+@@ -304,6 +305,18 @@ wire order byte-for-byte). `test-h2` skips only known intentional divergences an
    `buf.set_len(transferred)` on completion (`Ok` and `ERROR_MORE_DATA`). Contract:
    `mio::sys::windows::named_pipe::concord_tests::read_overlapped_fills_maybe_uninit_spare_capacity_and_sets_len_on_completion`.
  

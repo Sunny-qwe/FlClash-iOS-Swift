@@ -1,14 +1,16 @@
-From b78dafb1129ec22c01a4ed04b25403f250a133fe Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 11:57:16 +0000
-Subject: [PATCH] ios: tun wrap fix
+From f8220c8a1facb8befb72269320acbf6389deeb85 Mon Sep 17 00:00:00 2001
+From: Sunny <gmlg138888@gmail.com>
+Date: Sat, 5 Dec 2026 03:44:03 +0000
+Subject: [PATCH 03/14] patch 03
 
 ---
  crates/tun/src/device/mod.rs | 11 +++++++++--
- 1 file changed, 9 insertions(+), 2 deletions(-)
+ e.txt                        |  0
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+ create mode 100644 e.txt
 
 diff --git a/crates/tun/src/device/mod.rs b/crates/tun/src/device/mod.rs
-index cdaf3105..8bfa871a 100644
+index b3245dda..1f8659c3 100644
 --- a/crates/tun/src/device/mod.rs
 +++ b/crates/tun/src/device/mod.rs
 @@ -360,9 +360,16 @@ impl TunDevice {
@@ -30,6 +32,9 @@ index cdaf3105..8bfa871a 100644
          let (name, index) = (String::new(), None);
          TunDevice {
              inner: DeviceIo::Tokio(inner),
+diff --git a/e.txt b/e.txt
+new file mode 100644
+index 00000000..e69de29b
 -- 
 2.43.0
 

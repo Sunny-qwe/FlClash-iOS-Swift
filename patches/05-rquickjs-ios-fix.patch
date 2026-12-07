@@ -1,14 +1,16 @@
-From 1bda395974bd082565378f6eba39ddb4ef7b6ae7 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 11:57:16 +0000
-Subject: [PATCH] ios: enable rquickjs bindgen for iOS
+From 1aa285d93fbd24c56b402b813393479fb0a202a9 Mon Sep 17 00:00:00 2001
+From: Sunny <gmlg138888@gmail.com>
+Date: Sat, 5 Dec 2026 03:44:10 +0000
+Subject: [PATCH 05/14] patch 05: rquickjs bindgen for iOS (reworked: 1f5a2bda
+ dropped the concord-platform dev-dep line the old hunk anchored on; insertion
+ point unchanged)
 
 ---
  crates/mitm/Cargo.toml | 11 +++++++++++
  1 file changed, 11 insertions(+)
 
 diff --git a/crates/mitm/Cargo.toml b/crates/mitm/Cargo.toml
-index 9b8c9230..b6213b92 100644
+index 60b51736..16aa6bb7 100644
 --- a/crates/mitm/Cargo.toml
 +++ b/crates/mitm/Cargo.toml
 @@ -61,6 +61,17 @@ rquickjs = { workspace = true, optional = true }
@@ -27,8 +29,8 @@ index 9b8c9230..b6213b92 100644
 +rquickjs = { workspace = true, optional = true, features = ["bindgen"] }
 +
  [dev-dependencies]
- concord-platform = { workspace = true, features = ["testing"] }
  concord-test-support = { workspace = true }
+ tokio = { workspace = true, features = ["full", "test-util"] }
 -- 
 2.43.0
 

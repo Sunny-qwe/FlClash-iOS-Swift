@@ -1,7 +1,7 @@
-From d0456f56ba1272f47a3e0cfe10fef12eb3df6ad6 Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 11:57:17 +0000
-Subject: [PATCH] ios: sock cloexec fix
+From 04ae5725ff3bf7722fe0bffa7d6d290f1abc9598 Mon Sep 17 00:00:00 2001
+From: Sunny <gmlg138888@gmail.com>
+Date: Sat, 5 Dec 2026 03:44:13 +0000
+Subject: [PATCH 07/14] patch 07
 
 ---
  bins/ios/src/bridge.rs | 19 ++++++++++---------

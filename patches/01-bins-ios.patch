@@ -1,7 +1,7 @@
-From b2f3dee1de763a92127884e163bd9278a148c8de Mon Sep 17 00:00:00 2001
-From: rebase <rebase@local>
-Date: Thu, 3 Dec 2026 11:57:16 +0000
-Subject: [PATCH] ios: add bins/ios staticlib crate
+From cac5d10686bfddd0b3993875c298b2fbd2f8706a Mon Sep 17 00:00:00 2001
+From: Sunny <gmlg138888@gmail.com>
+Date: Sat, 5 Dec 2026 03:43:23 +0000
+Subject: [PATCH 01/14] patch 01: bins/ios
 
 ---
  Cargo.toml               |   1 +
@@ -26,7 +26,7 @@ Subject: [PATCH] ios: add bins/ios staticlib crate
  create mode 100644 bins/ios/src/platform.rs
 
 diff --git a/Cargo.toml b/Cargo.toml
-index 6db8193b..8f7d5483 100644
+index 06551d59..ed4eee1f 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -29,6 +29,7 @@ members = [
