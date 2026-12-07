@@ -39,12 +39,40 @@ private func chromeRGBA(_ color: UIColor?, traits: UITraitCollection) -> [Double
     guard color.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
     return [Double(r), Double(g), Double(b), Double(a)]
 }
+// Additive readback only: never used by appearanceIsWrong or pixel eligibility.
+// Preserve nil versus failed conversion, and keep CGColor in its native space.
+private func chromeDiagnosticNumber(_ value: CGFloat) -> Any {
+    let number = Double(value)
+    return number.isFinite ? number as Any : NSNull()
+}
+private func chromeShadowDiagnostics(_ color: UIColor?, image: UIImage?, traits: UITraitCollection) -> [String: Any] {
+    var result: [String: Any] = [
+        "shadowColorIsNil": color == nil,
+        "getRedSucceeded": NSNull(),
+        "resolvedCGColor": NSNull(),
+        "rawShadowImageExists": image != nil,
+        "rawShadowImageSize": image.map { [chromeDiagnosticNumber($0.size.width), chromeDiagnosticNumber($0.size.height)] } as Any? ?? NSNull()
+    ]
+    guard let color else { return result }
+    let resolved = color.resolvedColor(with: traits)
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    result["getRedSucceeded"] = resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
+    let cg = resolved.cgColor
+    result["resolvedCGColor"] = [
+        "alpha": chromeDiagnosticNumber(cg.alpha),
+        "components": cg.components.map { $0.map { chromeDiagnosticNumber($0) } } as Any? ?? NSNull(),
+        "colorSpaceName": cg.colorSpace.flatMap { $0.name }.map { String(describing: $0) } as Any? ?? NSNull(),
+        "colorSpaceModel": cg.colorSpace.map { Int($0.model.rawValue) } as Any? ?? NSNull()
+    ] as [String: Any]
+    return result
+}
 private func chromeAppearance(_ appearance: UINavigationBarAppearance?, traits: UITraitCollection) -> [String: Any] {
     guard let appearance else { return ["isNil": true] }
     return ["isNil": false,
             "identity": String(describing: ObjectIdentifier(appearance)),
             "backgroundColor": chromeRGBA(appearance.backgroundColor, traits: traits) as Any? ?? NSNull(),
             "shadowColor": chromeRGBA(appearance.shadowColor, traits: traits) as Any? ?? NSNull(),
+            "shadowDiagnostics": chromeShadowDiagnostics(appearance.shadowColor, image: appearance.shadowImage, traits: traits),
             "backgroundEffect": appearance.backgroundEffect.map { String(describing: type(of: $0)) } as Any? ?? NSNull(),
             "shadowImageSize": appearance.shadowImage.map { [Double($0.size.width), Double($0.size.height)] } as Any? ?? NSNull()]
 }

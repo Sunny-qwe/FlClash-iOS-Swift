@@ -91,7 +91,9 @@ jobs:
           python3 tools/test_all_pages_business_guard.py --source-only
           python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_runtime_chrome_repair.py --source-only
+          if ! command -v rg >/dev/null 2>&1; then brew install ripgrep; fi
           python3 tools/test_single_tree_menu_repair.py --source-only
+          python3 tools/test_ui_evidence_facilities.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           ruby -c tools/full_app_navigation_project.rb
       - name: Install exact Go toolchain
@@ -149,7 +151,9 @@ jobs:
     name: Native UI repair diagnostics
     if: github.event_name == 'workflow_dispatch' && inputs.full_app_only != true
     runs-on: macos-latest
-    timeout-minutes: 35
+    # Official b3b02d5 annotation confirmed the third ABA leg hit the job's
+    # 35m budget. Keep all three legs and every original per-test/pixel gate.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode and report installed runtimes
@@ -168,7 +172,9 @@ jobs:
           python3 tools/test_all_pages_business_guard.py --source-only
           python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_runtime_chrome_repair.py --source-only
+          if ! command -v rg >/dev/null 2>&1; then brew install ripgrep; fi
           python3 tools/test_single_tree_menu_repair.py --source-only
+          python3 tools/test_ui_evidence_facilities.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_profiles_video.py
           python3 tools/test_profiles_reference_layout.py
@@ -239,7 +245,9 @@ jobs:
           python3 tools/test_all_pages_business_guard.py --source-only
           python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_runtime_chrome_repair.py --source-only
+          if ! command -v rg >/dev/null 2>&1; then brew install ripgrep; fi
           python3 tools/test_single_tree_menu_repair.py --source-only
+          python3 tools/test_ui_evidence_facilities.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py
@@ -436,7 +444,9 @@ jobs:
           python3 tools/test_all_pages_business_guard.py --source-only
           python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_runtime_chrome_repair.py --source-only
+          if ! command -v rg >/dev/null 2>&1; then brew install ripgrep; fi
           python3 tools/test_single_tree_menu_repair.py --source-only
+          python3 tools/test_ui_evidence_facilities.py --source-only
           python3 tools/test_all_page_chrome.py --source-only
           python3 tools/test_added_rules_video.py
           python3 tools/test_scripts_video.py

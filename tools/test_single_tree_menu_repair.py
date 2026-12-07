@@ -14,6 +14,7 @@ from unittest.mock import patch
 import zipfile
 from test_navigation_dock_render import declaration
 import single_tree_menu_business_guard as single
+import ui_evidence_fixture_review as facility
 
 ROOT = Path(__file__).resolve().parents[1]
 # This separate fixture-only review NEVER changes the production manifest.
@@ -51,6 +52,8 @@ def reverse_reviewed_fullapp_fixture(path, raw):
     rows = [r for r in review['files'] if r['path'] == path]
     assert len(rows) == 1, 'Unreviewed FullApp fixture path'
     row = rows[0]
+    if path in {r['path'] for r in facility.load_review()['files']}:
+        raw = facility.reverse_reviewed_fixture(path, raw)
     text = raw.decode('utf-8')
     assert text.encode('utf-8') == raw
     assert sha(raw) == row['reviewed_sha256'], 'Unreviewed FullApp fixture bytes changed: '+path
@@ -248,6 +251,8 @@ def main():
         raw = (ROOT/path).read_bytes()
         if path in FULL_APP_REVIEW_PATHS:
             raw = reverse_reviewed_fullapp_fixture(path, raw)
+        elif path in {r['path'] for r in facility.load_review()['files']}:
+            raw = facility.reverse_reviewed_fixture(path, raw)
         assert sha(raw) == digest, 'Original render/native/FullApp fixture changed: '+path
     import runtime_chrome_business_guard as runtime
     import rounded_chrome_business_guard as rounded

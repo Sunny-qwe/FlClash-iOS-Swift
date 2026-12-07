@@ -2,6 +2,37 @@ import XCTest
 import UIKit
 
 final class UIRepairRenderTests: XCTestCase {
+    private var overlayFailureDiagnostics: (() -> Void)?
+    override func record(_ issue: XCTIssue) {
+        let diagnostic=overlayFailureDiagnostics
+        overlayFailureDiagnostics=nil // do not recurse if evidence collection fails
+        diagnostic?()
+        super.record(issue)
+    }
+    private func captureOverlayFailure(_ app:XCUIApplication,_ name:String,_ samples:[String]) {
+        let image=XCTAttachment(screenshot:app.screenshot())
+        image.name=name;image.lifetime = .keepAlways;add(image)
+        let trace=XCTAttachment(string:samples.joined(separator:"\n"))
+        trace.name=name+".frame-samples";trace.lifetime = .keepAlways;add(trace)
+        let ax=XCTAttachment(string:app.debugDescription)
+        ax.name=name+".AX";ax.lifetime = .keepAlways;add(ax)
+        // Same current screenshot/readback evidence as capture(), but diagnostic
+        // AX reads must not select a duplicate or crash JSON encoding on NaN/Inf.
+        var evidence=measurements(app)
+        evidence["accessibility"]=["render.menu","provider.proxy","provider.rule"].map { id -> [String:Any] in
+            let query=id == "render.menu" ? app.descendants(matching:.any).matching(identifier:id) : app.buttons.matching(identifier:id)
+            let count=query.count
+            guard count == 1 else { return ["id":id,"count":count] }
+            let element=query.element,frame=element.frame
+            let values=[frame.origin.x,frame.origin.y,frame.size.width,frame.size.height]
+            let safe:[Any]=values.map { $0.isFinite ? Double($0) as Any : String(describing:$0) as Any }
+            return ["id":id,"count":count,"label":element.label,"hittable":element.isHittable,"frame":safe]
+        }
+        let text=(try? JSONSerialization.data(withJSONObject:evidence,options:.prettyPrinted))
+            .flatMap { String(data:$0,encoding:.utf8) } ?? String(describing:evidence)
+        let stats=XCTAttachment(string:text)
+        stats.name=name+".frames.json";stats.lifetime = .keepAlways;add(stats)
+    }
     override func setUp() { continueAfterFailure=false }
     func launch(_ width:Int=390,_ extra:[String]=[]) -> XCUIApplication {
         let app=XCUIApplication()
@@ -153,15 +184,46 @@ final class UIRepairRenderTests: XCTestCase {
         for width in [320,390,430] {
             for large in [false,true] {
                 let app=launch(width,["--mode","providers-overlay"]+(large ? ["--large-text"] : []))
+                var previous:[CGRect]?
+                var samples=[String]()
+                let started=ProcessInfo.processInfo.systemUptime
+                defer { overlayFailureDiagnostics=nil }
+                overlayFailureDiagnostics = {
+                    samples.append("failure uptime=\(ProcessInfo.processInfo.systemUptime)")
+                    self.captureOverlayFailure(app,"FAIL-providers-overlay-\(width)-\(large ? "AX3" : "normal")",samples)
+                }
                 let viewport=try rect(app,"viewport")
                 app.buttons["trigger"].tap()
-                let first=app.buttons["provider.proxy"],last=app.buttons["provider.rule"]
+                let firstQuery=app.buttons.matching(identifier:"provider.proxy")
+                let lastQuery=app.buttons.matching(identifier:"provider.rule")
+                let menuQuery=app.descendants(matching:.any).matching(identifier:"render.menu")
+                let first=firstQuery.element,last=lastQuery.element
                 XCTAssertTrue(last.waitForExistence(timeout:5))
-                let menu=app.descendants(matching:.any).matching(identifier:"render.menu").firstMatch
+                let menu=menuQuery.element
                 XCTAssertTrue(menu.waitForExistence(timeout:5))
                 let fits=NSPredicate { _,_ in
-                    let bounds=menu.frame
-                    return first.frame.minY>=bounds.minY && last.frame.maxY<=bounds.maxY-7
+                    let now=ProcessInfo.processInfo.systemUptime
+                    let stamp="uptime=\(now) elapsed=\(now-started)"
+                    let counts=[menuQuery.count,firstQuery.count,lastQuery.count]
+                    guard counts == [1,1,1] else {
+                        samples.append("\(stamp) counts=\(counts)")
+                        previous=nil
+                        if counts.contains(where: { $0 > 1 }) { XCTFail("Duplicate overlay AX identifiers: \(counts)") }
+                        return false
+                    }
+                    let bounds=menu.frame,firstFrame=first.frame,lastFrame=last.frame
+                    let current=[bounds,firstFrame,lastFrame]
+                    samples.append("\(stamp) counts=\(counts) frames=\(current.map { NSCoder.string(for:$0) })")
+                    let valid=current.allSatisfy { frame in
+                        !frame.isNull && !frame.isInfinite && !frame.isEmpty &&
+                        frame.size.width>0 && frame.size.height>0 &&
+                        [frame.origin.x,frame.origin.y,frame.size.width,frame.size.height,
+                         frame.minX,frame.minY,frame.maxX,frame.maxY].allSatisfy { $0.isFinite }
+                    }
+                    guard valid else { previous=nil;return false }
+                    let stable=previous == current
+                    previous=current
+                    return stable && firstFrame.minY>=bounds.minY && lastFrame.maxY<=bounds.maxY-7
                 }
                 XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:fits,object:nil)],timeout:5),.completed)
                 XCTAssertEqual(menu.frame.width,large ? 280 : 169,accuracy:1)

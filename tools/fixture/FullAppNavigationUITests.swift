@@ -458,7 +458,15 @@ final class FullAppNavigationUITests: XCTestCase {
             tap("dns.addOverride")
             XCTAssertTrue(element("dns.addSheet").waitForExistence(timeout: 5))
             checkpoint("global-dns-add", heading: "添加覆写项")
-            tap("dns.closeAddSheet")
+            // SDK AX inherits the sheet identifier onto this real Button.
+            // Match BOTH actual sheet identity and close semantics, never a
+            // generic global close label or the nonexistent source-only ID.
+            let closeButtons = app.buttons.matching(NSPredicate(
+                format: "identifier == %@ AND label == %@", "dns.addSheet", "关闭"
+            )).allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+            XCTAssertEqual(closeButtons.count, 1, "Ambiguous real DNS sheet close; inspect AX attachment")
+            guard closeButtons.count == 1 else { return }
+            closeButtons[0].tap()
         case "附加规则":
             tap("添加规则")
             wait("Real rule sheet absent") { self.button("关闭") != nil && self.button("保存") != nil }
