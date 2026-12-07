@@ -6,9 +6,10 @@ import sys
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools'))
 import ui_evidence_fixture_review as facility
+import ui_evidence_v2_review as continuation
 TARGET='tools/fixture/UIRepairRenderUITests.swift'
-NEW=(ROOT/TARGET).read_text()
-OLD=facility.reverse_reviewed_fixture(TARGET,NEW.encode()).decode()
+NEW=continuation.normalize_current(TARGET,(ROOT/TARGET).read_bytes()).decode()
+OLD=facility.reverse_reviewed_fixture(TARGET,(ROOT/TARGET).read_bytes()).decode()
 GENERATOR=(ROOT/'tools/test_ui_repair_render.py').read_text()
 def overlay(text):
     start=text.index('    func testProductionProviderOverlayBoundsAndLastAction()')

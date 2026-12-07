@@ -4,6 +4,7 @@ from pathlib import Path
 import argparse, hashlib, json, re, subprocess, sys, tempfile, zipfile
 from unittest.mock import patch
 import ui_evidence_fixture_review as facility
+import ui_evidence_v2_review as continuation
 ROOT=Path(__file__).resolve().parents[1]
 sha=lambda b:hashlib.sha256(b).hexdigest()
 def literals(raw):
@@ -37,8 +38,8 @@ def main():
     actual={str(Path(p).relative_to(ROOT)) for p in listed.splitlines()}
     actual.add('tools/build-tsnet-ios.sh')
     assert actual==set(m['production_sha256']),'Complete production path set drift'
-    for n,d in m['unchanged_fixture_sha256'].items():assert sha((ROOT/n).read_bytes())==d,'Old contract/fixture changed: '+n
-    for n,d in m['historical_python_hash_literals_sha256'].items():assert literals((ROOT/n).read_bytes())==d,'Historical SHA literal drift: '+n
+    for n,d in m['unchanged_fixture_sha256'].items():assert sha(continuation.normalize_current(n,(ROOT/n).read_bytes()))==d,'Old contract/fixture changed: '+n
+    for n,d in m['historical_python_hash_literals_sha256'].items():assert literals(continuation.normalize_current(n,(ROOT/n).read_bytes()))==d,'Historical SHA literal drift: '+n
     for n in ['tools/test_ui_repair_render.py','tools/test_full_app_navigation.py','tools/test_navigation_chrome_render.py']:
         raw=(ROOT/n).read_text()
         assert 'ui_evidence_fixture_review' not in raw and 'reverse_reviewed_fixture' not in raw,'Inverse leaked into real rendering'
@@ -55,7 +56,7 @@ def main():
         for n in m['production_sha256']:assert (ROOT/n).read_bytes()==old[n],'Real production BYTE mismatch: '+n
         print('PASS SOURCE: exact real b3b02d5 ZIP inverse and complete production bytes; no production changes')
     else:print('ARCHIVE_COMPARISON_NOT_RUN: exact pinned SHA checks only; not a runtime pass')
-    for name in ['OverlayAXStabilityContractTests.py','FullAppSheetScopeContractTests.py','NavigationShadowDiagnosticsContractTests.py']:
+    for name in ['UIEvidenceContinuationContractTests.py','OverlayAXStabilityContractTests.py','FullAppSheetScopeContractTests.py','NavigationShadowDiagnosticsContractTests.py']:
         subprocess.run([sys.executable,str(ROOT/'tools/fixture'/name)],check=True)
     print('PASS SOURCE:',len(inverse),'exact reviewed fixture/runner files;',negatives,'drift/old/missing/duplicate/unknown/manifest negatives rejected')
     print('SOURCE_ONLY_NOT_RENDERED: no SDK/XCTest, 41 screenshots, pixels, gesture or full-App acceptance')

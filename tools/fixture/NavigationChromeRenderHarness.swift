@@ -180,7 +180,7 @@ private final class ChromeEvidencePipeline {
                     output["pixels"] = pixels.metrics
                     output["pipelineTiming"] = timing
                     let recordStart = CACurrentMediaTime()
-                    var json = try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
+                    var json = try JSONSerialization.data(withJSONObject: output, options: [])
                     json.append(0x0A)
                     try self.records!.write(contentsOf: json)
                     recordWritten = true
@@ -192,7 +192,7 @@ private final class ChromeEvidencePipeline {
                     let diagnostic: [String: Any] = ["frame": serial, "phase": record["phase"]!,
                         "timestamp": record["timestamp"]!, "wallTimeUnix": record["wallTimeUnix"]!,
                         "durationsSeconds": timing]
-                    var timingJSON = try JSONSerialization.data(withJSONObject: diagnostic, options: [.sortedKeys])
+                    var timingJSON = try JSONSerialization.data(withJSONObject: diagnostic, options: [])
                     timingJSON.append(0x0A)
                     try self.timings!.write(contentsOf: timingJSON)
                     return ChromeFrameResult(pngWritten: true, recordWritten: true, pixelFailed: failed, error: nil, failedStage: nil, timing: timing)

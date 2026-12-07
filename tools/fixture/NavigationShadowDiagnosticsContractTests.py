@@ -5,9 +5,10 @@ import hashlib,sys,unittest
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools'))
 import ui_evidence_fixture_review as facility
+import ui_evidence_v2_review as continuation
 PATH='tools/fixture/NavigationChromeRenderHarness.swift'
-NEW=(ROOT/PATH).read_text()
-OLD=facility.reverse_reviewed_fixture(PATH,NEW.encode()).decode()
+NEW=continuation.normalize_current(PATH,(ROOT/PATH).read_bytes()).decode()
+OLD=facility.reverse_reviewed_fixture(PATH,(ROOT/PATH).read_bytes()).decode()
 START='// Additive readback only: never used by appearanceIsWrong or pixel eligibility.\n'
 END='private func chromeAppearance('
 FIELD='            "shadowDiagnostics": chromeShadowDiagnostics(appearance.shadowColor, image: appearance.shadowImage, traits: traits),\n'

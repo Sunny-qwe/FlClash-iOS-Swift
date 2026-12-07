@@ -30,6 +30,46 @@ def extract():
         for signature in signatures: parts[signature]=declaration(source,signature)
     return '\n\n'.join(parts.values()),{s:hashlib.sha256(v.encode()).hexdigest() for s,v in parts.items()}
 
+def instrument_component_geometry(production, hashes):
+    """One reversible, read-only probe in this component harness ONLY."""
+    signature='struct ReferenceScreenshotMenu: View {'
+    expected=('a3ad5beac58ff5ea7a41fa41c2388e' 'c8173bcf4a65c09872bb9db83db6085778')
+    original=declaration(production,signature)
+    source_hash=hashlib.sha256(original.encode()).hexdigest()
+    if hashes.get(signature) != expected or source_hash != expected:
+        raise RuntimeError('Unreviewed production menu declaration for geometry probe')
+    # Match the actual framed viewport/card-background seam, not row content.
+    slot=('        .frame(width: width, height: min(maxHeight ?? .greatestFiniteMagnitude,\n'
+          '                                       contentHeight > 0 ? contentHeight : ReferenceMenuLayout.minimumHeight(items)))\n'
+          '        .background(ConcordTheme.cardBackground, in: RoundedRectangle(cornerRadius: 28))')
+    probe='        .background(UIFrameProbe(name:"overlayMenu"))\n'
+    if original.count(slot) != 1 or production.count(original) != 1 or probe in production:
+        raise RuntimeError('Expected one uninstrumented menu viewport probe slot')
+    instrumented_menu=original.replace(slot,slot.replace('        .background(ConcordTheme.cardBackground',
+                                                        probe+'        .background(ConcordTheme.cardBackground',1),1)
+    if instrumented_menu.count(probe) != 1:
+        raise RuntimeError('Expected exactly one component menu geometry probe')
+    restored=instrumented_menu.replace(probe,'',1)
+    if restored.encode() != original.encode():
+        raise RuntimeError('Removing geometry probe did not restore exact production declaration')
+    instrumented=production.replace(original,instrumented_menu,1)
+    if instrumented.count(probe) != 1 or instrumented.replace(probe,'',1).encode() != production.encode():
+        raise RuntimeError('Component instrumentation changed bytes outside the reviewed probe')
+    readback=declaration(instrumented,signature)
+    if readback != instrumented_menu:
+        raise RuntimeError('Instrumented production declaration readback mismatch')
+    return instrumented,{
+        'scope':'COMPONENT_HARNESS_ONLY_READ_ONLY_GEOMETRY_NOT_PRODUCTION_APP',
+        'signature':signature,'production_declaration_sha256':source_hash,
+        'instrumented_declaration_sha256':hashlib.sha256(instrumented_menu.encode()).hexdigest(),
+        'production_source_sha256':hashlib.sha256(production.encode()).hexdigest(),
+        'instrumented_source_sha256':hashlib.sha256(instrumented.encode()).hexdigest(),
+        'probe_sha256':hashlib.sha256(probe.encode()).hexdigest(),
+        'probe_count':1,'stripped_declaration_equals_production':True,
+        'stripped_source_equals_production':True,'production_files_modified':False,
+        'geometry_source':'UIFrameProbe.frame(in:.global) at framed viewport before card background',
+        'limitations':'Generated Harness.swift IS instrumented; not unchanged production or full-app evidence.'}
+
 def production_back_toolbar():
     # Reuse the real native-toolbar policy, including compiler/availability
     # guards. Only substitute the content slot to retain frame instrumentation
@@ -63,6 +103,8 @@ def main():
     udid=None;started=time.time();code=0
     try:
         production,hashes=extract();m['declaration_sha256']=hashes
+        component_production,instrumentation=instrument_component_geometry(production,hashes)
+        m['component_instrumentation']=instrumentation
         generated=out/'harness';project=create_project(generated,False)
         # The generator compiles Harness.swift. Its other production reference
         # is deliberately not a second build input (no duplicate declarations).
@@ -74,7 +116,7 @@ def main():
             raise RuntimeError('Expected one production back-toolbar injection slot')
         harness=harness.replace(marker,toolbar)
         m['back_toolbar_source_sha256']=toolbar_hash
-        (generated/'Harness.swift').write_text('import SwiftUI\nimport UIKit\n'+production+'\n'+harness)
+        (generated/'Harness.swift').write_text('import SwiftUI\nimport UIKit\n'+component_production+'\n'+harness)
         shutil.copyfile(FIXTURE/'UIRepairRenderUITests.swift',generated/'RenderTests.swift')
         m['generated_sha256']=hashlib.sha256((generated/'Harness.swift').read_bytes()).hexdigest()
         m['tests_sha256']=hashlib.sha256((generated/'RenderTests.swift').read_bytes()).hexdigest()

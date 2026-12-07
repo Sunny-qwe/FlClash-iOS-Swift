@@ -88,6 +88,8 @@ jobs:
           PY
           python3 tools/fixture/FullAppNavigationContractTests.py
           python3 tools/fixture/FullAppNavigationEvidenceContractTests.py
+          if ! command -v rg >/dev/null 2>&1; then brew install ripgrep; fi
+          python3 tools/fixture/UIEvidenceContinuationContractTests.py
           python3 tools/test_all_pages_business_guard.py --source-only
           python3 tools/test_rounded_chrome_repair.py --source-only
           python3 tools/test_runtime_chrome_repair.py --source-only

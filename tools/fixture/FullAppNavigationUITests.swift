@@ -382,6 +382,39 @@ final class FullAppNavigationUITests: XCTestCase {
     private func toolsRootWithoutTap() {
         title("工具"); XCTAssertNotNil(button("配置")); XCTAssertNotNil(button("工具"))
     }
+    // A native confirmationDialog can expose a popover Sheet without a
+    // Cancel button. Require its actual message and both destructive/save
+    // actions; never confuse a background editor's Save/Cancel controls.
+    private func scriptDirtyConfirmation() -> XCUIElement? {
+        let sheets = app.sheets.allElementsBoundByIndex.filter {
+            $0.exists && $0.staticTexts["是否保存更改？"].exists
+                && $0.buttons["保存"].isHittable && $0.buttons["不保存"].isHittable
+        }
+        return sheets.count == 1 ? sheets[0] : nil
+    }
+    private func cancelScriptDirtyConfirmation() {
+        guard let sheet = scriptDirtyConfirmation() else {
+            XCTFail("Unique real script dirty confirmation missing"); return
+        }
+        let cancels = sheet.buttons.matching(NSPredicate(format: "label == %@", "取消"))
+            .allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+        XCTAssertLessThanOrEqual(cancels.count, 1, "Ambiguous confirmation Cancel")
+        guard cancels.count <= 1 else { return }
+        if let cancel = cancels.first {
+            cancel.tap()
+        } else {
+            // Use the system AX dismissal target, not guessed coordinates,
+            // Escape, Save, or destructive discard. Ambiguity is a failure.
+            let regions = app.otherElements.matching(NSPredicate(
+                format: "identifier == %@ AND label == %@",
+                "PopoverDismissRegion", "关闭弹出式窗口"
+            )).allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+            XCTAssertEqual(regions.count, 1, "Unique real popover dismissal region missing")
+            guard regions.count == 1 else { return }
+            regions[0].tap()
+        }
+        wait("Script dirty confirmation did not dismiss") { self.scriptDirtyConfirmation() == nil }
+    }
     private func scriptEditorCancel() {
         tap("添加脚本"); tap("从零开始")
         let name = app.textFields["未命名"]
@@ -396,9 +429,9 @@ final class FullAppNavigationUITests: XCTestCase {
         checkpoint("script-editor-clean", heading: "未命名")
         name.tap(); name.typeText("Navigation unsaved draft")
         back()
-        wait("Real dirty-back confirmation missing") { self.button("不保存") != nil && self.button("取消") != nil }
-        checkpoint("script-dirty-back-confirm", heading: "提示")
-        tap("取消")
+        wait("Real dirty-back confirmation missing") { self.scriptDirtyConfirmation() != nil }
+        checkpoint("script-dirty-back-confirm", heading: "是否保存更改？")
+        cancelScriptDirtyConfirmation()
         wait("Cancel did not return same unsaved script") { (name.value as? String) == "Navigation unsaved draft" && self.button("不保存") == nil }
         XCTAssertEqual(app.textViews.allElementsBoundByIndex.first { $0.isHittable }?.value as? String, original)
         checkpoint("script-dirty-back-cancel-return", heading: "未命名", details: ["same_unsaved_title": true])

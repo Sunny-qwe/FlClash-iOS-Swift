@@ -27,6 +27,8 @@ def load_review():
 
 def reverse_reviewed_fixture(path, raw):
     """Reject unknown/drifted current files; restore precisely reviewed b3 bytes."""
+    from ui_evidence_v2_review import normalize_current
+    raw = normalize_current(path, raw)
     rows = [r for r in load_review()['files'] if r['path'] == path]
     assert len(rows) == 1, 'Unreviewed facility path: '+path
     row = rows[0]

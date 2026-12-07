@@ -76,10 +76,11 @@ final class UIRepairRenderTests: XCTestCase {
         let image=XCTAttachment(screenshot:app.screenshot());image.name=name;image.lifetime = .keepAlways;add(image)
         var evidence=measurements(app)
         let mode=evidence["mode"] as? String ?? ""
-        let ids=mode.hasPrefix("back-") ? ["back-control"] : (mode.hasPrefix("providers") ? ["provider.proxy","provider.rule"] : [])
+        let ids=mode.hasPrefix("back-") ? ["back-control"] : (mode == "providers-overlay" ? ["render.menu","provider.proxy","provider.rule"] : (mode.hasPrefix("providers") ? ["provider.proxy","provider.rule"] : []))
         evidence["accessibility"]=ids.compactMap { id -> [String:Any]? in
-            let element=app.buttons[id]
-            guard element.exists else { return nil }
+            let query=id == "render.menu" ? app.descendants(matching:.any).matching(identifier:id) : app.buttons.matching(identifier:id)
+            guard query.count == 1 else { return ["id":id,"count":query.count] }
+            let element=query.element
             let frame=element.frame
             return ["id":id,"label":element.label,"hittable":element.isHittable,
                     "frame":[Double(frame.minX),Double(frame.minY),Double(frame.width),Double(frame.height)]]
@@ -180,6 +181,13 @@ final class UIRepairRenderTests: XCTestCase {
             }
         }
     }
+    // This is the production card's live GeometryReader rect, NOT AX union,
+    // a row-height formula, an expanded viewport or a fallback to menuAX.frame.
+    private func overlayGeometry(_ app:XCUIApplication) -> CGRect? {
+        guard let values=(measurements(app)["frames"] as? [String:[Double]])?["overlayMenu"],
+              values.count == 4 else { return nil }
+        return CGRect(x:values[0],y:values[1],width:values[2],height:values[3])
+    }
     func testProductionProviderOverlayBoundsAndLastAction() throws {
         for width in [320,390,430] {
             for large in [false,true] {
@@ -199,8 +207,8 @@ final class UIRepairRenderTests: XCTestCase {
                 let menuQuery=app.descendants(matching:.any).matching(identifier:"render.menu")
                 let first=firstQuery.element,last=lastQuery.element
                 XCTAssertTrue(last.waitForExistence(timeout:5))
-                let menu=menuQuery.element
-                XCTAssertTrue(menu.waitForExistence(timeout:5))
+                let menuAX=menuQuery.element
+                XCTAssertTrue(menuAX.waitForExistence(timeout:5))
                 let fits=NSPredicate { _,_ in
                     let now=ProcessInfo.processInfo.systemUptime
                     let stamp="uptime=\(now) elapsed=\(now-started)"
@@ -211,8 +219,12 @@ final class UIRepairRenderTests: XCTestCase {
                         if counts.contains(where: { $0 > 1 }) { XCTFail("Duplicate overlay AX identifiers: \(counts)") }
                         return false
                     }
-                    let bounds=menu.frame,firstFrame=first.frame,lastFrame=last.frame
-                    let current=[bounds,firstFrame,lastFrame]
+                    guard let bounds=self.overlayGeometry(app) else {
+                        samples.append("\(stamp) missing live card geometry")
+                        previous=nil;return false
+                    }
+                    let firstFrame=first.frame,lastFrame=last.frame
+                    let current=[bounds,menuAX.frame,firstFrame,lastFrame]
                     samples.append("\(stamp) counts=\(counts) frames=\(current.map { NSCoder.string(for:$0) })")
                     let valid=current.allSatisfy { frame in
                         !frame.isNull && !frame.isInfinite && !frame.isEmpty &&
@@ -226,9 +238,20 @@ final class UIRepairRenderTests: XCTestCase {
                     return stable && firstFrame.minY>=bounds.minY && lastFrame.maxY<=bounds.maxY-7
                 }
                 XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:fits,object:nil)],timeout:5),.completed)
-                XCTAssertEqual(menu.frame.width,large ? 280 : 169,accuracy:1)
-                assertContained(menu.frame,in:viewport)
-                assertContained(first.frame,in:menu.frame);assertContained(last.frame,in:menu.frame)
+                let menuFrame=try XCTUnwrap(overlayGeometry(app))
+                // Same strict visual checks, now against measured card geometry.
+                // The AX ScrollView may extend into the safe area; rows must not.
+                XCTAssertEqual(menuFrame.width,large ? 280 : 169,accuracy:1)
+                assertContained(menuFrame,in:viewport)
+                assertContained(first.frame,in:menuFrame);assertContained(last.frame,in:menuFrame)
+                XCTAssertGreaterThanOrEqual(menuFrame.maxY-last.frame.maxY,7)
+                assertContained(first.frame,in:viewport);assertContained(last.frame,in:viewport)
+                // Independent AX contract remains strict: unique, finite, stable,
+                // bounded by the physical app, and enclosing both native actions.
+                assertContained(menuAX.frame,in:app.frame)
+                assertContained(menuFrame,in:menuAX.frame)
+                assertContained(first.frame,in:menuAX.frame);assertContained(last.frame,in:menuAX.frame)
+                XCTAssertEqual(menuAX.frame.width,menuFrame.width,accuracy:1)
                 XCTAssertEqual(first.label,"添加代理提供方");XCTAssertEqual(last.label,"添加规则提供方")
                 XCTAssertTrue(last.isHittable)
                 capture(app,"providers-overlay-\(width)-\(large ? "AX3" : "normal")")
