@@ -2,12 +2,13 @@ name: iOS feature regressions
 
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
 jobs:
   feature-tests:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

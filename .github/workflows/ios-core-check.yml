@@ -63,7 +63,7 @@ env:
 jobs:
   ios-core:
     name: Build Concord staticlib + unsigned IPA
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout scaffold repo
         uses: actions/checkout@v4
