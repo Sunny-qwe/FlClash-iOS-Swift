@@ -75,7 +75,7 @@ MITM 的 skip-server-cert-verify-hostname、client-source-address、request-body
 - Tailnet 仅由 VPN 扩展启动和持有身份；VPN 关闭时只保存配置，不在 AppCore 再启动一套 Tailnet。
 - 核心 usage 按 15 分钟时段采样；App 每 15 秒收集，不是逐字节实时账单。强制结束扩展仍可能丢失尚未落盘的批次，开启前不能补录。
 
-## 本次实际验证
+## 首次提交前的本机验证
 
 | 检查 | 结果 | 能证明的范围 |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ MITM 的 skip-server-cert-verify-hostname、client-source-address、request-body
 | Rust 定向回归 | 已写，未运行 | 本机无 Rust 工具链，交由 macOS CI |
 | iOS archive/签名/安装/真机 | 未执行 | 本机是 Windows，没有 Xcode/iOS SDK |
 
-新增测试见 tools/test_core_features.py、tests/UsageJournalTests.swift、tools/test_usage_sql.py、tools/test_backup_schema.py、tools/verify_core_integration.py 与 .github/workflows/feature-tests.yml。本次没有推送 GitHub，也没有执行远端 Actions；历史版本的构建成功不能充当本次修改的构建结果。
+新增测试见 tools/test_core_features.py、tests/UsageJournalTests.swift、tools/test_usage_sql.py、tools/test_backup_schema.py、tools/verify_core_integration.py 与 .github/workflows/feature-tests.yml。以上是首次提交前的 Windows 检查记录；后续远端验证以对应提交的 GitHub Actions 和 Release 记录为准，历史版本的构建成功不能充当本次修改的构建结果。
 
 ## 设备验收顺序
 

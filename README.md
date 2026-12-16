@@ -2,7 +2,7 @@
 
 基于 Concord 核心、参照 FlClash 实现的 SwiftUI iOS 客户端。主 App 负责配置和界面，PacketTunnel 扩展负责 VPN 数据面；VPN 关闭时，AppCore 提供配置校验、节点检测等离线管理能力。
 
-当前功能差异与验证边界见 [功能核对报告](docs/FEATURE_PARITY.md)。本次修改尚未经过 Xcode 编译、签名安装或 iPhone 真机测试，不能据此宣称已与 FlClash 完全等价或没有 bug。
+当前功能差异与验证边界见 [功能核对报告](docs/FEATURE_PARITY.md)。构建结果以对应提交的 GitHub Actions 和 Release 记录为准；CI 编译成功不等于签名安装和 iPhone 真机验收，也不代表已与 FlClash 完全等价或没有 bug。
 
 ## 对照版本
 
