@@ -134,8 +134,14 @@ enum ZipArchive {
     private static func dosDateTime(_ date: Date) -> (time: UInt16, date: UInt16) {
         let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let year = max(1980, parts.year ?? 1980)
-        let time = UInt16(((parts.hour ?? 0) << 11) | ((parts.minute ?? 0) << 5) | ((parts.second ?? 0) / 2))
-        let dosDate = UInt16(((year - 1980) << 9) | ((parts.month ?? 1) << 5) | (parts.day ?? 1))
+        let hourBits = (parts.hour ?? 0) << 11
+        let minuteBits = (parts.minute ?? 0) << 5
+        let secondBits = (parts.second ?? 0) / 2
+        let time = UInt16(hourBits | minuteBits | secondBits)
+        let yearBits = (year - 1980) << 9
+        let monthBits = (parts.month ?? 1) << 5
+        let dayBits = parts.day ?? 1
+        let dosDate = UInt16(yearBits | monthBits | dayBits)
         return (time, dosDate)
     }
 
