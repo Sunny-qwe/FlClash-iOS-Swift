@@ -885,9 +885,8 @@ struct CustomSniffProtocolView: View {
                 Picker("覆盖目标地址", selection: Binding(
                     get: {
                         switch value.overrideDestination {
-                        case nil: return 0
-                        case true: return 1
-                        case false: return 2
+                        case .none: return 0
+                        case .some(let enabled): return enabled ? 1 : 2
                         }
                     },
                     set: { index in
