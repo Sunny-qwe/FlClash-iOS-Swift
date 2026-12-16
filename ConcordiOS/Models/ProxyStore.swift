@@ -469,6 +469,26 @@ final class ProxyStore: ObservableObject {
     private func savePendingSelections(_ all: [String: [String: String]]) {
         if let data = try? JSONEncoder().encode(all) {
             UserDefaults.standard.set(data, forKey: pendingSelectionsKey)
+            if let file = ConfigStore.sharedFileURL(name: "selections.json") {
+                try? data.write(to: file, options: .atomic)
+            }
+        }
+    }
+
+    @MainActor
+    func adoptExternalSelections(_ selections: [String: String]) {
+        guard let profileID = profileStore?.activeProfile?.id else { return }
+        var all = loadPendingSelections()
+        var effective = selections
+        for group in previousPicks[profileID.uuidString].map({ Array($0.keys) }) ?? [] {
+            effective[group] = all[profileID.uuidString]?[group]
+        }
+        guard all[profileID.uuidString] != effective else { return }
+        all[profileID.uuidString] = effective
+        savePendingSelections(all)
+        let names = Set(groups.map(\.name)).union(customProfile(for: profileID)?.selectedMap.keys.map { $0 } ?? [])
+        for name in names {
+            setSelectedMapEntry(profileID: profileID, group: name, proxy: effective[name])
         }
     }
 
@@ -709,6 +729,7 @@ final class ProxyStore: ObservableObject {
 
     init(client: ConcordClient = ConcordClient()) {
         self.client = client
+        savePendingSelections(loadPendingSelections())
         // In live mode the running state follows the system VPN, so a
         // disconnect from outside the app (e.g. iOS Settings) is
         // reflected here too.
@@ -776,6 +797,11 @@ final class ProxyStore: ObservableObject {
         isLoading = true
         defer { isLoading = false }
         do {
+            if client.mode == .live,
+               let state = try? await client.featureCall(method: "config.general", resultType: ConcordGeneralState.self),
+               state.fellBack != true, let selections = state.selections {
+                adoptExternalSelections(selections)
+            }
             try await fetchCoreGroups(profileID: activeProfile?.id)
             lastUpdated = Date()
             lastError = nil

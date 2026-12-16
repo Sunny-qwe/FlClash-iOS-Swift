@@ -1,19 +1,8 @@
-From 0db9015c52969fc93d74549680cb0234d7161aff Mon Sep 17 00:00:00 2001
-From: Sunny <gmlg138888@gmail.com>
-Date: Sat, 5 Dec 2026 03:47:59 +0000
-Subject: [PATCH 14/14] patch 14: memory release
-
----
- crates/api/src/control/lifecycle.rs | 14 ++++++++++++++
- crates/engine/src/oom/host.rs       |  3 +++
- schema/api.json                     | 11 +++++++++++
- 3 files changed, 28 insertions(+)
-
 diff --git a/crates/api/src/control/lifecycle.rs b/crates/api/src/control/lifecycle.rs
-index 0bc19c53..f232bfc3 100644
+index 2905bfab07908d141e0f3af1353ea81b54d4c811..ec926ad87f879e6c28c5bd38d08d64dccf367deb 100644
 --- a/crates/api/src/control/lifecycle.rs
 +++ b/crates/api/src/control/lifecycle.rs
-@@ -144,4 +144,18 @@ impl Control {
+@@ -152,4 +152,18 @@ impl Control {
              .map_err(core_error)?;
          Ok(Empty {})
      }
@@ -33,7 +22,7 @@ index 0bc19c53..f232bfc3 100644
 +    }
  }
 diff --git a/crates/engine/src/oom/host.rs b/crates/engine/src/oom/host.rs
-index 1ae8439f..87c36597 100644
+index 3d462f4b15a3e4375fabfa40b1026cd8c9eb13bd..9190e2226a9bb314884e87241eda77fe70f9af62 100644
 --- a/crates/engine/src/oom/host.rs
 +++ b/crates/engine/src/oom/host.rs
 @@ -55,6 +55,9 @@ impl Drop for Engine {
@@ -46,11 +35,23 @@ index 1ae8439f..87c36597 100644
          concord_platform::release_free_memory();
      }
  
+diff --git a/crates/proto/src/registry.rs b/crates/proto/src/registry.rs
+index 6d09975cead58fc26ac6d19d5d2895046d105207..382233582e8fbda52b706a611ee50f11c373f91c 100644
+--- a/crates/proto/src/registry.rs
++++ b/crates/proto/src/registry.rs
+@@ -190,6 +190,7 @@ macro_rules! with_methods {
+ 
+             { kind: unary, fun: engine_start, name: "engine.start", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: engine_stop, name: "engine.stop", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
++            { kind: unary, fun: engine_shutdown, name: "engine.shutdown", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: tun_start, name: "tun.start", exec: Serial, params: $crate::types::TunStartParams, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: tun_stop, name: "tun.stop", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
+ 
 diff --git a/schema/api.json b/schema/api.json
-index a3a14c85..55806d25 100644
+index 954bb4ee29fe3837d01765c0128a2ef0bcd5d67d..add4a73384237196d68ce93c027bb3613d7faadb 100644
 --- a/schema/api.json
 +++ b/schema/api.json
-@@ -700,6 +700,17 @@
+@@ -712,6 +712,17 @@
          "$ref": "#/$defs/Empty"
        }
      },
@@ -68,6 +69,3 @@ index a3a14c85..55806d25 100644
      {
        "name": "tun.start",
        "kind": "unary",
--- 
-2.43.0
-

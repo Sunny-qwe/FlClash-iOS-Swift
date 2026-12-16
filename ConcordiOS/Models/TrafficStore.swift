@@ -191,12 +191,11 @@ final class TrafficStore: ObservableObject {
     /// probe.outboundIp carries epoch / version + the routing
     /// decisions it recorded (hits / nodeHits). When the
     /// route.watch stamp moves, those decisions may no longer
-    /// hold — revalidateRoutesIfNeeded() re-checks them with
-    /// route.check on the next probe cycle.
+    /// hold — revalidateRoutesIfNeeded() invalidates the old result on the next probe cycle.
     private var lastProbeRouteEpoch: UInt64?
     private var lastProbeRouteVersion: UInt64?
     /// One inner array per probe result (hits, nodeHits) —
-    /// the RouteHit[][] route.check expects. Empty arrays are
+    /// the probe hit arrays. Empty arrays are
     /// dropped at record time.
     private var lastProbeHits: [[ConcordRouteHit]] = []
     /// v0.2.124 (IP "查询失败" flicker): the failure the status
@@ -1904,28 +1903,14 @@ final class TrafficStore: ObservableObject {
         outboundIpProbeAttempts = 0
     }
 
-    /// Re-validates the last probe's recorded routes against
-    /// the current route stamp (v0.2.189, G36 — minimal hook).
-    /// Runs at the start of each probe cycle: if the stamp
-    /// (epoch / version from route.watch) moved since the last
-    /// probe, route.check re-validates the stored hits; any
-    /// route the core no longer holds marks the outbound IP
-    /// stale, so the retry loop re-probes it. A failed stamp
-    /// read or check is ignored — the fresh probe in probe()
-    /// replaces the data anyway. The stored hits belong to the
-    /// old stamp either way, so they are cleared after the
-    /// check — a later cycle must not re-check stale routes
-    /// against a newer stamp.
+    /// A route stamp change invalidates the last outbound probe.
     @MainActor
     private func revalidateRoutesIfNeeded() async {
         guard let epoch = lastProbeRouteEpoch, let version = lastProbeRouteVersion,
               !lastProbeHits.isEmpty else { return }
         guard let stamp = try? await client.routeStampSnapshot() else { return }
         guard stamp.epoch != epoch || stamp.version != version else { return }
-        guard let check = try? await client.routeCheck(routes: lastProbeHits) else { return }
-        if check.held.contains(false) {
-            outboundIpIsStale = true
-        }
+        outboundIpIsStale = true
         lastProbeHits = []
         lastProbeRouteEpoch = nil
         lastProbeRouteVersion = nil
@@ -1996,8 +1981,8 @@ final class TrafficStore: ObservableObject {
             // v0.2.189 (G36): record the stamp this probe was
             // taken against + the routing decisions it recorded,
             // so the next probe cycle can re-validate them with
-            // route.check when the stamp moves. Empty hit arrays
-            // are dropped — route.check with no routes to check
+            // a new probe when the stamp moves. Empty hit arrays
+            // are dropped — an empty hit list
             // is a no-op.
             lastProbeRouteEpoch = result.epoch
             lastProbeRouteVersion = result.version

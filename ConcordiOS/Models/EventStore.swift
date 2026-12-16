@@ -90,6 +90,10 @@ final class EventStore: ObservableObject {
     /// merge is idempotent, but a fresh event seen by two concurrent
     /// runs would banner twice).
     private var refreshInFlight = false
+    private var stateSource = ""
+    private var mirroredSequence: Int64 = -1
+    var onExternalState: (@MainActor (ConcordGeneralState) -> Void)?
+    var onResourceUpdate: (@MainActor (ConcordCoreEvent) -> Void)?
 
     let client: ConcordClient
 
@@ -140,6 +144,7 @@ final class EventStore: ObservableObject {
         guard !refreshInFlight else { return }
         refreshInFlight = true
         defer { refreshInFlight = false }
+        await refreshExternalState()
         do {
             // v0.2.115: the events no longer come from the extension
             // snapshot only. Tunnel up → the extension snapshot, as
@@ -174,6 +179,7 @@ final class EventStore: ObservableObject {
                 let key = Self.key(for: event)
                 if byKey[key] == nil {
                     byKey[key] = StampedCoreEvent(key: key, event: event, receivedAt: now)
+                    if event.type == "resourceUpdate" { onResourceUpdate?(event) }
                     if event.type == "scriptNotification" {
                         newNotices.append(event)
                     }
@@ -266,5 +272,20 @@ final class EventStore: ObservableObject {
     /// on demand by runEvents) is the fallback.
     private var hasCore: Bool {
         client.mode == .sample || TunnelManager.shared.isRunning
+    }
+
+    @MainActor
+    private func refreshExternalState() async {
+        let source = "\(client.mode.rawValue):\(TunnelManager.shared.isRunning)"
+        if stateSource != source { stateSource = source; mirroredSequence = -1 }
+        guard client.mode == .live && TunnelManager.shared.isRunning else { return }
+        do {
+            let state: ConcordGeneralState = try await client.featureCall(method: "config.general", resultType: ConcordGeneralState.self)
+            let sequence = Int64(clamping: state.seq ?? 0)
+            if sequence != mirroredSequence {
+                if state.fellBack != true { onExternalState?(state) }
+                mirroredSequence = sequence
+            }
+        } catch { /* A missing event snapshot must not prevent the next baseline retry. */ }
     }
 }

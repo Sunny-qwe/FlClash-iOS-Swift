@@ -106,7 +106,18 @@ struct ConcordiOSApp: App {
         proxyStore.settingsStore = settingsStore
         _dnsStore = StateObject(wrappedValue: DnsStore(client: client))
         _mitmStore = StateObject(wrappedValue: MitmStore(client: client))
-        _eventStore = StateObject(wrappedValue: EventStore(client: client))
+        let events = EventStore(client: client)
+        events.onExternalState = { [weak settingsStore, weak proxyStore] state in
+            InboundAccessSettings.adopt(state)
+            settingsStore?.adoptExternalState(state)
+            if let selections = state.selections { proxyStore?.adoptExternalSelections(selections) }
+        }
+        events.onResourceUpdate = { [weak proxyStore] event in
+            if event.kind == "proxyProvider" && event.phase == "updated" {
+                Task { @MainActor in await proxyStore?.refresh() }
+            }
+        }
+        _eventStore = StateObject(wrappedValue: events)
         // A module change rewrites the merged files; re-apply the
         // active profile live when the tunnel is running, so the
         // change takes effect without a VPN restart.

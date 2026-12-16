@@ -1,25 +1,5 @@
-From 1bad08bed2336785ded673bd1f09621839eb45bc Mon Sep 17 00:00:00 2001
-From: Sunny <gmlg138888@gmail.com>
-Date: Mon, 7 Dec 2026 10:52:07 +0000
-Subject: [PATCH 3/3] =?UTF-8?q?patch=2013:=20tsnet=20ios=20static=20(rewor?=
- =?UTF-8?q?ked=20for=20ff4eae92:=20upstream=20added=20its=20own=20Go-build?=
- =?UTF-8?q?ing=20build.rs;=20merged=20=E2=80=94=20aarch64-apple-ios=20take?=
- =?UTF-8?q?s=20the=20prebuilt=20static=20archive=20path,=20every=20other?=
- =?UTF-8?q?=20target=20runs=20upstream's=20Go=20build=20unchanged)?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
-
----
- crates/tsnet/Cargo.toml         |  8 +++--
- crates/tsnet/build.rs           | 41 +++++++++++++++++++++++
- crates/tsnet/src/lib.rs         | 31 ++++++++++++++++--
- crates/tsnet/src/static_link.rs | 58 +++++++++++++++++++++++++++++++++
- 4 files changed, 134 insertions(+), 4 deletions(-)
- create mode 100644 crates/tsnet/src/static_link.rs
-
 diff --git a/crates/tsnet/Cargo.toml b/crates/tsnet/Cargo.toml
-index 5e4487e4..34f0bf97 100644
+index 5e4487e4e0f64187fe46816a14bc71f3ea7fc262..34f0bf977db4acce5b48603794ed513fb5e29661 100644
 --- a/crates/tsnet/Cargo.toml
 +++ b/crates/tsnet/Cargo.toml
 @@ -16,11 +16,15 @@ test-support = ["dep:tempfile"]
@@ -41,7 +21,7 @@ index 5e4487e4..34f0bf97 100644
  
  [target.'cfg(unix)'.dependencies]
 diff --git a/crates/tsnet/build.rs b/crates/tsnet/build.rs
-index 0a7c226c..9c133869 100644
+index 0a7c226c1a97a28c10fdcec50bce93451a991584..9c1338691495c1acefd4e1907c0d191789a91eb3 100644
 --- a/crates/tsnet/build.rs
 +++ b/crates/tsnet/build.rs
 @@ -3,6 +3,12 @@
@@ -104,18 +84,18 @@ index 0a7c226c..9c133869 100644
 +    println!("cargo:rustc-link-arg=Security");
 +}
 diff --git a/crates/tsnet/src/lib.rs b/crates/tsnet/src/lib.rs
-index 0c9f13b4..26983f6d 100644
+index f4a8b3869638c7487a7c6b7ccfd238e97848c856..e31f867e0398c132bd8eda871e63163a6a9e62fc 100644
 --- a/crates/tsnet/src/lib.rs
 +++ b/crates/tsnet/src/lib.rs
-@@ -11,6 +11,7 @@
- use std::ffi::{c_char, c_void};
+@@ -12,6 +12,7 @@ use std::ffi::{c_char, c_void};
  use std::io;
+ use std::net::SocketAddr;
  use std::panic::{AssertUnwindSafe, catch_unwind};
 +#[cfg(not(target_os = "ios"))]
  use std::path::PathBuf;
  use std::sync::{Arc, OnceLock};
  use std::time::Duration;
-@@ -19,15 +20,18 @@ use concord_common::RawSocket;
+@@ -20,15 +21,18 @@ use concord_common::{IpVersion, RawSocket};
  
  mod host;
  mod rx_ring;
@@ -127,16 +107,16 @@ index 0c9f13b4..26983f6d 100644
 +#[cfg(all(feature = "test-support", not(target_os = "ios")))]
  mod test_support;
  
- pub use host::{Conns, Event, Host, Io, LoadError};
+ pub use host::{Conns, Event, Host, Io, LoadError, Through, Waker};
  #[cfg(any(test, feature = "test-support"))]
  pub use rx_ring::testing as rx_ring_testing;
  pub use rx_ring::{RX_SLOTS, RX_STRIDE, RxRing};
 -#[cfg(feature = "test-support")]
 +#[cfg(all(feature = "test-support", not(target_os = "ios")))]
- pub use test_support::{StubFfiHooks, clear_stub_library_hooks, install_stub_library};
- 
- const ABI_VERSION: i32 = 8;
-@@ -51,6 +55,8 @@ const IO_WRITE: i32 = 2;
+ pub use test_support::{
+     StubFfiHooks, clear_stub_library_hooks, install_stub_library, take_wakes, test_waker, wait_wake,
+ };
+@@ -58,6 +62,8 @@ const IO_WRITE: i32 = 2;
  
  #[cfg(any(target_os = "linux", target_os = "android"))]
  pub const LIBRARY_NAME: &str = "libconcord_tsnet.so";
@@ -145,7 +125,7 @@ index 0c9f13b4..26983f6d 100644
  #[cfg(target_os = "macos")]
  pub const LIBRARY_NAME: &str = "libconcord_tsnet.dylib";
  #[cfg(windows)]
-@@ -58,6 +64,7 @@ pub const LIBRARY_NAME: &str = "concord_tsnet.dll";
+@@ -65,6 +71,7 @@ pub const LIBRARY_NAME: &str = "concord_tsnet.dll";
  #[cfg(not(any(
      target_os = "linux",
      target_os = "android",
@@ -153,7 +133,7 @@ index 0c9f13b4..26983f6d 100644
      target_os = "macos",
      windows
  )))]
-@@ -112,6 +119,7 @@ pub struct Library {
+@@ -126,6 +133,7 @@ pub struct Library {
  static LOADED: OnceLock<Result<Library, LoadError>> = OnceLock::new();
  
  /// Elevated, only paths beside the core remain, which on macOS its caller can still redirect.
@@ -161,7 +141,7 @@ index 0c9f13b4..26983f6d 100644
  fn candidates(elevated: bool) -> Vec<PathBuf> {
      let mut out = Vec::new();
      if let Some(path) = std::env::var_os("CONCORD_TSNET_LIB").filter(|_| !elevated) {
-@@ -146,6 +154,22 @@ impl Library {
+@@ -166,6 +174,22 @@ impl Library {
  
      /// Runs once; a library that fails its check is not replaced by another candidate.
      fn load() -> Result<Library, LoadError> {
@@ -184,7 +164,7 @@ index 0c9f13b4..26983f6d 100644
          let mut causes = Vec::new();
          let elevated = concord_platform::is_setuid_elevated();
          let loaded =
-@@ -173,6 +197,7 @@ impl Library {
+@@ -193,6 +217,7 @@ impl Library {
          result
      }
  
@@ -192,7 +172,7 @@ index 0c9f13b4..26983f6d 100644
      fn bind(lib: &libloading::Library) -> Result<Bound, LoadError> {
          // SAFETY: each symbol is looked up with the signature `go/cts.h` and `go/main.go`
          // export it with, checked against the ABI version and RX ring layout below.
-@@ -253,6 +278,7 @@ struct Bound {
+@@ -283,6 +308,7 @@ struct Bound {
  }
  
  impl Bound {
@@ -200,7 +180,7 @@ index 0c9f13b4..26983f6d 100644
      fn into_library(self, lib: libloading::Library) -> Library {
          self.with_optional_lib(Some(lib))
      }
-@@ -276,6 +302,7 @@ impl Bound {
+@@ -309,6 +335,7 @@ impl Bound {
  /// Binds a loaded library, and keeps it loaded when it does not fit: loading started its Go
  /// runtime, whose threads run its code from then on. Go marks an ELF c-shared library nodelete,
  /// but a DLL or dylib would be unmapped under them.
@@ -210,10 +190,10 @@ index 0c9f13b4..26983f6d 100644
      bind: impl FnOnce(&L) -> Result<T, LoadError>,
 diff --git a/crates/tsnet/src/static_link.rs b/crates/tsnet/src/static_link.rs
 new file mode 100644
-index 00000000..4366a651
+index 0000000000000000000000000000000000000000..a804eb9f43ebf5aacf689db4d0c9e3f2984a27fd
 --- /dev/null
 +++ b/crates/tsnet/src/static_link.rs
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,64 @@
 +//! iOS links the Go library as a static archive, so the `cts_*` entry points are ordinary
 +//! external symbols from `libconcord_tsnet.a` (`build.rs` fails the build when it is absent).
 +//! Their signatures are `go/cts.h`'s; `Library::bind_with` still checks the ABI version and
@@ -248,6 +228,9 @@ index 00000000..4366a651
 +    fn cts_control(handle: i64, id: u64, request: *const c_char, len: usize) -> i32;
 +    fn cts_link_changed(handle: i64);
 +    fn cts_stop(handle: i64);
++    fn cts_serve_peerapi(handle: i64, conn: i64, local: *const c_char, local_len: usize, remote: *const c_char, remote_len: usize) -> i32;
++    fn cts_conn_ready(conn: i64, direction: i32);
++    fn cts_runtime_bytes() -> i64;
 +}
 +
 +/// Resolves a `cts_*` name to its statically linked function, mirroring the stub resolver
@@ -264,6 +247,9 @@ index 00000000..4366a651
 +        "cts_query_dns" => Ok(cts_query_dns as *const c_void),
 +        "cts_control" => Ok(cts_control as *const c_void),
 +        "cts_link_changed" => Ok(cts_link_changed as *const c_void),
++        "cts_serve_peerapi" => Ok(cts_serve_peerapi as *const c_void),
++        "cts_conn_ready" => Ok(cts_conn_ready as *const c_void),
++        "cts_runtime_bytes" => Ok(cts_runtime_bytes as *const c_void),
 +        "cts_stop" => Ok(cts_stop as *const c_void),
 +        other => Err(LoadError::Symbol {
 +            name: LIBRARY_NAME.to_string(),
@@ -272,6 +258,3 @@ index 00000000..4366a651
 +        }),
 +    }
 +}
--- 
-2.43.0
-

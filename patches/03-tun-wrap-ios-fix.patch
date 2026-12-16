@@ -1,30 +1,12 @@
-From f8220c8a1facb8befb72269320acbf6389deeb85 Mon Sep 17 00:00:00 2001
-From: Sunny <gmlg138888@gmail.com>
-Date: Sat, 5 Dec 2026 03:44:03 +0000
-Subject: [PATCH 03/14] patch 03
-
----
- crates/tun/src/device/mod.rs | 11 +++++++++--
- e.txt                        |  0
- 2 files changed, 9 insertions(+), 2 deletions(-)
- create mode 100644 e.txt
-
 diff --git a/crates/tun/src/device/mod.rs b/crates/tun/src/device/mod.rs
-index b3245dda..1f8659c3 100644
+index 25d0f8d1f98fa992ed0075e9284a1344504dbcad..04daf55a29d06d02950b28bb79307734bcb21e01 100644
 --- a/crates/tun/src/device/mod.rs
 +++ b/crates/tun/src/device/mod.rs
-@@ -360,9 +360,16 @@ impl TunDevice {
-     }
- 
-     fn wrap(inner: tun_rs::AsyncDevice) -> Self {
+@@ -382,9 +382,9 @@ impl TunDevice {
+                 tracing::warn!("utun pending-packet limit not set: {err}");
+             }
+         }
 -        #[cfg(not(target_os = "android"))]
-+        // `name()` / `if_index()` exist only on the linux/macos/windows/
-+        // freebsd/openbsd/netbsd device impls. The generic unix impl (used on
-+        // iOS and illumos, `vendor/tun-rs/src/platform/mod.rs`: "A TUN device
-+        // for Android/iOS/…") defines neither, so reading them there does not
-+        // compile for `aarch64-apple-ios`. A channel or an adopted socket fd
-+        // has no interface name anyway; the empty name / `None` index is what
-+        // the Android path already uses, and routes are a no-op on iOS.
 +        #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "illumos")))]
          let (name, index) = (inner.name().unwrap_or_default(), inner.if_index().ok());
 -        #[cfg(target_os = "android")]
@@ -32,9 +14,3 @@ index b3245dda..1f8659c3 100644
          let (name, index) = (String::new(), None);
          TunDevice {
              inner: DeviceIo::Tokio(inner),
-diff --git a/e.txt b/e.txt
-new file mode 100644
-index 00000000..e69de29b
--- 
-2.43.0
-

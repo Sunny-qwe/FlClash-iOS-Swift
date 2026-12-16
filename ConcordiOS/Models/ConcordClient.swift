@@ -3,78 +3,10 @@ import Combine
 
 // MARK: - Concord JSON-RPC 2.0 client
 //
-// Types are modelled on upstream Concord's schema/api.json (72 methods,
-// checked 2026-11-22 against commit 0c9788f — mitm.query added as the
-// 72nd method; ConnectionInfo gains ruleIndex / failure / timing /
-// dnsQueries, ConnectionDelta gains ended with final counters,
-// CoreEvent.scriptNotification gains at / connection / exchange,
-// DnsEntry gains id, ServiceItem gains ip).
-// See TUN_INVESTIGATION.md for the full method map.
-//
-// Two modes:
-//   - `.live` (default): the client talks to the real core, which runs
-//     in the PacketTunnel extension process — NEVER in the app process.
-//     Unary methods go through ExtensionConcordTransport:
-//     NETunnelProviderManager.sendProviderMessage carrying one JSON-RPC
-//     2.0 request, answered by the extension's handleAppMessage from
-//     its in-process core session. The four stream methods
-//     (traffic.watch, connection.watch, log.watch, dns.watch) read the
-//     snapshot files the extension writes to the App Group container
-//     (see PacketTunnelProvider.swift). `.live` only works while the
-//     VPN tunnel is running; otherwise calls throw TunnelError
-//     (notRunning) and the stores surface it as lastError.
-//   - `.sample`: explicit fallback. The client answers from built-in
-//     sample data, encoded to JSON and decoded again, so the Codable
-//     request/response path is the same code the live path uses. Sample
-//     data is labelled "示例数据" in the UI wherever it is shown. It is
-//     NOT real core data.
-//
-// Wire format (verified against upstream crates/proto/src/types):
-// the core speaks snake_case keys (total_up, source_ip, test_url,
-// vehicle_type, ...), so the live path encodes requests with
-// .convertToSnakeCase and decodes responses with .convertFromSnakeCase.
-// The sample path uses plain Codable round-trips, so both decoders
-// agree with the JSON each side produces. Structs with explicit
-// CodingKeys spell the wire key out (ConcordConnection, MitmConfig,
-// ConcordCertificateInfo).
-//
-// Stream protocol (upstream crates/rpc/src/session.rs, pump.rs): a
-// stream call answers {"sub": N, "snapshot": ...} and events arrive as
-// `$/event` notifications {"sub": N, "seq": M, "data": [...]}. The
-// extension owns the subscriptions (and the $/credit refills); the app
-// never subscribes directly, it only reads the snapshot files.
-//
-// FlClash feature -> Concord method map (see also TUN_INVESTIGATION.md):
-//   Dashboard start/stop      engine.start / engine.stop, tun.start / tun.stop
-//   Dashboard traffic         traffic.watch (stream)
-//   Dashboard outbound IP     probe.outboundIp
-//   Dashboard core memory     core.stats (rss)
-//   Proxies                   proxy.groups, proxy.watch, proxy.select,
-//                             proxy.definition, proxy.states,
-//                             delay.test / delay.run, validate.proxies
-//   Profiles                  config.apply, config.validate, config.read,
-//                             profile.inspect, profile.build,
-//                             provider.list/update
-//   Rules                     rule.list, provider.list, ruleSet.dump /
-//                             compile, geo.update
-//   Connections               connection.watch, connection.close, network.reset
-//   Logs                      log.watch, core.lastWarnings
-//   DNS queries               dns.watch, dns.clearCache
-//   Dashboard                 probe.outboundIp, probe.services, core.stats,
-//                             core.releaseMemory
-//   Settings (general)        config.general, config.patch
-//   MITM                      mitm.certificate / generateCertificate /
-//                             validate / readModule / moduleStatus /
-//                             fetchModule / issueCertificate / runScript /
-//                             exchanges / exchange / body / query — live when the
-//                             core reports features.mitm (core.capabilities).
-//                             The local CA must be installed in the system
-//                             trust store by the user (see SettingsView);
-//                             there is no API for an app to install it.
-//   NOT in Concord's API: FlClash's app-level backup/restore, theme,
-//   hotkeys, IP-quality pages, and the desktop editor — those are app
-//   features, not core features, and are implemented locally where they
-//   make sense on iOS.
+// DTO keys follow the pinned core schema in camelCase. Profile overlays retain
+// their YAML key names. The extension owns streams and writes App Group snapshots.
+// Sample responses are explicit fixtures; featureCall also supports the app core
+// with the VPN off and the authenticated loopback controller with the VPN on.
 
 enum ConcordMode: String, CaseIterable, Identifiable {
     case sample = "示例数据"
@@ -233,7 +165,7 @@ struct EmptyParams: Encodable {}
 struct EmptyResult: Codable {}
 
 // MARK: - Concord types (field names follow schema/api.json $defs;
-// wire keys are snake_case — see the header comment)
+// wire keys are camelCase)
 
 struct ConcordWarning: Codable, Equatable {
     let level: String
@@ -278,6 +210,12 @@ struct ConcordConfigPatchParams: Encodable {
     var logLevel: String?
     var mixedPort: Int?
     var allowLan: Bool?
+    var bindAddress: String?
+    var lanAllowedIps: [String]?
+    var lanDisallowedIps: [String]?
+    var hostCredential: String?
+    var geoAutoUpdate: Bool?
+    var geoUpdateInterval: Int64?
     var ipv6: Bool?
     var tcpConcurrent: Bool?
     var unifiedDelay: Bool?
@@ -336,6 +274,18 @@ struct ConcordConfigPatchParams: Encodable {
 struct ConcordGeneralState: Codable {
     var mode: String?
     var unifiedDelay: Bool?
+    var seq: UInt64? = nil
+    var fellBack: Bool? = nil
+    var selections: [String: String]? = nil
+    var logLevel: String? = nil
+    var mixedPort: Int? = nil
+    var allowLan: Bool? = nil
+    var ipv6: Bool? = nil
+    var tcpConcurrent: Bool? = nil
+    var findProcessMode: String? = nil
+    var bindAddress: String? = nil
+    var lanAllowedIps: [String]? = nil
+    var lanDisallowedIps: [String]? = nil
 }
 
 struct ConcordCoreStats: Codable {
@@ -540,17 +490,7 @@ struct ConcordConnection: Codable, Identifiable {
     /// DnsStore entries by their numeric `id`.
     var dnsQueries: [UInt64]? = nil
 
-    // Wire keys are snake_case (upstream crates/proto/src/types/live.rs:
-    // ConnectionInfo). The raw values below are camelCase on purpose:
-    // the live decoder uses .convertFromSnakeCase, which converts
-    // "source_ip" to "sourceIp" BEFORE matching — a snake_case raw
-    // value never matches and the whole entry silently fails to
-    // decode (the tolerant snapshot then drops it). Verified on
-    // Swift 6.2: explicit snake_case CodingKeys + convertFromSnakeCase
-    // = keyNotFound for every snake_case field. The sample path
-    // encodes this struct with a plain encoder, so camelCase keys
-    // round-trip there too. Only `id` needs a rename (the property
-    // is connectionId, the wire key is "id").
+    // The pinned core uses camelCase. Only connectionId needs a rename to id.
     enum CodingKeys: String, CodingKey {
         case connectionId = "id"
         case start, network, sourceIp, sourcePort, destinationIp,
@@ -773,8 +713,8 @@ struct ConcordOutboundIp: Codable {
     let epoch: UInt64
     let version: UInt64
     /// The routing decisions this probe recorded (upstream
-    /// crates/engine/src/probe/hits.rs). route.check re-validates
-    /// them later; nil on cores that do not report hits.
+    /// crates/engine/src/probe/hits.rs). The host invalidates probes
+    /// when the route epoch or version changes; nil when absent.
     var hits: [ConcordRouteHit]? = nil
     var nodeHits: [ConcordRouteHit]? = nil
 
@@ -1319,18 +1259,6 @@ extension ConcordDnsQueryResult {
     }
 }
 
-/// The answer to route.check (v0.2.189, G36; upstream
-/// crates/proto RouteCheckResult). `held[i]` says route i
-/// still leaves where it did; `epoch` and `version` are the
-/// stamp the answers were checked against. All `var` with
-/// defaults so the synthesized decoder actually decodes them
-/// (Swift 6.2: a defaulted `let` never decodes).
-struct ConcordRouteCheckResult: Codable {
-    var epoch: UInt64 = 0
-    var version: UInt64 = 0
-    var held: [Bool] = []
-}
-
 /// The route stamp (v0.2.189, G36; upstream crates/proto
 /// RouteStamp, read from the route.watch snapshot). `running`
 /// says whether the listeners were running when `epoch` last
@@ -1696,7 +1624,7 @@ struct MitmExchangeList: Codable {
 // wire keys are camelCase (upstream crates/proto/src/types/probe.rs:
 // the `dto!` macro applies `rename_all = "camelCase"`), so the
 // params must be encoded with a PLAIN encoder — the client's shared
-// requestEncoder (.convertToSnakeCase) would turn `rateFrom` into
+// A snake_case encoder would turn `rateFrom` into
 // `rate_from`, which the core
 // silently drops as unknown fields. mitmQuery therefore goes
 // through callRaw (see below). The answer's keys are kebab-case
@@ -1831,8 +1759,8 @@ struct MockConcordTransport: ConcordTransport {
 
 /// Live transport: talks to the real core in the PacketTunnel extension
 /// process (see the header comment). Unary methods are one JSON-RPC
-/// request per sendProviderMessage; the stream methods read the
-/// snapshot files the extension writes to the App Group container.
+/// request per sendProviderMessage or the authenticated local controller;
+/// stream methods read snapshots written to the App Group container.
 ///
 /// The extension owns the stream subscriptions, so the app never sends
 /// a traffic.watch / connection.watch / log.watch / dns.watch request
@@ -1850,12 +1778,6 @@ final class ExtensionConcordTransport: ConcordTransport {
         nextID += 1
         return id
     }
-
-    private static let liveDecoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return decoder
-    }()
 
     /// Stream methods and the snapshot file + freshness rule for each.
     /// Every snapshot expires after 10 s, like traffic/connections:
@@ -1889,6 +1811,7 @@ final class ExtensionConcordTransport: ConcordTransport {
         "route.watch": ("route", 10),
         "events.watch": ("events", 10),
         "engine.state": ("engine", 10),
+        "mesh.watch": ("mesh", 10),
     ]
 
     private struct SnapshotFile<Payload: Decodable>: Decodable {
@@ -1899,6 +1822,9 @@ final class ExtensionConcordTransport: ConcordTransport {
     func send<Result: Decodable>(method: String, paramsData: Data, resultType: Result.Type) async throws -> Result {
         if let snapshot = Self.streamSnapshots[method] {
             return try await readSnapshot(file: snapshot.file, maxAgeSeconds: snapshot.maxAgeSeconds, resultType: resultType)
+        }
+        if TunnelController.featureMethods.contains(method) {
+            return try await TunnelController.featureRequest(method: method, paramsData: paramsData, resultType: resultType)
         }
         let id = takeNextID()
         // Assemble the envelope by hand so paramsData (already JSON) is
@@ -1911,7 +1837,7 @@ final class ExtensionConcordTransport: ConcordTransport {
         envelope.append(contentsOf: "}".utf8)
 
         let reply = try await TunnelManager.shared.sendProviderMessage(envelope)
-        let decoded = try Self.liveDecoder.decode(JSONRPCResponse<Result>.self, from: reply)
+        let decoded = try JSONDecoder().decode(JSONRPCResponse<Result>.self, from: reply)
         if let error = decoded.error {
             throw ConcordClientError.fromRPCError(error)
         }
@@ -1934,13 +1860,7 @@ final class ExtensionConcordTransport: ConcordTransport {
                   let data = try? Data(contentsOf: url) else {
                 throw TunnelError.notRunning
             }
-            // Fresh decoder per call: Self.liveDecoder is shared,
-            // and JSONDecoder is not thread-safe, so the background
-            // decode must not use it while send()'s RPC path
-            // decodes on another thread. Same strategy as
-            // liveDecoder (.convertFromSnakeCase).
             let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
             let snapshot = try decoder.decode(SnapshotFile<Result>.self, from: data)
             if let maxAgeSeconds {
                 let age = Date().timeIntervalSince1970 * 1000 - Double(snapshot.updatedAt)
@@ -1967,15 +1887,6 @@ final class ConcordClient: ObservableObject {
     @Published var lastError: String?
 
     private static let modeStorageKey = "ConcordiOS.mode.v1"
-
-    private static let requestEncoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        // Wire keys are snake_case (see the header comment). The sample
-        // transport only reads the "proxy" key out of paramsData, so
-        // this encoding is safe for both modes.
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        return encoder
-    }()
 
     private let sampleTransport = MockConcordTransport()
     private let liveTransport = ExtensionConcordTransport()
@@ -2004,15 +1915,11 @@ final class ConcordClient: ObservableObject {
     }
 
     func call<Result: Decodable>(method: String, params: Encodable, resultType: Result.Type) async throws -> Result {
-        let paramsData = try Self.requestEncoder.encode(AnyEncodable(params))
+        let paramsData = try JSONEncoder().encode(AnyEncodable(params))
         return try await transport.send(method: method, paramsData: paramsData, resultType: resultType)
     }
 
-    /// Like `call`, but the params are already encoded — for methods
-    /// whose wire keys are camelCase, which the shared
-    /// .convertToSnakeCase requestEncoder would mangle (mitm.query:
-    /// `slowMs`, `rateFrom`). The caller encodes with a plain
-    /// JSONEncoder so the keys go over verbatim.
+    /// Sends parameters that are already encoded as JSON.
     func callRaw<Result: Decodable>(method: String, paramsData: Data, resultType: Result.Type) async throws -> Result {
         return try await transport.send(method: method, paramsData: paramsData, resultType: resultType)
     }
@@ -2039,26 +1946,6 @@ final class ConcordClient: ObservableObject {
     }
 
     func configPatch(_ params: ConcordConfigPatchParams) async throws {
-        // v0.2.190: encode with a PLAIN JSONEncoder (default key
-        // strategy), NOT the shared .convertToSnakeCase
-        // requestEncoder. The core's dto! macro applies
-        // `serde(rename_all = "camelCase")` to ConfigPatchParams
-        // (crates/proto/src/types/config.rs:176-226, mod.rs:5-15),
-        // so every wire key is camelCase — and every Swift
-        // property here is already camelCase, 1:1 (mode, logLevel,
-        // mixedPort, allowLan, ipv6, tcpConcurrent, unifiedDelay,
-        // findProcessMode, secret, authentication,
-        // externalController, geoxUrl, externalControllerCors).
-        // The old code encoded with the snake_case encoder and
-        // repaired only unifiedDelay (+ the CORS object in 189),
-        // so logLevel/mixedPort/allowLan/tcpConcurrent/
-        // findProcessMode/externalController/geoxUrl were sent as
-        // snake_case and silently dropped by the core's plain
-        // serde_json::from_str decode (no case conversion, no
-        // unknown-key error). The per-field repairs are gone:
-        // with the right encoder there is nothing to repair, and
-        // a repair list is exactly how this bug survived — every
-        // new multi-word field needed a manual entry.
         let encoder = JSONEncoder()
         let encoded = try encoder.encode(AnyEncodable(params))
         guard let object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
@@ -2198,7 +2085,7 @@ final class ConcordClient: ObservableObject {
         return try await call(method: "validate.proxies", params: ValidateProxiesParams(proxies: proxies), resultType: ConcordIssueList.self).issues
     }
 
-    // MARK: - Remaining APIs (validate.filters / route.check /
+    // MARK: - Remaining APIs (validate.filters /
     // core.setPressure / debug.crash / config.decrypt)
 
     /// Validates proxy-group filter expressions (validate.filters).
@@ -2443,8 +2330,8 @@ final class ConcordClient: ObservableObject {
     /// default). Upstream never calls this — new capability
     /// for the DNS page.
     func dnsQuery(name: String, qtype: Int? = nil) async throws -> ConcordDnsQueryResult {
-        struct DnsQueryParams: Encodable { let name: String; let qtype: Int? }
-        return try await call(method: "dns.query", params: DnsQueryParams(name: name, qtype: qtype), resultType: ConcordDnsQueryResult.self)
+        struct DnsQueryParams: Encodable { let name: String; let qtype: String? }
+        return try await call(method: "dns.query", params: DnsQueryParams(name: name, qtype: qtype.map { $0 == 28 ? "AAAA" : "A" }), resultType: ConcordDnsQueryResult.self)
     }
 
     /// Releases the core's Fake-IP allocations
@@ -2474,20 +2361,9 @@ final class ConcordClient: ObservableObject {
     /// The current route stamp (route.watch snapshot, v0.2.189,
     /// G36). The extension writes route.json; sample mode
     /// returns the mock. A probe result is stale when its epoch
-    /// / version no longer matches this stamp — re-check it
-    /// with routeCheck.
+    /// / version no longer matches this stamp. Re-run a probe after the stamp changes.
     func routeStampSnapshot() async throws -> ConcordRouteStamp {
         try await call(method: "route.watch", resultType: ConcordRouteStamp.self)
-    }
-
-    /// Re-validates recorded routes against the current route
-    /// stamp (route.check, v0.2.189, G36). `routes` is the
-    /// stored hits (RouteHit[][] — one inner array per probe).
-    /// The reply's `held[i]` says route i still leaves where
-    /// it did.
-    func routeCheck(routes: [[ConcordRouteHit]]) async throws -> ConcordRouteCheckResult {
-        struct RouteCheckParams: Encodable { let routes: [[ConcordRouteHit]] }
-        return try await call(method: "route.check", params: RouteCheckParams(routes: routes), resultType: ConcordRouteCheckResult.self)
     }
 
     /// Resets the resolver connections (network.reset) — drops the

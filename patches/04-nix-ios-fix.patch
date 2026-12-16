@@ -1,281 +1,17 @@
-From dc099ba7d22a9d445a52a82a9b16abd3eb67f8af Mon Sep 17 00:00:00 2001
-From: Sunny <gmlg138888@gmail.com>
-Date: Sat, 5 Dec 2026 03:44:04 +0000
-Subject: [PATCH 04/14] patch 04
-
----
- Cargo.toml                                    |    7 +-
- e.txt                                         |   12 +
- vendor/PATCHES.md                             |   13 +
- vendor/UPSTREAM.sha256                        |  126 +
- vendor/nix-0.31.3-ios/.cargo_vcs_info.json    |    6 +
- vendor/nix-0.31.3-ios/CHANGELOG.md            | 2254 +++++++++
- vendor/nix-0.31.3-ios/Cargo.lock              |  692 +++
- vendor/nix-0.31.3-ios/Cargo.toml              |  157 +
- vendor/nix-0.31.3-ios/Cargo.toml.orig         |  109 +
- vendor/nix-0.31.3-ios/LICENSE                 |   21 +
- vendor/nix-0.31.3-ios/README.md               |  125 +
- vendor/nix-0.31.3-ios/build.rs                |   35 +
- vendor/nix-0.31.3-ios/src/dir.rs              |  335 ++
- vendor/nix-0.31.3-ios/src/env.rs              |   63 +
- vendor/nix-0.31.3-ios/src/errno.rs            | 3863 ++++++++++++++++
- vendor/nix-0.31.3-ios/src/fcntl.rs            | 1624 +++++++
- vendor/nix-0.31.3-ios/src/features.rs         |  127 +
- vendor/nix-0.31.3-ios/src/ifaddrs.rs          |  217 +
- vendor/nix-0.31.3-ios/src/kmod.rs             |  132 +
- vendor/nix-0.31.3-ios/src/lib.rs              |  414 ++
- vendor/nix-0.31.3-ios/src/macros.rs           |  331 ++
- vendor/nix-0.31.3-ios/src/mount/apple.rs      |  111 +
- .../src/mount/bsd_without_apple.rs            |  429 ++
- vendor/nix-0.31.3-ios/src/mount/linux.rs      |  152 +
- vendor/nix-0.31.3-ios/src/mount/mod.rs        |   18 +
- vendor/nix-0.31.3-ios/src/mqueue.rs           |  353 ++
- vendor/nix-0.31.3-ios/src/net/if_.rs          |  403 ++
- vendor/nix-0.31.3-ios/src/net/mod.rs          |    4 +
- vendor/nix-0.31.3-ios/src/poll.rs             |  269 ++
- vendor/nix-0.31.3-ios/src/poll_timeout.rs     |  224 +
- vendor/nix-0.31.3-ios/src/pty.rs              |  393 ++
- vendor/nix-0.31.3-ios/src/sched.rs            |  326 ++
- vendor/nix-0.31.3-ios/src/spawn.rs            |  431 ++
- vendor/nix-0.31.3-ios/src/sys/aio.rs          | 1232 +++++
- vendor/nix-0.31.3-ios/src/sys/epoll.rs        |  255 ++
- vendor/nix-0.31.3-ios/src/sys/event.rs        |  569 +++
- vendor/nix-0.31.3-ios/src/sys/eventfd.rs      |  118 +
- vendor/nix-0.31.3-ios/src/sys/fanotify.rs     |  446 ++
- vendor/nix-0.31.3-ios/src/sys/inotify.rs      |  279 ++
- vendor/nix-0.31.3-ios/src/sys/ioctl/bsd.rs    |  129 +
- vendor/nix-0.31.3-ios/src/sys/ioctl/linux.rs  |  183 +
- vendor/nix-0.31.3-ios/src/sys/ioctl/mod.rs    |  808 ++++
- vendor/nix-0.31.3-ios/src/sys/memfd.rs        |  129 +
- vendor/nix-0.31.3-ios/src/sys/mman.rs         |  680 +++
- vendor/nix-0.31.3-ios/src/sys/mod.rs          |  210 +
- vendor/nix-0.31.3-ios/src/sys/personality.rs  |   95 +
- vendor/nix-0.31.3-ios/src/sys/prctl.rs        |  228 +
- vendor/nix-0.31.3-ios/src/sys/pthread.rs      |   43 +
- vendor/nix-0.31.3-ios/src/sys/ptrace/bsd.rs   |  187 +
- vendor/nix-0.31.3-ios/src/sys/ptrace/linux.rs |  821 ++++
- vendor/nix-0.31.3-ios/src/sys/ptrace/mod.rs   |   13 +
- vendor/nix-0.31.3-ios/src/sys/quota.rs        |  337 ++
- vendor/nix-0.31.3-ios/src/sys/reboot.rs       |  141 +
- vendor/nix-0.31.3-ios/src/sys/resource.rs     |  404 ++
- vendor/nix-0.31.3-ios/src/sys/select.rs       |  319 ++
- vendor/nix-0.31.3-ios/src/sys/sendfile.rs     |  351 ++
- vendor/nix-0.31.3-ios/src/sys/signal.rs       | 1462 ++++++
- vendor/nix-0.31.3-ios/src/sys/signalfd.rs     |  174 +
- vendor/nix-0.31.3-ios/src/sys/socket/addr.rs  | 2447 ++++++++++
- vendor/nix-0.31.3-ios/src/sys/socket/mod.rs   | 2575 +++++++++++
- .../nix-0.31.3-ios/src/sys/socket/sockopt.rs  | 2016 +++++++++
- vendor/nix-0.31.3-ios/src/sys/stat.rs         |  486 ++
- vendor/nix-0.31.3-ios/src/sys/statfs.rs       |  691 +++
- vendor/nix-0.31.3-ios/src/sys/statvfs.rs      |  150 +
- vendor/nix-0.31.3-ios/src/sys/sysinfo.rs      |   83 +
- vendor/nix-0.31.3-ios/src/sys/termios.rs      |  949 ++++
- vendor/nix-0.31.3-ios/src/sys/time.rs         |  761 ++++
- vendor/nix-0.31.3-ios/src/sys/timer.rs        |  187 +
- vendor/nix-0.31.3-ios/src/sys/timerfd.rs      |  243 +
- vendor/nix-0.31.3-ios/src/sys/uio.rs          |  234 +
- vendor/nix-0.31.3-ios/src/sys/utsname.rs      |   64 +
- vendor/nix-0.31.3-ios/src/sys/wait.rs         |  381 ++
- vendor/nix-0.31.3-ios/src/syslog.rs           |  293 ++
- vendor/nix-0.31.3-ios/src/time.rs             |  306 ++
- vendor/nix-0.31.3-ios/src/ucontext.rs         |   47 +
- vendor/nix-0.31.3-ios/src/unistd.rs           | 4025 +++++++++++++++++
- vendor/nix-0.31.3-ios/test/common/mod.rs      |  139 +
- vendor/nix-0.31.3-ios/test/mount/mod.rs       |    6 +
- .../nix-0.31.3-ios/test/mount/test_mount.rs   |  189 +
- .../test/mount/test_mount_apple.rs            |    8 +
- .../nix-0.31.3-ios/test/mount/test_nmount.rs  |   49 +
- vendor/nix-0.31.3-ios/test/sys/mod.rs         |   98 +
- vendor/nix-0.31.3-ios/test/sys/test_aio.rs    |  681 +++
- .../nix-0.31.3-ios/test/sys/test_aio_drop.rs  |   35 +
- vendor/nix-0.31.3-ios/test/sys/test_epoll.rs  |   26 +
- vendor/nix-0.31.3-ios/test/sys/test_event.rs  |   89 +
- .../nix-0.31.3-ios/test/sys/test_fanotify.rs  |  220 +
- .../nix-0.31.3-ios/test/sys/test_inotify.rs   |   65 +
- vendor/nix-0.31.3-ios/test/sys/test_ioctl.rs  |  383 ++
- vendor/nix-0.31.3-ios/test/sys/test_memfd.rs  |   20 +
- vendor/nix-0.31.3-ios/test/sys/test_mman.rs   |  200 +
- vendor/nix-0.31.3-ios/test/sys/test_prctl.rs  |  172 +
- .../nix-0.31.3-ios/test/sys/test_pthread.rs   |   32 +
- vendor/nix-0.31.3-ios/test/sys/test_ptrace.rs |  412 ++
- .../nix-0.31.3-ios/test/sys/test_resource.rs  |   44 +
- vendor/nix-0.31.3-ios/test/sys/test_select.rs |  293 ++
- vendor/nix-0.31.3-ios/test/sys/test_signal.rs |  447 ++
- .../nix-0.31.3-ios/test/sys/test_signalfd.rs  |   90 +
- vendor/nix-0.31.3-ios/test/sys/test_socket.rs | 3184 +++++++++++++
- .../nix-0.31.3-ios/test/sys/test_sockopt.rs   | 1272 ++++++
- vendor/nix-0.31.3-ios/test/sys/test_stat.rs   |  508 +++
- vendor/nix-0.31.3-ios/test/sys/test_statfs.rs |   98 +
- .../nix-0.31.3-ios/test/sys/test_statvfs.rs   |   13 +
- .../nix-0.31.3-ios/test/sys/test_sysinfo.rs   |   20 +
- .../nix-0.31.3-ios/test/sys/test_termios.rs   |  117 +
- vendor/nix-0.31.3-ios/test/sys/test_time.rs   |   91 +
- vendor/nix-0.31.3-ios/test/sys/test_timer.rs  |  102 +
- .../nix-0.31.3-ios/test/sys/test_timerfd.rs   |   69 +
- vendor/nix-0.31.3-ios/test/sys/test_uio.rs    |  277 ++
- .../nix-0.31.3-ios/test/sys/test_utsname.rs   |   17 +
- vendor/nix-0.31.3-ios/test/sys/test_wait.rs   |  267 ++
- vendor/nix-0.31.3-ios/test/test.rs            |  111 +
- vendor/nix-0.31.3-ios/test/test_clearenv.rs   |    9 +
- vendor/nix-0.31.3-ios/test/test_dir.rs        |   58 +
- vendor/nix-0.31.3-ios/test/test_errno.rs      |   16 +
- vendor/nix-0.31.3-ios/test/test_fcntl.rs      |  821 ++++
- .../test/test_kmod/hello_mod/Makefile         |    7 +
- .../test/test_kmod/hello_mod/hello.c          |   26 +
- vendor/nix-0.31.3-ios/test/test_kmod/mod.rs   |  188 +
- vendor/nix-0.31.3-ios/test/test_mq.rs         |  239 +
- vendor/nix-0.31.3-ios/test/test_net.rs        |   28 +
- vendor/nix-0.31.3-ios/test/test_nix_path.rs   |    1 +
- vendor/nix-0.31.3-ios/test/test_poll.rs       |   73 +
- vendor/nix-0.31.3-ios/test/test_pty.rs        |  282 ++
- vendor/nix-0.31.3-ios/test/test_sched.rs      |   39 +
- vendor/nix-0.31.3-ios/test/test_sendfile.rs   |  267 ++
- vendor/nix-0.31.3-ios/test/test_spawn.rs      |  193 +
- vendor/nix-0.31.3-ios/test/test_syslog.rs     |   38 +
- vendor/nix-0.31.3-ios/test/test_time.rs       |   66 +
- vendor/nix-0.31.3-ios/test/test_unistd.rs     | 1445 ++++++
- 130 files changed, 52966 insertions(+), 1 deletion(-)
- create mode 100644 vendor/nix-0.31.3-ios/.cargo_vcs_info.json
- create mode 100644 vendor/nix-0.31.3-ios/CHANGELOG.md
- create mode 100644 vendor/nix-0.31.3-ios/Cargo.lock
- create mode 100644 vendor/nix-0.31.3-ios/Cargo.toml
- create mode 100644 vendor/nix-0.31.3-ios/Cargo.toml.orig
- create mode 100644 vendor/nix-0.31.3-ios/LICENSE
- create mode 100644 vendor/nix-0.31.3-ios/README.md
- create mode 100644 vendor/nix-0.31.3-ios/build.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/dir.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/env.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/errno.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/fcntl.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/features.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/ifaddrs.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/kmod.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/lib.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/macros.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/mount/apple.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/mount/bsd_without_apple.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/mount/linux.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/mount/mod.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/mqueue.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/net/if_.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/net/mod.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/poll.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/poll_timeout.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/pty.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sched.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/spawn.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/aio.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/epoll.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/event.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/eventfd.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/fanotify.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/inotify.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/ioctl/bsd.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/ioctl/linux.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/ioctl/mod.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/memfd.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/mman.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/mod.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/personality.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/prctl.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/pthread.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/ptrace/bsd.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/ptrace/linux.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/ptrace/mod.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/quota.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/reboot.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/resource.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/select.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/sendfile.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/signal.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/signalfd.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/socket/addr.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/socket/mod.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/socket/sockopt.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/stat.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/statfs.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/statvfs.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/sysinfo.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/termios.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/time.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/timer.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/timerfd.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/uio.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/utsname.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/sys/wait.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/syslog.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/time.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/ucontext.rs
- create mode 100644 vendor/nix-0.31.3-ios/src/unistd.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/common/mod.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/mount/mod.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/mount/test_mount.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/mount/test_mount_apple.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/mount/test_nmount.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/mod.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_aio.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_aio_drop.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_epoll.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_event.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_fanotify.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_inotify.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_ioctl.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_memfd.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_mman.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_prctl.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_pthread.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_ptrace.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_resource.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_select.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_signal.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_signalfd.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_socket.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_sockopt.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_stat.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_statfs.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_statvfs.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_sysinfo.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_termios.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_time.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_timer.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_timerfd.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_uio.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_utsname.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/sys/test_wait.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_clearenv.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_dir.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_errno.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_fcntl.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_kmod/hello_mod/Makefile
- create mode 100644 vendor/nix-0.31.3-ios/test/test_kmod/hello_mod/hello.c
- create mode 100644 vendor/nix-0.31.3-ios/test/test_kmod/mod.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_mq.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_net.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_nix_path.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_poll.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_pty.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_sched.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_sendfile.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_spawn.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_syslog.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_time.rs
- create mode 100644 vendor/nix-0.31.3-ios/test/test_unistd.rs
-
 diff --git a/Cargo.toml b/Cargo.toml
-index ed4eee1f..f7523b2e 100644
+index a683e7ad46be771aea316a5e83cee0ae0d6d8861..432e0e6c699a70a154286ecc3a3d7401a22c1ba4 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -34,7 +34,7 @@ members = [
+@@ -35,7 +35,7 @@ members = [
      "tools/bench",
      "xtask",
  ]
--exclude = ["vendor/boring", "vendor/gotatun", "vendor/h3", "vendor/h3-quinn", "vendor/h2", "vendor/mio", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
-+exclude = ["vendor/boring", "vendor/gotatun", "vendor/h3", "vendor/h3-quinn", "vendor/h2", "vendor/mio", "vendor/nix-0.31.3-ios", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
+-exclude = ["vendor/boring", "vendor/cpufeatures", "vendor/gotatun", "vendor/h3", "vendor/h3-quinn", "vendor/h2", "vendor/mio", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
++exclude = ["vendor/boring", "vendor/cpufeatures", "vendor/gotatun", "vendor/h3", "vendor/h3-quinn", "vendor/h2", "vendor/mio", "vendor/nix-0.31.3-ios", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
  
  [workspace.package]
  version = "0.1.0"
-@@ -322,5 +322,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
+@@ -341,5 +341,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
  shadowsocks = { path = "vendor/shadowsocks" }
  mio = { path = "vendor/mio" }
  tokio = { path = "vendor/tokio" }
@@ -286,36 +22,19 @@ index ed4eee1f..f7523b2e 100644
 +nix = { path = "vendor/nix-0.31.3-ios" }
  
  rustls = { path = "vendor/rustls" }
-diff --git a/e.txt b/e.txt
-index e69de29b..b901eebd 100644
---- a/e.txt
-+++ b/e.txt
-@@ -0,0 +1,12 @@
-+/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:12207: trailing whitespace.
-+    
-+/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:23998: trailing whitespace.
-+        value.0 
-+/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:24684: trailing whitespace.
-+    ///   if present and ignored if not. For variable-width types it is required 
-+/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:24685: trailing whitespace.
-+    ///   and must be the total length of valid data. For example, if `addr` 
-+/home/hatch/workspace/scratch/v0.2.254/patches-254/04-nix-ios-fix.patch:29095: trailing whitespace.
-+/// * Type that implements the `Set` trait for the type from the previous item 
-+warning: squelched 7 whitespace errors
-+warning: 12 lines add whitespace errors.
 diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
-index c2c59782..20216f1f 100644
+index 171235b9160fe9ce003db89db62843ddc42c770e..9d70a16607cb539da4711bc0c56af0534ac80adf 100644
 --- a/vendor/PATCHES.md
 +++ b/vendor/PATCHES.md
-@@ -52,6 +52,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
- | mio | Avoid double `Arc::forget` on immediate `NamedPipe` continuation writes | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
- | mio | Pass `&mut [MaybeUninit<u8>]` spare capacity to `NamedPipe` `read_overlapped` | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
+@@ -63,6 +63,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
+ | mio | `NamedPipe` counts as registered only once the port took the handle, owns its connect packet by what the call returned, posts readiness only to a live selector, and gives the next client nothing of the one `disconnect` ended | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
  | mio | Nanosecond timed waits through `epoll_pwait2` on Linux | None | PR to tokio-rs/mio |
+ | mio | A Windows waitable handle as an event source | None | PR to tokio-rs/mio with the tokio row |
 +| nix | macOS-only gating of the utun/kern-control items | None | PR to nix-rust/nix gating KextControl/UtunIfname to macOS |
  | quinn | `MAX_TRANSMIT_DATAGRAMS` 80 (`MAX_TRANSMIT_SEGMENTS` stays at upstream's 10) | n0-computer/noq#636 (noq) | Propose raising the driver pass limit to quinn-rs/quinn with the bulk-upload yield and context-switch measurement |
  | quinn | Stamp each received batch with its own read time | None; quinn `main` `8fe66c3` passes one `now` | PR with `crates/proxy/tests/quinn_recv_time.rs` as the regression |
  | quinn | Lease receive scratch for a socket poll instead of an endpoint lifetime | None | Propose to quinn-rs/quinn with the endpoint sharing regression and receive-buffer lease contracts |
-@@ -304,6 +305,18 @@ wire order byte-for-byte). `test-h2` skips only known intentional divergences an
+@@ -542,6 +543,18 @@ The package archive checksum is `1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3
    `buf.set_len(transferred)` on completion (`Ok` and `ERROR_MORE_DATA`). Contract:
    `mio::sys::windows::named_pipe::concord_tests::read_overlapped_fills_maybe_uninit_spare_capacity_and_sets_len_on_completion`.
  
@@ -333,9 +52,9 @@ index c2c59782..20216f1f 100644
 +
  ## quinn 0.11.12
  
- - `src/endpoint.rs`, `src/endpoint/recv_buffer.rs`: receive scratch is leased from a thread-local cache only
+ The package archive checksum is `4051e23e9185c255a7e33ef59cdbca87a22d359052eecd22fc6b901fb37d9d11`.
 diff --git a/vendor/UPSTREAM.sha256 b/vendor/UPSTREAM.sha256
-index 15a68e31..9a40a188 100644
+index 44d7f00e05f4b787ed6b07fd5d4b398d74ec312c..b879774d41831b79cb0558954d5a9203ec1f0a96 100644
 --- a/vendor/UPSTREAM.sha256
 +++ b/vendor/UPSTREAM.sha256
 @@ -674,6 +674,132 @@ a45db000a52725c799b464fd73b70d6b4cb723a0da6c452ee975974f32ad2ba8  boring/test/rs
@@ -473,7 +192,7 @@ index 15a68e31..9a40a188 100644
  5e7eaa0427066d620a7c0f1ca390cfec628de0eb652e275ed639c61eba26e626  h3/Cargo.toml
 diff --git a/vendor/nix-0.31.3-ios/.cargo_vcs_info.json b/vendor/nix-0.31.3-ios/.cargo_vcs_info.json
 new file mode 100644
-index 00000000..fc65d2f3
+index 0000000000000000000000000000000000000000..fc65d2f3decb68ea542ff070fa3de7383d4a45ca
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/.cargo_vcs_info.json
 @@ -0,0 +1,6 @@
@@ -486,7 +205,7 @@ index 00000000..fc65d2f3
 \ No newline at end of file
 diff --git a/vendor/nix-0.31.3-ios/CHANGELOG.md b/vendor/nix-0.31.3-ios/CHANGELOG.md
 new file mode 100644
-index 00000000..df74b7c3
+index 0000000000000000000000000000000000000000..df74b7c3dc82a5fd12c1fac48fe6a23bba76fcae
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/CHANGELOG.md
 @@ -0,0 +1,2254 @@
@@ -2746,7 +2465,7 @@ index 00000000..df74b7c3
 +## [0.5.0] 2016-03-01
 diff --git a/vendor/nix-0.31.3-ios/Cargo.lock b/vendor/nix-0.31.3-ios/Cargo.lock
 new file mode 100644
-index 00000000..de4428ee
+index 0000000000000000000000000000000000000000..de4428eef1745e3a2b017a1e1d28d18f6b8c201c
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/Cargo.lock
 @@ -0,0 +1,692 @@
@@ -3444,7 +3163,7 @@ index 00000000..de4428ee
 +checksum = "b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa"
 diff --git a/vendor/nix-0.31.3-ios/Cargo.toml b/vendor/nix-0.31.3-ios/Cargo.toml
 new file mode 100644
-index 00000000..b7a49f0b
+index 0000000000000000000000000000000000000000..b7a49f0b15eeb233c2beb3b5f9cabc6c2b45d617
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/Cargo.toml
 @@ -0,0 +1,157 @@
@@ -3607,7 +3326,7 @@ index 00000000..b7a49f0b
 +version = "0.4"
 diff --git a/vendor/nix-0.31.3-ios/Cargo.toml.orig b/vendor/nix-0.31.3-ios/Cargo.toml.orig
 new file mode 100644
-index 00000000..c4c109a4
+index 0000000000000000000000000000000000000000..c4c109a4b6879fb4a34893e78d54cb32f7da96d3
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/Cargo.toml.orig
 @@ -0,0 +1,109 @@
@@ -3722,7 +3441,7 @@ index 00000000..c4c109a4
 +path = "test/sys/test_prctl.rs"
 diff --git a/vendor/nix-0.31.3-ios/LICENSE b/vendor/nix-0.31.3-ios/LICENSE
 new file mode 100644
-index 00000000..aff9096f
+index 0000000000000000000000000000000000000000..aff9096fdf11d161613202fe9329fcfa5e35d212
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/LICENSE
 @@ -0,0 +1,21 @@
@@ -3749,7 +3468,7 @@ index 00000000..aff9096f
 +THE SOFTWARE.
 diff --git a/vendor/nix-0.31.3-ios/README.md b/vendor/nix-0.31.3-ios/README.md
 new file mode 100644
-index 00000000..b5e51333
+index 0000000000000000000000000000000000000000..b5e51333bf304faaa4d8b80f4c699f6ee456b8c7
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/README.md
 @@ -0,0 +1,125 @@
@@ -3880,7 +3599,7 @@ index 00000000..b5e51333
 +Nix is licensed under the MIT license.  See [LICENSE](LICENSE) for more details.
 diff --git a/vendor/nix-0.31.3-ios/build.rs b/vendor/nix-0.31.3-ios/build.rs
 new file mode 100644
-index 00000000..eb279438
+index 0000000000000000000000000000000000000000..eb279438f5ae02b94f3da3bb44e11e51d6550ee4
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/build.rs
 @@ -0,0 +1,35 @@
@@ -3921,7 +3640,7 @@ index 00000000..eb279438
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/dir.rs b/vendor/nix-0.31.3-ios/src/dir.rs
 new file mode 100644
-index 00000000..80bf1b56
+index 0000000000000000000000000000000000000000..80bf1b56c9abfaac80a528e7e13bf93587c2396e
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/dir.rs
 @@ -0,0 +1,335 @@
@@ -4262,7 +3981,7 @@ index 00000000..80bf1b56
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/env.rs b/vendor/nix-0.31.3-ios/src/env.rs
 new file mode 100644
-index 00000000..510bbb09
+index 0000000000000000000000000000000000000000..510bbb0924ab2a6d49e0e495c60e4fd141f4447c
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/env.rs
 @@ -0,0 +1,63 @@
@@ -4331,7 +4050,7 @@ index 00000000..510bbb09
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/errno.rs b/vendor/nix-0.31.3-ios/src/errno.rs
 new file mode 100644
-index 00000000..e34b111c
+index 0000000000000000000000000000000000000000..e34b111c60810cd7f991ab250146805571374169
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/errno.rs
 @@ -0,0 +1,3863 @@
@@ -8200,7 +7919,7 @@ index 00000000..e34b111c
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/fcntl.rs b/vendor/nix-0.31.3-ios/src/fcntl.rs
 new file mode 100644
-index 00000000..a1a800f2
+index 0000000000000000000000000000000000000000..a1a800f2189e65d26cc12c9699c49f045291e168
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/fcntl.rs
 @@ -0,0 +1,1624 @@
@@ -9830,7 +9549,7 @@ index 00000000..a1a800f2
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/features.rs b/vendor/nix-0.31.3-ios/src/features.rs
 new file mode 100644
-index 00000000..b472f803
+index 0000000000000000000000000000000000000000..b472f803a75790165d0b7c387bcd2e3b0bb77c92
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/features.rs
 @@ -0,0 +1,127 @@
@@ -9963,7 +9682,7 @@ index 00000000..b472f803
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/ifaddrs.rs b/vendor/nix-0.31.3-ios/src/ifaddrs.rs
 new file mode 100644
-index 00000000..9441141f
+index 0000000000000000000000000000000000000000..9441141f84cb049e893b64647abee74cdd7f5d2e
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/ifaddrs.rs
 @@ -0,0 +1,217 @@
@@ -10186,7 +9905,7 @@ index 00000000..9441141f
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/kmod.rs b/vendor/nix-0.31.3-ios/src/kmod.rs
 new file mode 100644
-index 00000000..5cf2ed2c
+index 0000000000000000000000000000000000000000..5cf2ed2c396906d166257e37510850a352ba7a9d
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/kmod.rs
 @@ -0,0 +1,132 @@
@@ -10324,7 +10043,7 @@ index 00000000..5cf2ed2c
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/lib.rs b/vendor/nix-0.31.3-ios/src/lib.rs
 new file mode 100644
-index 00000000..b838a476
+index 0000000000000000000000000000000000000000..b838a47617705ad9e8fe0cd63075846d36e6da58
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/lib.rs
 @@ -0,0 +1,414 @@
@@ -10744,7 +10463,7 @@ index 00000000..b838a476
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/macros.rs b/vendor/nix-0.31.3-ios/src/macros.rs
 new file mode 100644
-index 00000000..3010a1a0
+index 0000000000000000000000000000000000000000..3010a1a053d18044753a4d76f8e29b109f534dc9
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/macros.rs
 @@ -0,0 +1,331 @@
@@ -11081,7 +10800,7 @@ index 00000000..3010a1a0
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/mount/apple.rs b/vendor/nix-0.31.3-ios/src/mount/apple.rs
 new file mode 100644
-index 00000000..ce0ab1e9
+index 0000000000000000000000000000000000000000..ce0ab1e9caf61f80094322a26001b2fb613607d6
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/mount/apple.rs
 @@ -0,0 +1,111 @@
@@ -11198,7 +10917,7 @@ index 00000000..ce0ab1e9
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/mount/bsd_without_apple.rs b/vendor/nix-0.31.3-ios/src/mount/bsd_without_apple.rs
 new file mode 100644
-index 00000000..b387470c
+index 0000000000000000000000000000000000000000..b387470c14411aa2874662d905b573029e73b33e
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/mount/bsd_without_apple.rs
 @@ -0,0 +1,429 @@
@@ -11633,7 +11352,7 @@ index 00000000..b387470c
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/mount/linux.rs b/vendor/nix-0.31.3-ios/src/mount/linux.rs
 new file mode 100644
-index 00000000..3c271507
+index 0000000000000000000000000000000000000000..3c271507619b2e450e0091fb68bf7aeaa0aaefd8
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/mount/linux.rs
 @@ -0,0 +1,152 @@
@@ -11791,7 +11510,7 @@ index 00000000..3c271507
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/mount/mod.rs b/vendor/nix-0.31.3-ios/src/mount/mod.rs
 new file mode 100644
-index 00000000..41e7b3ec
+index 0000000000000000000000000000000000000000..41e7b3ec6dedcdd4d669736f41ec878189f67bee
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/mount/mod.rs
 @@ -0,0 +1,18 @@
@@ -11815,7 +11534,7 @@ index 00000000..41e7b3ec
 +pub use self::apple::*;
 diff --git a/vendor/nix-0.31.3-ios/src/mqueue.rs b/vendor/nix-0.31.3-ios/src/mqueue.rs
 new file mode 100644
-index 00000000..7684d568
+index 0000000000000000000000000000000000000000..7684d568586c0879ba8bbfaf7605c710cc2dbc82
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/mqueue.rs
 @@ -0,0 +1,353 @@
@@ -12174,7 +11893,7 @@ index 00000000..7684d568
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/net/if_.rs b/vendor/nix-0.31.3-ios/src/net/if_.rs
 new file mode 100644
-index 00000000..1e2085c3
+index 0000000000000000000000000000000000000000..1e2085c3383f4d304c4fee0362b4eb7996a81312
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/net/if_.rs
 @@ -0,0 +1,403 @@
@@ -12583,7 +12302,7 @@ index 00000000..1e2085c3
 +pub use if_nameindex::*;
 diff --git a/vendor/nix-0.31.3-ios/src/net/mod.rs b/vendor/nix-0.31.3-ios/src/net/mod.rs
 new file mode 100644
-index 00000000..079fcfde
+index 0000000000000000000000000000000000000000..079fcfde6fd4436e3b595295ff9e4c18f20b002c
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/net/mod.rs
 @@ -0,0 +1,4 @@
@@ -12593,7 +12312,7 @@ index 00000000..079fcfde
 +pub mod if_;
 diff --git a/vendor/nix-0.31.3-ios/src/poll.rs b/vendor/nix-0.31.3-ios/src/poll.rs
 new file mode 100644
-index 00000000..416a6945
+index 0000000000000000000000000000000000000000..416a6945ec425af460b8f4f77f37b5fe6a34d589
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/poll.rs
 @@ -0,0 +1,269 @@
@@ -12868,7 +12587,7 @@ index 00000000..416a6945
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/poll_timeout.rs b/vendor/nix-0.31.3-ios/src/poll_timeout.rs
 new file mode 100644
-index 00000000..f7d9015f
+index 0000000000000000000000000000000000000000..f7d9015f56bbfb99760e2896ee2bc2f11705305e
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/poll_timeout.rs
 @@ -0,0 +1,224 @@
@@ -13098,7 +12817,7 @@ index 00000000..f7d9015f
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/pty.rs b/vendor/nix-0.31.3-ios/src/pty.rs
 new file mode 100644
-index 00000000..ab449e4a
+index 0000000000000000000000000000000000000000..ab449e4ab7bbcd4d4d3e613eba521b5e8ccbdebb
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/pty.rs
 @@ -0,0 +1,393 @@
@@ -13497,7 +13216,7 @@ index 00000000..ab449e4a
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sched.rs b/vendor/nix-0.31.3-ios/src/sched.rs
 new file mode 100644
-index 00000000..617d0049
+index 0000000000000000000000000000000000000000..617d00493f52de94b22d75a9dbf8e185664f5e02
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sched.rs
 @@ -0,0 +1,326 @@
@@ -13829,7 +13548,7 @@ index 00000000..617d0049
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/spawn.rs b/vendor/nix-0.31.3-ios/src/spawn.rs
 new file mode 100644
-index 00000000..34c8666b
+index 0000000000000000000000000000000000000000..34c8666bd230571e5ea5e3e7db17b343c34840da
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/spawn.rs
 @@ -0,0 +1,431 @@
@@ -14266,7 +13985,7 @@ index 00000000..34c8666b
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/aio.rs b/vendor/nix-0.31.3-ios/src/sys/aio.rs
 new file mode 100644
-index 00000000..9339624d
+index 0000000000000000000000000000000000000000..9339624d85c4740e80474906bbb3a4d63d9e4e6e
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/aio.rs
 @@ -0,0 +1,1232 @@
@@ -15504,7 +15223,7 @@ index 00000000..9339624d
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/epoll.rs b/vendor/nix-0.31.3-ios/src/sys/epoll.rs
 new file mode 100644
-index 00000000..9728061d
+index 0000000000000000000000000000000000000000..9728061d7fbdccb1610aa8f14121a91b04bd6923
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/epoll.rs
 @@ -0,0 +1,255 @@
@@ -15765,7 +15484,7 @@ index 00000000..9728061d
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/event.rs b/vendor/nix-0.31.3-ios/src/sys/event.rs
 new file mode 100644
-index 00000000..14666cca
+index 0000000000000000000000000000000000000000..14666cca00b5fd1226774a393e09654a13081f00
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/event.rs
 @@ -0,0 +1,569 @@
@@ -16340,7 +16059,7 @@ index 00000000..14666cca
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/eventfd.rs b/vendor/nix-0.31.3-ios/src/sys/eventfd.rs
 new file mode 100644
-index 00000000..8d6e48c8
+index 0000000000000000000000000000000000000000..8d6e48c80b3f556e06133c61d5ccef06cb5f7c3a
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/eventfd.rs
 @@ -0,0 +1,118 @@
@@ -16464,7 +16183,7 @@ index 00000000..8d6e48c8
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/fanotify.rs b/vendor/nix-0.31.3-ios/src/sys/fanotify.rs
 new file mode 100644
-index 00000000..0b5e43f3
+index 0000000000000000000000000000000000000000..0b5e43f30da92caec617477d72896cc6f8f0d4aa
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/fanotify.rs
 @@ -0,0 +1,446 @@
@@ -16916,7 +16635,7 @@ index 00000000..0b5e43f3
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/inotify.rs b/vendor/nix-0.31.3-ios/src/sys/inotify.rs
 new file mode 100644
-index 00000000..0cc65f41
+index 0000000000000000000000000000000000000000..0cc65f41a6102b46c34738eca8d443c77b7e1eb0
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/inotify.rs
 @@ -0,0 +1,279 @@
@@ -17201,7 +16920,7 @@ index 00000000..0cc65f41
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/ioctl/bsd.rs b/vendor/nix-0.31.3-ios/src/sys/ioctl/bsd.rs
 new file mode 100644
-index 00000000..cedc8e63
+index 0000000000000000000000000000000000000000..cedc8e63fe50b722f1c325082da3f2e15f0abedc
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/ioctl/bsd.rs
 @@ -0,0 +1,129 @@
@@ -17336,7 +17055,7 @@ index 00000000..cedc8e63
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/ioctl/linux.rs b/vendor/nix-0.31.3-ios/src/sys/ioctl/linux.rs
 new file mode 100644
-index 00000000..067996d6
+index 0000000000000000000000000000000000000000..067996d6d41e6e70b69b43e06e14e83caee8a267
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/ioctl/linux.rs
 @@ -0,0 +1,183 @@
@@ -17525,7 +17244,7 @@ index 00000000..067996d6
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/ioctl/mod.rs b/vendor/nix-0.31.3-ios/src/sys/ioctl/mod.rs
 new file mode 100644
-index 00000000..f8bf6165
+index 0000000000000000000000000000000000000000..f8bf61652b6f3575652c4d60b997c2baf5b7de06
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/ioctl/mod.rs
 @@ -0,0 +1,808 @@
@@ -18339,7 +18058,7 @@ index 00000000..f8bf6165
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/memfd.rs b/vendor/nix-0.31.3-ios/src/sys/memfd.rs
 new file mode 100644
-index 00000000..3203f912
+index 0000000000000000000000000000000000000000..3203f912336ed35d16692c05dbfd41f54978d94b
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/memfd.rs
 @@ -0,0 +1,129 @@
@@ -18474,7 +18193,7 @@ index 00000000..3203f912
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/mman.rs b/vendor/nix-0.31.3-ios/src/sys/mman.rs
 new file mode 100644
-index 00000000..bbb97f12
+index 0000000000000000000000000000000000000000..bbb97f128b32886041b0c0ff1a55fab0138991e5
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/mman.rs
 @@ -0,0 +1,680 @@
@@ -19160,7 +18879,7 @@ index 00000000..bbb97f12
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/mod.rs b/vendor/nix-0.31.3-ios/src/sys/mod.rs
 new file mode 100644
-index 00000000..bfdf4d07
+index 0000000000000000000000000000000000000000..bfdf4d07eeeaf7d379d71dd32d6924567b4e5406
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/mod.rs
 @@ -0,0 +1,210 @@
@@ -19376,7 +19095,7 @@ index 00000000..bfdf4d07
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/personality.rs b/vendor/nix-0.31.3-ios/src/sys/personality.rs
 new file mode 100644
-index 00000000..cee1f12e
+index 0000000000000000000000000000000000000000..cee1f12ecebab3e3996e7d40b36a4e207ecb8081
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/personality.rs
 @@ -0,0 +1,95 @@
@@ -19477,7 +19196,7 @@ index 00000000..cee1f12e
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/prctl.rs b/vendor/nix-0.31.3-ios/src/sys/prctl.rs
 new file mode 100644
-index 00000000..d183e105
+index 0000000000000000000000000000000000000000..d183e105ef08273100bc0ca7b408b834a6f9f0b5
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/prctl.rs
 @@ -0,0 +1,228 @@
@@ -19711,7 +19430,7 @@ index 00000000..d183e105
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/pthread.rs b/vendor/nix-0.31.3-ios/src/sys/pthread.rs
 new file mode 100644
-index 00000000..6bad03a4
+index 0000000000000000000000000000000000000000..6bad03a4d4d64d605923ebcdfde289e73e97e8d1
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/pthread.rs
 @@ -0,0 +1,43 @@
@@ -19760,7 +19479,7 @@ index 00000000..6bad03a4
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/ptrace/bsd.rs b/vendor/nix-0.31.3-ios/src/sys/ptrace/bsd.rs
 new file mode 100644
-index 00000000..3dd48621
+index 0000000000000000000000000000000000000000..3dd486210cad9d81ebad45d7468ec6072a25fdf2
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/ptrace/bsd.rs
 @@ -0,0 +1,187 @@
@@ -19953,7 +19672,7 @@ index 00000000..3dd48621
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/ptrace/linux.rs b/vendor/nix-0.31.3-ios/src/sys/ptrace/linux.rs
 new file mode 100644
-index 00000000..d067ef57
+index 0000000000000000000000000000000000000000..d067ef57899bbead89236302c2fafba068a2138e
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/ptrace/linux.rs
 @@ -0,0 +1,821 @@
@@ -20780,7 +20499,7 @@ index 00000000..d067ef57
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/ptrace/mod.rs b/vendor/nix-0.31.3-ios/src/sys/ptrace/mod.rs
 new file mode 100644
-index 00000000..c059797d
+index 0000000000000000000000000000000000000000..c059797df9628a532b2460fc24bbcf444dd23a77
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/ptrace/mod.rs
 @@ -0,0 +1,13 @@
@@ -20799,7 +20518,7 @@ index 00000000..c059797d
 +pub use self::bsd::*;
 diff --git a/vendor/nix-0.31.3-ios/src/sys/quota.rs b/vendor/nix-0.31.3-ios/src/sys/quota.rs
 new file mode 100644
-index 00000000..2d12b858
+index 0000000000000000000000000000000000000000..2d12b858bf8a53936d630f52744da4033e1185a6
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/quota.rs
 @@ -0,0 +1,337 @@
@@ -21142,7 +20861,7 @@ index 00000000..2d12b858
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/reboot.rs b/vendor/nix-0.31.3-ios/src/sys/reboot.rs
 new file mode 100644
-index 00000000..2e4d888d
+index 0000000000000000000000000000000000000000..2e4d888de4aaeab2e29c1bb3f2553f8d299616ab
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/reboot.rs
 @@ -0,0 +1,141 @@
@@ -21289,7 +21008,7 @@ index 00000000..2e4d888d
 +
 diff --git a/vendor/nix-0.31.3-ios/src/sys/resource.rs b/vendor/nix-0.31.3-ios/src/sys/resource.rs
 new file mode 100644
-index 00000000..4868eac6
+index 0000000000000000000000000000000000000000..4868eac643f354d15a16c539fe0f13623f8980f0
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/resource.rs
 @@ -0,0 +1,404 @@
@@ -21699,7 +21418,7 @@ index 00000000..4868eac6
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/select.rs b/vendor/nix-0.31.3-ios/src/sys/select.rs
 new file mode 100644
-index 00000000..b15fab88
+index 0000000000000000000000000000000000000000..b15fab886db69ba1ce9f7b73bf616e0150867db1
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/select.rs
 @@ -0,0 +1,319 @@
@@ -22024,7 +21743,7 @@ index 00000000..b15fab88
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/sendfile.rs b/vendor/nix-0.31.3-ios/src/sys/sendfile.rs
 new file mode 100644
-index 00000000..d7452edd
+index 0000000000000000000000000000000000000000..d7452edd7c01a42329a0614dbc27c2716da0f50d
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/sendfile.rs
 @@ -0,0 +1,351 @@
@@ -22381,7 +22100,7 @@ index 00000000..d7452edd
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/signal.rs b/vendor/nix-0.31.3-ios/src/sys/signal.rs
 new file mode 100644
-index 00000000..1cc02bc0
+index 0000000000000000000000000000000000000000..1cc02bc07d73c90c128447a7c3d31be092f3c5fa
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/signal.rs
 @@ -0,0 +1,1462 @@
@@ -23849,7 +23568,7 @@ index 00000000..1cc02bc0
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/signalfd.rs b/vendor/nix-0.31.3-ios/src/sys/signalfd.rs
 new file mode 100644
-index 00000000..8224c322
+index 0000000000000000000000000000000000000000..8224c3228e8f194951298c54daface64e7acfcb2
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/signalfd.rs
 @@ -0,0 +1,174 @@
@@ -24029,7 +23748,7 @@ index 00000000..8224c322
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/socket/addr.rs b/vendor/nix-0.31.3-ios/src/sys/socket/addr.rs
 new file mode 100644
-index 00000000..09be1d68
+index 0000000000000000000000000000000000000000..09be1d68b5b9d521ce07bd848ff9f9c42ad29403
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/socket/addr.rs
 @@ -0,0 +1,2447 @@
@@ -26482,7 +26201,7 @@ index 00000000..09be1d68
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/socket/mod.rs b/vendor/nix-0.31.3-ios/src/sys/socket/mod.rs
 new file mode 100644
-index 00000000..73fbd752
+index 0000000000000000000000000000000000000000..73fbd7529ee872041f90489b270a645e99c5b79a
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/socket/mod.rs
 @@ -0,0 +1,2575 @@
@@ -29063,7 +28782,7 @@ index 00000000..73fbd752
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/socket/sockopt.rs b/vendor/nix-0.31.3-ios/src/sys/socket/sockopt.rs
 new file mode 100644
-index 00000000..573e9595
+index 0000000000000000000000000000000000000000..573e9595678033c907f3a9e8a3746362c25fa499
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/socket/sockopt.rs
 @@ -0,0 +1,2016 @@
@@ -31085,7 +30804,7 @@ index 00000000..573e9595
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/stat.rs b/vendor/nix-0.31.3-ios/src/sys/stat.rs
 new file mode 100644
-index 00000000..0116130a
+index 0000000000000000000000000000000000000000..0116130a84e74cd81b02a5de9ac5f3dc3b818917
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/stat.rs
 @@ -0,0 +1,486 @@
@@ -31577,7 +31296,7 @@ index 00000000..0116130a
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/statfs.rs b/vendor/nix-0.31.3-ios/src/sys/statfs.rs
 new file mode 100644
-index 00000000..72958633
+index 0000000000000000000000000000000000000000..72958633fa8e51bb79d8d8b8a9a327a9d0d45328
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/statfs.rs
 @@ -0,0 +1,691 @@
@@ -32274,7 +31993,7 @@ index 00000000..72958633
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/statvfs.rs b/vendor/nix-0.31.3-ios/src/sys/statvfs.rs
 new file mode 100644
-index 00000000..db1abdd4
+index 0000000000000000000000000000000000000000..db1abdd4fec34edc24eabb6dc1dfd3ca20798186
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/statvfs.rs
 @@ -0,0 +1,150 @@
@@ -32430,7 +32149,7 @@ index 00000000..db1abdd4
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/sysinfo.rs b/vendor/nix-0.31.3-ios/src/sys/sysinfo.rs
 new file mode 100644
-index 00000000..a2bc0936
+index 0000000000000000000000000000000000000000..a2bc093643f3aa77ab8d13ad37392d647501cd5e
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/sysinfo.rs
 @@ -0,0 +1,83 @@
@@ -32519,7 +32238,7 @@ index 00000000..a2bc0936
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/termios.rs b/vendor/nix-0.31.3-ios/src/sys/termios.rs
 new file mode 100644
-index 00000000..555dfcda
+index 0000000000000000000000000000000000000000..555dfcda3611a98552f66943f5ea04f00a585813
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/termios.rs
 @@ -0,0 +1,949 @@
@@ -33474,7 +33193,7 @@ index 00000000..555dfcda
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/time.rs b/vendor/nix-0.31.3-ios/src/sys/time.rs
 new file mode 100644
-index 00000000..206fc290
+index 0000000000000000000000000000000000000000..206fc29016fc2f8c34df0baf7f290187455610c8
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/time.rs
 @@ -0,0 +1,761 @@
@@ -34241,7 +33960,7 @@ index 00000000..206fc290
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/timer.rs b/vendor/nix-0.31.3-ios/src/sys/timer.rs
 new file mode 100644
-index 00000000..8876f569
+index 0000000000000000000000000000000000000000..8876f569725848f567e77fd9d5bcc1543ebe973f
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/timer.rs
 @@ -0,0 +1,187 @@
@@ -34434,7 +34153,7 @@ index 00000000..8876f569
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/timerfd.rs b/vendor/nix-0.31.3-ios/src/sys/timerfd.rs
 new file mode 100644
-index 00000000..320c490f
+index 0000000000000000000000000000000000000000..320c490f7da246aaf6948111e8f948c832688aa8
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/timerfd.rs
 @@ -0,0 +1,243 @@
@@ -34683,7 +34402,7 @@ index 00000000..320c490f
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/uio.rs b/vendor/nix-0.31.3-ios/src/sys/uio.rs
 new file mode 100644
-index 00000000..f47083cb
+index 0000000000000000000000000000000000000000..f47083cba413fe0c1657d8f7f6df4e2cf6a33729
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/uio.rs
 @@ -0,0 +1,234 @@
@@ -34923,7 +34642,7 @@ index 00000000..f47083cb
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/utsname.rs b/vendor/nix-0.31.3-ios/src/sys/utsname.rs
 new file mode 100644
-index 00000000..cf4e6cc7
+index 0000000000000000000000000000000000000000..cf4e6cc738146287b1a9b4a09c048cd409b58634
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/utsname.rs
 @@ -0,0 +1,64 @@
@@ -34993,7 +34712,7 @@ index 00000000..cf4e6cc7
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/sys/wait.rs b/vendor/nix-0.31.3-ios/src/sys/wait.rs
 new file mode 100644
-index 00000000..844e165c
+index 0000000000000000000000000000000000000000..844e165c1876703f9819e778471e82adc26b3962
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/sys/wait.rs
 @@ -0,0 +1,381 @@
@@ -35380,7 +35099,7 @@ index 00000000..844e165c
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/syslog.rs b/vendor/nix-0.31.3-ios/src/syslog.rs
 new file mode 100644
-index 00000000..78949780
+index 0000000000000000000000000000000000000000..7894978029a65c53abad751f11a0dc08802af4ad
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/syslog.rs
 @@ -0,0 +1,293 @@
@@ -35679,7 +35398,7 @@ index 00000000..78949780
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/time.rs b/vendor/nix-0.31.3-ios/src/time.rs
 new file mode 100644
-index 00000000..9bdc43cc
+index 0000000000000000000000000000000000000000..9bdc43cc06c7bc1ec601ecc1df35d8372f173adc
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/time.rs
 @@ -0,0 +1,306 @@
@@ -35991,7 +35710,7 @@ index 00000000..9bdc43cc
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/ucontext.rs b/vendor/nix-0.31.3-ios/src/ucontext.rs
 new file mode 100644
-index 00000000..76ff5572
+index 0000000000000000000000000000000000000000..76ff557249d73190a533a427ef460a25ad2dd0c5
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/ucontext.rs
 @@ -0,0 +1,47 @@
@@ -36044,7 +35763,7 @@ index 00000000..76ff5572
 +}
 diff --git a/vendor/nix-0.31.3-ios/src/unistd.rs b/vendor/nix-0.31.3-ios/src/unistd.rs
 new file mode 100644
-index 00000000..11150bc0
+index 0000000000000000000000000000000000000000..11150bc0ca693605a490095128b4aaea34904c1c
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/src/unistd.rs
 @@ -0,0 +1,4025 @@
@@ -40075,7 +39794,7 @@ index 00000000..11150bc0
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/common/mod.rs b/vendor/nix-0.31.3-ios/test/common/mod.rs
 new file mode 100644
-index 00000000..a95e31e2
+index 0000000000000000000000000000000000000000..a95e31e2cf074e9eafbac62c6685f5ea0699fb08
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/common/mod.rs
 @@ -0,0 +1,139 @@
@@ -40220,7 +39939,7 @@ index 00000000..a95e31e2
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/mount/mod.rs b/vendor/nix-0.31.3-ios/test/mount/mod.rs
 new file mode 100644
-index 00000000..2764b83f
+index 0000000000000000000000000000000000000000..2764b83f711850869730838a8c4a6260f09a487c
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/mount/mod.rs
 @@ -0,0 +1,6 @@
@@ -40232,7 +39951,7 @@ index 00000000..2764b83f
 +mod test_nmount;
 diff --git a/vendor/nix-0.31.3-ios/test/mount/test_mount.rs b/vendor/nix-0.31.3-ios/test/mount/test_mount.rs
 new file mode 100644
-index 00000000..a1ccabfb
+index 0000000000000000000000000000000000000000..a1ccabfbfc0b599b36299d4b70198c9eef43e036
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/mount/test_mount.rs
 @@ -0,0 +1,189 @@
@@ -40427,7 +40146,7 @@ index 00000000..a1ccabfb
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/mount/test_mount_apple.rs b/vendor/nix-0.31.3-ios/test/mount/test_mount_apple.rs
 new file mode 100644
-index 00000000..f2868500
+index 0000000000000000000000000000000000000000..f2868500d02d89d452dbdc88212d727c75eb10cc
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/mount/test_mount_apple.rs
 @@ -0,0 +1,8 @@
@@ -40441,7 +40160,7 @@ index 00000000..f2868500
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/mount/test_nmount.rs b/vendor/nix-0.31.3-ios/test/mount/test_nmount.rs
 new file mode 100644
-index 00000000..dec806a5
+index 0000000000000000000000000000000000000000..dec806a55fb1a69541b3d246faacaf2821304c40
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/mount/test_nmount.rs
 @@ -0,0 +1,49 @@
@@ -40496,7 +40215,7 @@ index 00000000..dec806a5
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/mod.rs b/vendor/nix-0.31.3-ios/test/sys/mod.rs
 new file mode 100644
-index 00000000..ab7c5167
+index 0000000000000000000000000000000000000000..ab7c5167ce4cb41f240392a5ecbb1174af31212d
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/mod.rs
 @@ -0,0 +1,98 @@
@@ -40600,7 +40319,7 @@ index 00000000..ab7c5167
 +mod test_memfd;
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_aio.rs b/vendor/nix-0.31.3-ios/test/sys/test_aio.rs
 new file mode 100644
-index 00000000..beb70448
+index 0000000000000000000000000000000000000000..beb70448b6a8ce17a88ac650dcc5b5cf9c17b161
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_aio.rs
 @@ -0,0 +1,681 @@
@@ -41287,7 +41006,7 @@ index 00000000..beb70448
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_aio_drop.rs b/vendor/nix-0.31.3-ios/test/sys/test_aio_drop.rs
 new file mode 100644
-index 00000000..44d7cf69
+index 0000000000000000000000000000000000000000..44d7cf69e65de775b5f8c203a7451e7717ff68ae
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_aio_drop.rs
 @@ -0,0 +1,35 @@
@@ -41328,7 +41047,7 @@ index 00000000..44d7cf69
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_epoll.rs b/vendor/nix-0.31.3-ios/test/sys/test_epoll.rs
 new file mode 100644
-index 00000000..84b100c1
+index 0000000000000000000000000000000000000000..84b100c1e9931eba776d6a1991db3411c7d8c24b
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_epoll.rs
 @@ -0,0 +1,26 @@
@@ -41360,7 +41079,7 @@ index 00000000..84b100c1
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_event.rs b/vendor/nix-0.31.3-ios/test/sys/test_event.rs
 new file mode 100644
-index 00000000..2401449a
+index 0000000000000000000000000000000000000000..2401449af7e0e4e1e12db8d56b5cecf213ce1b25
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_event.rs
 @@ -0,0 +1,89 @@
@@ -41455,7 +41174,7 @@ index 00000000..2401449a
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_fanotify.rs b/vendor/nix-0.31.3-ios/test/sys/test_fanotify.rs
 new file mode 100644
-index 00000000..04b39c4d
+index 0000000000000000000000000000000000000000..04b39c4db4dc2bf2d4a779b8ec45aa13a4f66280
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_fanotify.rs
 @@ -0,0 +1,220 @@
@@ -41681,7 +41400,7 @@ index 00000000..04b39c4d
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_inotify.rs b/vendor/nix-0.31.3-ios/test/sys/test_inotify.rs
 new file mode 100644
-index 00000000..bb5851a9
+index 0000000000000000000000000000000000000000..bb5851a903c54f2ada91a54a4ab4ca463f8192d4
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_inotify.rs
 @@ -0,0 +1,65 @@
@@ -41752,7 +41471,7 @@ index 00000000..bb5851a9
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_ioctl.rs b/vendor/nix-0.31.3-ios/test/sys/test_ioctl.rs
 new file mode 100644
-index 00000000..08843bf6
+index 0000000000000000000000000000000000000000..08843bf61c52ab75688b7cc36e12ddc59f40e3da
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_ioctl.rs
 @@ -0,0 +1,383 @@
@@ -42141,7 +41860,7 @@ index 00000000..08843bf6
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_memfd.rs b/vendor/nix-0.31.3-ios/test/sys/test_memfd.rs
 new file mode 100644
-index 00000000..4b304797
+index 0000000000000000000000000000000000000000..4b3047972f43c0cfcc859f39207adb26dcc66a67
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_memfd.rs
 @@ -0,0 +1,20 @@
@@ -42167,7 +41886,7 @@ index 00000000..4b304797
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_mman.rs b/vendor/nix-0.31.3-ios/test/sys/test_mman.rs
 new file mode 100644
-index 00000000..ad70e7ed
+index 0000000000000000000000000000000000000000..ad70e7ed37c565343b1b82ff29d550c29d4a5d2c
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_mman.rs
 @@ -0,0 +1,200 @@
@@ -42373,7 +42092,7 @@ index 00000000..ad70e7ed
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_prctl.rs b/vendor/nix-0.31.3-ios/test/sys/test_prctl.rs
 new file mode 100644
-index 00000000..bfcca8f0
+index 0000000000000000000000000000000000000000..bfcca8f0d6854ead6f8250835cc87c33c8aef3cb
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_prctl.rs
 @@ -0,0 +1,172 @@
@@ -42551,7 +42270,7 @@ index 00000000..bfcca8f0
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_pthread.rs b/vendor/nix-0.31.3-ios/test/sys/test_pthread.rs
 new file mode 100644
-index 00000000..0403ffad
+index 0000000000000000000000000000000000000000..0403ffad312bedec41b81b636c79072672b237cc
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_pthread.rs
 @@ -0,0 +1,32 @@
@@ -42589,7 +42308,7 @@ index 00000000..0403ffad
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_ptrace.rs b/vendor/nix-0.31.3-ios/test/sys/test_ptrace.rs
 new file mode 100644
-index 00000000..9f1a3c3b
+index 0000000000000000000000000000000000000000..9f1a3c3bc1c99450f0952c0df11627f90a0a6966
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_ptrace.rs
 @@ -0,0 +1,412 @@
@@ -43007,7 +42726,7 @@ index 00000000..9f1a3c3b
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_resource.rs b/vendor/nix-0.31.3-ios/test/sys/test_resource.rs
 new file mode 100644
-index 00000000..102b1b57
+index 0000000000000000000000000000000000000000..102b1b57d83cd9ebba5b197af3746a13e4e4379e
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_resource.rs
 @@ -0,0 +1,44 @@
@@ -43057,7 +42776,7 @@ index 00000000..102b1b57
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_select.rs b/vendor/nix-0.31.3-ios/test/sys/test_select.rs
 new file mode 100644
-index 00000000..e39a3192
+index 0000000000000000000000000000000000000000..e39a31923ac90ac1078815c7a5952ce79f54f81c
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_select.rs
 @@ -0,0 +1,293 @@
@@ -43356,7 +43075,7 @@ index 00000000..e39a3192
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_signal.rs b/vendor/nix-0.31.3-ios/test/sys/test_signal.rs
 new file mode 100644
-index 00000000..49e5089c
+index 0000000000000000000000000000000000000000..49e5089cb293dea640b0b87bf9642cf70778d8a6
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_signal.rs
 @@ -0,0 +1,447 @@
@@ -43809,7 +43528,7 @@ index 00000000..49e5089c
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_signalfd.rs b/vendor/nix-0.31.3-ios/test/sys/test_signalfd.rs
 new file mode 100644
-index 00000000..d3158484
+index 0000000000000000000000000000000000000000..d315848453a3428bd2e7d168037a4a2c4afbd8e2
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_signalfd.rs
 @@ -0,0 +1,90 @@
@@ -43905,7 +43624,7 @@ index 00000000..d3158484
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_socket.rs b/vendor/nix-0.31.3-ios/test/sys/test_socket.rs
 new file mode 100644
-index 00000000..8332fdfd
+index 0000000000000000000000000000000000000000..8332fdfd2906942f8f898a0916dd325ebcc11f51
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_socket.rs
 @@ -0,0 +1,3184 @@
@@ -47095,7 +46814,7 @@ index 00000000..8332fdfd
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_sockopt.rs b/vendor/nix-0.31.3-ios/test/sys/test_sockopt.rs
 new file mode 100644
-index 00000000..5b06a5c1
+index 0000000000000000000000000000000000000000..5b06a5c13dd81a12e0feb8ca302ec29ab8b5f02c
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_sockopt.rs
 @@ -0,0 +1,1272 @@
@@ -48373,7 +48092,7 @@ index 00000000..5b06a5c1
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_stat.rs b/vendor/nix-0.31.3-ios/test/sys/test_stat.rs
 new file mode 100644
-index 00000000..fed517cf
+index 0000000000000000000000000000000000000000..fed517cf76b672753f597b29958f90cbd5edc95b
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_stat.rs
 @@ -0,0 +1,508 @@
@@ -48887,7 +48606,7 @@ index 00000000..fed517cf
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_statfs.rs b/vendor/nix-0.31.3-ios/test/sys/test_statfs.rs
 new file mode 100644
-index 00000000..ca7934e6
+index 0000000000000000000000000000000000000000..ca7934e6eddd2c16293bf7be32d32fffaabad423
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_statfs.rs
 @@ -0,0 +1,98 @@
@@ -48991,7 +48710,7 @@ index 00000000..ca7934e6
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_statvfs.rs b/vendor/nix-0.31.3-ios/test/sys/test_statvfs.rs
 new file mode 100644
-index 00000000..5c809652
+index 0000000000000000000000000000000000000000..5c80965253de592a1642ac615a472f84fb72ac09
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_statvfs.rs
 @@ -0,0 +1,13 @@
@@ -49010,7 +48729,7 @@ index 00000000..5c809652
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_sysinfo.rs b/vendor/nix-0.31.3-ios/test/sys/test_sysinfo.rs
 new file mode 100644
-index 00000000..2897366e
+index 0000000000000000000000000000000000000000..2897366effc905dde51ca2fc686d55f73233f026
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_sysinfo.rs
 @@ -0,0 +1,20 @@
@@ -49036,7 +48755,7 @@ index 00000000..2897366e
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_termios.rs b/vendor/nix-0.31.3-ios/test/sys/test_termios.rs
 new file mode 100644
-index 00000000..98de86bc
+index 0000000000000000000000000000000000000000..98de86bc7481624c6f1cf84cc13ef79600a46ede
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_termios.rs
 @@ -0,0 +1,117 @@
@@ -49159,7 +48878,7 @@ index 00000000..98de86bc
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_time.rs b/vendor/nix-0.31.3-ios/test/sys/test_time.rs
 new file mode 100644
-index 00000000..0510225a
+index 0000000000000000000000000000000000000000..0510225a9271a9ce57bbd49fc539cf71b2548bc3
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_time.rs
 @@ -0,0 +1,91 @@
@@ -49256,7 +48975,7 @@ index 00000000..0510225a
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_timer.rs b/vendor/nix-0.31.3-ios/test/sys/test_timer.rs
 new file mode 100644
-index 00000000..ffd14686
+index 0000000000000000000000000000000000000000..ffd146867bd1d119c32918830c5d9a2995b8e8aa
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_timer.rs
 @@ -0,0 +1,102 @@
@@ -49364,7 +49083,7 @@ index 00000000..ffd14686
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_timerfd.rs b/vendor/nix-0.31.3-ios/test/sys/test_timerfd.rs
 new file mode 100644
-index 00000000..08e29210
+index 0000000000000000000000000000000000000000..08e292106cccb94ed774e29acaabe1181283d8f5
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_timerfd.rs
 @@ -0,0 +1,69 @@
@@ -49439,7 +49158,7 @@ index 00000000..08e29210
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_uio.rs b/vendor/nix-0.31.3-ios/test/sys/test_uio.rs
 new file mode 100644
-index 00000000..38f35fa5
+index 0000000000000000000000000000000000000000..38f35fa5d9c1df37f73084ab42935e81760ce870
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_uio.rs
 @@ -0,0 +1,277 @@
@@ -49722,7 +49441,7 @@ index 00000000..38f35fa5
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_utsname.rs b/vendor/nix-0.31.3-ios/test/sys/test_utsname.rs
 new file mode 100644
-index 00000000..8f84ac07
+index 0000000000000000000000000000000000000000..8f84ac074f550e41acbb007479866b1adee1c10d
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_utsname.rs
 @@ -0,0 +1,17 @@
@@ -49745,7 +49464,7 @@ index 00000000..8f84ac07
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/sys/test_wait.rs b/vendor/nix-0.31.3-ios/test/sys/test_wait.rs
 new file mode 100644
-index 00000000..365b0165
+index 0000000000000000000000000000000000000000..365b0165f85027280fc6906ac36b6fe364e25d57
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/sys/test_wait.rs
 @@ -0,0 +1,267 @@
@@ -50018,7 +49737,7 @@ index 00000000..365b0165
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test.rs b/vendor/nix-0.31.3-ios/test/test.rs
 new file mode 100644
-index 00000000..71a42a64
+index 0000000000000000000000000000000000000000..71a42a64441832d37756bd56534d6bc5b1c2ab46
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test.rs
 @@ -0,0 +1,111 @@
@@ -50135,7 +49854,7 @@ index 00000000..71a42a64
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_clearenv.rs b/vendor/nix-0.31.3-ios/test/test_clearenv.rs
 new file mode 100644
-index 00000000..28a77680
+index 0000000000000000000000000000000000000000..28a77680498ca5cafc041aa011b20cc6216963ee
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_clearenv.rs
 @@ -0,0 +1,9 @@
@@ -50150,7 +49869,7 @@ index 00000000..28a77680
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_dir.rs b/vendor/nix-0.31.3-ios/test/test_dir.rs
 new file mode 100644
-index 00000000..c9713c64
+index 0000000000000000000000000000000000000000..c9713c6455dbff5dfe45e7943c8edfa0bbcbe2eb
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_dir.rs
 @@ -0,0 +1,58 @@
@@ -50214,7 +49933,7 @@ index 00000000..c9713c64
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_errno.rs b/vendor/nix-0.31.3-ios/test/test_errno.rs
 new file mode 100644
-index 00000000..750fc924
+index 0000000000000000000000000000000000000000..750fc924ff87ac1cd4881e71b16e38b604ba42d0
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_errno.rs
 @@ -0,0 +1,16 @@
@@ -50236,7 +49955,7 @@ index 00000000..750fc924
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_fcntl.rs b/vendor/nix-0.31.3-ios/test/test_fcntl.rs
 new file mode 100644
-index 00000000..e970813f
+index 0000000000000000000000000000000000000000..e970813f7d8d1b1583260de70c7e964e3a256f36
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_fcntl.rs
 @@ -0,0 +1,821 @@
@@ -51063,7 +50782,7 @@ index 00000000..e970813f
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_kmod/hello_mod/Makefile b/vendor/nix-0.31.3-ios/test/test_kmod/hello_mod/Makefile
 new file mode 100644
-index 00000000..74c99b77
+index 0000000000000000000000000000000000000000..74c99b77e96e1434c00eee89f44b0baa07951760
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_kmod/hello_mod/Makefile
 @@ -0,0 +1,7 @@
@@ -51076,7 +50795,7 @@ index 00000000..74c99b77
 +	make -C /lib/modules/$(shell uname -r)/build M=$(shell pwd) clean
 diff --git a/vendor/nix-0.31.3-ios/test/test_kmod/hello_mod/hello.c b/vendor/nix-0.31.3-ios/test/test_kmod/hello_mod/hello.c
 new file mode 100644
-index 00000000..1c34987d
+index 0000000000000000000000000000000000000000..1c34987d2ac399af2a498233967a425119036f71
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_kmod/hello_mod/hello.c
 @@ -0,0 +1,26 @@
@@ -51108,7 +50827,7 @@ index 00000000..1c34987d
 +MODULE_LICENSE("Dual MIT/GPL");
 diff --git a/vendor/nix-0.31.3-ios/test/test_kmod/mod.rs b/vendor/nix-0.31.3-ios/test/test_kmod/mod.rs
 new file mode 100644
-index 00000000..6f9aaa89
+index 0000000000000000000000000000000000000000..6f9aaa897f1ded10bdcb85754a298cb8feb97b9d
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_kmod/mod.rs
 @@ -0,0 +1,188 @@
@@ -51302,7 +51021,7 @@ index 00000000..6f9aaa89
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_mq.rs b/vendor/nix-0.31.3-ios/test/test_mq.rs
 new file mode 100644
-index 00000000..874a72b4
+index 0000000000000000000000000000000000000000..874a72b44deec3cd24c4484958c77a8d7050138c
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_mq.rs
 @@ -0,0 +1,239 @@
@@ -51547,7 +51266,7 @@ index 00000000..874a72b4
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_net.rs b/vendor/nix-0.31.3-ios/test/test_net.rs
 new file mode 100644
-index 00000000..be86b65d
+index 0000000000000000000000000000000000000000..be86b65d305ea8d2538abdd51c28c1367cd46657
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_net.rs
 @@ -0,0 +1,28 @@
@@ -51581,14 +51300,14 @@ index 00000000..be86b65d
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_nix_path.rs b/vendor/nix-0.31.3-ios/test/test_nix_path.rs
 new file mode 100644
-index 00000000..8b137891
+index 0000000000000000000000000000000000000000..8b137891791fe96927ad78e64b0aad7bded08bdc
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_nix_path.rs
 @@ -0,0 +1 @@
 +
 diff --git a/vendor/nix-0.31.3-ios/test/test_poll.rs b/vendor/nix-0.31.3-ios/test/test_poll.rs
 new file mode 100644
-index 00000000..fcb32549
+index 0000000000000000000000000000000000000000..fcb325494e825a4b0545d16b89e188d2e23784b3
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_poll.rs
 @@ -0,0 +1,73 @@
@@ -51667,7 +51386,7 @@ index 00000000..fcb32549
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_pty.rs b/vendor/nix-0.31.3-ios/test/test_pty.rs
 new file mode 100644
-index 00000000..a5808327
+index 0000000000000000000000000000000000000000..a5808327052da1fdf97a9f0d2deae56e1c4374e9
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_pty.rs
 @@ -0,0 +1,282 @@
@@ -51955,7 +51674,7 @@ index 00000000..a5808327
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_sched.rs b/vendor/nix-0.31.3-ios/test/test_sched.rs
 new file mode 100644
-index 00000000..c52616b8
+index 0000000000000000000000000000000000000000..c52616b8bb34c77065dfc0d8ae39cfa4f0d221b0
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_sched.rs
 @@ -0,0 +1,39 @@
@@ -52000,7 +51719,7 @@ index 00000000..c52616b8
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_sendfile.rs b/vendor/nix-0.31.3-ios/test/test_sendfile.rs
 new file mode 100644
-index 00000000..c59edb2a
+index 0000000000000000000000000000000000000000..c59edb2a9e66b8bf9a77d530b4de94c5a1d9d4fc
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_sendfile.rs
 @@ -0,0 +1,267 @@
@@ -52273,7 +51992,7 @@ index 00000000..c59edb2a
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_spawn.rs b/vendor/nix-0.31.3-ios/test/test_spawn.rs
 new file mode 100644
-index 00000000..a5e69b97
+index 0000000000000000000000000000000000000000..a5e69b97f350039f1ec62e78c89795ae5bcab56c
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_spawn.rs
 @@ -0,0 +1,193 @@
@@ -52472,7 +52191,7 @@ index 00000000..a5e69b97
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_syslog.rs b/vendor/nix-0.31.3-ios/test/test_syslog.rs
 new file mode 100644
-index 00000000..fc8f9080
+index 0000000000000000000000000000000000000000..fc8f9080709fdde6aa55f9fdc3a2aa0b05dbc3f8
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_syslog.rs
 @@ -0,0 +1,38 @@
@@ -52516,7 +52235,7 @@ index 00000000..fc8f9080
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_time.rs b/vendor/nix-0.31.3-ios/test/test_time.rs
 new file mode 100644
-index 00000000..64c8161d
+index 0000000000000000000000000000000000000000..64c8161dbf9d4fe8b765a91cdbb163103096f44e
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_time.rs
 @@ -0,0 +1,66 @@
@@ -52588,7 +52307,7 @@ index 00000000..64c8161d
 +}
 diff --git a/vendor/nix-0.31.3-ios/test/test_unistd.rs b/vendor/nix-0.31.3-ios/test/test_unistd.rs
 new file mode 100644
-index 00000000..305fc779
+index 0000000000000000000000000000000000000000..305fc77958f567d4ed7e5bb54f70e733c74d99a8
 --- /dev/null
 +++ b/vendor/nix-0.31.3-ios/test/test_unistd.rs
 @@ -0,0 +1,1445 @@
@@ -54037,6 +53756,3 @@ index 00000000..305fc779
 +    assert_eq!(group.gid, group_id);
 +    assert_eq!(group.name, "wheel");
 +}
--- 
-2.43.0
-

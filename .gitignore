@@ -29,3 +29,7 @@ upstream/
 *.swp
 .vscode/
 .idea/
+
+# Python verification tools
+__pycache__/
+*.pyc

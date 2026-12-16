@@ -58,6 +58,10 @@ enum ToolsDestination: Hashable {
     case developer
     case about
     case shortcuts
+    case tailnet
+    case usageHistory
+    case coreDiagnostics
+    case inboundAccess
 }
 
 /// Posted when the Tools tab is re-tapped while already selected:
@@ -108,6 +112,14 @@ struct ToolsView: View {
                         UpstreamNavRow(icon: "clock", title: "tools.requests".l10n) { navPath.append(.requests) }
                         UpstreamDivider()
                         UpstreamNavRow(icon: "archivebox", title: "tools.resources".l10n) { navPath.append(.resources) }
+                        UpstreamDivider()
+                        UpstreamNavRow(icon: "network", title: "Tailnet") { navPath.append(.tailnet) }
+                        UpstreamDivider()
+                        UpstreamNavRow(icon: "lock.shield", title: "局域网访问控制") { navPath.append(.inboundAccess) }
+                        UpstreamDivider()
+                        UpstreamNavRow(icon: "chart.bar", title: "持久流量统计") { navPath.append(.usageHistory) }
+                        UpstreamDivider()
+                        UpstreamNavRow(icon: "stethoscope", title: "核心诊断") { navPath.append(.coreDiagnostics) }
                         // v0.2.68 (MuYu): the Logs row shows only
                         // when 常规 → 日志捕获 is on (restored
                         // toggle, SettingsStore.openLogs). NOTE: the
@@ -242,6 +254,10 @@ struct ToolsView: View {
                 case .developer: DeveloperView()
                 case .about: AboutView()
                 case .shortcuts: ShortcutsView()
+                case .tailnet: TailnetView()
+                case .usageHistory: UsageHistoryView()
+                case .coreDiagnostics: CoreDiagnosticsView()
+                case .inboundAccess: InboundAccessView()
                     }
                 }
                 .concordNavBarBackground()

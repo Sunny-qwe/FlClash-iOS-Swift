@@ -1,0 +1,42 @@
+name: iOS feature regressions
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  feature-tests:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Swift syntax and Foundation behavior
+        run: |
+          find ConcordiOS PacketTunnel -name '*.swift' -print0 | xargs -0 xcrun swiftc -frontend -parse
+          python3 tools/test_core_features.py
+          python3 tools/test_usage_sql.py
+          python3 tools/test_backup_schema.py
+          python3 tools/test_unified_delay.py
+      - uses: actions/checkout@v4
+        with:
+          repository: concord-net/concord
+          ref: 62ba5f98e7de41dc517dc0166fa4b15f241a26c4
+          path: upstream
+      - name: Replay pinned core integration
+        run: python3 tools/verify_core_integration.py --upstream upstream
+      - name: Apply core patches for targeted tests
+        working-directory: upstream
+        run: |
+          for patch in ../patches/*.patch; do git apply "$patch"; done
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: upstream/crates/tsnet/go/go.sum
+      - name: Core feature regressions
+        working-directory: upstream
+        run: |
+          cargo test -p concord-controller --lib host_params_preserve_camel_case_and_validate_shape
+          cargo test -p concord-mitm --lib ios_limits_keep_the_extension_budget

@@ -141,8 +141,10 @@ struct Profile: Identifiable, Codable {
     /// (resolved in buildConfigYAML). Default [:] decodes old
     /// profiles.v1 rows that predate the field.
     var exitTargets: [String: String] = [:]
+    // Preserved across FlClash v27 backups; iOS listeners remain app-managed.
+    var trustInbounds = false
 
-    init(id: UUID = UUID(), name: String, kind: ProfileKind, urlString: String? = nil, fileName: String? = nil, updatedAt: Date? = nil, isActive: Bool = false, note: String? = nil, ageSecretKey: String? = nil, autoUpdate: Bool = false, autoUpdateIntervalMinutes: Int? = nil, subscriptionInfo: SubscriptionInfo? = nil, exitTargets: [String: String] = [:]) {
+    init(id: UUID = UUID(), name: String, kind: ProfileKind, urlString: String? = nil, fileName: String? = nil, updatedAt: Date? = nil, isActive: Bool = false, note: String? = nil, ageSecretKey: String? = nil, autoUpdate: Bool = false, autoUpdateIntervalMinutes: Int? = nil, subscriptionInfo: SubscriptionInfo? = nil, exitTargets: [String: String] = [:], trustInbounds: Bool = false) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -156,6 +158,7 @@ struct Profile: Identifiable, Codable {
         self.autoUpdateIntervalMinutes = autoUpdateIntervalMinutes
         self.subscriptionInfo = subscriptionInfo
         self.exitTargets = exitTargets
+        self.trustInbounds = trustInbounds
     }
 
     /// Custom Decodable: mirrors the synthesized one, except
@@ -168,7 +171,7 @@ struct Profile: Identifiable, Codable {
     /// pattern as CustomProfile.init(from:) (decodeIfPresent).
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, urlString, fileName, updatedAt, isActive, note
-        case ageSecretKey, autoUpdate, autoUpdateIntervalMinutes, subscriptionInfo, exitTargets
+        case ageSecretKey, autoUpdate, autoUpdateIntervalMinutes, subscriptionInfo, exitTargets, trustInbounds
     }
 
     init(from decoder: Decoder) throws {
@@ -186,6 +189,7 @@ struct Profile: Identifiable, Codable {
         autoUpdateIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .autoUpdateIntervalMinutes)
         subscriptionInfo = try c.decodeIfPresent(SubscriptionInfo.self, forKey: .subscriptionInfo)
         exitTargets = try c.decodeIfPresent([String: String].self, forKey: .exitTargets) ?? [:]
+        trustInbounds = try c.decodeIfPresent(Bool.self, forKey: .trustInbounds) ?? false
     }
 }
 

@@ -16,7 +16,8 @@ enum ConcordSampleData {
         case "core.init", "engine.start", "engine.stop", "tun.start", "tun.stop",
              "traffic.reset", "dns.clearCache", "dns.flushFakeIp", "provider.update",
              "config.patch", "network.reset", "core.releaseMemory", "geo.update",
-             "core.setPressure", "debug.crash", "mitm.fetchModule":
+             "core.setPressure", "debug.crash", "mitm.fetchModule", "engine.shutdown",
+             "usage.ack", "usage.stop", "mesh.login", "mesh.logout", "mesh.setExitNode":
             result = AnyEncodable(EmptyResultJSON())
         case "config.validate":
             result = AnyEncodable(ConcordConfigValidateResult(issues: []))
@@ -47,7 +48,7 @@ enum ConcordSampleData {
             result = AnyEncodable(ConcordTextResult(
                 text: sampleRules.map { "\($0.type),\($0.payload),\($0.target)" }.joined(separator: "\n"),
                 file: nil, size: nil))
-        case "ruleSet.compile":
+        case "ruleSet.compile", "ruleSet.inspect":
             result = AnyEncodable(ConcordRuleSetInfo(behavior: "domain", format: "yaml"))
         case "proxy.definition":
             result = AnyEncodable(ConcordProxyDefinition(proxy: sampleProxyDefinition(paramsData: paramsData)))
@@ -116,6 +117,13 @@ enum ConcordSampleData {
             ]))
         case "config.general":
             result = AnyEncodable(sampleGeneral)
+        case "usage.take":
+            result = AnyEncodable(ConcordUsageBatch(id: 0, entries: []))
+        case "mesh.status", "mesh.watch":
+            result = AnyEncodable(ConcordMeshStatus(network: "tailscale", state: "stopped",
+                login: ConcordMeshLogin(state: "idle"), name: "示例数据", exitNode: "", peers: []))
+        case "mesh.ping":
+            result = AnyEncodable(ConcordMeshPing(latencyUs: 12000, path: "relay", via: "示例数据"))
         case "core.stats":
             result = AnyEncodable(ConcordCoreStats(rss: 18_432_000))
         case "proxy.groups":
@@ -150,8 +158,6 @@ enum ConcordSampleData {
             result = AnyEncodable(EmptyResultJSON())
         case "convert.encodeLinks":
             result = AnyEncodable(ConcordLinkList(links: ["vless://00000000-0000-0000-0000-000000000000@hk.example.com:443?encryption=none&security=tls&sni=hk.example.com&type=ws&path=%2F#%E7%A4%BA%E4%BE%8B%E8%8A%82%E7%82%B9-%E9%A6%99%E6%B8%AF-01"]))
-        case "route.check":
-            result = AnyEncodable(ConcordRouteCheckResult(epoch: 1, version: 1, held: [true]))
         case "route.watch":
             result = AnyEncodable(ConcordRouteStamp(epoch: 1, version: 1, running: true))
         case "convert.decodeLinks":

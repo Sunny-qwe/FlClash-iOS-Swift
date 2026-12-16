@@ -251,6 +251,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var dnsBuffer: [[String: Any]] = []
     private var eventBuffer: [[String: Any]] = []
     private let maxBufferedEntries = 500
+    private var usageTask: Task<Void, Never>?
+    private static let usageRecorder = CoreUsageRecorder()
+    private var recordsUsage = true
 
     /// Snapshot write coalescing (v0.2.101, Issue 3): the core
     /// pushes traffic.watch on change (changesOnly, v0.2.119;
@@ -410,7 +413,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private enum StreamKind: String {
-        case traffic, connection, log, dns, proxy, route, events, engine
+        case traffic, connection, log, dns, proxy, route, events, engine, mesh
 
         /// The JSON-RPC method name. All streams are "<kind>.watch"
         /// except engine.state, which is a stream named "engine.state"
@@ -726,9 +729,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         Task { [weak self] in
             guard let self else { return }
             var tunRx: UInt64?
-            if let result = try? await self.sendCoreRequest(method: "core.stats", params: [:], timeoutSeconds: 5),
+            if let result = try? await self.sendCoreRequest(method: "core.stats", params: ["view": "summary"], timeoutSeconds: 5),
                let dict = result as? [String: Any],
-               let rx = (dict["tunRxPackets"] as? NSNumber)?.uint64Value {
+               let tun = dict["tun"] as? [String: Any],
+               let rx = (tun["rxPackets"] as? NSNumber)?.uint64Value {
                 tunRx = rx
             }
             self.coreQueue.async {
@@ -1211,6 +1215,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // / dns.json when the user configured them in the app (see
         // header comment).
         var applyParams: [String: Any] = ["profile": ["path": configURL.path]]
+        applyParams["selection"] = savedSelections()
         // The same overlay the live re-apply path merges (see
         // buildApplyOverlay): startup and live applies must see
         // identical fragments, or the B1 fingerprint below would
@@ -1236,6 +1241,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             appendStartupStep("config.apply: failed: \(error)")
             throw error
         }
+        recordsUsage = (readSharedJSON(name: UsageRecordingSettings.fileName)?["enabled"] as? Bool) ?? true
+        if recordsUsage {
+            do { try await collectUsage(afterPending: true) }
+            catch { Self.log.error("usage initialization failed: \(error.localizedDescription, privacy: .public)") }
+            startUsageCollection()
+        } else {
+            _ = try await sendCoreRequest(method: "usage.stop", params: [:], timeoutSeconds: 3)
+        }
         do {
             _ = try await sendCoreRequest(method: "engine.start", params: [:], timeoutSeconds: 60)
             appendStartupStep("engine.start: ok")
@@ -1252,7 +1265,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // Kept for the B1 fingerprint below: the patch's ipv6 is part
         // of the core's (tun, tun_inet4, ipv6) triple.
         var startupPatchParams: [String: Any]?
-        if let general = readSharedJSON(name: generalSettingsFileName), !general.isEmpty {
+        var general = readSharedJSON(name: generalSettingsFileName) ?? [:]
+        if let inbound = readSharedJSON(name: "inbound-access.json") {
+            general.merge(inbound) { _, saved in saved }
+        }
+        if !general.isEmpty {
             do {
                 // General overrides for the keys that also travel via
                 // config.patch (ipv6, unified-delay, tcp-concurrent):
@@ -1518,6 +1535,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         isStopping = true
+        usageTask?.cancel()
+        usageTask = nil
         let stopError = NSError(domain: "NEProviderStopReason", code: reason.rawValue,
                                 userInfo: [NSLocalizedDescriptionKey: "系统停止原因：\(reason.rawValue)"])
         recordStartup("stopped", error: stopError)
@@ -1561,7 +1580,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     } catch {
                         Self.log.info("tun.stop await failed: \(error, privacy: .public)")
                     }
-                    self.sendCoreNotification(method: "engine.stop", params: [:])
+                    do { _ = try await self.sendCoreRequest(method: "engine.stop", params: [:], timeoutSeconds: 5) }
+                    catch { Self.log.error("engine.stop failed: \(error.localizedDescription, privacy: .public)") }
+                    if self.recordsUsage {
+                        do {
+                            // Preserve any unacknowledged backlog for the next run.
+                            let deadline = Date().addingTimeInterval(8)
+                            while Date() < deadline {
+                                let collected = try await self.collectUsage(afterPending: true)
+                                if !collected {
+                                    _ = try await self.sendCoreRequest(method: "usage.stop", params: [:], timeoutSeconds: 3)
+                                    break
+                                }
+                            }
+                        } catch {
+                            Self.log.error("final usage collection failed: \(error.localizedDescription, privacy: .public)")
+                        }
+                    }
                 }
                 self.coreQueue.async {
                     Self.log.info(
@@ -1576,6 +1611,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Must be called on coreQueue (all callers dispatch there):
     /// `pending` / `subscriptions` are only touched on that queue.
     private func tearDownCore() {
+        usageTask?.cancel()
+        usageTask = nil
         if channelHandle != 0 {
             concord_ios_packet_channel_close(channelHandle)
             channelHandle = 0
@@ -1630,24 +1667,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // merged in from the shared mitm.json / module-mitm.json /
         // dns.json (see header comment). A request that already
         // carries an overlay is forwarded untouched.
-        if (request["method"] as? String) == "config.apply" && request["overlay"] == nil {
-            let overlay = buildApplyOverlay()
-            if !overlay.isEmpty {
-                request["overlay"] = overlay
-            }
-        }
         // Live re-apply: the app's config.apply params carry options
         // with mitmCapture always false (ConcordConfigOptions default;
         // nothing in the app sets it). Merge the mitm.json capture flag
         // in so a live re-apply honours the capture switch too, keeping
         // any other option keys the app sent.
         if (request["method"] as? String) == "config.apply" {
-            var options = (request["options"] as? [String: Any]) ?? [:]
-            if let mitmJSON = readSharedJSON(name: mitmFileName),
-               let capture = mitmJSON["capture"] as? Bool {
-                options["mitmCapture"] = capture
-            }
-            request["options"] = options
+            request = Self.preparedApplyRequest(request, overlay: buildApplyOverlay(),
+                capture: readSharedJSON(name: mitmFileName)?["capture"] as? Bool,
+                selections: savedSelections(),
+                profilePath: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
+                    .appendingPathComponent(configFileName).path)
         }
         // delay.run is a stream, not a plain request: forward it, then
         // register the accumulator on the sub it returns so its Result /
@@ -1879,6 +1909,63 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // events are EngineStatus values (latest policy).
         let engine = try await sendCoreRequest(method: "engine.state", params: ["credit": 8], timeoutSeconds: 60)
         registerStream(result: engine, kind: .engine)
+        do {
+            let mesh = try await sendCoreRequest(method: "mesh.watch", params: ["network": "tailscale", "credit": 8], timeoutSeconds: 15)
+            registerStream(result: mesh, kind: .mesh)
+        } catch {
+            Self.log.info("mesh watch unavailable: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func startUsageCollection() {
+        usageTask?.cancel()
+        usageTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                do { try await self.collectUsage() }
+                catch { Self.log.error("usage collection failed: \(error.localizedDescription, privacy: .public)") }
+                do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
+            }
+        }
+    }
+
+    private func savedSelections() -> [String: String] {
+        guard let overrides = readSharedJSON(name: "overrides.json"),
+              let profile = overrides["activeProfileId"] as? String,
+              let all = readSharedJSON(name: "selections.json") else { return [:] }
+        return all[profile] as? [String: String] ?? [:]
+    }
+
+    static func preparedApplyRequest(_ request: [String: Any], overlay: [String: Any],
+                                     capture: Bool?, selections: [String: String],
+                                     profilePath: String? = nil) -> [String: Any] {
+        var result = request
+        var params = request["params"] as? [String: Any] ?? [:]
+        if params["profile"] == nil, let profilePath { params["profile"] = ["path": profilePath] }
+        // The core refuses an overlay without the profile it belongs to.
+        if params["profile"] != nil && params["overlay"] == nil && !overlay.isEmpty { params["overlay"] = overlay }
+        if (params["selection"] as? [String: String] ?? [:]).isEmpty { params["selection"] = selections }
+        if let capture {
+            var options = params["options"] as? [String: Any] ?? [:]
+            options["mitmCapture"] = capture
+            params["options"] = options
+        }
+        result["params"] = params
+        return result
+    }
+
+    @discardableResult
+    private func collectUsage(afterPending: Bool = false) async throws -> Bool {
+        guard let home = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) else {
+            throw TunnelSetupError.rpcFailed("无法访问流量统计目录")
+        }
+        return try await Self.usageRecorder.collect(in: UsageJournal.directory(in: home), afterPending: afterPending, take: {
+            let result = try await self.sendCoreRequest(method: "usage.take", params: [:], timeoutSeconds: 5)
+            let data = try JSONSerialization.data(withJSONObject: result)
+            return try JSONDecoder().decode(ConcordUsageBatch.self, from: data)
+        }, ack: { id in
+            _ = try await self.sendCoreRequest(method: "usage.ack", params: ["id": id], timeoutSeconds: 5)
+        })
     }
 
     private func registerStream(result: Any, kind: StreamKind) {
@@ -1924,6 +2011,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // stateChanged events again (interface B12).
                 case .events: params = ["delays": true, "state": true, "credit": 8]
                 case .engine: params = ["credit": 8]
+                case .mesh: params = ["network": "tailscale", "credit": 8]
                 }
                 let result = try await self.sendCoreRequest(method: kind.methodName, params: params, timeoutSeconds: 60)
                 self.coreQueue.async { self.registerStream(result: result, kind: kind) }
@@ -2012,6 +2100,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             if let last = items.last {
                 writeSnapshot(name: "engine", data: last)
             }
+        case .mesh:
+            if let last = items.last { writeSnapshot(name: "mesh", data: last) }
         }
         // Refill one unit of credit per batch consumed; without this
         // the server pump stops after the initial credit.
@@ -2139,6 +2229,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             writeSnapshot(name: "route", data: snapshot)
         case .engine:
             writeSnapshot(name: "engine", data: snapshot)
+        case .mesh:
+            writeSnapshot(name: "mesh", data: snapshot)
         }
     }
 
@@ -2723,7 +2815,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) else { return }
         let snapshots = container.appendingPathComponent("snapshots")
-        for name in ["logs", "dns", "route", "engine"] {
+        for name in ["logs", "dns", "route", "engine", "mesh"] {
             try? FileManager.default.removeItem(at: snapshots.appendingPathComponent("\(name).json"))
         }
         try? FileManager.default.removeItem(at: container.appendingPathComponent(tunRestartNeededFileName))
@@ -2821,6 +2913,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// the B1 fingerprint compares.
     private func buildApplyOverlay() -> [String: Any] {
         var overlay: [String: Any] = [:]
+        if let mesh = readSharedJSON(name: "mesh.json") { overlay["mesh"] = mesh }
         if let mitm = mergedMitmOverlay() {
             overlay["mitm"] = mitm
         }

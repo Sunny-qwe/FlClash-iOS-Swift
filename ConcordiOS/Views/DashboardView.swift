@@ -163,6 +163,8 @@ struct DashboardView: View {
     @AppStorage("ConcordiOS.dashboard.show.groups") private var showGroups = true
     @AppStorage("ConcordiOS.dashboard.show.stats") private var showStats = true
     @AppStorage("ConcordiOS.dashboard.show.memory") private var showMemory = true
+    @AppStorage("ConcordiOS.dashboard.show.usage") private var showUsage = true
+    @AppStorage("ConcordiOS.dashboard.show.tailnet") private var showTailnet = false
     /// Traffic statistics card (MuYu TrafficStatisticsCard, D-M8):
     /// today's up/down + uptime, plus week/month totals from the
     /// daily history TrafficStore records since v0.2.55.
@@ -936,6 +938,8 @@ struct DashboardView: View {
         case .groups: if showGroups { groupsCard }
         case .stats: if showStats { statsCard }
         case .memory: if showMemory { memoryCard }
+        case .usage: if showUsage { DashboardUsageCard() }
+        case .tailnet: if showTailnet { DashboardTailnetCard() }
         }
     }
 
@@ -1028,6 +1032,10 @@ struct DashboardView: View {
             Toggle("dashboard.card.stats".l10n, isOn: $showStats)
                 .toggleStyle(UpstreamToggleStyle())
             Toggle("dashboard.card.memory".l10n, isOn: $showMemory)
+                .toggleStyle(UpstreamToggleStyle())
+            Toggle("核心流量统计", isOn: $showUsage)
+                .toggleStyle(UpstreamToggleStyle())
+            Toggle("Tailnet", isOn: $showTailnet)
                 .toggleStyle(UpstreamToggleStyle())
             Divider()
             Text("dashboard.edit.cardOrder".l10n)
@@ -2071,7 +2079,7 @@ private struct CloverBadge: View {
 /// Dashboard card identities (FlClash DashboardWidget): the order
 /// is user-editable, the visibility is the show/hide toggles.
 private enum DashboardCardID: String, CaseIterable {
-    case status, speed, traffic, mode, vpn, intranet, services, profile, groups, stats, memory
+    case status, speed, traffic, mode, vpn, intranet, services, profile, groups, stats, memory, usage, tailnet
 
     /// v0.2.146 (D-1/D-2): the default order follows upstream
     /// FlClash v0.9.5-rs.1 mobile default — status, speed, mode,
@@ -2084,7 +2092,7 @@ private enum DashboardCardID: String, CaseIterable {
     /// installs that never reordered.
     static let defaultOrder: [DashboardCardID] = [
         .status, .speed, .mode, .vpn, .intranet, .services,
-        .profile, .groups, .stats, .traffic, .memory,
+        .profile, .groups, .stats, .traffic, .memory, .usage, .tailnet,
     ]
 
     var title: String {
@@ -2100,6 +2108,8 @@ private enum DashboardCardID: String, CaseIterable {
         case .groups: return "dashboard.card.groups".l10n
         case .stats: return "dashboard.stats.title".l10n
         case .memory: return "dashboard.card.memoryTitle".l10n
+        case .usage: return "核心流量统计"
+        case .tailnet: return "Tailnet"
         }
     }
 }

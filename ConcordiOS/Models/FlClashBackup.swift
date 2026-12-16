@@ -9,7 +9,7 @@ import Compression
 // backup written here opens in real FlClash and vice versa:
 //
 //   config.json            Config.toJson + "version": 1
-//   database.sqlite        Drift snapshot, schema version 26
+//   database.sqlite        Drift snapshot, schema version 27
 //   profiles/<snowflake>.yaml
 //   scripts/<snowflake>.js
 //   providers/rules/<md5(id + "@" + url)>   local rule providers only
@@ -66,8 +66,7 @@ import Compression
 //   none to keep — the carve-out is a no-op, matching upstream's
 //   "keep when the backup has none" for the desktop case).
 // - excludeSSIDs has no store here: exported empty, ignored on
-//   import. Hosts (patchClashConfig.hosts) are likewise not
-//   carried: our hosts.json is not wired into config.json.
+//   import. Hosts are carried in patchClashConfig.hosts.
 // - The restore strategy is a persisted setting, not a per-restore
 //   choice (upstream). onlyProfiles restores ALL rows + files and
 //   only skips applying the Config (upstream semantics, NOT the
@@ -77,7 +76,7 @@ enum FlClashBackupError: LocalizedError {
     /// Not a ZIP, no config.json, config.json not an object, or
     /// version not an int — upstream BackupFailure.invalid.
     case invalid
-    /// config version > 1 or DB schema > 26 — upstream
+    /// config version > 1 or DB schema > 27 — upstream
     /// BackupFailure.newerVersion.
     case newerVersion
     /// version == 0 / absent: the legacy list-embedding path.
@@ -95,10 +94,10 @@ enum FlClashBackupError: LocalizedError {
     }
 }
 
-/// The Drift schema version a FlClash v0.9.5-rs.1 database carries.
+/// The Drift schema version of the pinned FlClash v0.9.6 checkout.
 enum FlClashBackupSchema {
     static let configVersion = 1
-    static let databaseVersion = 26
+    static let databaseVersion = 27
 }
 
 // MARK: - UUID <-> snowflake map
@@ -644,6 +643,7 @@ enum FlClashDDL {
           unfold_set TEXT NOT NULL,
           "order" INTEGER,
           overrides TEXT,
+          trust_inbounds INTEGER NOT NULL DEFAULT 0 CHECK ("trust_inbounds" IN (0, 1)),
           PRIMARY KEY (id)
         )
         """,
@@ -794,6 +794,7 @@ struct FlClashProfileRow {
     var unfoldSet: [String]
     var order: Int64?
     var overrides: [String: Any]?
+    var trustInbounds = false
 }
 
 struct FlClashScriptRow {
@@ -889,7 +890,7 @@ enum FlClashDatabase {
     /// Build a Drift-shaped database.sqlite from decoded rows and
     /// return its bytes. Fresh file (not VACUUM INTO — there is no
     /// live Drift DB here to vacuum from); the schema, types and
-    /// user_version = 26 are what a reader checks.
+    /// user_version and the SQLite header are what a reader checks.
     static func buildData(_ data: FlClashBackupData) throws -> Data {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("flclash-database-\(UUID().uuidString).sqlite")
@@ -904,8 +905,8 @@ enum FlClashDatabase {
                 (id, type, label, current_group_name, url, age_secret_key,
                  last_update_date, extend_type, script_id, match_target,
                  exit_targets, auto_update_duration_millis, subscription_info,
-                 auto_update, selected_map, unfold_set, "order", overrides)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+                 auto_update, selected_map, unfold_set, "order", overrides, trust_inbounds)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 params: [
                     .int(row.id), .text(row.type), .text(row.label),
@@ -923,6 +924,7 @@ enum FlClashDatabase {
                     .text(FlClashJSON.jsonString(row.unfoldSet) ?? "[]"),
                     row.order.map { .int($0) } ?? .null,
                     row.overrides.map { FlClashJSON.jsonString($0).map { .text($0) } ?? .null } ?? .null,
+                    .int(row.trustInbounds ? 1 : 0),
                 ])
         }
         for row in data.scripts {
@@ -1024,7 +1026,7 @@ enum FlClashDatabase {
                     .int(row.lastUpdateTimeMillis),
                 ])
         }
-        try db.exec("PRAGMA user_version = 26")
+        try db.exec("PRAGMA user_version = \(FlClashBackupSchema.databaseVersion)")
         // Close before reading the bytes back: the handle must be
         // gone so the file on disk is the finished snapshot.
         db.close()
@@ -1076,7 +1078,8 @@ enum FlClashDatabase {
                     .map { FlClashJSON.stringList($0) } ?? [],
                 order: FlClashJSON.int64(row["order"]),
                 overrides: (FlClashJSON.string(row["overrides"]).flatMap { $0.data(using: .utf8) })
-                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }))
+                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] },
+                trustInbounds: FlClashJSON.bool(row["trust_inbounds"]) ?? false))
         }
         for row in try db.query("SELECT * FROM scripts ORDER BY \"order\" ASC, id ASC") {
             guard let id = FlClashJSON.int64(row["id"]),
@@ -1542,7 +1545,8 @@ enum FlClashExport {
                 selectedMap: [:],
                 unfoldSet: [],
                 order: Int64(index),
-                overrides: profileOverridesJSON(context: context, profileId: profile.id.uuidString)))
+                overrides: profileOverridesJSON(context: context, profileId: profile.id.uuidString),
+                trustInbounds: profile.trustInbounds))
             if !yaml.isEmpty {
                 data.files["profiles/\(snowflake).yaml"] = Data(yaml.utf8)
             }
@@ -1946,6 +1950,7 @@ extension FlClashExport {
         var appSettingProps: [String: Any] = [
             "dashboardWidgets": [],
             "onlyStatisticsProxy": settings.onlyStatisticsProxy,
+            "trafficStatistics": UsageRecordingSettings.loadCurrent().enabled,
             "showNotificationStopAction": true,
             "autoLaunch": false,
             "silentLaunch": false,
@@ -2045,6 +2050,7 @@ extension FlClashExport {
             "proxiesStyleProps": proxiesStyleProps,
             "windowGeometry": ["width": 0, "height": 0] as [String: Any],
             "patchClashConfig": patch,
+            "tailscale": TailnetSettings.load().backupJSON,
             "excludeSSIDs": [],
         ]
         if let active = context.profiles.first(where: { $0.isActive }) {
@@ -2123,6 +2129,9 @@ extension FlClashExport {
         }
         var patch: [String: Any] = [
             "mixed-port": settings.mixedPort,
+            "bind-address": InboundAccessSettings.load().bindAddress,
+            "lan-allowed-ips": InboundAccessSettings.load().lanAllowedIps,
+            "lan-disallowed-ips": InboundAccessSettings.load().lanDisallowedIps,
             "socks-port": settings.socksPort,
             "port": 0,
             "redir-port": defaults.integer(forKey: "ConcordiOS.redirPort"),
@@ -2158,7 +2167,7 @@ extension FlClashExport {
             "external-controller": settings.externalControllerEnabled ? "127.0.0.1:9090" : "",
             "secret": settings.externalControllerSecret,
             "external-controller-cors": settings.externalControllerCors,
-            "hosts": [:] as [String: Any],
+            "hosts": exportedHosts(),
             "geo-auto-update": defaults.bool(forKey: "ConcordiOS.geoAutoUpdate"),
             "geo-update-interval": defaults.integer(forKey: "ConcordiOS.geoAutoUpdateHours"),
             "test-url": "https://www.gstatic.com/generate_204",
@@ -2167,6 +2176,13 @@ extension FlClashExport {
         ]
         if !settings.globalUa.isEmpty { patch["global-ua"] = settings.globalUa }
         return patch
+    }
+
+    private static func exportedHosts() -> [String: Any] {
+        guard let file = ConfigStore.sharedFileURL(name: ConfigStore.hostsFileName),
+              let data = try? Data(contentsOf: file),
+              let hosts = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return [:] }
+        return hosts.mapValues { $0 as Any }
     }
 
     // MARK: Theme / style name mapping
@@ -2246,6 +2262,7 @@ enum FlClashConfigApply {
         let defaults = UserDefaults.standard
         if let app = FlClashJSON.dict(config["appSettingProps"]) {
             if let v = FlClashJSON.bool(app["onlyStatisticsProxy"]) { settings.onlyStatisticsProxy = v }
+            if let v = FlClashJSON.bool(app["trafficStatistics"]) { try? UsageRecordingSettings(enabled: v).saveCurrent() }
             if let v = FlClashJSON.int(app["delayTestTimeout"]) { settings.delayTestTimeout = v }
             if let v = FlClashJSON.bool(app["developerMode"]) { settings.developerMode = v }
             if let v = FlClashJSON.bool(app["hideIp"]) { settings.hideIp = v }
@@ -2337,7 +2354,18 @@ enum FlClashConfigApply {
         }
         if let patch = FlClashJSON.dict(config["patchClashConfig"]) {
             applyPatch(patch, settings: settings)
+            var inbound = InboundAccessSettings.load()
+            if let value = patch["bind-address"] as? String { inbound.bindAddress = value }
+            if let value = patch["lan-allowed-ips"] as? [String] { inbound.lanAllowedIps = value }
+            if let value = patch["lan-disallowed-ips"] as? [String] { inbound.lanDisallowedIps = value }
+            try? inbound.save()
+            if let hosts = patch["hosts"] as? [String: String],
+               let file = ConfigStore.sharedFileURL(name: ConfigStore.hostsFileName),
+               let data = try? JSONSerialization.data(withJSONObject: hosts, options: .sortedKeys) {
+                try? data.write(to: file, options: .atomic)
+            }
         }
+        if let tailscale = FlClashJSON.dict(config["tailscale"]) { try? TailnetSettings.restore(tailscale) }
         // excludeSSIDs: no store here — ignored (see header).
         settings.save()
     }
@@ -2793,7 +2821,7 @@ enum FlClashRestore {
                         download: FlClashJSON.int64($0["download"]) ?? 0,
                         total: FlClashJSON.int64($0["total"]) ?? 0,
                         expire: FlClashJSON.int64($0["expire"]) ?? 0)
-                }))
+                }, trustInbounds: row.trustInbounds))
         }
         let mergedProfiles: [Profile]
         switch strategy {

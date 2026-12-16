@@ -1,35 +1,8 @@
-From cac5d10686bfddd0b3993875c298b2fbd2f8706a Mon Sep 17 00:00:00 2001
-From: Sunny <gmlg138888@gmail.com>
-Date: Sat, 5 Dec 2026 03:43:23 +0000
-Subject: [PATCH 01/14] patch 01: bins/ios
-
----
- Cargo.toml               |   1 +
- bins/ios/Cargo.toml      |  38 +++++++++++
- bins/ios/README.md       |  50 ++++++++++++++
- bins/ios/concord_ios.h   | 116 +++++++++++++++++++++++++++++++
- bins/ios/src/abi.rs      |  46 +++++++++++++
- bins/ios/src/bridge.rs   | 144 +++++++++++++++++++++++++++++++++++++++
- bins/ios/src/core.rs     |  87 +++++++++++++++++++++++
- bins/ios/src/lib.rs      |  38 +++++++++++
- bins/ios/src/log.rs      |  12 ++++
- bins/ios/src/platform.rs |  68 ++++++++++++++++++
- 10 files changed, 600 insertions(+)
- create mode 100644 bins/ios/Cargo.toml
- create mode 100644 bins/ios/README.md
- create mode 100644 bins/ios/concord_ios.h
- create mode 100644 bins/ios/src/abi.rs
- create mode 100644 bins/ios/src/bridge.rs
- create mode 100644 bins/ios/src/core.rs
- create mode 100644 bins/ios/src/lib.rs
- create mode 100644 bins/ios/src/log.rs
- create mode 100644 bins/ios/src/platform.rs
-
 diff --git a/Cargo.toml b/Cargo.toml
-index 06551d59..ed4eee1f 100644
+index 3b625f80b30d49bfb23b7351619ed2caf7461de3..a683e7ad46be771aea316a5e83cee0ae0d6d8861 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -29,6 +29,7 @@ members = [
+@@ -30,6 +30,7 @@ members = [
      "crates/test-support",
      "bins/desktop",
      "bins/android",
@@ -39,7 +12,7 @@ index 06551d59..ed4eee1f 100644
      "xtask",
 diff --git a/bins/ios/Cargo.toml b/bins/ios/Cargo.toml
 new file mode 100644
-index 00000000..886c94ad
+index 0000000000000000000000000000000000000000..886c94ad0e0b92b6856ffae6073bb352ae186811
 --- /dev/null
 +++ b/bins/ios/Cargo.toml
 @@ -0,0 +1,38 @@
@@ -83,7 +56,7 @@ index 00000000..886c94ad
 +workspace = true
 diff --git a/bins/ios/README.md b/bins/ios/README.md
 new file mode 100644
-index 00000000..f0460ce0
+index 0000000000000000000000000000000000000000..f0460ce00c5f392c8a388cf8586acabfa984b6b0
 --- /dev/null
 +++ b/bins/ios/README.md
 @@ -0,0 +1,50 @@
@@ -139,7 +112,7 @@ index 00000000..f0460ce0
 +scaffold repo).
 diff --git a/bins/ios/concord_ios.h b/bins/ios/concord_ios.h
 new file mode 100644
-index 00000000..c16ea878
+index 0000000000000000000000000000000000000000..c16ea87869bb621ca94cc02abce62418d4bbd381
 --- /dev/null
 +++ b/bins/ios/concord_ios.h
 @@ -0,0 +1,116 @@
@@ -261,7 +234,7 @@ index 00000000..c16ea878
 +#endif /* CONCORD_IOS_H */
 diff --git a/bins/ios/src/abi.rs b/bins/ios/src/abi.rs
 new file mode 100644
-index 00000000..2c10f064
+index 0000000000000000000000000000000000000000..2c10f06414e893c77cf2c2698cae06cab1632c93
 --- /dev/null
 +++ b/bins/ios/src/abi.rs
 @@ -0,0 +1,46 @@
@@ -313,7 +286,7 @@ index 00000000..2c10f064
 +}
 diff --git a/bins/ios/src/bridge.rs b/bins/ios/src/bridge.rs
 new file mode 100644
-index 00000000..594ba1e6
+index 0000000000000000000000000000000000000000..594ba1e65fd1c83ba71795857388659083cc85e8
 --- /dev/null
 +++ b/bins/ios/src/bridge.rs
 @@ -0,0 +1,144 @@
@@ -463,7 +436,7 @@ index 00000000..594ba1e6
 +fn _unused(_: *mut c_void) {}
 diff --git a/bins/ios/src/core.rs b/bins/ios/src/core.rs
 new file mode 100644
-index 00000000..b7444df2
+index 0000000000000000000000000000000000000000..b7444df23239974a3a9a71fd795433b071a2dfe2
 --- /dev/null
 +++ b/bins/ios/src/core.rs
 @@ -0,0 +1,87 @@
@@ -556,7 +529,7 @@ index 00000000..b7444df2
 +}
 diff --git a/bins/ios/src/lib.rs b/bins/ios/src/lib.rs
 new file mode 100644
-index 00000000..e7797432
+index 0000000000000000000000000000000000000000..e7797432bdf23e1b6566c2b6330c117f489c332d
 --- /dev/null
 +++ b/bins/ios/src/lib.rs
 @@ -0,0 +1,38 @@
@@ -600,7 +573,7 @@ index 00000000..e7797432
 +pub use bridge::{concord_ios_bridge_close, concord_ios_bridge_open};
 diff --git a/bins/ios/src/log.rs b/bins/ios/src/log.rs
 new file mode 100644
-index 00000000..18d653a4
+index 0000000000000000000000000000000000000000..18d653a43eed25b2d5cb1c2a3959167b5b19da8d
 --- /dev/null
 +++ b/bins/ios/src/log.rs
 @@ -0,0 +1,12 @@
@@ -618,7 +591,7 @@ index 00000000..18d653a4
 +}
 diff --git a/bins/ios/src/platform.rs b/bins/ios/src/platform.rs
 new file mode 100644
-index 00000000..b2f9e3f9
+index 0000000000000000000000000000000000000000..b2f9e3f923e6fabd7cbce194672a940fbcb36426
 --- /dev/null
 +++ b/bins/ios/src/platform.rs
 @@ -0,0 +1,68 @@
@@ -690,6 +663,3 @@ index 00000000..b2f9e3f9
 +        self.pressure.should_block()
 +    }
 +}
--- 
-2.43.0
-

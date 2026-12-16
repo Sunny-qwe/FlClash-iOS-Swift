@@ -33,6 +33,34 @@ import Foundation
 enum TunnelController {
     static let address = "127.0.0.1:9090"
     private static let fileName = "tunnel-controller.json"
+    /// Must match patch 15. Do not retry a failed mutation over provider messages:
+    /// a transport timeout does not mean the first write was not committed.
+    static let featureMethods: Set<String> = [
+        "config.general", "config.patch", "core.stats", "ruleSet.inspect",
+        "mesh.status", "mesh.login", "mesh.logout", "mesh.setExitNode", "mesh.ping",
+    ]
+
+    static func featureRequest<Result: Decodable>(method: String, paramsData: Data, resultType: Result.Type) async throws -> Result {
+        guard featureMethods.contains(method) else {
+            throw ConcordClientError.transport("此接口不支持通过 iOS 控制器调用：" + method)
+        }
+        guard let params = try JSONSerialization.jsonObject(with: paramsData) as? [String: Any],
+              let url = URL(string: "http://\(address)/ios/features") else {
+            throw TunnelControllerError.badURL
+        }
+        var request = await authorizedRequest(url: url, timeoutSeconds: 30)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["method": method, "params": params])
+        let (data, response) = try await featureSession.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw TunnelControllerError.badResponse }
+        if http.statusCode == 401 { throw TunnelControllerError.unauthorized }
+        guard http.statusCode == 200 else { throw TunnelControllerError.httpStatus(http.statusCode) }
+        let envelope = try JSONDecoder().decode(JSONRPCResponse<Result>.self, from: data)
+        if let error = envelope.error { throw ConcordClientError.fromRPCError(error) }
+        guard let result = envelope.result else { throw TunnelControllerError.badResponse }
+        return result
+    }
 
     /// The shared secret for the controller's Bearer auth, stored in
     /// the App Group container so the app and the extension read the
@@ -118,6 +146,8 @@ enum TunnelController {
         config.timeoutIntervalForResource = 5
         return URLSession(configuration: config)
     }()
+
+    private static let featureSession = makeSession(timeoutSeconds: 30)
 
     private static func authorizedRequest(url: URL, timeoutSeconds: TimeInterval) async -> URLRequest {
         var request = URLRequest(url: url, timeoutInterval: timeoutSeconds)

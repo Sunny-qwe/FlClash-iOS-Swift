@@ -1,21 +1,5 @@
-From 44951029fb49e1b968d2fcc656c77030b797847b Mon Sep 17 00:00:00 2001
-From: Sunny <gmlg138888@gmail.com>
-Date: Sat, 5 Dec 2026 03:44:41 +0000
-Subject: [PATCH 10/14] =?UTF-8?q?patch=2010:=20controller=20services=20rou?=
- =?UTF-8?q?te=20(reworked:=20import=20re-anchored=20=E2=80=94=20upstream?=
- =?UTF-8?q?=2029f2f929=20rewrote=20the=20types=20import=20block,=20TunPatc?=
- =?UTF-8?q?h/ConfigPatchParams/DelayTestParams=20gone;=20dispatch=20+=20al?=
- =?UTF-8?q?low-list=20+=20method=20body=20applied=20clean)?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
-
----
- crates/controller/src/routes.rs | 43 +++++++++++++++++++++++++++++++--
- 1 file changed, 41 insertions(+), 2 deletions(-)
-
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index b7c34aac..4b32cdd4 100644
+index 8bc6b9262bf13c5b7ee6c785a9f160894437808c..9fd48442d98406342c1a09de39fe97890d38a4ee 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
 @@ -7,7 +7,7 @@ use concord_common::Tasks;
@@ -89,6 +73,3 @@ index b7c34aac..4b32cdd4 100644
      async fn catalog(&self) -> Option<Catalog> {
          let groups = self.control.proxy_groups(Empty {}).await.ok()?;
          let states = self
--- 
-2.43.0
-

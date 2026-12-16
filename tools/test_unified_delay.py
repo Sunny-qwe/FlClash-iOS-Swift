@@ -9,7 +9,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 def read(path):
-    return (ROOT / path).read_text()
+    return (ROOT / path).read_text(encoding='utf-8')
 
 def block(text, signature):
     start = text.index(signature)
@@ -37,7 +37,7 @@ assert 'try await client.setUnifiedDelay(enabled)' not in diagnostic
 assert 'TunnelController.unifiedDelay()' in diagnostic
 assert 'guard let actual = general.unifiedDelay' in diagnostic
 assert 'actual == enabled' in diagnostic
-assert 'encoder.keyEncodingStrategy = .convertToSnakeCase' in client
+assert 'let paramsData = try JSONEncoder().encode(AnyEncodable(params))' in client
 
 conversion_start = tunnel.index('                var patch = general')
 conversion_end = tunnel.index('                _ = try await sendCoreRequest(method: "config.patch", params: patch', conversion_start)
@@ -55,7 +55,6 @@ swift += '''
 final class Client {
     static let requestEncoder: JSONEncoder = {
         let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
         return encoder
     }()
     var captured: [String: Any] = [:]
@@ -148,7 +147,7 @@ swift += '''
 '''
 with tempfile.TemporaryDirectory() as temp:
     source = pathlib.Path(temp) / 'UnifiedDelay.swift'
-    source.write_text(swift)
+    source.write_text(swift, encoding='utf-8')
     binary = pathlib.Path(temp) / 'test'
     subprocess.run(['swiftc', '-parse-as-library', str(source), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

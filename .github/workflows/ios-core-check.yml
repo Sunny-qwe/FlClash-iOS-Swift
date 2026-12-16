@@ -2,7 +2,7 @@
 #
 # Reproduces the full core build from scratch on a macOS runner:
 #   1. check out this scaffold repo,
-#   2. check out upstream Vialibrex/concord at the PINNED commit below
+#   2. check out upstream concord-net/concord at the PINNED commit below
 #      into ./upstream (never a moving branch — the patches in patches/
 #      are diffs against exactly this commit),
 #   3. apply patches/ in order (01 bins/ios, 02 packet channel,
@@ -49,11 +49,11 @@ on:
   workflow_dispatch:
 
 env:
-  UPSTREAM_REPO: Vialibrex/concord
+  UPSTREAM_REPO: concord-net/concord
   # Pinned upstream commit the patches in patches/ are diffs against.
   # Change this ONLY together with regenerating patches/ (see
   # patches/README.md); never point it at a branch.
-  UPSTREAM_REF: ff4eae927b776b111c30f9a06567281158e0199d
+  UPSTREAM_REF: 62ba5f98e7de41dc517dc0166fa4b15f241a26c4
   XCODE_PROJECT: ConcordiOS.xcodeproj
   APP_SCHEME: ConcordiOS
   DYLIB: upstream/target/aarch64-apple-ios/release/libconcord_ios.dylib
@@ -67,6 +67,11 @@ jobs:
     steps:
       - name: Checkout scaffold repo
         uses: actions/checkout@v4
+
+      - name: Verify Swift feature behavior
+        run: |
+          python3 tools/test_core_features.py
+          python3 tools/test_unified_delay.py
 
       - name: Checkout upstream Concord at pinned commit
         uses: actions/checkout@v4
@@ -112,9 +117,9 @@ jobs:
         working-directory: upstream
         run: |
           # Upstream pins its toolchain (rust-toolchain.toml, channel
-          # 1.99.0) and that toolchain does NOT list aarch64-apple-ios
+          # 1.100.0) and that toolchain does NOT list aarch64-apple-ios
           # among its targets, so entering upstream/ switches rustup to
-          # 1.99.0 and the target installed for the default toolchain
+          # 1.100.0 and the target installed for the default toolchain
           # does not apply. Install it for the pinned toolchain here.
           rustup target add aarch64-apple-ios
           # Fails loudly if BoringSSL / aws-lc-sys / rquickjs cannot
@@ -175,7 +180,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             "LIBRARY_SEARCH_PATHS=\$(inherited) $PWD/$FFI_LIB_DIR" \
           "FRAMEWORK_SEARCH_PATHS=\$(inherited) $PWD/$FRAMEWORK_DIR" \
-            "OTHER_LDFLAGS=\$(inherited) -framework ConcordCore -lconcord_ios_ffi" \
+            "OTHER_LDFLAGS=\$(inherited) -framework ConcordCore -lconcord_ios_ffi -lsqlite3" \
             archive
 
       - name: Export unsigned IPA

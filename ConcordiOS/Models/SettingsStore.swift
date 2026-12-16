@@ -683,6 +683,28 @@ final class SettingsStore: ObservableObject {
         saveSharedFiles()
     }
 
+    @MainActor
+    func adoptExternalState(_ state: ConcordGeneralState) {
+        guard state.fellBack != true else { return }
+        guard state.mode.map({ $0 != mode.rawValue }) == true ||
+              state.logLevel.map({ $0 != logLevel.rawValue }) == true ||
+              state.mixedPort.map({ $0 != mixedPort }) == true ||
+              state.allowLan.map({ $0 != allowLan }) == true ||
+              state.ipv6.map({ $0 != ipv6 }) == true ||
+              state.tcpConcurrent.map({ $0 != tcpConcurrent }) == true ||
+              state.unifiedDelay.map({ $0 != unifiedDelay }) == true ||
+              state.findProcessMode.map({ $0 != findProcessModeSetting }) == true else { return }
+        if let value = state.mode, let mode = OutboundMode(rawValue: value) { self.mode = mode }
+        if let value = state.logLevel, let level = LogLevel(rawValue: value) { logLevel = level }
+        if let value = state.mixedPort { mixedPort = value }
+        if let value = state.allowLan { allowLan = value }
+        if let value = state.ipv6 { ipv6 = value }
+        if let value = state.tcpConcurrent { tcpConcurrent = value }
+        if let value = state.unifiedDelay { unifiedDelay = value }
+        if let value = state.findProcessMode { findProcessModeSetting = value }
+        save()
+    }
+
     /// Re-read the settings from UserDefaults and rewrite the shared
     /// files (used after a backup restore so the pages and the
     /// extension see the restored settings without restarting).

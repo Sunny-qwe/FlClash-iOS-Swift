@@ -1,6 +1,6 @@
 # Concord iOS — GitHub Actions build
 # Runs on macOS runners because iOS builds need Xcode / iOS SDK.
-# Builds the REAL Concord core: upstream Vialibrex/concord is checked
+# Builds the REAL Concord core: upstream concord-net/concord is checked
 # out at the pinned commit below, patches/ are applied, and the full
 # Concord core is built as a cdylib for aarch64-apple-ios, packaged as ConcordCore.framework, and linked into the app and extension.
 name: iOS
@@ -15,12 +15,11 @@ on:
 env:
   XCODE_PROJECT: ConcordiOS.xcodeproj
   APP_SCHEME: ConcordiOS
-  # TODO: replace with your real Bundle IDs / Team ID after verifying signing.
-  APP_BUNDLE_ID: com.sunny-qwe.concord-ios
-  TUNNEL_BUNDLE_ID: com.sunny-qwe.concord-ios.PacketTunnel
-  UPSTREAM_REPO: Vialibrex/concord
+  APP_BUNDLE_ID: com.lumen.ios
+  TUNNEL_BUNDLE_ID: com.lumen.ios.PacketTunnel
+  UPSTREAM_REPO: concord-net/concord
   # Pinned upstream commit the patches in patches/ are diffs against.
-  UPSTREAM_REF: ff4eae927b776b111c30f9a06567281158e0199d
+  UPSTREAM_REF: 62ba5f98e7de41dc517dc0166fa4b15f241a26c4
   CONCORD_PRODUCT_NAME: FlClash
   DYLIB: upstream/target/aarch64-apple-ios/release/libconcord_ios.dylib
   FRAMEWORK_DIR: build/Frameworks
@@ -40,7 +39,9 @@ jobs:
           xcodebuild -version
 
       - name: Verify unified-delay RPC encoding
-        run: python3 tools/test_unified_delay.py
+        run: |
+          python3 tools/test_unified_delay.py
+          python3 tools/test_core_features.py
 
       - name: Install Rust targets for iOS
         run: |
@@ -69,6 +70,15 @@ jobs:
           done
           git status --short
 
+      - name: Cache iOS core build
+        uses: actions/cache@v4
+        with:
+          path: |
+            upstream/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ios-core-${{ runner.os }}-${{ runner.arch }}-${{ env.UPSTREAM_REF }}-${{ hashFiles('patches/*.patch', 'tools/build-tsnet-ios.sh') }}
+
       - name: Install CA certificates (upstream bundle is empty)
         working-directory: upstream
         run: |
@@ -90,6 +100,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.27.3'
+          cache-dependency-path: upstream/crates/tsnet/go/go.sum
 
       - name: Build Tailscale Go archive for iOS
         run: bash tools/build-tsnet-ios.sh
@@ -98,7 +109,7 @@ jobs:
         working-directory: upstream
         run: |
           # Upstream pins its toolchain (rust-toolchain.toml, channel
-          # 1.99.0) without aarch64-apple-ios in its targets; install
+          # 1.100.0) without aarch64-apple-ios in its targets; install
           # the target for the pinned toolchain here (see unsigned job).
           rustup target add aarch64-apple-ios
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path) --target=arm64-apple-ios"
@@ -136,7 +147,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             "LIBRARY_SEARCH_PATHS=\$(inherited) $PWD/$FFI_LIB_DIR" \
           "FRAMEWORK_SEARCH_PATHS=\$(inherited) $PWD/$FRAMEWORK_DIR" \
-            "OTHER_LDFLAGS=\$(inherited) -framework ConcordCore -lconcord_ios_ffi" \
+            "OTHER_LDFLAGS=\$(inherited) -framework ConcordCore -lconcord_ios_ffi -lsqlite3" \
             archive
 
       - name: Ad-hoc sign with entitlements (for re-signers like SideKite)
@@ -243,6 +254,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.27.3'
+          cache-dependency-path: upstream/crates/tsnet/go/go.sum
 
       - name: Build Tailscale Go archive for iOS
         if: steps.check.outputs.has_secrets == 'true'
@@ -253,7 +265,7 @@ jobs:
         working-directory: upstream
         run: |
           # Upstream pins its toolchain (rust-toolchain.toml, channel
-          # 1.99.0) without aarch64-apple-ios in its targets; install
+          # 1.100.0) without aarch64-apple-ios in its targets; install
           # the target for the pinned toolchain here (see unsigned job).
           rustup target add aarch64-apple-ios
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path) --target=arm64-apple-ios"
@@ -306,7 +318,7 @@ jobs:
             -archivePath build/ConcordiOS.xcarchive \
             "LIBRARY_SEARCH_PATHS=\$(inherited) $PWD/$FFI_LIB_DIR" \
           "FRAMEWORK_SEARCH_PATHS=\$(inherited) $PWD/$FRAMEWORK_DIR" \
-            "OTHER_LDFLAGS=\$(inherited) -framework ConcordCore -lconcord_ios_ffi" \
+            "OTHER_LDFLAGS=\$(inherited) -framework ConcordCore -lconcord_ios_ffi -lsqlite3" \
             archive
 
       - name: Export signed IPA

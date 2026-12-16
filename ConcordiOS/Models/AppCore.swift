@@ -1014,6 +1014,10 @@ final class AppCore {
                 _ = try await sendRequest(method: "config.apply", params: [
                     "profile": ["path": configURL.path],
                     "overlay": overlay,
+                    "selection": Self.profileStore?.activeProfile.flatMap { profile in
+                        UserDefaults.standard.data(forKey: "concord.pendingSelections")
+                            .flatMap { try? JSONDecoder().decode([String: [String: String]].self, from: $0) }?[profile.id.uuidString]
+                    } ?? [:],
                 ], resultType: EmptyResult.self, timeoutSeconds: 60)
             } catch let error as AppCoreError {
                 if case .rpcFailed(let message) = error,
@@ -1084,58 +1088,23 @@ final class AppCore {
         }
     }
 
-    /// Stops the app-side core (engine.stop + close session).
-    /// Best-effort; safe to call when it is not running.
     @MainActor
-    func stop() async {
-        guard session != 0 else { return }
-        // v0.2.181 (D1): the engine.stop send is a synchronous
-        // FFI call (concord_ios_send blocks until the core reads
-        // it); it used to run on the MainActor, so a core busy in
-        // a long handler parked the main thread — the same shape
-        // as the v0.2.132 coreQueue.sync freeze. The send now
-        // runs on a detached task and is awaited (a suspension,
-        // not a block: the main thread stays free while the send
-        // completes). The session id is captured first, so a
-        // session opened afterwards is untouched; the 200 ms
-        // pause and tearDown keep their order after the send.
-        let sessionID = session
-        await Task.detached {
-            Self.sendNotification(session: sessionID, method: "engine.stop", params: [:])
-        }.value
-        // Give the engine a moment to stop before closing the
-        // session; the close fires releaseCallback, which balances
-        // the passRetained in ensureStarted.
-        try? await Task.sleep(nanoseconds: 200_000_000)
-        tearDown()
-    }
+    func stop() async { await shutdown() }
 
-    /// Shuts the app-side core down for real (v0.2.243, corrected
-    /// v0.2.249): closing the session (tearDown() below, which
-    /// calls concord_ios_close_session) destroys the in-process
-    /// core instance, dropping the applied config, the DNS cache,
-    /// the geo mappings and the connection table — that is what
-    /// frees the memory. stop() above only stops the listeners,
-    /// so the applied state stays resident, which is why the VPN
-    /// toggle used to drop the app by only ~1 MB. NOTE: there is
-    /// no "engine.shutdown" RPC in the core — the method registry
-    /// (crates/proto/src/registry.rs at core pin 9c417da) registers
-    /// only engine.state / engine.start / engine.stop, so the
-    /// engine.shutdown request this function used to send always
-    /// failed with "method not found" and every idle shutdown was
-    /// logged as a failure. The session close below is the whole
-    /// release; nothing is sent to the core first. Used where the
-    /// in-app core is no longer needed at all: the tunnel coming
-    /// up and the idle shutdown. The next use re-boots through
-    /// ensureStarted (core.init + config.apply + engine.start),
-    /// so a shutdown only ever costs one re-boot, never a
-    /// failure. Never call while a delay test or probe is in
-    /// flight — the caller checks inFlightRequestCount first.
+    /// The process retains its core across RPC sessions; release the applied
+    /// configuration before closing a session. A later start reinitializes it.
     @MainActor
     func shutdown() async {
         guard session != 0 else { return }
+        let closingSession = session
         let before = Self.appResidentBytes()
         let stamp = Self.bootReportTimestamp(Date())
+        do {
+            let _: EmptyResult = try await sendRequest(method: "engine.shutdown", params: [:], resultType: EmptyResult.self, timeoutSeconds: 10)
+        } catch {
+            Self.recordIdleShutdownMemoryNote("核心释放失败：\(error.localizedDescription)")
+        }
+        guard session == closingSession else { return }
         tearDown()
         let after = Self.appResidentBytes()
         Self.recordIdleShutdownMemoryNote("[\(stamp)] 闲置停核心：会话已关闭，应用 RSS 停前 \(Self.formatMB(before)) → 停后 \(Self.formatMB(after))，30 秒后补记")
@@ -2033,7 +2002,7 @@ final class AppCore {
     /// counterpart of ConcordClient.dnsQuery.
     func dnsQuery(name: String, qtype: Int? = nil) async throws -> ConcordDnsQueryResult {
         var params: [String: Any] = ["name": name]
-        if let qtype { params["qtype"] = qtype }
+        if let qtype { params["qtype"] = qtype == 28 ? "AAAA" : "A" }
         return try await sendRequest(method: "dns.query", params: params, resultType: ConcordDnsQueryResult.self)
     }
 
@@ -2298,6 +2267,14 @@ final class AppCore {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(Result.self, from: resultData)
+    }
+
+    func featureRequest<Result: Decodable>(method: String, params: JSONValue, resultType: Result.Type) async throws -> Result {
+        let data = try JSONEncoder().encode(params)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AppCoreError.rpcFailed("请求参数必须是对象")
+        }
+        return try await sendRequest(method: method, params: object, resultType: resultType)
     }
 
     private func sendRawJSONRPC(_ request: [String: Any], timeoutSeconds: TimeInterval = 15) async throws -> Data {

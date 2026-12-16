@@ -58,9 +58,9 @@ rm -f "$out/libconcord_tsnet.h"
 
 test -f "$out/libconcord_tsnet.a" || { echo "build-tsnet-ios.sh: archive not produced" >&2; exit 1; }
 lipo -info "$out/libconcord_tsnet.a" | grep -q "arm64" || { echo "build-tsnet-ios.sh: archive is not arm64:" >&2; lipo -info "$out/libconcord_tsnet.a" >&2; exit 1; }
-# The eleven CTS ABI entry points patch 13 binds (crates/tsnet/src/static_link.rs).
+# The CTS ABI entry points patch 13 binds (crates/tsnet/src/static_link.rs).
 missing=""
-for sym in cts_abi_version cts_rx_ring_layout cts_start cts_rx_ring_acquire cts_rx_ring_release cts_rx_space cts_send cts_query_dns cts_control cts_link_changed cts_stop; do
+for sym in cts_abi_version cts_rx_ring_layout cts_start cts_rx_ring_acquire cts_rx_ring_release cts_rx_space cts_send cts_query_dns cts_control cts_serve_peerapi cts_conn_ready cts_runtime_bytes cts_link_changed cts_stop; do
     nm -gU "$out/libconcord_tsnet.a" 2>/dev/null | grep -q " _${sym}$" || missing="$missing $sym"
 done
 if [ -n "$missing" ]; then

@@ -1,17 +1,8 @@
-From 2c029275a661e790248cd41277a0579e45f8ca65 Mon Sep 17 00:00:00 2001
-From: Sunny <gmlg138888@gmail.com>
-Date: Sat, 5 Dec 2026 03:44:13 +0000
-Subject: [PATCH 09/14] patch 09
-
----
- crates/platform/src/mem.rs | 23 +++++++++++++++++++++++
- 1 file changed, 23 insertions(+)
-
 diff --git a/crates/platform/src/mem.rs b/crates/platform/src/mem.rs
-index 27c7f338..70d349bf 100644
+index dc483bce0b6938914134db073abf70595c82596a..10bd09ef2eaa9d97f87b169eba301660c3412bd3 100644
 --- a/crates/platform/src/mem.rs
 +++ b/crates/platform/src/mem.rs
-@@ -32,6 +32,28 @@ pub fn resident_memory() -> u64 {
+@@ -122,6 +122,28 @@ pub fn resident_memory() -> u64 {
      }
  }
  
@@ -40,7 +31,7 @@ index 27c7f338..70d349bf 100644
  #[cfg(windows)]
  fn windows_working_set_bytes() -> Option<u64> {
      use windows_sys::Win32::System::ProcessStatus::{
-@@ -57,6 +79,7 @@ pub fn resident_memory() -> u64 {
+@@ -147,6 +169,7 @@ pub fn resident_memory() -> u64 {
      target_os = "linux",
      target_os = "android",
      target_os = "macos",
@@ -48,6 +39,3 @@ index 27c7f338..70d349bf 100644
      windows
  )))]
  pub fn resident_memory() -> u64 {
--- 
-2.43.0
-
