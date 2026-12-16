@@ -43,6 +43,9 @@ jobs:
           python3 tools/test_unified_delay.py
           python3 tools/test_core_features.py
 
+      - name: Type-check iOS app and extension
+        run: bash tools/typecheck-ios.sh
+
       - name: Install Rust targets for iOS
         run: |
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim

@@ -8,7 +8,8 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DYLIB="$REPO_DIR/upstream/target/aarch64-apple-ios/release/libconcord_ios.dylib"
 OUT="$REPO_DIR/build/Frameworks/ConcordCore.framework"
-VERSION="${MARKETING_VERSION:-0.2.236}"
+VERSION="${MARKETING_VERSION:-$(sed -nE 's/.*MARKETING_VERSION = ([^;]+);.*/\1/p' "$REPO_DIR/ConcordiOS.xcodeproj/project.pbxproj" | sort -u)}"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid framework version: $VERSION"; exit 1; }
 
 test -f "$DYLIB" || { echo "missing dylib: $DYLIB"; exit 1; }
 mkdir -p "$OUT"
