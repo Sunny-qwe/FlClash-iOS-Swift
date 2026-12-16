@@ -1478,7 +1478,7 @@ struct MitmOptionsView: View {
         trustResult?.isReady == true || AppCore.caCertificateFileExists()
     }
 
-    var body: some View {
+    private var optionsPage: some View {
         VStack(spacing: 0) {
             if isCertBusy {
                 ProgressView()
@@ -1510,6 +1510,10 @@ struct MitmOptionsView: View {
         }
         .upstreamNavBar(title: "选项")
         .concordNavBarBackground()
+    }
+
+    private var activeOptionsPage: some View {
+        optionsPage
         .task {
             await settingsStore.refreshMitmStatus()
             await checkTrust()
@@ -1548,6 +1552,10 @@ struct MitmOptionsView: View {
                 }
             }
         }
+    }
+
+    private var certificateActionAlerts: some View {
+        activeOptionsPage
         .alert("重新生成证书", isPresented: $showRegenerateConfirm) {
             Button("重新生成", role: .destructive) {
                 UpstreamHaptics.tap()
@@ -1568,6 +1576,10 @@ struct MitmOptionsView: View {
         } message: {
             Text("应用不能删除系统里的证书描述文件。请到 iPhone「设置 → 通用 → VPN 与设备管理」里删掉 FlClash 描述文件；需要全新证书时，点「重新生成证书」。")
         }
+    }
+
+    private var certificateResultAlerts: some View {
+        certificateActionAlerts
         .alert("导出证书", isPresented: $showCAExportAlert) {
             Button("好", role: .cancel) { UpstreamHaptics.tap() }
         } message: {
@@ -1583,6 +1595,10 @@ struct MitmOptionsView: View {
         } message: {
             Text(installErrorMessage ?? "打不开分享面板。")
         }
+    }
+
+    var body: some View {
+        certificateResultAlerts
         .alert("重启失败", isPresented: Binding(
             get: { restartError != nil },
             set: { if !$0 { restartError = nil } }
