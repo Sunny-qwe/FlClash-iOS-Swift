@@ -36,7 +36,7 @@ index 3d462f4b15a3e4375fabfa40b1026cd8c9eb13bd..9190e2226a9bb314884e87241eda77fe
      }
  
 diff --git a/crates/proto/src/registry.rs b/crates/proto/src/registry.rs
-index 6d09975cead58fc26ac6d19d5d2895046d105207..382233582e8fbda52b706a611ee50f11c373f91c 100644
+index 415b9a7b1de73a13a4d470c3030266877f81d485..8c5c884adf7d31d12eaa9b9c76367626c2e8c1c1 100644
 --- a/crates/proto/src/registry.rs
 +++ b/crates/proto/src/registry.rs
 @@ -190,6 +190,7 @@ macro_rules! with_methods {
@@ -48,7 +48,7 @@ index 6d09975cead58fc26ac6d19d5d2895046d105207..382233582e8fbda52b706a611ee50f11
              { kind: unary, fun: tun_stop, name: "tun.stop", exec: Serial, params: $crate::types::Empty, result: $crate::types::Empty, event: (), policy: None, cap: None }
  
 diff --git a/schema/api.json b/schema/api.json
-index 954bb4ee29fe3837d01765c0128a2ef0bcd5d67d..add4a73384237196d68ce93c027bb3613d7faadb 100644
+index 098656269f23bfe7dc8c21a786dc2b20822470b0..af1df2303373f2910b122e50a13756af578d4f55 100644
 --- a/schema/api.json
 +++ b/schema/api.json
 @@ -712,6 +712,17 @@

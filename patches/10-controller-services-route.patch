@@ -1,17 +1,17 @@
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index 8bc6b9262bf13c5b7ee6c785a9f160894437808c..9fd48442d98406342c1a09de39fe97890d38a4ee 100644
+index 013837d3011c91baa872d15a846a4e7f0e2b52c4..963f91e7c1bbe8e20af0e1a3d81e55f13168e62d 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
-@@ -7,7 +7,7 @@ use concord_common::Tasks;
+@@ -6,7 +6,7 @@ use concord_api::{Control, ControlService, DelayTarget, Delivery, Origin, Reload
+ use concord_common::Tasks;
  use concord_proto::types::{
-     ConnectionCloseParams, CoreEvent, DelayRunEvent, DnsQueryParams, Empty, EventsWatchParams,
-     GeoUpdateParams, ProviderKind, ProviderNameParams, ProxySelectParams, ProxyStatesParams,
--    ResourceKind, ResourcePhase,
-+    ResourceKind, ResourcePhase, ServicesParams,
+     ConnectionCloseParams, DelayRunEvent, DnsQueryParams, Empty, ProviderKind, ProxySelectParams,
+-    ProxyStatesParams,
++    ProxyStatesParams, ServicesParams,
  };
  use concord_proto::{ApiError, ErrorData, MAX_MESSAGE};
  use futures_util::StreamExt;
-@@ -54,6 +54,7 @@ impl Routes {
+@@ -53,6 +53,7 @@ impl Routes {
                  stream::respond(request, values, &self.sessions)
              }
              (&Method::GET, ["logs"]) => self.logs(request).await,
@@ -19,7 +19,7 @@ index 8bc6b9262bf13c5b7ee6c785a9f160894437808c..9fd48442d98406342c1a09de39fe9789
              (_, ["configs", ..]) => self.configs(request, &method, &path[1..]).await,
              (_, ["proxies", rest @ ..]) => self.proxies(request, &method, rest).await,
              (&Method::GET, ["group", rest @ ..]) => self.groups(request, rest).await,
-@@ -79,7 +80,7 @@ impl Routes {
+@@ -78,7 +79,7 @@ impl Routes {
              (
                  _,
                  []
@@ -28,7 +28,7 @@ index 8bc6b9262bf13c5b7ee6c785a9f160894437808c..9fd48442d98406342c1a09de39fe9789
                  | ["group", _]
                  | ["group", _, "delay"]
                  | ["rules", "disable"]
-@@ -100,6 +101,44 @@ impl Routes {
+@@ -99,6 +100,44 @@ impl Routes {
          stream::respond(request, values, &self.sessions)
      }
  

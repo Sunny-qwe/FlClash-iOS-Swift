@@ -9,7 +9,7 @@
 | 项目 | 本次对照的本地提交 |
 | --- | --- |
 | Sunny-qwe/FlClash-iOS-Swift | 修改前 2ec983317986905856cd73522ee3ca89d2f2c81d |
-| concord-net/concord | 62ba5f98e7de41dc517dc0166fa4b15f241a26c4 |
+| concord-net/concord | fcc50791e1156c1e0f3c30a21bda3c1aa185bc82 |
 | concord-net/FlClash | dc3f620159197a3bfeb99f6d70185266d314de42（v0.9.6，备份数据库 27） |
 
 核心固定到上述提交，16 个 iOS 补丁按文件名顺序应用。修改核心版本时需要同时重放补丁、核对协议和重建 Tailscale 静态库；不要只改工作流中的提交号。说明见 [patches/README.md](patches/README.md)。
@@ -26,7 +26,7 @@
 - 局域网绑定地址与允许/拒绝 CIDR；详细内存诊断与规则集格式检查。
 - 备份数据库升级到 27，保留 trustInbounds 元数据，补充 Hosts、Tailnet 非密钥配置、局域网 ACL 和统计开关。
 - 修正 JSON-RPC camelCase 编解码、DNS 类型参数、配置重载参数层级、选择记忆、外部状态同步、路由变化后的探测失效与核心释放。
-- 迁移 iOS 核心补丁，适配 Tailscale ABI 12 的 14 个符号，补充 iOS 本机网络前缀查询和受认证的本地功能接口。
+- 迁移 iOS 核心补丁，适配 Tailscale ABI 13 的 14 个符号，补充 iOS 本机网络前缀查询和受认证的本地功能接口。
 
 ## 通信与文件
 

@@ -1,8 +1,8 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index a683e7ad46be771aea316a5e83cee0ae0d6d8861..432e0e6c699a70a154286ecc3a3d7401a22c1ba4 100644
+index d810264bcd298ea68d8fa42964d11c6c10212ab9..eaef186cc16eb6b2648ec5c3be48873cb4ded94e 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -35,7 +35,7 @@ members = [
+@@ -38,7 +38,7 @@ members = [
      "tools/bench",
      "xtask",
  ]
@@ -11,7 +11,7 @@ index a683e7ad46be771aea316a5e83cee0ae0d6d8861..432e0e6c699a70a154286ecc3a3d7401
  
  [workspace.package]
  version = "0.1.0"
-@@ -341,5 +341,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
+@@ -347,5 +347,10 @@ quinn-proto = { path = "vendor/quinn-proto" }
  shadowsocks = { path = "vendor/shadowsocks" }
  mio = { path = "vendor/mio" }
  tokio = { path = "vendor/tokio" }
@@ -23,10 +23,10 @@ index a683e7ad46be771aea316a5e83cee0ae0d6d8861..432e0e6c699a70a154286ecc3a3d7401
  
  rustls = { path = "vendor/rustls" }
 diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
-index 171235b9160fe9ce003db89db62843ddc42c770e..9d70a16607cb539da4711bc0c56af0534ac80adf 100644
+index daa9cb02f30acabfd29161cc612e4fbe04ed6cc3..3851b395b56007823ff79b6a77e0e5202a7c51b8 100644
 --- a/vendor/PATCHES.md
 +++ b/vendor/PATCHES.md
-@@ -63,6 +63,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
+@@ -64,6 +64,7 @@ crate's directory, its `[patch.crates-io]` entry and its lines in `UPSTREAM.sha2
  | mio | `NamedPipe` counts as registered only once the port took the handle, owns its connect packet by what the call returned, posts readiness only to a live selector, and gives the next client nothing of the one `disconnect` ended | None as of 1.2.4 | Bug-fix PR to tokio-rs/mio |
  | mio | Nanosecond timed waits through `epoll_pwait2` on Linux | None | PR to tokio-rs/mio |
  | mio | A Windows waitable handle as an event source | None | PR to tokio-rs/mio with the tokio row |
@@ -34,7 +34,7 @@ index 171235b9160fe9ce003db89db62843ddc42c770e..9d70a16607cb539da4711bc0c56af053
  | quinn | `MAX_TRANSMIT_DATAGRAMS` 80 (`MAX_TRANSMIT_SEGMENTS` stays at upstream's 10) | n0-computer/noq#636 (noq) | Propose raising the driver pass limit to quinn-rs/quinn with the bulk-upload yield and context-switch measurement |
  | quinn | Stamp each received batch with its own read time | None; quinn `main` `8fe66c3` passes one `now` | PR with `crates/proxy/tests/quinn_recv_time.rs` as the regression |
  | quinn | Lease receive scratch for a socket poll instead of an endpoint lifetime | None | Propose to quinn-rs/quinn with the endpoint sharing regression and receive-buffer lease contracts |
-@@ -542,6 +543,18 @@ The package archive checksum is `1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3
+@@ -567,6 +568,18 @@ The package archive checksum is `1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3
    `buf.set_len(transferred)` on completion (`Ok` and `ERROR_MORE_DATA`). Contract:
    `mio::sys::windows::named_pipe::concord_tests::read_overlapped_fills_maybe_uninit_spare_capacity_and_sets_len_on_completion`.
  
@@ -54,7 +54,7 @@ index 171235b9160fe9ce003db89db62843ddc42c770e..9d70a16607cb539da4711bc0c56af053
  
  The package archive checksum is `4051e23e9185c255a7e33ef59cdbca87a22d359052eecd22fc6b901fb37d9d11`.
 diff --git a/vendor/UPSTREAM.sha256 b/vendor/UPSTREAM.sha256
-index 44d7f00e05f4b787ed6b07fd5d4b398d74ec312c..b879774d41831b79cb0558954d5a9203ec1f0a96 100644
+index 3939a872db2cbdf6be88d923e796649886fde3df..8a8fe0856008b43c7b429ea3639cef1a1f759db7 100644
 --- a/vendor/UPSTREAM.sha256
 +++ b/vendor/UPSTREAM.sha256
 @@ -674,6 +674,132 @@ a45db000a52725c799b464fd73b70d6b4cb723a0da6c452ee975974f32ad2ba8  boring/test/rs

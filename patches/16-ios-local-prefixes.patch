@@ -1,5 +1,5 @@
 diff --git a/bins/ios/src/platform.rs b/bins/ios/src/platform.rs
-index b2f9e3f..fffa4a9 100644
+index b2f9e3f923e6fabd7cbce194672a940fbcb36426..fffa4a954e80b9d522ce6b1c8015c808814f7f43 100644
 --- a/bins/ios/src/platform.rs
 +++ b/bins/ios/src/platform.rs
 @@ -1,8 +1,8 @@

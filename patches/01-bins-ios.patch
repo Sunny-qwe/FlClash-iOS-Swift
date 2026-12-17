@@ -1,8 +1,8 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 3b625f80b30d49bfb23b7351619ed2caf7461de3..a683e7ad46be771aea316a5e83cee0ae0d6d8861 100644
+index 683237496317d36588c588c3aa859b2b5beb1752..d810264bcd298ea68d8fa42964d11c6c10212ab9 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -30,6 +30,7 @@ members = [
+@@ -33,6 +33,7 @@ members = [
      "crates/test-support",
      "bins/desktop",
      "bins/android",

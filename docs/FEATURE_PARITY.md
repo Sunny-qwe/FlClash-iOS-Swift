@@ -11,7 +11,7 @@
 | 仓库 | 提交 |
 | --- | --- |
 | Swift 修改前 | 2ec983317986905856cd73522ee3ca89d2f2c81d |
-| Concord 核心 | 62ba5f98e7de41dc517dc0166fa4b15f241a26c4 |
+| Concord 核心 | fcc50791e1156c1e0f3c30a21bda3c1aa185bc82 |
 | Flutter FlClash | dc3f620159197a3bfeb99f6d70185266d314de42 |
 
 ## 已有功能与本次补充
@@ -36,7 +36,7 @@
 | 备份/WebDAV | 原有 FlClash v1 ZIP/SQLite 与 WebDAV | 数据库 26→27，12 张表；保留 trustInbounds，补 Hosts/Tailnet 非密钥配置/ACL/记录开关 |
 | 主题、字体、图标、语言、快捷指令 | 原有相关实现 | 保留；新增页面中文文案尚未全部纳入多语言 |
 | HTTP 管理调用 | 原有代理选择、测速等 REST 调用 | 新增认证 POST /ios/features，9 个方法白名单，避免重复重试已可能提交的写操作 |
-| 核心释放与构建集成 | 原有 FFI 和 14 个旧版补丁 | 迁移到固定核心，注册 engine.shutdown，适配 ABI 12/14 符号，新增补丁 15/16 与测试工作流 |
+| 核心释放与构建集成 | 原有 FFI 和 14 个旧版补丁 | 迁移到固定核心，注册 engine.shutdown，适配 ABI 13/14 符号，新增补丁 15/16 与测试工作流 |
 
 ## 修复的具体问题
 

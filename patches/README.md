@@ -2,7 +2,7 @@
 
 本目录全部 16 个补丁针对 concord-net/concord 的固定提交：
 
-    62ba5f98e7de41dc517dc0166fa4b15f241a26c4
+    fcc50791e1156c1e0f3c30a21bda3c1aa185bc82
 
 来源为本次提供的本地 concord 仓库；它不是对远端最新分支的承诺。两个 iOS 构建工作流必须使用同一提交。按文件名排序应用，后面的补丁可能依赖前面的结果。
 
@@ -20,7 +20,7 @@
 | 10-controller-services-route | GET /services 使用核心固定节点服务探测 |
 | 11-zombie-lock-timeout | config.general 最长等待 5 秒，超时返回核心错误 |
 | 12-ios-mitm-budget | 在新版 Limits::ios_defaults 中设置 iOS MITM 预算及回归测试 |
-| 13-tsnet-ios-static | iOS 静态链接 Tailscale，ABI 12，14 个 CTS 符号 |
+| 13-tsnet-ios-static | iOS 静态链接 Tailscale，ABI 13，14 个 CTS 符号 |
 | 14-memory-release | 注册 engine.shutdown 并在 release_memory 时清理 DNS 缓存 |
 | 15-ios-host-features | 受认证的 iOS 本机管理接口及参数验证测试 |
 | 16-ios-local-prefixes | 使用 NativePlatform 查询本机地址/前缀并刷新网络缓存 |
@@ -38,7 +38,7 @@
 macOS/Linux 手动应用：
 
     git clone https://github.com/concord-net/concord.git upstream
-    git -C upstream checkout --detach 62ba5f98e7de41dc517dc0166fa4b15f241a26c4
+    git -C upstream checkout --detach fcc50791e1156c1e0f3c30a21bda3c1aa185bc82
     cd upstream
     for patch in ../patches/*.patch; do git apply --check "$patch" && git apply "$patch" || exit 1; done
 
