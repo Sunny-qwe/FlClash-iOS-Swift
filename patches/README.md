@@ -2,7 +2,7 @@
 
 本目录全部 16 个补丁针对 concord-net/concord 的固定提交：
 
-    fcc50791e1156c1e0f3c30a21bda3c1aa185bc82
+    3eb1c48768551095ed85057169bfd1ab760c0261
 
 来源为本次提供的本地 concord 仓库；它不是对远端最新分支的承诺。两个 iOS 构建工作流必须使用同一提交。按文件名排序应用，后面的补丁可能依赖前面的结果。
 
@@ -38,7 +38,7 @@
 macOS/Linux 手动应用：
 
     git clone https://github.com/concord-net/concord.git upstream
-    git -C upstream checkout --detach fcc50791e1156c1e0f3c30a21bda3c1aa185bc82
+    git -C upstream checkout --detach 3eb1c48768551095ed85057169bfd1ab760c0261
     cd upstream
     for patch in ../patches/*.patch; do git apply --check "$patch" && git apply "$patch" || exit 1; done
 
