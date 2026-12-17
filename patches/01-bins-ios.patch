@@ -655,8 +655,8 @@ index 0000000000000000000000000000000000000000..b2f9e3f923e6fabd7cbce194672a940f
 +        None
 +    }
 +
-+    fn system_dns(&self) -> Vec<SocketAddr> {
-+        Vec::new()
++    fn system_dns(&self) -> Option<Vec<SocketAddr>> {
++        None
 +    }
 +
 +    fn fd_pressure(&self) -> bool {
