@@ -1,5 +1,5 @@
 diff --git a/bins/ios/src/bridge.rs b/bins/ios/src/bridge.rs
-index 594ba1e65fd1c83ba71795857388659083cc85e8..a356c7b0128023bea93cd5bf612c1dd83585c211 100644
+index 594ba1e6..a356c7b0 100644
 --- a/bins/ios/src/bridge.rs
 +++ b/bins/ios/src/bridge.rs
 @@ -94,15 +94,16 @@ pub unsafe extern "C" fn concord_ios_bridge_open(host_fd: *mut c_int, handle: *m

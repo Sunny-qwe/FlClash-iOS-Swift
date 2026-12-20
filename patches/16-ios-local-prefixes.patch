@@ -1,20 +1,16 @@
 diff --git a/bins/ios/src/platform.rs b/bins/ios/src/platform.rs
-index b2f9e3f923e6fabd7cbce194672a940fbcb36426..fffa4a954e80b9d522ce6b1c8015c808814f7f43 100644
+index 4795624b..a262e4ad 100644
 --- a/bins/ios/src/platform.rs
 +++ b/bins/ios/src/platform.rs
-@@ -1,8 +1,8 @@
+@@ -1,17 +1,19 @@
 -use std::net::SocketAddr;
 +use std::net::{IpAddr, SocketAddr};
  
  use async_trait::async_trait;
  use concord_common::{FlowKey, ProcessInfo, RawSocket};
--use concord_platform::{FdPressure, InterfaceInfo, Platform};
-+use concord_platform::{FdPressure, InterfaceInfo, NativePlatform, Platform};
+-use concord_platform::{FdPressure, InterfaceInfo, Platform, Protection};
++use concord_platform::{FdPressure, InterfaceInfo, NativePlatform, Platform, Protection};
  
- /// What the iOS host answers for the core. There is no `VpnService`-style
- /// host on iOS, so there is no `PlatformHost` trait instance and no
-@@ -25,12 +25,14 @@ use concord_platform::{FdPressure, InterfaceInfo, Platform};
- ///   lookups are best-effort UI data, not needed for proxying.
  pub struct IosPlatform {
      pressure: FdPressure,
 +    interfaces: NativePlatform,
@@ -28,7 +24,7 @@ index b2f9e3f923e6fabd7cbce194672a940fbcb36426..fffa4a954e80b9d522ce6b1c8015c808
          }
      }
  }
-@@ -65,4 +67,20 @@ impl Platform for IosPlatform {
+@@ -39,4 +41,20 @@ impl Platform for IosPlatform {
      fn fd_pressure(&self) -> bool {
          self.pressure.should_block()
      }

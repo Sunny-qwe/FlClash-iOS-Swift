@@ -2068,14 +2068,72 @@ final class ConcordClient: ObservableObject {
         return try await call(method: "config.validate", params: ConfigValidateParams(profile: ConcordProfileRef(path: profilePath)), resultType: ConcordConfigValidateResult.self).issues
     }
 
-    /// Reads a profile file back as parsed JSON (config.read). Used to
-    /// fetch the `proxies` array for validate.proxies.
+    /// Reads a profile file back as parsed JSON. concord 597a1daa
+    /// removed config.read; profile.preview with document=true
+    /// returns the made config as YAML text, parsed here with the
+    /// app's YamlParser into the same JSONValue shape.
     func configRead(profilePath: String) async throws -> ConcordConfigReadResult {
-        struct ConfigReadParams: Encodable {
-            let profile: ConcordProfileRef
-            let output: ConcordOutputInline
+        let preview = try await profilePreview(profilePath: profilePath, document: true)
+        guard let document = preview.document, !document.isEmpty else {
+            throw ConcordClientError.transport("profile.preview 没有返回配置文档")
         }
-        return try await call(method: "config.read", params: ConfigReadParams(profile: ConcordProfileRef(path: profilePath), output: ConcordOutputInline(inline: true)), resultType: ConcordConfigReadResult.self)
+        return ConcordConfigReadResult(config: try YamlParser.parse(document), file: nil, size: nil)
+    }
+
+    struct ConcordProfilePreview: Codable {
+        let document: String?
+        let digest: String?
+    }
+
+    /// profile.preview: what a compose recipe would make, without
+    /// applying it. `document` asks for the made config's YAML text.
+    func profilePreview(profilePath: String, overlay: JSONValue = .object([:]),
+                        document: Bool = false) async throws -> ConcordProfilePreview {
+        struct PreviewParams: Encodable {
+            let compose: JSONValue
+            let document: Bool
+        }
+        return try await call(method: "profile.preview",
+                              params: PreviewParams(compose: Self.composeRecipe(profilePath: profilePath, overlay: overlay),
+                                                    document: document),
+                              resultType: ConcordProfilePreview.self)
+    }
+
+    /// config.compose: apply a recipe update over the file in force.
+    func configCompose(compose: JSONValue, selection: [String: String] = [:]) async throws -> ConcordConfigApplyResult {
+        struct ComposeParams: Encodable {
+            let compose: JSONValue
+            let selection: [String: String]
+        }
+        return try await call(method: "config.compose",
+                              params: ComposeParams(compose: compose, selection: selection),
+                              resultType: ConcordConfigApplyResult.self)
+    }
+
+    /// The compose recipe for a profile + old-style overlay: each
+    /// overlay key replaces its section, overlay rules go first,
+    /// and the source's inbounds/system keys are restricted.
+    static func composeRecipe(profilePath: String, overlay: JSONValue) -> JSONValue {
+        var patch: [JSONValue] = []
+        let overlayObject = overlay.objectValue ?? [:]
+        for key in ["external-controller", "external-controller-tls",
+                    "external-controller-unix", "external-controller-pipe", "secret"]
+        where overlayObject[key] == nil {
+            patch.append(.object(["op": .string("delete"), "path": .string("/\(key)")]))
+        }
+        for key in overlayObject.keys.sorted() where key != "rules" {
+            patch.append(.object(["op": .string("replace"), "path": .string("/\(key)"),
+                                  "value": overlayObject[key]!]))
+        }
+        if let rules = overlayObject["rules"], case .array(let items) = rules, !items.isEmpty {
+            patch.append(.object(["op": .string("prepend"), "path": .string("/rules"),
+                                  "value": rules]))
+        }
+        return .object([
+            "source": .object(["path": .string(profilePath),
+                               "inbounds": .bool(false), "system": .bool(false)]),
+            "patch": .array(patch),
+        ])
     }
 
     /// Validates proxy mappings (validate.proxies). The mappings come
@@ -2194,15 +2252,11 @@ final class ConcordClient: ObservableObject {
         _ = try await call(method: "network.update", params: NetworkUpdateParams(dnsServers: dnsServers, interfaceChanged: interfaceChanged), resultType: EmptyResult.self)
     }
 
-    /// Builds the effective config text from a profile + overlay
-    /// (profile.build) — the merged YAML the core would apply.
+    /// Builds the effective config text from a profile + overlay —
+    /// the merged YAML the core would apply. concord 597a1daa
+    /// removed profile.build; profile.preview document=true is it.
     func profileBuild(profilePath: String, overlay: JSONValue = .object([:])) async throws -> String {
-        struct ProfileBuildParams: Encodable {
-            let profile: ConcordProfileRef
-            let overlay: JSONValue
-            let output: ConcordOutputInline
-        }
-        return try await call(method: "profile.build", params: ProfileBuildParams(profile: ConcordProfileRef(path: profilePath), overlay: overlay, output: ConcordOutputInline(inline: true)), resultType: ConcordTextResult.self).text ?? ""
+        try await profilePreview(profilePath: profilePath, overlay: overlay, document: true).document ?? ""
     }
 
     func profileInspect(path: String) async throws -> ConcordProfileInspect {

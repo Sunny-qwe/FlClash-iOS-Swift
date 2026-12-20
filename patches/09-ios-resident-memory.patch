@@ -1,5 +1,5 @@
 diff --git a/crates/platform/src/mem.rs b/crates/platform/src/mem.rs
-index dc483bce0b6938914134db073abf70595c82596a..10bd09ef2eaa9d97f87b169eba301660c3412bd3 100644
+index dc483bce..10bd09ef 100644
 --- a/crates/platform/src/mem.rs
 +++ b/crates/platform/src/mem.rs
 @@ -122,6 +122,28 @@ pub fn resident_memory() -> u64 {

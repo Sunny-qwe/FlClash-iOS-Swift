@@ -1,8 +1,8 @@
 diff --git a/crates/dns/src/dialer.rs b/crates/dns/src/dialer.rs
-index 676e23839f57616304008ad13e130c2a9e7a79ec..bbf8535a5efd533cbd1cbe3ed1a18cf2723360e3 100644
+index 2929e0f8..4d903980 100644
 --- a/crates/dns/src/dialer.rs
 +++ b/crates/dns/src/dialer.rs
-@@ -413,17 +413,17 @@ impl Connector {
+@@ -423,17 +423,17 @@ impl Connector {
          Err(last)
      }
  
@@ -29,7 +29,7 @@ index 676e23839f57616304008ad13e130c2a9e7a79ec..bbf8535a5efd533cbd1cbe3ed1a18cf2
              let session =
                  via_outbound(&name, dialer.bind_udp(&name, &Address::Socket(peer))).await?;
 diff --git a/crates/dns/src/doh3.rs b/crates/dns/src/doh3.rs
-index 7d2bcd1d33870b808ae3d927f77362001731ae18..1024be2a2e8867485a71bf96eb53cfd010ef8138 100644
+index 342d5479..180daf04 100644
 --- a/crates/dns/src/doh3.rs
 +++ b/crates/dns/src/doh3.rs
 @@ -1,4 +1,5 @@
@@ -68,7 +68,7 @@ index 7d2bcd1d33870b808ae3d927f77362001731ae18..1024be2a2e8867485a71bf96eb53cfd0
              quinn::EndpointConfig::default(),
              None,
 diff --git a/crates/dns/src/doq.rs b/crates/dns/src/doq.rs
-index fe140809b9fb5780840f183071a56bb84d49056d..fa704fcec6496493c34ecfa88fb9b12e06ecab70 100644
+index fe140809..fa704fce 100644
 --- a/crates/dns/src/doq.rs
 +++ b/crates/dns/src/doq.rs
 @@ -1,4 +1,5 @@

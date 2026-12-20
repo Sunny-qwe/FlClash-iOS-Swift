@@ -1,5 +1,5 @@
 diff --git a/crates/mitm/src/limits.rs b/crates/mitm/src/limits.rs
-index 1c9ee230f3ff7cfb4f2d67625892cdbfcc29dea0..fdf988ca920ddedf6770d5ab2d061eb4f6cae40c 100644
+index 1c9ee230..fdf988ca 100644
 --- a/crates/mitm/src/limits.rs
 +++ b/crates/mitm/src/limits.rs
 @@ -52,7 +52,23 @@ pub struct Limits {
@@ -27,7 +27,7 @@ index 1c9ee230f3ff7cfb4f2d67625892cdbfcc29dea0..fdf988ca920ddedf6770d5ab2d061eb4
          Limits {
              max_body_size: DEFAULT_MAX_BODY_SIZE,
 diff --git a/crates/mitm/src/limits_tests.rs b/crates/mitm/src/limits_tests.rs
-index 893fd5a101f8f54ebe70ea6321ea5b3ea9d478a7..9657b3fa93a3dd3efde44e52e759c941ce74bf54 100644
+index 893fd5a1..9657b3fa 100644
 --- a/crates/mitm/src/limits_tests.rs
 +++ b/crates/mitm/src/limits_tests.rs
 @@ -203,3 +203,13 @@ async fn script_pool_checked_add_rejects_usize_max_overflow_and_cancel_head_adva

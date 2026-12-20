@@ -1011,13 +1011,32 @@ final class AppCore {
             // or dead session is NOT a refusal (the apply may or
             // may not have completed) and keeps its existing error.
             do {
+                // concord 597a1daa: the overlay travels as compose
+                // patch entries (replace per key, rules prepended)
+                // over a restricted source, mirroring the extension.
+                var patch: [[String: Any]] = []
+                for key in ["external-controller", "external-controller-tls",
+                            "external-controller-unix", "external-controller-pipe", "secret"]
+                where overlay[key] == nil {
+                    patch.append(["op": "delete", "path": "/\(key)"])
+                }
+                for key in overlay.keys.sorted() where key != "rules" {
+                    patch.append(["op": "replace", "path": "/\(key)", "value": overlay[key]!])
+                }
+                if let rules = overlay["rules"] as? [String], !rules.isEmpty {
+                    patch.append(["op": "prepend", "path": "/rules", "value": rules])
+                }
                 _ = try await sendRequest(method: "config.apply", params: [
-                    "profile": ["path": configURL.path],
-                    "overlay": overlay,
-                    "selection": Self.profileStore?.activeProfile.flatMap { profile in
-                        UserDefaults.standard.data(forKey: "concord.pendingSelections")
-                            .flatMap { try? JSONDecoder().decode([String: [String: String]].self, from: $0) }?[profile.id.uuidString]
-                    } ?? [:],
+                    "source": ["compose": [
+                        "compose": [
+                            "source": ["path": configURL.path, "inbounds": false, "system": false],
+                            "patch": patch,
+                        ],
+                        "selection": Self.profileStore?.activeProfile.flatMap { profile in
+                            UserDefaults.standard.data(forKey: "concord.pendingSelections")
+                                .flatMap { try? JSONDecoder().decode([String: [String: String]].self, from: $0) }?[profile.id.uuidString]
+                        } ?? [:],
+                    ]],
                 ], resultType: EmptyResult.self, timeoutSeconds: 60)
             } catch let error as AppCoreError {
                 if case .rpcFailed(let message) = error,

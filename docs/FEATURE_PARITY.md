@@ -11,7 +11,7 @@
 | 仓库 | 提交 |
 | --- | --- |
 | Swift 修改前 | 2ec983317986905856cd73522ee3ca89d2f2c81d |
-| Concord 核心 | 3eb1c48768551095ed85057169bfd1ab760c0261 |
+| Concord 核心 | 597a1daa411e65fbe7f4f1d2610ea8c276a20956 |
 | Flutter FlClash | dc3f620159197a3bfeb99f6d70185266d314de42 |
 
 ## 已有功能与本次补充

@@ -1214,26 +1214,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // Group container); the MITM + DNS overlays come from mitm.json
         // / dns.json when the user configured them in the app (see
         // header comment).
-        var applyParams: [String: Any] = ["profile": ["path": configURL.path]]
-        applyParams["selection"] = savedSelections()
+        var applyParams: [String: Any] = [:]
+        let applySelection = savedSelections()
         // The same overlay the live re-apply path merges (see
         // buildApplyOverlay): startup and live applies must see
         // identical fragments, or the B1 fingerprint below would
         // report a change on the first live apply when nothing moved.
         let overlay = buildApplyOverlay()
-        if !overlay.isEmpty {
-            applyParams["overlay"] = overlay
-        }
         // MITM capture: the core's engine.set_capture reads the
         // `mitmCapture` wire key from config.apply's `options`
         // (upstream crates/proto/src/types/config.rs Options, camelCase
         // via the dto! macro; api.json $defs/Options). The Settings
         // capture switch only writes mitm.json's "capture" flag, so
         // the flag has to travel here — otherwise capture is never on.
+        var applyOptions: [String: Any] = [:]
         if let mitmJSON = readSharedJSON(name: mitmFileName),
            let capture = mitmJSON["capture"] as? Bool {
-            applyParams["options"] = ["mitmCapture": capture]
+            applyOptions["mitmCapture"] = capture
         }
+        applyParams = Self.composeApplyParams(profilePath: configURL.path, overlay: overlay,
+                                             selection: applySelection, options: applyOptions)
         do {
             _ = try await sendCoreRequest(method: "config.apply", params: applyParams, timeoutSeconds: 60)
             appendStartupStep("config.apply: ok")
@@ -1936,21 +1936,63 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return all[profile] as? [String: String] ?? [:]
     }
 
+    /// The old overlay as compose patch entries: every overlay key
+    /// replaces the profile's section wholesale, overlay rules go
+    /// first, and the profile's own controller/secret never survive
+    /// (the old overlay dropped them; the app's values travel in the
+    /// overlay or the config.patch that follows).
+    static func composePatch(overlay: [String: Any]) -> [[String: Any]] {
+        var patch: [[String: Any]] = []
+        for key in ["external-controller", "external-controller-tls",
+                    "external-controller-unix", "external-controller-pipe", "secret"]
+        where overlay[key] == nil {
+            patch.append(["op": "delete", "path": "/\(key)"])
+        }
+        for key in overlay.keys.sorted() where key != "rules" {
+            let escaped = key.replacingOccurrences(of: "~", with: "~0")
+                .replacingOccurrences(of: "/", with: "~1")
+            patch.append(["op": "replace", "path": "/\(escaped)", "value": overlay[key]!])
+        }
+        if let rules = overlay["rules"] as? [String], !rules.isEmpty {
+            patch.append(["op": "prepend", "path": "/rules", "value": rules])
+        }
+        return patch
+    }
+
+    /// config.apply params for concord 597a1daa: the profile is a
+    /// compose source whose inbounds/system keys are restricted
+    /// before the overlay patch runs, mirroring the old overlay
+    /// apply (profile ports/listeners never open on their own).
+    static func composeApplyParams(profilePath: String, overlay: [String: Any],
+                                   selection: [String: String],
+                                   options: [String: Any]) -> [String: Any] {
+        var compose: [String: Any] = [
+            "source": ["path": profilePath, "inbounds": false, "system": false],
+        ]
+        let patch = composePatch(overlay: overlay)
+        if !patch.isEmpty { compose["patch"] = patch }
+        var inner: [String: Any] = ["compose": compose, "selection": selection]
+        if !options.isEmpty { inner["options"] = options }
+        return ["source": ["compose": inner]]
+    }
+
     static func preparedApplyRequest(_ request: [String: Any], overlay: [String: Any],
                                      capture: Bool?, selections: [String: String],
                                      profilePath: String? = nil) -> [String: Any] {
         var result = request
-        var params = request["params"] as? [String: Any] ?? [:]
-        if params["profile"] == nil, let profilePath { params["profile"] = ["path": profilePath] }
-        // The core refuses an overlay without the profile it belongs to.
-        if params["profile"] != nil && params["overlay"] == nil && !overlay.isEmpty { params["overlay"] = overlay }
-        if (params["selection"] as? [String: String] ?? [:]).isEmpty { params["selection"] = selections }
-        if let capture {
-            var options = params["options"] as? [String: Any] ?? [:]
-            options["mitmCapture"] = capture
-            params["options"] = options
-        }
-        result["params"] = params
+        let params = request["params"] as? [String: Any] ?? [:]
+        // The app still sends the old {profile, overlay, selection,
+        // options} shape over IPC; translate it here, where the
+        // extension's own overlay merges in.
+        let path = (params["profile"] as? [String: Any])?["path"] as? String ?? profilePath ?? ""
+        var effectiveOverlay = params["overlay"] as? [String: Any] ?? [:]
+        if effectiveOverlay.isEmpty { effectiveOverlay = overlay }
+        var selection = params["selection"] as? [String: String] ?? [:]
+        if selection.isEmpty { selection = selections }
+        var options = params["options"] as? [String: Any] ?? [:]
+        if let capture { options["mitmCapture"] = capture }
+        result["params"] = composeApplyParams(profilePath: path, overlay: effectiveOverlay,
+                                              selection: selection, options: options)
         return result
     }
 
@@ -2726,7 +2768,22 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func maybeRestartChannelTun(after request: [String: Any]) async {
         guard session != 0, channelHandle != 0, !isStopping else { return }
         let method = request["method"] as? String ?? ""
-        let overlay = request["overlay"] as? [String: Any]
+        // The overlay now travels as compose patch replace entries;
+        // rebuild the top-level map the fingerprint reads.
+        var overlay: [String: Any]?
+        if let params = request["params"] as? [String: Any],
+           let source = params["source"] as? [String: Any],
+           let inner = source["compose"] as? [String: Any],
+           let compose = inner["compose"] as? [String: Any],
+           let patch = compose["patch"] as? [[String: Any]] {
+            var map: [String: Any] = [:]
+            for entry in patch where (entry["op"] as? String) == "replace" {
+                if let path = entry["path"] as? String, path.hasPrefix("/") {
+                    map[String(path.dropFirst())] = entry["value"]
+                }
+            }
+            overlay = map
+        }
         let patchParams = method == "config.patch"
             ? (request["params"] as? [String: Any]) : nil
         let fingerprint = tunTripleFingerprint(overlay: overlay, patchParams: patchParams)

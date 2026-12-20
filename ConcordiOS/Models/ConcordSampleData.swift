@@ -21,15 +21,6 @@ enum ConcordSampleData {
             result = AnyEncodable(EmptyResultJSON())
         case "config.validate":
             result = AnyEncodable(ConcordConfigValidateResult(issues: []))
-        case "config.read":
-            result = AnyEncodable(ConcordConfigReadResult(
-                config: .object([
-                    "mode": .string("rule"),
-                    "proxies": .array(sampleProxyObjects),
-                    "proxy-groups": .array([.string("GLOBAL"), .string("PROXY")]),
-                    "rules": .array(sampleRules.map { .string("\($0.type),\($0.payload),\($0.target)") }),
-                ]),
-                file: nil, size: nil))
         case "convert.subscription":
             result = AnyEncodable(ConcordProxyList(proxies: sampleProxyObjects))
         case "validate.proxies":
@@ -40,10 +31,12 @@ enum ConcordSampleData {
             result = AnyEncodable(ConcordTextResult(
                 text: "# 示例解密配置（config.decrypt）\nmode: rule\nproxies: []\nproxy-groups: []\nrules: []\n",
                 file: nil, size: nil))
-        case "profile.build":
-            result = AnyEncodable(ConcordTextResult(
-                text: "# 示例生效配置（profile.build）\nmode: rule\nmixed-port: 7890\nproxies: 4 个节点\nproxy-groups: GLOBAL / PROXY / Streaming / DIRECT\nrules: 20 条\n",
-                file: nil, size: nil))
+        case "profile.preview":
+            result = AnyEncodable(ConcordClient.ConcordProfilePreview(
+                document: "# 示例生效配置（profile.preview）\nmode: rule\nmixed-port: 7890\nproxies: []\nproxy-groups: []\nrules: []\n",
+                digest: nil))
+        case "config.compose":
+            result = AnyEncodable(ConcordConfigApplyResult(warnings: []))
         case "ruleSet.dump":
             result = AnyEncodable(ConcordTextResult(
                 text: sampleRules.map { "\($0.type),\($0.payload),\($0.target)" }.joined(separator: "\n"),
@@ -152,8 +145,6 @@ enum ConcordSampleData {
             result = AnyEncodable(ConcordOutboundIp(url: "https://api.ip.sb/ip", body: "203.0.113.42", delay: 87, chains: ["示例节点-香港-01"], error: nil, epoch: 1, version: 1))
         case "core.lastWarnings":
             result = AnyEncodable(WarningsResult(warnings: []))
-        case "profile.outbounds":
-            result = AnyEncodable(ConcordProfileOutbounds())
         case "profile.clearEffect":
             result = AnyEncodable(EmptyResultJSON())
         case "convert.encodeLinks":

@@ -1,6 +1,6 @@
 diff --git a/crates/controller/src/ios_host.rs b/crates/controller/src/ios_host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5edf6b3f4d80baeac5cab83ecf645801b5593d0e
+index 00000000..5edf6b3f
 --- /dev/null
 +++ b/crates/controller/src/ios_host.rs
 @@ -0,0 +1,54 @@
@@ -59,7 +59,7 @@ index 0000000000000000000000000000000000000000..5edf6b3f4d80baeac5cab83ecf645801
 +    }
 +}
 diff --git a/crates/controller/src/lib.rs b/crates/controller/src/lib.rs
-index f3990f802363f017e4077be72f80c67a31faea4e..23422439d090908299b3e0aa2f008d0e4889d63f 100644
+index 1f18ed2c..3decf138 100644
 --- a/crates/controller/src/lib.rs
 +++ b/crates/controller/src/lib.rs
 @@ -4,6 +4,8 @@
@@ -72,10 +72,10 @@ index f3990f802363f017e4077be72f80c67a31faea4e..23422439d090908299b3e0aa2f008d0e
  mod routes;
  mod shapes;
 diff --git a/crates/controller/src/routes.rs b/crates/controller/src/routes.rs
-index 963f91e7c1bbe8e20af0e1a3d81e55f13168e62d..39e364d5bd84258607cf7333fd99992ccaa11268 100644
+index 6d318651..c9e90d26 100644
 --- a/crates/controller/src/routes.rs
 +++ b/crates/controller/src/routes.rs
-@@ -37,6 +37,8 @@ impl Routes {
+@@ -39,6 +39,8 @@ impl Routes {
          let path = segments(request.uri().path());
          let path: Vec<&str> = path.iter().map(String::as_str).collect();
          match (&method, path.as_slice()) {
@@ -84,7 +84,7 @@ index 963f91e7c1bbe8e20af0e1a3d81e55f13168e62d..39e364d5bd84258607cf7333fd99992c
              (&Method::GET, []) => {
                  json(&json!({ "hello": self.control.info().server.implementation }))
              }
-@@ -100,6 +102,23 @@ impl Routes {
+@@ -104,6 +106,23 @@ impl Routes {
          stream::respond(request, values, &self.sessions)
      }
  

@@ -1,19 +1,17 @@
 # Concord iOS 补丁
 
-本目录全部 16 个补丁针对 concord-net/concord 的固定提交：
+本目录全部 14 个补丁针对 concord-net/concord 的固定提交：
 
-    3eb1c48768551095ed85057169bfd1ab760c0261
+    597a1daa411e65fbe7f4f1d2610ea8c276a20956
 
 来源为本次提供的本地 concord 仓库；它不是对远端最新分支的承诺。两个 iOS 构建工作流必须使用同一提交。按文件名排序应用，后面的补丁可能依赖前面的结果。
 
 | 顺序 | 内容 |
 | --- | --- |
-| 01-bins-ios | iOS 进程内核心、FFI 入口、平台实现、控制器生命周期 |
+| 01-bins-ios | 上游 bins/ios 之上：cdylib、MITM+script 开（官方 iOS profile 为 mitm 关）、tun.channel 能力、socketpair bridge 与 C 头文件；小内存 limits 保持官方 iOS profile |
 | 02-packet-channel | 将 NetworkExtension IP 包送入核心的生产 packet channel |
-| 03-tun-wrap-ios-fix | iOS TUN 包装的条件编译修正 |
 | 04-nix-ios-fix | vendored nix 的 iOS 兼容与工作区注册 |
 | 05-rquickjs-ios-fix | iOS 生成 QuickJS 绑定 |
-| 06-tun-devicebuilder-ios-fix | iOS 不使用系统 DeviceBuilder 创建 TUN |
 | 07-sock-cloexec-ios-fix | Apple socketpair 标志兼容 |
 | 08-quic-ipv4-fallback | QUIC DNS 按握手结果尝试多个地址 |
 | 09-ios-resident-memory | Mach task_info 读取 iOS RSS |
@@ -25,7 +23,7 @@
 | 15-ios-host-features | 受认证的 iOS 本机管理接口及参数验证测试 |
 | 16-ios-local-prefixes | 使用 NativePlatform 查询本机地址/前缀并刷新网络缓存 |
 
-11 保留原文件名，但已使用当前核心的有界读取实现；不再应用旧版本的大范围锁修改。12 在新版 Limits 结构内增加独立的 iOS 默认预算，不覆盖其他平台默认值。16 保留 iOS 的网络保护、进程查询和系统 DNS 行为。
+03/06 已被上游吸收（hosted/created 设备拆分），删除。11 保留原文件名，但已使用当前核心的有界读取实现；不再应用旧版本的大范围锁修改。12 在新版 Limits 结构内增加独立的 iOS 默认预算，不覆盖其他平台默认值。16 保留 iOS 的网络保护、进程查询和系统 DNS 行为。
 
 ## 重放检查
 
@@ -38,7 +36,7 @@
 macOS/Linux 手动应用：
 
     git clone https://github.com/concord-net/concord.git upstream
-    git -C upstream checkout --detach 3eb1c48768551095ed85057169bfd1ab760c0261
+    git -C upstream checkout --detach 597a1daa411e65fbe7f4f1d2610ea8c276a20956
     cd upstream
     for patch in ../patches/*.patch; do git apply --check "$patch" && git apply "$patch" || exit 1; done
 
@@ -56,4 +54,4 @@ POST /ios/features 复用控制器现有 Bearer 校验，仅 iOS 编译，要求
 
 白名单为 config.general、config.patch、core.stats、ruleSet.inspect、mesh.status、mesh.login、mesh.logout、mesh.setExitNode、mesh.ping。流订阅继续由扩展持有，App 不能通过此接口消费 usage.take/ack/stop，避免与扩展收集器争抢同一批次。
 
-本次 Windows 已完成 16 个补丁重放和静态核对；没有执行 Rust 编译、iOS 链接或真机测试。CI 中新增的定向 Rust 测试也尚未在本次会话执行。
+本次已完成 14 个补丁重放和静态核对；没有执行 Rust 编译、iOS 链接或真机测试。CI 中新增的定向 Rust 测试也尚未在本次会话执行。

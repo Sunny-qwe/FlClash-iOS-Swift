@@ -1,5 +1,5 @@
 diff --git a/crates/tsnet/Cargo.toml b/crates/tsnet/Cargo.toml
-index b9021afeb4957b5751d8aaa09a843010d702efe4..b1815c00bfa60203610502505eb8dd9e1f4d2ead 100644
+index b9021afe..b1815c00 100644
 --- a/crates/tsnet/Cargo.toml
 +++ b/crates/tsnet/Cargo.toml
 @@ -17,10 +17,15 @@ test-support = ["dep:tempfile"]
@@ -20,7 +20,7 @@ index b9021afeb4957b5751d8aaa09a843010d702efe4..b1815c00bfa60203610502505eb8dd9e
  
  [target.'cfg(unix)'.dependencies]
 diff --git a/crates/tsnet/build.rs b/crates/tsnet/build.rs
-index 0a7c226c1a97a28c10fdcec50bce93451a991584..9c1338691495c1acefd4e1907c0d191789a91eb3 100644
+index c4d5e77d..5a83147c 100644
 --- a/crates/tsnet/build.rs
 +++ b/crates/tsnet/build.rs
 @@ -3,6 +3,12 @@
@@ -36,7 +36,7 @@ index 0a7c226c1a97a28c10fdcec50bce93451a991584..9c1338691495c1acefd4e1907c0d1917
  
  mod build_plan;
  
-@@ -30,6 +36,11 @@ struct Built {
+@@ -31,6 +37,11 @@ struct Built {
  }
  
  fn main() {
@@ -48,7 +48,7 @@ index 0a7c226c1a97a28c10fdcec50bce93451a991584..9c1338691495c1acefd4e1907c0d1917
      let cargo = Cargo {
          target: var("TARGET"),
          host: var("HOST"),
-@@ -232,3 +243,33 @@ fn run(step: &str, command: &mut Command) -> Result<String, Refusal> {
+@@ -234,3 +245,33 @@ fn run(step: &str, command: &mut Command) -> Result<String, Refusal> {
      }
      Err(Refusal(format!("{step} {}", output.status)))
  }
@@ -83,7 +83,7 @@ index 0a7c226c1a97a28c10fdcec50bce93451a991584..9c1338691495c1acefd4e1907c0d1917
 +    println!("cargo:rustc-link-arg=Security");
 +}
 diff --git a/crates/tsnet/src/lib.rs b/crates/tsnet/src/lib.rs
-index 9536b5c62c8b1f97495f715e2e6d51ed7f326d3d..10007baffeb0345ece24b06478c1da0f68dc26d3 100644
+index 9536b5c6..10007baf 100644
 --- a/crates/tsnet/src/lib.rs
 +++ b/crates/tsnet/src/lib.rs
 @@ -12,6 +12,7 @@ use std::ffi::{c_char, c_void};
@@ -187,7 +187,7 @@ index 9536b5c62c8b1f97495f715e2e6d51ed7f326d3d..10007baffeb0345ece24b06478c1da0f
      bind: impl FnOnce(&L) -> Result<T, LoadError>,
 diff --git a/crates/tsnet/src/static_link.rs b/crates/tsnet/src/static_link.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a804eb9f43ebf5aacf689db4d0c9e3f2984a27fd
+index 00000000..a804eb9f
 --- /dev/null
 +++ b/crates/tsnet/src/static_link.rs
 @@ -0,0 +1,64 @@

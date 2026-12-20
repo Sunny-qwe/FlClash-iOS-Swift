@@ -9,7 +9,7 @@
 | 项目 | 本次对照的本地提交 |
 | --- | --- |
 | Sunny-qwe/FlClash-iOS-Swift | 修改前 2ec983317986905856cd73522ee3ca89d2f2c81d |
-| concord-net/concord | 3eb1c48768551095ed85057169bfd1ab760c0261 |
+| concord-net/concord | 597a1daa411e65fbe7f4f1d2610ea8c276a20956 |
 | concord-net/FlClash | dc3f620159197a3bfeb99f6d70185266d314de42（v0.9.6，备份数据库 27） |
 
 核心固定到上述提交，16 个 iOS 补丁按文件名顺序应用。修改核心版本时需要同时重放补丁、核对协议和重建 Tailscale 静态库；不要只改工作流中的提交号。说明见 [patches/README.md](patches/README.md)。

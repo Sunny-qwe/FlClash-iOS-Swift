@@ -26,29 +26,38 @@ with tempfile.TemporaryDirectory(prefix='concord-feature-tests-') as temporary:
     subprocess.run([str(binary)], check=True)
     tunnel = (ROOT/'PacketTunnel/PacketTunnelProvider.swift').read_text(encoding='utf-8')
     source = 'import Foundation\nenum Tunnel {\n'
+    source += block(tunnel, 'static func composePatch(') + '\n'
+    source += block(tunnel, 'static func composeApplyParams(') + '\n'
     source += block(tunnel, 'static func preparedApplyRequest(') + '\n}\n'
     source += '''
 let input: [String: Any] = ["jsonrpc": "2.0", "id": 4, "method": "config.apply",
     "params": ["profile": ["path": "/config.yaml"], "options": ["testUrl": "https://example.com"]]]
-let result = Tunnel.preparedApplyRequest(input, overlay: ["dns": ["enable": true]], capture: true, selections: ["PROXY": "node"])
+let result = Tunnel.preparedApplyRequest(input, overlay: ["dns": ["enable": true], "rules": ["DOMAIN,a,DIRECT"]], capture: true, selections: ["PROXY": "node"])
 let params = result["params"] as! [String: Any]
 precondition(result["overlay"] == nil && result["options"] == nil)
 precondition(result["id"] as? Int == 4)
-precondition((params["overlay"] as? [String: Any])?["dns"] != nil)
-precondition((params["options"] as? [String: Any])?["mitmCapture"] as? Bool == true)
-precondition((params["options"] as? [String: Any])?["testUrl"] as? String == "https://example.com")
-precondition((params["selection"] as? [String: String])?["PROXY"] == "node")
-let explicit: [String: Any] = ["params": ["overlay": ["ipv6": true], "selection": ["G": "custom"]]]
+let inner = (params["source"] as! [String: Any])["compose"] as! [String: Any]
+let compose = inner["compose"] as! [String: Any]
+precondition(((compose["source"] as! [String: Any])["path"] as? String) == "/config.yaml")
+precondition(((compose["source"] as! [String: Any])["inbounds"] as? Bool) == false)
+let patch = compose["patch"] as! [[String: Any]]
+precondition(patch.contains { ($0["op"] as? String) == "replace" && ($0["path"] as? String) == "/dns" })
+precondition(patch.contains { ($0["op"] as? String) == "prepend" && ($0["path"] as? String) == "/rules" })
+precondition(patch.contains { ($0["op"] as? String) == "delete" && ($0["path"] as? String) == "/secret" })
+precondition((inner["options"] as? [String: Any])?["mitmCapture"] as? Bool == true)
+precondition((inner["options"] as? [String: Any])?["testUrl"] as? String == "https://example.com")
+precondition((inner["selection"] as? [String: String])?["PROXY"] == "node")
+let explicit: [String: Any] = ["params": ["profile": ["path": "/c.yaml"], "overlay": ["ipv6": true], "selection": ["G": "custom"]]]
 let preserved = Tunnel.preparedApplyRequest(explicit, overlay: ["ipv6": false], capture: nil, selections: ["G": "old"])["params"] as! [String: Any]
-precondition((preserved["overlay"] as? [String: Bool])?["ipv6"] == true)
-precondition((preserved["selection"] as? [String: String])?["G"] == "custom")
+let preservedInner = (preserved["source"] as! [String: Any])["compose"] as! [String: Any]
+let preservedPatch = (preservedInner["compose"] as! [String: Any])["patch"] as! [[String: Any]]
+precondition(preservedPatch.contains { ($0["path"] as? String) == "/ipv6" && ($0["value"] as? Bool) == true })
+precondition((preservedInner["selection"] as? [String: String])?["G"] == "custom")
 let current = Tunnel.preparedApplyRequest(["params": [:]], overlay: ["ipv6": true], capture: nil,
     selections: [:], profilePath: "/shared/config.yaml")["params"] as! [String: Any]
-precondition((current["profile"] as? [String: String])?["path"] == "/shared/config.yaml")
-precondition((current["overlay"] as? [String: Bool])?["ipv6"] == true)
-let noProfile = Tunnel.preparedApplyRequest(["params": [:]], overlay: ["ipv6": true], capture: nil, selections: [:])["params"] as! [String: Any]
-precondition(noProfile["overlay"] == nil)
-print("PASS: live config.apply overlays, capture options and selections stay inside params")
+let currentCompose = ((current["source"] as! [String: Any])["compose"] as! [String: Any])["compose"] as! [String: Any]
+precondition(((currentCompose["source"] as! [String: Any])["path"] as? String) == "/shared/config.yaml")
+print("PASS: live config.apply translates overlay to compose patch inside params")
 '''
     file = directory/'ApplyEnvelope.swift'
     file.write_text(source, encoding='utf-8')

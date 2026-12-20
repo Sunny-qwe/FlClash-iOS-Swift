@@ -1,8 +1,8 @@
 diff --git a/crates/api/src/control/config.rs b/crates/api/src/control/config.rs
-index 3c373d9605ccb67349a141ce8e92b59caa137b8a..c316becd3d9823083f22da7ad45f9dd89ddb3fcb 100644
+index ce7b01a1..3af81249 100644
 --- a/crates/api/src/control/config.rs
 +++ b/crates/api/src/control/config.rs
-@@ -416,9 +416,9 @@ impl Control {
+@@ -364,9 +364,9 @@ impl Control {
  
      pub(super) async fn config_general(&self, _params: Empty) -> Result<GeneralState, ApiError> {
          self.require_configured()?;
