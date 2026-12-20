@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: concord-net/concord
-          ref: 3eb1c48768551095ed85057169bfd1ab760c0261
+          ref: 597a1daa411e65fbe7f4f1d2610ea8c276a20956
           path: upstream
       - name: Replay pinned core integration
         run: python3 tools/verify_core_integration.py --upstream upstream
