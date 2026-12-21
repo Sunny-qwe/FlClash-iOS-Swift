@@ -53,7 +53,7 @@ env:
   # Pinned upstream commit the patches in patches/ are diffs against.
   # Change this ONLY together with regenerating patches/ (see
   # patches/README.md); never point it at a branch.
-  UPSTREAM_REF: 597a1daa411e65fbe7f4f1d2610ea8c276a20956
+  UPSTREAM_REF: 01235aaff4deb4d4e4bd8050a25cc50272c86c8c
   XCODE_PROJECT: ConcordiOS.xcodeproj
   APP_SCHEME: ConcordiOS
   DYLIB: upstream/target/aarch64-apple-ios/release/libconcord_ios.dylib
