@@ -1011,7 +1011,7 @@ final class AppCore {
             // or dead session is NOT a refusal (the apply may or
             // may not have completed) and keeps its existing error.
             do {
-                // concord 597a1daa: the overlay travels as compose
+                // concord 01235aaf (v0.1.1): the overlay travels as compose
                 // patch entries (replace per key, rules prepended)
                 // over a restricted source, mirroring the extension.
                 var patch: [[String: Any]] = []

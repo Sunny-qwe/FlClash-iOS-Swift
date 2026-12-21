@@ -2068,7 +2068,7 @@ final class ConcordClient: ObservableObject {
         return try await call(method: "config.validate", params: ConfigValidateParams(profile: ConcordProfileRef(path: profilePath)), resultType: ConcordConfigValidateResult.self).issues
     }
 
-    /// Reads a profile file back as parsed JSON. concord 597a1daa
+    /// Reads a profile file back as parsed JSON. concord 01235aaf (v0.1.1)
     /// removed config.read; profile.preview with document=true
     /// returns the made config as YAML text, parsed here with the
     /// app's YamlParser into the same JSONValue shape.
@@ -2253,7 +2253,7 @@ final class ConcordClient: ObservableObject {
     }
 
     /// Builds the effective config text from a profile + overlay —
-    /// the merged YAML the core would apply. concord 597a1daa
+    /// the merged YAML the core would apply. concord 01235aaf (v0.1.1)
     /// removed profile.build; profile.preview document=true is it.
     func profileBuild(profilePath: String, overlay: JSONValue = .object([:])) async throws -> String {
         try await profilePreview(profilePath: profilePath, overlay: overlay, document: true).document ?? ""

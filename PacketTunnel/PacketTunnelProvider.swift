@@ -1959,7 +1959,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return patch
     }
 
-    /// config.apply params for concord 597a1daa: the profile is a
+    /// config.apply params for concord 01235aaf (v0.1.1): the profile is a
     /// compose source whose inbounds/system keys are restricted
     /// before the overlay patch runs, mirroring the old overlay
     /// apply (profile ports/listeners never open on their own).
