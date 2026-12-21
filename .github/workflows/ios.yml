@@ -19,7 +19,7 @@ env:
   TUNNEL_BUNDLE_ID: com.lumen.ios.PacketTunnel
   UPSTREAM_REPO: concord-net/concord
   # Pinned upstream commit the patches in patches/ are diffs against.
-  UPSTREAM_REF: 597a1daa411e65fbe7f4f1d2610ea8c276a20956
+  UPSTREAM_REF: 01235aaff4deb4d4e4bd8050a25cc50272c86c8c
   CONCORD_PRODUCT_NAME: FlClash
   DYLIB: upstream/target/aarch64-apple-ios/release/libconcord_ios.dylib
   FRAMEWORK_DIR: build/Frameworks
